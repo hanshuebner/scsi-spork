@@ -85,10 +85,11 @@ Pin map, Ultra narrow (Ultra Wide uses the same scheme with other numbers):
 | 32–46 | 15 expansion-header GPIOs (EXP0–EXP14), shared with the above |
 
 Compared with v2, the Ultra adds an ATN driver, an RST driver, a dedicated RST
-receiver and a SEL driver on its own pin. The remaining sharing (CD/SEL on 23,
-MSG/BSY on 25) and the IO/REQ/CD/MSG direction scheme match v2, which suggests
-the same BSY-gated role switch. The gating of the shared receivers on 23 and 25
-cannot be determined without the schematic.
+receiver and a SEL driver on its own pin. The initiator-side drivers sit
+behind a buffer enabled by bit 2 of the I²C I/O expander (active low), so
+switching roles takes an I²C transaction of at least about 100 µs. CD out and
+SEL in still share GPIO 23, and MSG out and BSY in share GPIO 25. The gating of
+those shared receivers is not visible without the schematic.
 
 ### The "GPIO constraints" FAQ entry
 
@@ -188,7 +189,7 @@ See `new-board-requirements.md`.
 |---|---|---|---|
 | Target emulation | yes | yes | yes |
 | Initiator, single initiator on bus | yes, no messages | yes | yes |
-| Initiator with arbitration | no | no **(inferred)** | yes |
+| Initiator with arbitration | no | no | yes |
 | Reselection (disconnect) as target | no | no **(inferred)** | yes |
 | Mixed initiator/target with a host present | no | no | yes |
 | Bus reset output | no | yes | yes |
