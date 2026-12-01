@@ -1,0 +1,15 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(//Users/hans/Development/privat/BlueSCSI/**)",
+      "Read(//Users/hans/Development/privat/BlueSCSI-v2/**)",
+      "Read(//Users/hans/Development/privat/BlueSCSI-sdk/**)",
+      "Read(//Users/hans/Development/privat/BlueSCSI-Updater/**)",
+      "Read(//Users/hans/Development/privat/ZuluSCSI*/**)",
+      "Read(//Users/hans/Development/privat/SCSI2SD*/**)",
+      "Bash(*BlueSCSI*)",
+      "Bash(*ZuluSCSI*)",
+      "Bash(*SCSI2SD*)"
+    ]
+  }
+}

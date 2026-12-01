@@ -10,6 +10,10 @@
 //! `OBSY` is the role switch: low asserts BSY and enables the IO, REQ, CD and
 //! MSG drivers and the ATN receiver; high enables the IO, REQ, CD and MSG
 //! receivers and the ACK driver. See `docs/hardware/mixed-initiator-target.md`.
+//!
+//! Jumpers: the boards in use are set up for target mode, J10 connecting the
+//! SEL receiver to GPIO 18 and J11 open (ACK driver disconnected). Initiator
+//! mode needs J10 on the C/D receiver and J11 closed.
 
 /// DB0–DB7 on GPIO 0–7, DBP on GPIO 8, through 1 kΩ to the data transceivers.
 pub const DATA_BASE: u8 = 0;
