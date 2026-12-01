@@ -1,0 +1,18 @@
+[package]
+name = "scsi-target"
+description = "SCSI target engine: messages, command dispatch, sense and unit attention above an abstract bus PHY"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scsi-core.workspace = true
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+embassy-futures.workspace = true
+
+[features]
+defmt = ["dep:defmt", "scsi-core/defmt"]

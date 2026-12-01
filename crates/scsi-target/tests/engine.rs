@@ -1,0 +1,560 @@
+//! Target engine against a scripted initiator. Test names carry the
+//! requirement IDs they cover (docs/requirements/target-core.md).
+
+use std::collections::VecDeque;
+
+use embassy_futures::block_on;
+use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
+use scsi_core::sense::asc;
+use scsi_core::{Cdb, Sense, SenseKey, message, opcode};
+use scsi_target::{
+    BusError, CommandError, DataPhase, LogicalUnit, Phase, Selection, SyncLimits, Target,
+    TargetConfig, TargetPhy,
+};
+
+/// Initiator side: bytes it will send, tagged with their phase, and a log
+/// of everything the target sent.
+#[derive(Default)]
+struct Initiator {
+    to_target: VecDeque<(Phase, u8)>,
+    from_target: Vec<(Phase, Vec<u8>)>,
+    mode: (u8, u8, u8),
+    released: bool,
+}
+
+impl Initiator {
+    fn send(mut self, phase: Phase, bytes: &[u8]) -> Self {
+        self.to_target.extend(bytes.iter().map(|&b| (phase, b)));
+        self
+    }
+
+    fn sent(&self, phase: Phase) -> Vec<Vec<u8>> {
+        self.from_target
+            .iter()
+            .filter(|(p, _)| *p == phase)
+            .map(|(_, d)| d.clone())
+            .collect()
+    }
+
+    fn status(&self) -> Vec<u8> {
+        self.sent(Phase::Status).concat()
+    }
+}
+
+impl TargetPhy for Initiator {
+    async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
+        for b in buf.iter_mut() {
+            match self.to_target.pop_front() {
+                Some((p, v)) if p == phase => *b = v,
+                Some((p, _)) => panic!("target asked for {phase:?}, initiator has {p:?}"),
+                None => return Err(BusError::Timeout),
+            }
+        }
+        Ok(())
+    }
+
+    async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
+        self.from_target.push((phase, data.to_vec()));
+        Ok(())
+    }
+
+    fn atn(&self) -> bool {
+        matches!(self.to_target.front(), Some((Phase::MessageOut, _)))
+    }
+
+    fn set_transfer_mode(&mut self, period: u8, offset: u8, width: u8) {
+        self.mode = (period, offset, width);
+    }
+
+    async fn release(&mut self) {
+        self.released = true;
+    }
+}
+
+/// A small disk: 16 blocks of 512 bytes, block n filled with byte n.
+struct Disk {
+    ready: bool,
+    resets: u32,
+}
+
+impl LogicalUnit for Disk {
+    fn inquiry(&self) -> StandardInquiry<'_> {
+        StandardInquiry {
+            device_type: device_type::DIRECT_ACCESS,
+            removable: false,
+            device_type_modifier: 0,
+            version: 2,
+            response_format: 2,
+            capabilities: Capabilities {
+                synchronous: true,
+                linked: true,
+                ..Default::default()
+            },
+            vendor: b"SPORK",
+            product: b"TESTDISK",
+            revision: b"0.1",
+            vendor_specific: &[],
+        }
+    }
+
+    fn ready(&mut self) -> Result<(), Sense> {
+        if self.ready {
+            Ok(())
+        } else {
+            Err(Sense::new(SenseKey::NotReady, asc::MEDIUM_NOT_PRESENT))
+        }
+    }
+
+    async fn execute<D: DataPhase>(
+        &mut self,
+        cdb: &Cdb<'_>,
+        data: &mut D,
+    ) -> Result<(), CommandError> {
+        match cdb.opcode() {
+            opcode::READ_6 => {
+                self.ready()?;
+                let r = cdb.rw6();
+                if r.lba + u64::from(r.blocks) > 16 {
+                    return Err(Sense::new(SenseKey::IllegalRequest, asc::LBA_OUT_OF_RANGE).into());
+                }
+                for lba in r.lba..r.lba + u64::from(r.blocks) {
+                    data.data_in(&[lba as u8; 512]).await?;
+                }
+                Ok(())
+            }
+            _ => Err(Sense::new(
+                SenseKey::IllegalRequest,
+                asc::INVALID_COMMAND_OPERATION_CODE,
+            )
+            .into()),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.resets += 1;
+    }
+}
+
+fn config() -> TargetConfig {
+    TargetConfig {
+        id: 3,
+        sync: Some(SyncLimits {
+            min_period: 25,
+            max_offset: 15,
+            max_width_exponent: 0,
+        }),
+        scsi2: true,
+        report_unit_attention: false,
+    }
+}
+
+fn target() -> Target<Disk> {
+    Target::new(
+        config(),
+        Disk {
+            ready: true,
+            resets: 0,
+        },
+    )
+}
+
+fn select(t: &mut Target<Disk>, ini: Initiator) -> Initiator {
+    let atn = matches!(ini.to_target.front(), Some((Phase::MessageOut, _)));
+    let mut ini = ini;
+    block_on(t.run(
+        &mut ini,
+        Selection {
+            target: 3,
+            initiator: Some(7),
+            atn,
+        },
+    ));
+    assert!(ini.released, "target must go bus free");
+    ini
+}
+
+const INQUIRY_36: [u8; 6] = [0x12, 0, 0, 0, 36, 0];
+const TUR: [u8; 6] = [0, 0, 0, 0, 0, 0];
+const REQUEST_SENSE_18: [u8; 6] = [0x03, 0, 0, 0, 18, 0];
+
+#[test]
+fn tgt_97_inquiry_standard_data() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &INQUIRY_36),
+    );
+    let d = &ini.sent(Phase::DataIn)[0];
+    assert_eq!(d.len(), 36);
+    assert_eq!(&d[8..16], b"SPORK   ");
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+}
+
+#[test]
+fn tgt_101_inquiry_unsupported_lun() {
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(1, false)])
+            .send(Phase::Command, &INQUIRY_36),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0][0], 0x7F);
+}
+
+#[test]
+fn tgt_96_inquiry_page_without_evpd() {
+    let mut t = target();
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x12, 0, 0x80, 0, 36, 0]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    let s = &ini.sent(Phase::DataIn)[0];
+    assert_eq!((s[2], s[12]), (0x05, 0x24));
+}
+
+#[test]
+fn tgt_75_77_80_not_ready_then_request_sense() {
+    let mut t = Target::new(
+        config(),
+        Disk {
+            ready: false,
+            resets: 0,
+        },
+    );
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    let s = &ini.sent(Phase::DataIn)[0];
+    assert_eq!(s.len(), 18);
+    assert_eq!(
+        (s[0], s[2], s[7], s[12], s[13]),
+        (0x70, 0x02, 10, 0x3A, 0x00)
+    );
+    // REQUEST SENSE consumed the sense data.
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0][2], 0x00);
+}
+
+#[test]
+fn tgt_77_sense_is_per_initiator_and_cleared_by_next_command() {
+    let mut t = Target::new(
+        config(),
+        Disk {
+            ready: false,
+            resets: 0,
+        },
+    );
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    // Another initiator sees no sense data.
+    let mut other = Initiator::default().send(Phase::Command, &REQUEST_SENSE_18);
+    block_on(t.run(
+        &mut other,
+        Selection {
+            target: 3,
+            initiator: Some(6),
+            atn: false,
+        },
+    ));
+    assert_eq!(other.sent(Phase::DataIn)[0][2], 0x00);
+    // A successful command from the first initiator clears its sense data.
+    select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &INQUIRY_36),
+    );
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0][2], 0x00);
+}
+
+#[test]
+fn tgt_78_request_sense_allocation_zero() {
+    // SCSI-1 host (no ATN): 0 means 4 bytes.
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &[0x03, 0, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0].len(), 4);
+    // SCSI-2 host (selection with ATN): 0 means no data.
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, true)])
+            .send(Phase::Command, &[0x03, 0, 0, 0, 0, 0]),
+    );
+    assert!(ini.sent(Phase::DataIn).is_empty());
+    assert_eq!(ini.status(), [0x00]);
+}
+
+#[test]
+fn tgt_87_unit_attention_only_when_enabled() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.status(), [0x00]);
+
+    let mut t = Target::new(
+        TargetConfig {
+            report_unit_attention: true,
+            ..config()
+        },
+        Disk {
+            ready: true,
+            resets: 0,
+        },
+    );
+    // INQUIRY does not report it (TGT-74).
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &INQUIRY_36),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    let s = &ini.sent(Phase::DataIn)[0];
+    assert_eq!((s[2], s[12], s[13]), (0x06, 0x29, 0x01));
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x00]);
+}
+
+#[test]
+fn tgt_73_lun_not_supported() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &[0x00, 0x20, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+}
+
+#[test]
+fn tgt_36_37_sdtr() {
+    let mut t = target();
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, true)])
+            .send(Phase::MessageOut, &message::sdtr(12, 31))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.sent(Phase::MessageIn)[0], message::sdtr(25, 15));
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, true)])
+            .send(Phase::MessageOut, &message::sdtr(100, 8))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.sent(Phase::MessageIn)[0], message::sdtr(100, 0));
+    assert_eq!(t.transfer_mode().1, 0);
+}
+
+#[test]
+fn tgt_36_async_only_target() {
+    let mut t = Target::new(
+        TargetConfig {
+            sync: None,
+            ..config()
+        },
+        Disk {
+            ready: true,
+            resets: 0,
+        },
+    );
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.sent(Phase::MessageIn)[0], message::sdtr(25, 0));
+}
+
+#[test]
+fn tgt_40_sdtr_reply_rejected_reverts_to_async() {
+    let mut t = target();
+    select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::MessageOut, &[message::code::MESSAGE_REJECT])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(t.transfer_mode().1, 0);
+}
+
+#[test]
+fn tgt_43_44_wdtr_on_narrow_target() {
+    let mut t = target();
+    select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::Command, &TUR),
+    );
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::wdtr(1))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.sent(Phase::MessageIn)[0], message::wdtr(0));
+    assert_eq!(t.transfer_mode(), (0, 0, 0));
+}
+
+#[test]
+fn tgt_51_unknown_message_rejected() {
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::code::CLEAR_QUEUE])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(
+        ini.sent(Phase::MessageIn)[0],
+        vec![message::code::MESSAGE_REJECT]
+    );
+    assert_eq!(ini.status(), [0x00]);
+}
+
+#[test]
+fn tgt_51_abort_goes_bus_free_without_status() {
+    let mut t = target();
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::MessageOut, &[message::code::ABORT]),
+    );
+    assert!(ini.status().is_empty());
+    assert_eq!(t.unit().resets, 1);
+}
+
+#[test]
+fn tgt_52_bus_device_reset() {
+    let mut t = Target::new(
+        TargetConfig {
+            report_unit_attention: true,
+            ..config()
+        },
+        Disk {
+            ready: true,
+            resets: 0,
+        },
+    );
+    // Consume the power-on unit attention.
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    select(
+        &mut t,
+        Initiator::default().send(Phase::MessageOut, &[message::code::BUS_DEVICE_RESET]),
+    );
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    let s = &ini.sent(Phase::DataIn)[0];
+    assert_eq!((s[2], s[12], s[13]), (0x06, 0x29, 0x03));
+}
+
+#[test]
+fn tgt_69_flag_without_link() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &[0, 0, 0, 0, 0, 0x02]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+}
+
+#[test]
+fn tgt_70_linked_commands() {
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::Command, &[0, 0, 0, 0, 0, 0x03])
+            .send(Phase::Command, &[0, 0, 0, 0, 0, 0x01])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.status(), [0x10, 0x10, 0x00]);
+    assert_eq!(
+        ini.sent(Phase::MessageIn),
+        vec![vec![0x0B], vec![0x0A], vec![0x00]]
+    );
+}
+
+#[test]
+fn read_through_logical_unit() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &[0x08, 0, 0, 2, 3, 0]),
+    );
+    let blocks = ini.sent(Phase::DataIn);
+    assert_eq!(blocks.len(), 3);
+    assert!(blocks[2].iter().all(|&b| b == 4));
+    assert_eq!(ini.status(), [0x00]);
+}
+
+#[test]
+fn bus_reset_during_command_leaves_unit_attention() {
+    struct Resetting(Initiator);
+    impl TargetPhy for Resetting {
+        async fn receive(&mut self, _: Phase, _: &mut [u8]) -> Result<(), BusError> {
+            Err(BusError::Reset)
+        }
+        async fn send(&mut self, p: Phase, d: &[u8]) -> Result<(), BusError> {
+            TargetPhy::send(&mut self.0, p, d).await
+        }
+        fn atn(&self) -> bool {
+            false
+        }
+        fn set_transfer_mode(&mut self, p: u8, o: u8, w: u8) {
+            self.0.set_transfer_mode(p, o, w)
+        }
+        async fn release(&mut self) {
+            self.0.release().await
+        }
+    }
+    let mut t = Target::new(
+        TargetConfig {
+            report_unit_attention: true,
+            ..config()
+        },
+        Disk {
+            ready: true,
+            resets: 0,
+        },
+    );
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    let mut phy = Resetting(Initiator::default());
+    block_on(t.run(
+        &mut phy,
+        Selection {
+            target: 3,
+            initiator: Some(7),
+            atn: false,
+        },
+    ));
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0][13], 0x02);
+}

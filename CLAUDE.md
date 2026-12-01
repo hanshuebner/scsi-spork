@@ -28,3 +28,14 @@ hardware facts, and no source code.
 
 Board designs in `hardware/` are CERN-OHL-S v2; the v2 Desktop design comes
 from the BlueSCSI hardware (see `hardware/README.md`).
+
+## Working in the code
+
+- Layout and layering: `docs/architecture.md`.
+- `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt`
+  for the host crates; `cargo fw-rp2040` / `cargo fw-rp2350` for firmware.
+  CI (`.forgejo/workflows/ci.yml`) runs all of them.
+- Test names start with the requirement IDs they cover (e.g.
+  `tgt_77_sense_is_per_initiator…`).
+- Protocol logic goes into `no_std` crates under `crates/`, testable on the
+  host; `firmware/` holds only board, PIO, DMA and peripheral code.

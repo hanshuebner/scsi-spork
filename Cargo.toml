@@ -1,0 +1,27 @@
+[workspace]
+resolver = "3"
+members = ["crates/scsi-core", "crates/scsi-target", "firmware"]
+default-members = ["crates/scsi-core", "crates/scsi-target"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+repository = "https://code.netzhansa.com/hanshuebner/scsi-spork"
+rust-version = "1.85"
+
+[workspace.dependencies]
+scsi-core = { path = "crates/scsi-core" }
+scsi-target = { path = "crates/scsi-target" }
+defmt = "1.0"
+heapless = "0.9"
+embassy-futures = "0.1"
+
+[profile.release]
+codegen-units = 1
+debug = 2
+lto = "fat"
+opt-level = 3
+
+[profile.dev]
+opt-level = 1

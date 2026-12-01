@@ -1,0 +1,60 @@
+# Architecture
+
+## Workspace
+
+| Crate | Target | Content |
+|---|---|---|
+| `crates/scsi-core` | `no_std`, host and MCU | Protocol vocabulary: status codes, sense data, CDB decoding, messages, INQUIRY data, mode page framing |
+| `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, dispatch to logical units |
+| `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
+
+Planned crates, added when their first code lands: device personalities
+(disk, CD-ROM, tape, …), image formats (raw, VHD, CUE/BIN, SIMH TAP/TPC),
+configuration parsing, initiator engine, trace format and decoder, a
+signal-level bus simulator, and a host CLI for traces and images.
+
+Everything above the PHY is `no_std` without an allocator and is tested on
+the host with `cargo test`. Only `firmware` touches hardware.
+
+## Layering
+
+```
+  firmware: board pins, PIO programs, DMA, SD, USB, WiFi
+     │ implements
+     ▼
+  TargetPhy (async trait)      BlockStore / file access (async traits)
+     ▲                               ▲
+     │ drives                        │ used by
+  scsi-target: selection → messages → command → dispatch → status
+     │ calls
+     ▼
+  LogicalUnit (async trait) ← device personalities
+     │ uses
+     ▼
+  scsi-core: CDB, sense, status, messages, INQUIRY/mode data
+```
+
+The PHY delivers a selection (initiator ID, target ID, ATN) and then performs
+whole phases: transfer a buffer in DATA IN, receive into a buffer in DATA OUT,
+send a status byte, exchange message bytes. Byte-level handshaking, parity and
+synchronous timing stay inside the PHY (PIO and DMA). This keeps the protocol
+logic testable against a mock PHY and, later, the bus simulator.
+
+Traits use `async fn`, so the firmware runs them on Embassy executors and the
+tests drive them with a simple `block_on`.
+
+## Cores
+
+Core 0 runs the SCSI target or initiator and owns the SD card. Core 1 runs the
+network stack, web server, USB and housekeeping, plus a high-priority executor
+for offload jobs from core 0. See `docs/research/core-allocation.md`.
+
+## Building
+
+```
+cargo test                 # host tests of all library crates
+cargo fw-rp2040            # firmware for RP2040 (Pico, Pico W)
+cargo fw-rp2350            # firmware for RP2350 (Pico 2, Pico 2 W)
+```
+
+`cargo run` with one of the firmware targets flashes through `probe-rs`.

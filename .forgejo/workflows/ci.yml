@@ -1,0 +1,53 @@
+# Host tests, lints and both firmware builds on every push.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ forgejo.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: [self-hosted, netzhansa, amd64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          set -eu
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Test
+        run: cargo test --locked
+
+      - name: Clippy
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv6m-none-eabi --no-default-features --features rp2040 -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features rp2350 -- -D warnings
+
+      - name: Firmware
+        run: |
+          cargo fw-rp2040 --locked
+          cargo fw-rp2350 --locked
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: firmware
+          path: |
+            target/thumbv6m-none-eabi/release/spork
+            target/thumbv8m.main-none-eabihf/release/spork

@@ -1,0 +1,413 @@
+//! Selection handling, messages and generic command dispatch.
+
+use scsi_core::cdb::standard_length;
+use scsi_core::inquiry::UNSUPPORTED_LUN;
+use scsi_core::message::{self, Length, Message, code};
+use scsi_core::sense::asc;
+use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
+
+use crate::phy::{BusError, Phase, Selection, TargetPhy};
+use crate::unit::{CommandError, DataPhase, LogicalUnit};
+
+/// Initiator slots: IDs 0–15 plus one for selections without an initiator ID.
+const SLOTS: usize = 17;
+const UNIDENTIFIED: usize = 16;
+
+/// Host protocol level, decided per selection (TGT-20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum HostMode {
+    Scsi1,
+    Scsi2,
+}
+
+/// Fastest synchronous transfer the PHY honors (TGT-37, TGT-38, TGT-43).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct SyncLimits {
+    /// Smallest transfer period factor (×4 ns).
+    pub min_period: u8,
+    pub max_offset: u8,
+    /// 0 = 8 bit, 1 = 16 bit.
+    pub max_width_exponent: u8,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct TargetConfig {
+    pub id: u8,
+    /// `None` keeps every transfer asynchronous (TGT-36).
+    pub sync: Option<SyncLimits>,
+    /// SCSI-2 features enabled (`EnableSCSI2`).
+    pub scsi2: bool,
+    /// Report pending unit attentions (`EnableUnitAttention`, TGT-87).
+    pub report_unit_attention: bool,
+}
+
+/// How a MESSAGE OUT phase ended.
+enum Flow {
+    Continue,
+    BusFree,
+}
+
+/// One emulated target with its logical unit and per-initiator state.
+pub struct Target<L> {
+    config: TargetConfig,
+    unit: L,
+    sense: [Option<Sense>; SLOTS],
+    unit_attention: [Option<Asc>; SLOTS],
+    period: u8,
+    offset: u8,
+    width: u8,
+    /// The last MESSAGE IN was an SDTR reply not yet accepted (TGT-40).
+    sdtr_reply_pending: bool,
+    mode: HostMode,
+}
+
+impl<L: LogicalUnit> Target<L> {
+    pub fn new(config: TargetConfig, unit: L) -> Self {
+        Self {
+            config,
+            unit,
+            sense: [None; SLOTS],
+            unit_attention: [Some(asc::POWER_ON_OCCURRED); SLOTS],
+            period: 0,
+            offset: 0,
+            width: 0,
+            sdtr_reply_pending: false,
+            mode: HostMode::Scsi1,
+        }
+    }
+
+    pub fn id(&self) -> u8 {
+        self.config.id
+    }
+
+    pub fn unit(&self) -> &L {
+        &self.unit
+    }
+
+    pub fn unit_mut(&mut self) -> &mut L {
+        &mut self.unit
+    }
+
+    /// Agreed synchronous period, offset and width exponent.
+    pub fn transfer_mode(&self) -> (u8, u8, u8) {
+        (self.period, self.offset, self.width)
+    }
+
+    /// RST was asserted on the bus (TGT-32, TGT-86).
+    pub fn bus_reset(&mut self) {
+        self.hard_reset(asc::SCSI_BUS_RESET_OCCURRED);
+    }
+
+    /// Queues a unit attention for every initiator, e.g. a medium change.
+    pub fn post_unit_attention(&mut self, a: Asc) {
+        self.unit_attention = [Some(a); SLOTS];
+    }
+
+    fn hard_reset(&mut self, reason: Asc) {
+        for ua in &mut self.unit_attention {
+            if *ua != Some(asc::POWER_ON_OCCURRED) {
+                *ua = Some(reason);
+            }
+        }
+        self.sense = [None; SLOTS];
+        self.period = 0;
+        self.offset = 0;
+        self.width = 0;
+        self.sdtr_reply_pending = false;
+        self.unit.reset();
+    }
+
+    /// Runs one selection from the end of the selection phase to bus free.
+    pub async fn run<P: TargetPhy>(&mut self, phy: &mut P, sel: Selection) {
+        phy.set_transfer_mode(self.period, self.offset, self.width);
+        match self.connected(phy, sel).await {
+            Err(BusError::Reset) => self.bus_reset(),
+            Ok(()) | Err(_) => phy.release().await,
+        }
+    }
+
+    async fn connected<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        sel: Selection,
+    ) -> Result<(), BusError> {
+        let slot = sel
+            .initiator
+            .map_or(UNIDENTIFIED, |i| usize::from(i & 0x0F));
+        self.mode = if sel.atn && self.config.scsi2 {
+            HostMode::Scsi2
+        } else {
+            HostMode::Scsi1
+        };
+        let mut lun = None;
+        if sel.atn {
+            if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
+                return Ok(());
+            }
+        }
+
+        loop {
+            let mut buf = [0u8; 16];
+            phy.receive(Phase::Command, &mut buf[..1]).await?;
+            let len = standard_length(buf[0])
+                .or_else(|| self.unit.vendor_cdb_length(buf[0]))
+                .unwrap_or(6)
+                .clamp(6, 16);
+            phy.receive(Phase::Command, &mut buf[1..len]).await?;
+            if phy.atn() {
+                if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
+                    return Ok(());
+                }
+            }
+            let cdb = Cdb::new(&buf[..len]).expect("length checked");
+            let lun = lun.unwrap_or_else(|| cdb.cdb_lun());
+            let result = self.dispatch(phy, slot, lun, &cdb).await;
+
+            let linked = cdb.link() && result.is_ok();
+            let status = match result {
+                Ok(()) if linked => Status::Intermediate,
+                Ok(()) => Status::Good,
+                Err(CommandError::Check(s)) => {
+                    self.sense[slot] = Some(s);
+                    Status::CheckCondition
+                }
+                Err(CommandError::Status(s)) => s,
+                Err(CommandError::Bus(e)) => return Err(e),
+            };
+            if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
+                return Ok(());
+            }
+            phy.send(Phase::Status, &[status.code()]).await?;
+
+            let complete = match (linked, cdb.flag()) {
+                (false, _) => code::COMMAND_COMPLETE,
+                (true, false) => code::LINKED_COMMAND_COMPLETE,
+                (true, true) => code::LINKED_COMMAND_COMPLETE_WITH_FLAG,
+            };
+            if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
+                return Ok(());
+            }
+            phy.send(Phase::MessageIn, &[complete]).await?;
+            if !linked {
+                return Ok(());
+            }
+        }
+    }
+
+    async fn message_out_if_atn<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        lun: &mut Option<u8>,
+    ) -> Result<Flow, BusError> {
+        if phy.atn() {
+            self.message_out(phy, lun).await
+        } else {
+            Ok(Flow::Continue)
+        }
+    }
+
+    /// Receives messages while ATN stays asserted (TGT-49 to TGT-57).
+    async fn message_out<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        lun: &mut Option<u8>,
+    ) -> Result<Flow, BusError> {
+        loop {
+            let mut m = [0u8; 258];
+            let mut have = 0;
+            let len = loop {
+                match message::length(&m[..have]) {
+                    Length::Complete(n) if n <= have => break n,
+                    Length::Complete(n) | Length::NeedAtLeast(n) => {
+                        phy.receive(Phase::MessageOut, &mut m[have..n]).await?;
+                        have = n;
+                    }
+                }
+            };
+            let bytes = &m[..len];
+            let sdtr_reply_was_pending = core::mem::take(&mut self.sdtr_reply_pending);
+
+            match Message::parse(bytes) {
+                Message::Identify {
+                    target_routine,
+                    lun: l,
+                    ..
+                } => {
+                    *lun = Some(l);
+                    if target_routine || bytes[0] & 0x18 != 0 {
+                        self.reject(phy).await?;
+                    }
+                }
+                Message::Simple(code::ABORT) => {
+                    self.unit.reset();
+                    return Ok(Flow::BusFree);
+                }
+                Message::Simple(code::BUS_DEVICE_RESET) => {
+                    self.hard_reset(asc::BUS_DEVICE_RESET_FUNCTION_OCCURRED);
+                    return Ok(Flow::BusFree);
+                }
+                Message::Simple(code::COMMAND_COMPLETE | code::RELEASE_RECOVERY) => {
+                    return Ok(Flow::BusFree);
+                }
+                Message::Simple(
+                    code::NO_OPERATION | code::INITIATOR_DETECTED_ERROR | code::INITIATE_RECOVERY,
+                ) => {}
+                Message::Simple(code::MESSAGE_REJECT) => {
+                    if sdtr_reply_was_pending {
+                        self.set_sync(0, 0, phy);
+                    }
+                }
+                Message::SynchronousDataTransferRequest { period, offset } => {
+                    let (p, o) = self.negotiate_sync(period, offset);
+                    self.set_sync(p, o, phy);
+                    phy.send(Phase::MessageIn, &message::sdtr(p, o)).await?;
+                    self.sdtr_reply_pending = true;
+                }
+                Message::WideDataTransferRequest { width_exponent } => {
+                    let max = self.config.sync.map_or(0, |s| s.max_width_exponent);
+                    self.width = width_exponent.min(max);
+                    self.set_sync(0, 0, phy);
+                    phy.send(Phase::MessageIn, &message::wdtr(self.width))
+                        .await?;
+                }
+                Message::IgnoreWideResidue(_) => {}
+                _ => self.reject(phy).await?,
+            }
+
+            if !phy.atn() {
+                return Ok(Flow::Continue);
+            }
+        }
+    }
+
+    async fn reject<P: TargetPhy>(&mut self, phy: &mut P) -> Result<(), BusError> {
+        phy.send(Phase::MessageIn, &[code::MESSAGE_REJECT]).await
+    }
+
+    /// SDTR reply values (TGT-36, TGT-37).
+    fn negotiate_sync(&self, period: u8, offset: u8) -> (u8, u8) {
+        match self.config.sync {
+            Some(limits) if period != 0 && offset != 0 && period <= 80 => {
+                (period.max(limits.min_period), offset.min(limits.max_offset))
+            }
+            _ => (period, 0),
+        }
+    }
+
+    fn set_sync<P: TargetPhy>(&mut self, period: u8, offset: u8, phy: &mut P) {
+        self.period = period;
+        self.offset = offset;
+        phy.set_transfer_mode(period, offset, self.width);
+    }
+
+    /// Dispatch order of TGT-73 for the rules implemented so far.
+    async fn dispatch<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        slot: usize,
+        lun: u8,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        let op = cdb.opcode();
+        if op != opcode::REQUEST_SENSE {
+            self.sense[slot] = None;
+        }
+        if cdb.flag() && !cdb.link() {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
+        match op {
+            opcode::INQUIRY => return self.inquiry(phy, lun, cdb).await,
+            opcode::REQUEST_SENSE => return self.request_sense(phy, slot, lun, cdb).await,
+            _ => {}
+        }
+        if self.config.report_unit_attention {
+            if let Some(a) = self.unit_attention[slot].take() {
+                return Err(Sense::new(SenseKey::UnitAttention, a).into());
+            }
+        }
+        if lun != 0 && op < 0xD0 {
+            return Err(illegal(asc::LOGICAL_UNIT_NOT_SUPPORTED));
+        }
+        match op {
+            opcode::TEST_UNIT_READY => self.unit.ready().map_err(Into::into),
+            _ => {
+                let mut data = PhyData { phy };
+                self.unit.execute(cdb, &mut data).await
+            }
+        }
+    }
+
+    /// INQUIRY (TGT-95 to TGT-101).
+    async fn inquiry<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        lun: u8,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        let evpd = cdb.field(1, 1) & 0x01 != 0;
+        let page = cdb.field(2, 1);
+        if evpd || page != 0 {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
+        let alloc = match (cdb.field(4, 1) as usize, self.mode) {
+            (0, HostMode::Scsi1) => 256,
+            (n, _) => n,
+        };
+        let mut buf = [0u8; 256];
+        let n = self.unit.inquiry().encode(&mut buf[..alloc]);
+        if lun != 0 {
+            buf[0] = UNSUPPORTED_LUN;
+        }
+        phy.send(Phase::DataIn, &buf[..n]).await?;
+        Ok(())
+    }
+
+    /// REQUEST SENSE (TGT-77 to TGT-80).
+    async fn request_sense<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        slot: usize,
+        lun: u8,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        let sense = match self.sense[slot].take() {
+            Some(s) => s,
+            None if lun != 0 => {
+                Sense::new(SenseKey::IllegalRequest, asc::LOGICAL_UNIT_NOT_SUPPORTED)
+            }
+            None => Sense::NO_SENSE,
+        };
+        let alloc = match (cdb.field(4, 1) as usize, self.mode) {
+            (0, HostMode::Scsi1) => 4,
+            (n, _) => n,
+        };
+        let data = sense.to_fixed();
+        let n = alloc.min(data.len());
+        if n > 0 {
+            phy.send(Phase::DataIn, &data[..n]).await?;
+        }
+        Ok(())
+    }
+}
+
+fn illegal(a: Asc) -> CommandError {
+    Sense::new(SenseKey::IllegalRequest, a).into()
+}
+
+/// Data phases of the current command, passed to the logical unit.
+struct PhyData<'a, P> {
+    phy: &'a mut P,
+}
+
+impl<P: TargetPhy> DataPhase for PhyData<'_, P> {
+    async fn data_in(&mut self, data: &[u8]) -> Result<(), BusError> {
+        self.phy.send(Phase::DataIn, data).await
+    }
+
+    async fn data_out(&mut self, buf: &mut [u8]) -> Result<(), BusError> {
+        self.phy.receive(Phase::DataOut, buf).await
+    }
+}

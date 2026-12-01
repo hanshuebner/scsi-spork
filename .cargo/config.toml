@@ -1,0 +1,12 @@
+[alias]
+fw-rp2040 = "build -p spork-firmware --release --target thumbv6m-none-eabi --no-default-features --features rp2040"
+fw-rp2350 = "build -p spork-firmware --release --target thumbv8m.main-none-eabihf --no-default-features --features rp2350"
+
+[target.thumbv6m-none-eabi]
+runner = "probe-rs run --chip RP2040"
+
+[target.thumbv8m.main-none-eabihf]
+runner = "probe-rs run --chip RP235x"
+
+[env]
+DEFMT_LOG = "debug"
