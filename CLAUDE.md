@@ -1,4 +1,4 @@
-# bluescsi-rs
+# scsi-spork
 
 SCSI device emulator, initiator and bus analyzer firmware in Rust for RP2040
 (Pico-based BlueSCSI v2 boards) and RP2350 (Pico 2 and BlueSCSI Ultra boards).

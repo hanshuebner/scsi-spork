@@ -1,4 +1,4 @@
-# bluescsi-rs
+# scsi-spork
 
 Rust firmware for BlueSCSI-compatible boards: SCSI target emulation (disk,
 CD-ROM, tape, changer, network, printer and more), SCSI initiator, mixed
