@@ -116,14 +116,17 @@ const SLICE: usize = 512;
 /// the FIFOs by the CPU.
 const SHORT: usize = 16;
 
-/// What the synchronous PHY offers in SDTR (TGT-37, TGT-38): the Fast-20
-/// floor of period 18 (72 ns, 11 PIO cycles of 6.67 ns at 150 MHz), and an
-/// offset the joined 8-entry TX FIFO of the REQ state machine holds, so
-/// the DMA never overruns it. Period 18 is a step of the usual host rate
-/// tables (50, 62.5/60, 72/75, 100 ns), so hosts run at it instead of the
-/// next slower step (OQ-TGT-4).
+/// What the synchronous PHY offers in SDTR (TGT-37, TGT-38): an offset the
+/// joined 8-entry TX FIFO of the REQ state machine holds, so the DMA never
+/// overruns it, and a floor period. On the RP2350 the floor is the Fast-20
+/// period 18 (72 ns, 11 PIO cycles of 6.67 ns at 150 MHz), a step of the
+/// usual host rate tables (50, 62.5/60, 72/75, 100 ns), so hosts run at it
+/// instead of the next slower step (OQ-TGT-4). On the RP2040 ACK passes
+/// the input synchronizer, so DATA OUT samples up to 24 ns after the ACK
+/// edge; the floor is period 25 (100 ns), which keeps that inside the
+/// Fast-10 hold time.
 pub const SYNC_LIMITS: scsi_target::SyncLimits = scsi_target::SyncLimits {
-    min_period: 18,
+    min_period: if cfg!(feature = "rp2040") { 25 } else { 18 },
     max_offset: 8,
     max_width_exponent: 0,
 };
