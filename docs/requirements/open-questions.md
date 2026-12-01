@@ -6,6 +6,15 @@ Questions raised while implementing, with the source that resolved them.
   and the SH204/Megafile and SLM804 technical documentation are not on
   bitsavers. Sources needed for ACSI timing (CS/ACK pulse widths, IRQ
   response time) and the SLM printer protocol.
+- OQ-PLT-8 (platform-config-initiator PLT-160, target-core TGT-38): PLT-160
+  asks for at least 10.2 MB/s on an RP2040 v2 board at 125 MHz, but the
+  TGT-38 Fast-20 floor for that board is period 30 (120 ns), and one SDTR
+  agreement covers both directions, so an 8-bit bus tops out at 8.3 MB/s.
+  The RP2350 figures agree (period 21, 11.9 MB/s, target 10.8 MB/s).
+  Resolve from the first synchronous measurements on the board: either the
+  RP2040 meets a shorter period than TGT-38 lists, or the PLT-160 target
+  for the RP2040 becomes the measured value. The integration rig reports
+  throughput against both until then.
 
 ## Product decisions
 
