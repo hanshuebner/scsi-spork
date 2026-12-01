@@ -81,6 +81,13 @@ SECTIONS {
         *(.text._R*8spork_fs4tape*)
         *(.text._R*10spork_tape*)
         *(.text._R*5spork5tapes*)
+        *(.text._R*5spork7textlog*)
+        *(.text._R*5spork5stack8on_stack*7textlog*)
+        *(.text.spork_log)
+        *(.text._R*9spork_log*)
+        *(.text._R*8spork_fs4file*Kj8_E*)
+        *(.text._R*3fmt5Debug3fmt*)
+        *(.text._R*10spork_disk8geometry*)
         *(.text._R*4core3fmt*)
         *(.text._R*4core7unicode*)
         *(.rodata._R*4core7unicode*)
@@ -117,3 +124,16 @@ SECTIONS {
     } > FAST_RAM AT > RAM_TEXT_LOAD
     __sifast = LOADADDR(.fast_text);
 } INSERT AFTER .ram_text;
+
+/* Static data only the CPU uses, in the rest of the pinned cache
+ * (sections .fast_bss.*); main zeroes it after copying .fast_text. The
+ * pinned cache has no exclusive access: no atomics in this section. */
+SECTIONS {
+    .fast_bss (NOLOAD) : ALIGN(8)
+    {
+        __sfast_bss = .;
+        *(.fast_bss .fast_bss.*);
+        . = ALIGN(4);
+        __efast_bss = .;
+    } > FAST_RAM
+} INSERT AFTER .fast_text;

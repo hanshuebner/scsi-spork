@@ -82,13 +82,26 @@ lands.
      ID 4. While the bus is free the slot is checked every 5 s: removal
      drops the card's targets, insertion loads settings and images again
      (PLT-057/058; removal and insertion not yet tried on the board).
+     Text log (PLT-070 to PLT-074, `crates/spork-log` and the firmware's
+     `textlog`): user-facing lines and, with `Debug = Yes`, the engine's
+     command trace go into a 16 KiB RAM ring buffer with CRLF lines and
+     the PLT-071 formats, and to RTT; `log.txt` in the card's root is
+     renamed to `lastlog.txt` on the first open after power-up and
+     appended to after reinsertion, not written with a RAW mapping.
+     Lines go to the card after a command, at most once a second with
+     debug off and after every command with debug on, and after 2 s of
+     idle bus. Checked on the board: rotation across boots, boot without
+     a card, simulated removal and reinsertion; bus throughput unchanged
+     with debug off.
    - Open: high speed above 25 MHz (needs the CMD/DAT launch moved
      relative to the clock); reads that stay open across pieces (needs
      the clock stopped between them); blink code 5 without a card; the
      firmware's `CardHooks` for image creation (LED, watchdog, speed log)
      and the ROM drive header; kiosk restore (CFG-105) on top of
      `spork-fs`; the CFG-008 settings log, the custom timing file
-     (CFG-140).
+     (CFG-140); log output to USB and UART (PLT-075, PLT-075a), the
+     bootloader log hand-over (PLT-076), supply voltage monitoring
+     (PLT-077), the DEBUG switch and USB `d` command of PLT-074.
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.

@@ -3,7 +3,6 @@
 
 use core::cell::RefCell;
 
-use defmt::{info, warn};
 use embassy_rp::Peri;
 use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1, PWM_SLICE5};
 use embassy_rp::pio;
@@ -15,6 +14,7 @@ use spork_config::settings::DevicePreset;
 use spork_config::{Board, DeviceType, Settings};
 use spork_disk::{Disk, DiskConfig};
 use spork_fs::{BlockDevice, CardFs, FileStore, RawStore, Volume};
+use spork_log::Text;
 use spork_tape::TapeConfig;
 use static_cell::StaticCell;
 
@@ -24,10 +24,16 @@ use crate::ram_image::{RamImage, TimerDelay};
 use crate::sd_card;
 use crate::sdio::{SdPins, Sdio};
 use crate::storage::{CardState, EXTENTS, Image, SdHandle, SharedBuffer, SharedCard};
+use crate::textlog::{self, log_info, log_warn};
 use crate::unit::{TapeSlots, Unit};
 
 static CARD: StaticCell<SharedCard> = StaticCell::new();
-static TARGETS: StaticCell<heapless::Vec<Target<Unit>, 8>> = StaticCell::new();
+/// The targets, taken once by [`start`]. On the RP2350 they live in the
+/// pinned XIP cache, which leaves room in the main RAM for the log's ring
+/// buffer; that memory has no exclusive access, so the targets hold no
+/// atomics and the cell is a plain static.
+#[cfg_attr(feature = "rp2350", unsafe(link_section = ".fast_bss.targets"))]
+static mut TARGETS: heapless::Vec<Target<Unit>, 8> = heapless::Vec::new();
 
 /// Firmware build date as `MMDDYY`, INQUIRY bytes 45-50 of the TDC 3820
 /// (TAP-101).
@@ -156,8 +162,8 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
             CardState::Ready(card)
         }
         Err((sdio, e)) => {
-            warn!(
-                "No SD card detected, please check SD card slot to make sure it is in correctly ({})",
+            log_warn!(
+                "No SD card detected, please check SD card slot to make sure it is in correctly ({:?})",
                 e
             );
             CardState::Absent(Some(sdio))
@@ -170,7 +176,11 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
         stack_low: usize::MAX,
     };
     let mut targets = Targets {
-        targets: TARGETS.init(heapless::Vec::new()),
+        targets: {
+            let p = &raw mut TARGETS;
+            // SAFETY: `start` runs once, so this is the one reference.
+            unsafe { &mut *p }
+        },
         ids: heapless::Vec::new(),
         scsi2: true,
         // SAFETY: the one owner of the tape slots.
@@ -194,7 +204,7 @@ impl Card {
             let unused = crate::stack::unused();
             if unused < self.stack_low {
                 self.stack_low = unused;
-                info!("Stack: {} bytes never used so far", unused);
+                textlog::log_debug!("Stack: {} bytes never used so far", unused);
             }
         }
         count(0);
@@ -212,8 +222,9 @@ impl Card {
                 if self.failures < 2 {
                     return;
                 }
-                warn!("SD card removed, trying to reinit");
+                log_warn!("SD card removed, trying to reinit");
                 count(3);
+                textlog::detach();
                 targets.drop_card_targets();
                 if let CardState::Ready(card) =
                     core::mem::replace(&mut *state, CardState::Absent(None))
@@ -225,7 +236,7 @@ impl Card {
                 let Some(sdio) = slot.take() else { return };
                 match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
                     Ok(card) => {
-                        info!("SD card reinit succeeded");
+                        log_info!("SD card reinit succeeded");
                         count(4);
                         sd_card::log_card(&card);
                         *state = CardState::Ready(sd_card::SdCard(card));
@@ -251,6 +262,10 @@ enum UnitConfig {
 /// configuration, and the image slot for images on the card.
 struct Plan {
     scsi2: bool,
+    /// `Debug` and `DebugLogMask` (PLT-074).
+    debug: (bool, u16),
+    /// An image is a RAW mapping of the card (CFG-111).
+    raw: bool,
     ram: Option<(DiskConfig, TargetConfig)>,
     images: heapless::Vec<(u8, Slot, UnitConfig, TargetConfig), 8>,
 }
@@ -269,7 +284,7 @@ async fn run_load(
         match Volume::mount(&mut handle).await {
             Ok(vol) => Some(vol),
             Err(e) => {
-                warn!("SD card without filesystem! ({})", defmt::Debug2Format(&e));
+                log_warn!("SD card without filesystem! ({:?})", e);
                 None
             }
         }
@@ -292,7 +307,7 @@ async fn run_load(
     let plan = {
         crate::stack::fill(stack);
         let plan = crate::stack::on_stack(stack, || plan(text, vol, handle, with_ram));
-        defmt::debug!(
+        textlog::log_debug!(
             "Settings and discovery: {} of {} stack bytes never used",
             crate::stack::untouched(stack),
             stack.len()
@@ -305,8 +320,9 @@ async fn run_load(
         plan(text, vol, handle, with_ram)
     };
     targets.scsi2 = plan.scsi2;
+    spork_log::configure(plan.debug.0, plan.debug.1);
     if let (Some(data), Some((config, target))) = (ram, plan.ram) {
-        info!(
+        log_info!(
             "SCSI ID {}: RAM disk, {} bytes",
             crate::RAMDISK_ID,
             crate::RAMDISK_BYTES
@@ -314,12 +330,13 @@ async fn run_load(
         targets.push_disk(target, config, Image::Ram(RamImage::new(data)));
     }
     let Some(vol) = vol else { return };
+    textlog::attach(vol, handle, plan.raw);
     for (id, slot, config, target) in plan.images {
-        info!(
-            "SCSI ID {}: {=[u8]:a}, {}, {}-byte blocks",
+        log_info!(
+            "SCSI ID {}: {}, {:?}, {}-byte blocks",
             id,
-            &slot.path[..],
-            defmt::Debug2Format(&slot.device_type),
+            Text(&slot.path),
+            slot.device_type,
             slot.block_size
         );
         match config {
@@ -330,14 +347,16 @@ async fn run_load(
             }
             UnitConfig::Tape(config) => {
                 if targets.tapes.full() {
-                    warn!(
+                    log_warn!(
                         "---- No room for another tape, {} at a time",
                         crate::unit::TAPE_SLOTS
                     );
                     continue;
                 }
                 let opened = targets.tapes.fill(|out| {
-                    on_idle_stack(|| crate::tapes::open(&vol, handle, &slot, config, out))
+                    on_idle_stack(Some("Opening a tape"), || {
+                        crate::tapes::open(&vol, handle, &slot, config, out)
+                    })
                 });
                 if let Some(tape) = opened {
                     targets.push(target, Unit::Tape(tape));
@@ -348,24 +367,31 @@ async fn run_load(
 }
 
 /// Runs `f` on the PHY's chunk buffers as its stack (RP2350): opening a
-/// tape takes more stack than the main stack has. No bus phase runs
-/// meanwhile.
-fn on_idle_stack<R>(f: impl FnOnce() -> R) -> R {
+/// tape or writing the log takes more stack than the main stack has. No
+/// bus phase runs meanwhile. With `what`, logs the stack `f` left unused.
+pub fn on_idle_stack<R>(what: Option<&str>, f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "rp2350")]
     {
         // SAFETY: called between commands, while the bus is free.
         let stack = unsafe { SharedBuffer::chunk_scratch() };
+        if what.is_none() {
+            return crate::stack::on_stack(stack, f);
+        }
         crate::stack::fill(stack);
         let r = crate::stack::on_stack(stack, f);
-        defmt::debug!(
-            "Opening a tape: {} of {} stack bytes never used",
+        textlog::log_debug!(
+            "{}: {} of {} stack bytes never used",
+            what.unwrap_or(""),
             crate::stack::untouched(stack),
             stack.len()
         );
         r
     }
     #[cfg(feature = "rp2040")]
-    f()
+    {
+        let _ = what;
+        f()
+    }
 }
 
 /// Parses the settings from `text`, runs discovery on `vol` and decides
@@ -381,6 +407,8 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
     };
     let mut plan = Plan {
         scsi2: system.enable_scsi2,
+        debug: (system.debug, system.debug_log_mask),
+        raw: false,
         ram: None,
         images: heapless::Vec::new(),
     };
@@ -405,6 +433,11 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
     }
     let Some(vol) = vol else { return plan };
     let found = discover(vol, handle, &settings, hw);
+    plan.raw = found
+        .slots
+        .iter()
+        .flatten()
+        .any(|slot| slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:"));
     for (id, slot) in found
         .slots
         .into_iter()
@@ -414,10 +447,10 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
         let Some(slot) = slot else { continue };
         let id = id as u8;
         if id == crate::RAMDISK_ID {
-            info!(
-                "SCSI ID {}: {=[u8]:a} skipped, the RAM disk has this ID",
+            log_info!(
+                "SCSI ID {}: {} skipped, the RAM disk has this ID",
                 id,
-                &slot.path[..]
+                Text(&slot.path)
             );
             continue;
         }
@@ -449,11 +482,11 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
             continue;
         }
         if !is_disk(slot.device_type) {
-            info!(
-                "SCSI ID {}: {=[u8]:a} is a {} device, not served yet",
+            log_info!(
+                "SCSI ID {}: {} is a {:?} device, not served yet",
                 id,
-                &slot.path[..],
-                defmt::Debug2Format(&slot.device_type)
+                Text(&slot.path),
+                slot.device_type
             );
             continue;
         }
@@ -478,30 +511,28 @@ pub async fn read_ini<'b>(vol: &Volume, mut card: SdHandle, buf: &'b mut [u8]) -
     let file = match vol.open_file::<_, 4>(&mut card, b"bluescsi.ini").await {
         Ok(f) => f,
         Err(_) => {
-            info!("No bluescsi.ini, using defaults");
+            log_info!("No bluescsi.ini, using defaults");
             return &[];
         }
     };
     let len = (file.size() as usize).min(buf.len());
     if len < file.size() as usize {
-        warn!(
+        log_warn!(
             "bluescsi.ini is longer than {} bytes; reading the start",
             buf.len()
         );
     }
     if let Err(e) = file.read(&mut card, 0, &mut buf[..len]).await {
-        warn!("Reading bluescsi.ini failed: {}", defmt::Debug2Format(&e));
+        log_warn!("Reading bluescsi.ini failed: {:?}", e);
         return &[];
     }
-    info!("Read {} bytes of bluescsi.ini", len);
+    log_info!("Read {} bytes of bluescsi.ini", len);
     &buf[..len]
 }
 
 /// Settings from the ini file, with its diagnostics logged (CFG-010).
 pub fn settings<'a>(ini: &'a Ini<'a>, board: Board) -> Settings<'a> {
-    Settings::from_ini(ini, board, |d| {
-        info!("bluescsi.ini: {}", defmt::Debug2Format(&d))
-    })
+    Settings::from_ini(ini, board, |d| log_info!("bluescsi.ini: {:?}", d))
 }
 
 /// Runs image discovery on the card (CFG-060).
@@ -512,14 +543,15 @@ pub fn discover(vol: Volume, card: SdHandle, settings: &Settings<'_>, hw: Hardwa
 
 fn log_event(e: &Event<'_>) {
     match e {
-        Event::IdInUse { path, id } => info!(
-            "-- Ignoring {=[u8]:a}, SCSI ID {} is already in use!",
-            path, id
+        Event::IdInUse { path, id } => log_info!(
+            "-- Ignoring {}, SCSI ID {} is already in use!",
+            Text(path),
+            id
         ),
-        Event::RawFallback => info!("No images found, enabling RAW fallback partition"),
-        Event::CouldNotOpenDir(d) => info!("Could not open directory: {=[u8]:a}", d),
-        Event::Empty(n) => info!("---- Error: image file {=[u8]:a} is empty", n),
-        other => info!("{}", defmt::Debug2Format(other)),
+        Event::RawFallback => log_info!("No images found, enabling RAW fallback partition"),
+        Event::CouldNotOpenDir(d) => log_info!("Could not open directory: {}", Text(d)),
+        Event::Empty(n) => log_info!("---- Error: image file {} is empty", Text(n)),
+        other => log_info!("{:?}", other),
     }
 }
 
@@ -528,7 +560,7 @@ pub async fn open(vol: &Volume, mut card: SdHandle, slot: &Slot) -> Option<Image
     if slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:") {
         let (first, last) = discovery::parse_raw(&slot.path).unwrap_or((0, card.sectors() - 1));
         let store = RawStore::new(card, first, last);
-        info!(
+        log_info!(
             "---- Raw sectors {} to {}{}",
             store.range().0,
             store.range().1,
@@ -544,18 +576,14 @@ pub async fn open(vol: &Volume, mut card: SdHandle, slot: &Slot) -> Option<Image
         Ok(file) => {
             if file.is_contiguous() {
                 let (first, last) = file.sector_range().unwrap_or((0, 0));
-                info!("---- Image is contiguous, SD sectors {} to {}", first, last);
+                log_info!("---- Image is contiguous, SD sectors {} to {}", first, last);
             } else {
-                info!("---- Image is fragmented into {} pieces", file.fragments());
+                log_info!("---- Image is fragmented into {} pieces", file.fragments());
             }
             Some(Image::File(FileStore::new(card, file)))
         }
         Err(e) => {
-            warn!(
-                "---- Could not open {=[u8]:a}: {}",
-                &slot.path[..],
-                defmt::Debug2Format(&e)
-            );
+            log_warn!("---- Could not open {}: {:?}", Text(&slot.path), e);
             None
         }
     }

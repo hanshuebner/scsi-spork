@@ -6,7 +6,6 @@
 //!
 //! [`Unit`]: crate::unit::Unit
 
-use defmt::{info, warn};
 use scsi_core::Sense;
 use scsi_core::inquiry::StandardInquiry;
 use scsi_target::mode::{ModeParameters, ModeSelect};
@@ -14,10 +13,12 @@ use scsi_target::{Context, HostMode, LogicalUnit, SENSE_DATA_MAX, Target};
 use spork_config::discovery::Slot;
 use spork_disk::{ImageStore, StoreError};
 use spork_fs::{CardTape, Volume};
+use spork_log::Text;
 use spork_tape::{CopyDisk, CopyPeers, Extension, Format, Tape, TapeConfig, TapeFolder};
 
 use crate::ram_image::TimerDelay;
 use crate::storage::{SdHandle, SharedBuffer};
+use crate::textlog::{log_info, log_warn};
 use crate::unit::{DiskUnit, TapeFiles, TapeUnit, Unit};
 
 /// The disk targets of this device by SCSI ID, for COPY between a disk and
@@ -114,7 +115,7 @@ pub fn open(
     let entry = match block_on(vol.lookup(&mut card, &slot.path)) {
         Ok(Some(e)) => e,
         Ok(None) | Err(_) => {
-            warn!("---- Could not open {=[u8]:a}", &slot.path[..]);
+            log_warn!("---- Could not open {}", Text(&slot.path));
             return false;
         }
     };
@@ -122,10 +123,10 @@ pub fn open(
         match block_on(CardTape::folder(vol, card, &slot.path)) {
             Ok(f) => f,
             Err(e) => {
-                warn!(
-                    "---- Could not read folder tape {=[u8]:a}: {}",
-                    &slot.path[..],
-                    defmt::Debug2Format(&e)
+                log_warn!(
+                    "---- Could not read folder tape {}: {:?}",
+                    Text(&slot.path),
+                    e
                 );
                 return false;
             }
@@ -139,7 +140,7 @@ pub fn open(
     let buf = unsafe { SharedBuffer::new() };
     let tape = out.insert(Tape::with_buffer(config, DiskPeers, TimerDelay, buf));
     if block_on(tape.insert(files, Extension::of(name))).is_err() {
-        warn!("---- Could not load the tape {=[u8]:a}", &slot.path[..]);
+        log_warn!("---- Could not load the tape {}", Text(&slot.path));
         return false;
     }
     let format = match tape.framing().map(|f| f.format) {
@@ -150,14 +151,17 @@ pub fn open(
     if folder {
         // Counted after loading: an empty folder tape gets its first file.
         let count = tape.raw_folder().map_or(0, |f| f.count());
-        info!(
+        log_info!(
             "---- Folder tape, {} tape files, {}-byte blocks",
-            count, config.block_size
+            count,
+            config.block_size
         );
     } else {
-        info!(
+        log_info!(
             "---- Tape image of {} bytes, {} format, {}-byte blocks",
-            entry.size, format, config.block_size
+            entry.size,
+            format,
+            config.block_size
         );
     }
     true
@@ -169,19 +173,20 @@ pub fn open(
 pub fn after_command(t: &mut TapeUnit, id: u8) {
     let events = t.take_events();
     if events.single_file_extended {
-        warn!(
+        log_warn!(
             "SCSI ID {}: data written behind the last filemark extends the tape image",
             id
         );
     }
     if events.filemarks_dropped > 0 {
-        info!(
+        log_info!(
             "SCSI ID {}: {} filemarks not stored, a single-file tape holds one",
-            id, events.filemarks_dropped
+            id,
+            events.filemarks_dropped
         );
     }
     if events.ejected {
-        info!("SCSI ID {}: tape ejected", id);
+        log_info!("SCSI ID {}: tape ejected", id);
     }
 }
 

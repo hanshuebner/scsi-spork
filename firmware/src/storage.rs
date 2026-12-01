@@ -51,8 +51,8 @@ impl BlockDevice for SdHandle {
             CardState::Absent(_) => Err(NO_CARD),
         };
         if let Err(e) = r {
-            defmt::warn!(
-                "SD read of {} sectors at {} failed: {}",
+            crate::textlog::log_warn!(
+                "SD read of {} sectors at {} failed: {:?}",
                 buf.len() / 512,
                 lba,
                 e
@@ -71,8 +71,8 @@ impl BlockDevice for SdHandle {
             CardState::Absent(_) => Err(NO_CARD),
         };
         if let Err(e) = r {
-            defmt::warn!(
-                "SD write of {} sectors at {} failed: {}",
+            crate::textlog::log_warn!(
+                "SD write of {} sectors at {} failed: {:?}",
                 data.len() / 512,
                 lba,
                 e
@@ -91,7 +91,7 @@ impl BlockDevice for SdHandle {
             CardState::Absent(_) => Err(NO_CARD),
         };
         if let Err(e) = r {
-            defmt::warn!("SD flush failed: {}", e);
+            crate::textlog::log_warn!("SD flush failed: {:?}", e);
         }
         r
     }

@@ -12,21 +12,48 @@
 #[cfg(feature = "mock")]
 extern crate std;
 
-/// A debug log line through defmt when the `defmt` feature is on: the
-/// command trace (CDBs, sense, SDTR, MODE SELECT data) hosts are diagnosed
-/// from.
+/// A debug log line: the command trace (CDBs, sense, SDTR, MODE SELECT
+/// data) hosts are diagnosed from. Goes to defmt with the `defmt`
+/// feature; with `text-log`, also to the firmware's text log while debug
+/// logging is active (PLT-074), the defmt format string rendered by
+/// `spork_log::defmt_style`. Arguments are evaluated once per output.
 macro_rules! trace {
-    ($($arg:tt)*) => {{
+    ($fmt:literal $(, $arg:expr)* $(,)?) => {{
         #[cfg(feature = "defmt")]
-        defmt::debug!($($arg)*);
+        defmt::debug!($fmt $(, $arg)*);
+        #[cfg(feature = "text-log")]
+        if spork_log::debug_active() {
+            text_log!(Debug, $fmt $(, $arg)*);
+        }
     }};
 }
 
-/// A warning through defmt when the `defmt` feature is on.
+/// A warning: to defmt with the `defmt` feature, and with `text-log` to
+/// the firmware's text log as a normal line.
 macro_rules! warning {
-    ($($arg:tt)*) => {{
+    ($fmt:literal $(, $arg:expr)* $(,)?) => {{
         #[cfg(feature = "defmt")]
-        defmt::warn!($($arg)*);
+        defmt::warn!($fmt $(, $arg)*);
+        #[cfg(feature = "text-log")]
+        text_log!(Warn, $fmt $(, $arg)*);
+    }};
+}
+
+#[cfg(feature = "text-log")]
+macro_rules! text_log {
+    ($level:ident, $fmt:literal $(, $arg:expr)*) => {{
+        #[allow(unused_imports)]
+        use spork_log::defmt_style::{ViaBytes as _, ViaDebug as _};
+        spork_log::hook::emit(
+            spork_log::Level::$level,
+            format_args!(
+                "{}",
+                spork_log::defmt_style::DefmtStyle::new(
+                    $fmt,
+                    &[$((&&spork_log::defmt_style::Wrap(&$arg)).arg()),*]
+                )
+            ),
+        );
     }};
 }
 

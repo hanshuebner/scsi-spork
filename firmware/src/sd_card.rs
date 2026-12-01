@@ -1,13 +1,14 @@
 //! The SD card as a block device for the file system, and the start-up
 //! report of PLT-056.
 
-use defmt::{info, warn};
 use embassy_time::Instant;
 use spork_fs::{BlockDevice, NAME_BUF_LEN, Volume};
+use spork_log::{Hex8, Hex32, Text};
 use spork_sd::card::{Card, Error, SECTOR};
 use spork_sd::reg::manufacturer_name;
 
 use crate::sdio::{MAX_BLOCKS, Sdio};
+use crate::textlog::{log_debug, log_info, log_warn};
 
 pub struct SdCard<'d>(pub Card<Sdio<'d>>);
 
@@ -72,17 +73,17 @@ impl BlockDevice for SdCard<'_> {
 pub fn log_card(card: &Card<Sdio<'_>>) {
     let i = card.info();
     let c = &i.cid;
-    info!("=== SD Card Info ===");
-    info!(
-        "Card {=[u8]:a} rev {}.{}, manufacturer 0x{:02x} ({}), OEM {=[u8]:a}",
-        c.name,
+    log_info!("=== SD Card Info ===");
+    log_info!(
+        "Card {} rev {}.{}, manufacturer {} ({}), OEM {}",
+        Text(&c.name),
         c.revision >> 4,
         c.revision & 0xF,
-        c.manufacturer,
+        Hex8(c.manufacturer),
         manufacturer_name(c.manufacturer).unwrap_or("unknown"),
-        c.oem
+        Text(&c.oem)
     );
-    info!(
+    log_info!(
         "{} MB, {}, {} kHz, speed class {}, UHS grade {}",
         i.sectors / 2048,
         if i.high_speed {
@@ -94,14 +95,14 @@ pub fn log_card(card: &Card<Sdio<'_>>) {
         i.speed_class,
         i.uhs_grade
     );
-    defmt::debug!(
-        "Manufactured {}-{:02}, serial {:08x}",
+    log_debug!(
+        "Manufactured {}-{:02}, serial {}",
         c.year,
         c.month,
-        c.serial
+        Hex32(c.serial)
     );
     if i.speed_class < 10 {
-        warn!("SD card speed class is below 10; Class 10 or better is recommended");
+        log_warn!("SD card speed class is below 10; Class 10 or better is recommended");
     }
 }
 
@@ -110,7 +111,7 @@ pub fn log_card(card: &Card<Sdio<'_>>) {
 pub async fn probe(card: &mut SdCard<'_>, buf: &mut [u8]) {
     match Volume::mount(card).await {
         Ok(vol) => {
-            info!(
+            log_info!(
                 "File system {}, {} MB",
                 vol.fs_type().name(),
                 vol.size_bytes() / 1_000_000
@@ -119,21 +120,21 @@ pub async fn probe(card: &mut SdCard<'_>, buf: &mut [u8]) {
             let mut name = [0u8; NAME_BUF_LEN];
             for _ in 0..20 {
                 match it.next(&vol, card, &mut name).await {
-                    Ok(Some(e)) => info!(
-                        "  {=[u8]:a}{} {} bytes",
-                        &name[..e.name_len],
+                    Ok(Some(e)) => log_info!(
+                        "  {}{} {} bytes",
+                        Text(&name[..e.name_len]),
                         if e.attributes.is_dir() { "/" } else { "" },
                         e.size
                     ),
                     Ok(None) => break,
                     Err(e) => {
-                        warn!("directory: {}", defmt::Debug2Format(&e));
+                        log_warn!("directory: {:?}", e);
                         break;
                     }
                 }
             }
         }
-        Err(e) => warn!("SD card without filesystem! ({})", defmt::Debug2Format(&e)),
+        Err(e) => log_warn!("SD card without filesystem! ({:?})", e),
     }
     let piece = (buf.len() / 8).min(32768);
     measure_reads(card, &mut buf[..piece]).await;
@@ -145,13 +146,13 @@ async fn measure_reads(card: &mut SdCard<'_>, buf: &mut [u8]) {
     let mut lba = 0;
     for _ in 0..rounds {
         if let Err(e) = card.read(lba, buf).await {
-            warn!("SD read at {} failed: {}", lba, e);
+            log_warn!("SD read at {} failed: {:?}", lba, e);
             return;
         }
         lba += (buf.len() / SECTOR) as u64;
     }
     let us = start.elapsed().as_micros().max(1);
-    info!(
+    log_info!(
         "SD read: {} x {} bytes in {} us, {} kB/s",
         rounds,
         buf.len(),

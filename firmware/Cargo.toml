@@ -20,11 +20,12 @@ rp2350 = ["embassy-rp/rp235xa", "embassy-rp/imagedef-secure-exe", "embassy-rp/bi
 
 [dependencies]
 scsi-core = { workspace = true, features = ["defmt"] }
-scsi-target = { workspace = true, features = ["defmt"] }
+scsi-target = { workspace = true, features = ["defmt", "text-log"] }
 spork-pio.workspace = true
 spork-config = { workspace = true, features = ["defmt"] }
 spork-disk = { workspace = true, features = ["defmt"] }
 spork-fs = { workspace = true, features = ["defmt"] }
+spork-log.workspace = true
 spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }
 embassy-rp = { version = "0.10", features = ["defmt", "time-driver", "critical-section-impl", "unstable-pac"] }

@@ -15,9 +15,9 @@ mod sdio;
 mod stack;
 mod storage;
 mod tapes;
+mod textlog;
 mod unit;
 
-use defmt::{info, warn};
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
@@ -26,6 +26,7 @@ use embassy_time::{Instant, Timer};
 use profile::Stage;
 use scsi_target::{BusError, HostMode, SELECTION_DELAY_AUTO, Selection, selection_delay_us};
 use static_cell::ConstStaticCell;
+use textlog::{log_info, log_warn};
 use {defmt_rtt as _, panic_probe as _};
 
 use phy::{Pins, ResetSense, V2TargetPhy};
@@ -72,8 +73,8 @@ const PLATFORM: Platform<'static> = Platform {
 };
 const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION")).as_bytes();
 
-/// Pins all lines of the XIP cache as SRAM at `FAST_RAM` (memory/rp2350.x)
-/// and copies the `.fast_text` section there. Runs from RAM: nothing runs
+/// Pins all lines of the XIP cache as SRAM at `FAST_RAM` (memory/rp2350.x),
+/// copies the `.fast_text` section there and zeroes `.fast_bss`. Runs from RAM: nothing runs
 /// from the flash after this, since no cache line is left for it.
 #[cfg(feature = "rp2350")]
 fn fast_ram_init() {
@@ -86,6 +87,8 @@ fn fast_ram_init() {
         static mut __sfast: u32;
         static __efast: u32;
         static __sifast: u32;
+        static mut __sfast_bss: u32;
+        static __efast_bss: u32;
     }
     // SAFETY: maintenance writes only change the cache's state; the pinned
     // lines at FAST_RAM back the .fast_text section, which nothing uses
@@ -104,6 +107,11 @@ fn fast_ram_init() {
             dst = dst.add(1);
             src = src.add(1);
         }
+        let mut p = &raw mut __sfast_bss;
+        while p < (&raw const __efast_bss).cast_mut() {
+            p.write_volatile(0);
+            p = p.add(1);
+        }
     }
     cortex_m::asm::dsb();
     cortex_m::asm::isb();
@@ -116,7 +124,7 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     stack::guard();
     let p = embassy_rp::init(Default::default());
-    info!(
+    log_info!(
         "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT")
@@ -166,11 +174,12 @@ async fn main(_spawner: Spawner) {
 
     phy.self_test();
     #[cfg(feature = "rp2350")]
-    info!(
+    textlog::log_debug!(
         "Stack: {} bytes never used during start-up",
         stack::unused()
     );
-    info!("{} targets ready", targets.ids.len());
+    log_info!("{} targets ready", targets.ids.len());
+    textlog::flush();
 
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
@@ -193,7 +202,18 @@ async fn main(_spawner: Spawner) {
             card.poll(&mut targets).await;
             next_check = Instant::now() + SLOT_CHECK;
         }
-        let waited = select(phy.wait_selection(targets.id_mask()), Timer::at(next_check)).await;
+        // Lines logged while the bus is idle reach the card after 2 s
+        // (PLT-073).
+        let flush_at = textlog::idle_deadline();
+        if Instant::now() >= flush_at {
+            textlog::flush();
+            continue;
+        }
+        let waited = select(
+            phy.wait_selection(targets.id_mask()),
+            Timer::at(next_check.min(flush_at)),
+        )
+        .await;
         let Either::First(selected) = waited else {
             continue;
         };
@@ -235,11 +255,17 @@ async fn main(_spawner: Spawner) {
         else {
             continue;
         };
+        spork_log::select(Some(sel.target));
         let result = target.run(&mut phy, sel).await;
+        spork_log::select(None);
         target.unit_mut().after_command(sel.target);
         mark = phy.prof.end_connection(mark, 1024);
+        // New lines go to the card once the bus is free (PLT-073).
+        if textlog::due_after_command() {
+            textlog::flush();
+        }
         if let Err(e) = result {
-            warn!("selection by {} ended with {}", sel.initiator, e);
+            log_warn!("selection by {:?} ended with {:?}", sel.initiator, e);
             // TGT-30: a transfer without progress ends in the bus reset
             // procedure, like RST.
             if matches!(e, BusError::Reset | BusError::Timeout) {

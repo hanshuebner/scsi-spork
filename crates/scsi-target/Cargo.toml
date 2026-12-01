@@ -11,6 +11,7 @@ rust-version.workspace = true
 scsi-core.workspace = true
 defmt = { workspace = true, optional = true }
 embassy-futures = { workspace = true, optional = true }
+spork-log = { workspace = true, optional = true, features = ["hook"] }
 
 [dev-dependencies]
 embassy-futures.workspace = true
@@ -18,5 +19,8 @@ scsi-target = { path = ".", features = ["mock"] }
 
 [features]
 defmt = ["dep:defmt", "scsi-core/defmt"]
+# The command trace and warnings also go to the firmware's text log
+# (`spork_log::hook`).
+text-log = ["dep:spork-log"]
 # Scripted initiator for host tests (needs std).
 mock = ["dep:embassy-futures"]

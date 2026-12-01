@@ -1,0 +1,15 @@
+[package]
+name = "spork-log"
+description = "Text log of scsi-spork: the RAM ring buffer, line format and number formats of the log file, and the link to the firmware's log for library crates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[features]
+# `hook::emit`: lines from library crates go to `spork_log`, a function
+# the firmware defines.
+hook = []
