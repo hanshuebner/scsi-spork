@@ -953,6 +953,14 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
                 .transfer(lba, count, Request::User, Sink::Send, data)
                 .await;
         }
+        if plain {
+            // Raw and sub-channel reads address the image in sectors of
+            // 2048 bytes of user data, whatever the block size.
+            let sectors = self.medium().reader.files.size(0) / USER_DATA as u64;
+            if lba + count > sectors {
+                return Err(illegal(asc::LBA_OUT_OF_RANGE));
+            }
+        }
         let req = Request::Cd { main, q };
         self.medium().check_read(lba, count, req, expected)?;
         self.transfer(lba, count, req, Sink::Send, data).await

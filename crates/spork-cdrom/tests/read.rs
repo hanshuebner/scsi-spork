@@ -238,6 +238,19 @@ fn cdr_20_read_cd_without_cue_sheet() {
 }
 
 #[test]
+fn cdr_20_raw_read_cd_without_cue_sheet_stays_in_the_image() {
+    // 512-byte blocks: capacity 64 (CDR-9), raw sectors are 2048 bytes
+    // of user data each, 16 of them in the image.
+    let mut c = config();
+    c.block_size = 512;
+    let mut t = iso(c, 16);
+    let d = good(&mut t, &read_cd(0, 15, 1, 0xF8, 0));
+    assert_eq!(d.len(), 2352);
+    assert_eq!(check(&mut t, &read_cd(0, 16, 1, 0xF8, 0)), OUT_OF_RANGE);
+    assert_eq!(check(&mut t, &read_cd(0, 63, 1, 0x10, 0x02)), OUT_OF_RANGE);
+}
+
+#[test]
 fn cdr_40_dsk_63_writes_are_write_protected() {
     let mut t = iso(config(), 16);
     for cdb in [
