@@ -40,7 +40,6 @@ use core::future::Future;
 
 use cortex_m::asm;
 use defmt::{debug, trace, warn};
-use embassy_futures::join::join;
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
 use embassy_rp::Peri;
@@ -150,8 +149,9 @@ pub struct V2TargetPhy<'d> {
     pio_hz: u32,
     /// The current synchronous agreement: pulse shape and offset.
     sync: Option<(SyncTiming, usize)>,
-    /// Second channel of the synchronous transfers.
-    dma2: dma::Channel<'d>,
+    /// Owned so that DMA channel 1 is reserved for the drain side of the
+    /// synchronous bursts ([`DRAIN`]).
+    _dma2: dma::Channel<'d>,
     /// Time per connection stage.
     pub prof: Profile,
     /// Start of the handshakes of the current phase.
@@ -182,6 +182,9 @@ pub struct V2TargetPhy<'d> {
     words: [[u32; CHUNK]; 2],
     /// The REQ timing currently patched into `sync_req`.
     patched: Option<SyncTiming>,
+    /// Buffer of the synchronous DATA IN burst still running after `send`
+    /// returned.
+    burst: Option<usize>,
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -304,7 +307,7 @@ impl<'d> V2TargetPhy<'d> {
             base_divider,
             pio_hz: sys_hz / u32::from(base_divider),
             sync: None,
-            dma2,
+            _dma2: dma2,
             prof: Profile::new(),
             xfer_start: Instant::from_ticks(0),
             _data: data,
@@ -327,6 +330,7 @@ impl<'d> V2TargetPhy<'d> {
             cycles_100ns: (sys_hz / 10_000_000).max(1),
             words: [[0; CHUNK]; 2],
             patched: None,
+            burst: None,
         }
     }
 
@@ -561,24 +565,22 @@ impl<'d> V2TargetPhy<'d> {
 
     async fn send_phase(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
+        if let (Phase::DataIn, Some((timing, offset))) = (phase, self.sync) {
+            return self.stream_data_in(data, timing, offset).await;
+        }
+        self.finish_burst().await?;
         let t = Instant::now();
         self.enter_phase(phase).await?;
         self.xfer_start = self.prof.add(Stage::Enter, t, 0);
-        let sync = match (phase, self.sync) {
-            (Phase::DataIn, Some(agreement)) => Some(agreement),
-            _ => None,
-        };
-        if sync.is_none() && data.len() <= SHORT {
+        if data.len() <= SHORT {
             self.send_short(data)?;
             self.phase_end = Instant::now();
             return Ok(());
         }
-        if sync.is_none() {
-            // A stalled state machine keeps driving its side-set, so only
-            // the one in use may run (SM1 would hold REQ released over SM0).
-            self.recv.set_enable(false);
-            start(&mut self.send, &self.send_cfg);
-        }
+        // A stalled state machine keeps driving its side-set, so only the
+        // one in use may run (SM1 would hold REQ released over SM0).
+        self.recv.set_enable(false);
+        start(&mut self.send, &self.send_cfg);
         // Each chunk goes out while the CPU encodes the next one into the
         // other buffer.
         encode(&mut self.words[0], chunk(data, 0));
@@ -586,40 +588,65 @@ impl<'d> V2TargetPhy<'d> {
         let mut index = 0;
         while index * CHUNK < data.len() {
             let n = chunk(data, index).len();
-            let next = chunk(data, index + 1);
-            let overlap = |other: &mut [u32; CHUNK]| encode(other, next);
-            match sync {
-                Some((timing, offset)) => {
-                    self.sync_burst(true, cur, n, timing, offset, overlap)
-                        .await?
-                }
-                None => {
-                    let [w0, w1] = &mut self.words;
-                    let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
-                    let xfer = self.send.tx().dma_push(&mut self.dma, &now[..n], false);
-                    overlap(other);
-                    guarded(xfer, &mut self.rst, filter).await?;
-                }
-            }
+            let [w0, w1] = &mut self.words;
+            let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
+            let xfer = self.send.tx().dma_push(&mut self.dma, &now[..n], false);
+            encode(other, chunk(data, index + 1));
+            guarded(xfer, &mut self.rst, filter).await?;
             cur ^= 1;
             index += 1;
         }
-        if sync.is_none() {
-            // The last byte is done when SM0 stalls on the empty FIFO after
-            // the ACK of that byte has been released. The stall flag is
-            // cleared only once SM0 holds the last word, so a stall from
-            // before that word cannot count.
-            let tx = &*self.send.tx();
-            guarded(until(|| tx.empty()), &mut self.rst, filter).await?;
-            let _ = tx.stalled();
-            guarded(until(|| tx.stalled()), &mut self.rst, filter).await?;
-        }
+        // The last byte is done when SM0 stalls on the empty FIFO after the
+        // ACK of that byte has been released. The stall flag is cleared only
+        // once SM0 holds the last word, so a stall from before that word
+        // cannot count.
+        let tx = &*self.send.tx();
+        guarded(until(|| tx.empty()), &mut self.rst, filter).await?;
+        let _ = tx.stalled();
+        guarded(until(|| tx.stalled()), &mut self.rst, filter).await?;
         self.phase_end = Instant::now();
         Ok(())
     }
 
+    /// Synchronous DATA IN that streams: the first chunk is encoded into the
+    /// free buffer while the previous call's last burst is still on the bus,
+    /// each further chunk while the one before it is, and the call returns
+    /// with its last burst running. The next operation of the PHY waits for
+    /// it ([`Self::finish_burst`]). So encoding, the logical unit's work
+    /// between calls and the bus overlap, and bursts follow each other with
+    /// only their set-up in between.
+    async fn stream_data_in(
+        &mut self,
+        data: &[u8],
+        timing: SyncTiming,
+        offset: usize,
+    ) -> Result<(), BusError> {
+        let mut cur = self.burst.map_or(0, |b| b ^ 1);
+        encode(&mut self.words[cur], chunk(data, 0));
+        self.finish_burst().await?;
+        let t = Instant::now();
+        self.enter_phase(Phase::DataIn).await?;
+        self.xfer_start = self.prof.add(Stage::Enter, t, 0);
+        let mut index = 0;
+        loop {
+            let n = chunk(data, index).len();
+            if n == 0 {
+                return Ok(());
+            }
+            self.start_burst(true, cur, n, timing, offset);
+            index += 1;
+            if index * CHUNK >= data.len() {
+                return Ok(());
+            }
+            cur ^= 1;
+            encode(&mut self.words[cur], chunk(data, index));
+            self.finish_burst().await?;
+        }
+    }
+
     async fn receive_phase(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
+        self.finish_burst().await?;
         let t = Instant::now();
         self.enter_phase(phase).await?;
         self.xfer_start = self.prof.add(Stage::Enter, t, 0);
@@ -681,18 +708,8 @@ impl<'d> V2TargetPhy<'d> {
         }
     }
 
-    /// One synchronous burst of `n` bytes (TGT-27, TGT-28, TGT-37) from or
-    /// into buffer `cur`; `overlap` gets the other buffer and runs while the
-    /// burst is on the bus.
-    ///
-    /// SM1 runs `sync_ack`, one RX word per ACK. SM0 runs `sync_req` with
-    /// its REQ halves patched for the agreement, one REQ per TX word. The
-    /// first `offset` words go into SM0 up front; after that, both DMA
-    /// channels are paced by SM1's RX DREQ, each keeping its own count of
-    /// it: the second channel drains SM1 (into the buffer or nowhere) and
-    /// the first feeds SM0 one more word (data or a token) per ACK. So at
-    /// most `offset` REQs are ever waiting for their ACK, and the burst is
-    /// done when the last ACK has been counted.
+    /// One synchronous burst of `n` bytes from or into buffer `cur`, with
+    /// `overlap` running on the other buffer while it is on the bus.
     async fn sync_burst(
         &mut self,
         data_in: bool,
@@ -702,7 +719,31 @@ impl<'d> V2TargetPhy<'d> {
         offset: usize,
         overlap: impl FnOnce(&mut [u32; CHUNK]),
     ) -> Result<(), BusError> {
-        let filter = self.cycles_100ns * 5;
+        self.start_burst(data_in, cur, n, timing, offset);
+        overlap(&mut self.words[cur ^ 1]);
+        self.finish_burst().await
+    }
+
+    /// Starts a synchronous burst of `n` bytes from or into buffer `cur`
+    /// (TGT-27, TGT-28, TGT-37); [`Self::finish_burst`] waits for it.
+    ///
+    /// SM1 runs `sync_ack`, one RX word per ACK. SM0 runs `sync_req` with
+    /// its REQ halves patched for the agreement, one REQ per TX word. The
+    /// first `offset` words go into SM0 up front; after that, both DMA
+    /// channels are paced by SM1's RX DREQ, each keeping its own count of
+    /// it: the drain channel empties SM1 (into the buffer, or into a sink
+    /// for DATA IN) and the feed channel gives SM0 one more word (data or a
+    /// token) per ACK. So at most `offset` REQs are ever waiting for their
+    /// ACK, and the burst is done when the drain channel has counted the
+    /// last ACK.
+    fn start_burst(
+        &mut self,
+        data_in: bool,
+        cur: usize,
+        n: usize,
+        timing: SyncTiming,
+        offset: usize,
+    ) {
         self.send.set_enable(false);
         self.recv.set_enable(false);
 
@@ -729,45 +770,60 @@ impl<'d> V2TargetPhy<'d> {
         self.send.set_config(&self.sync_req_cfg);
         self.send.set_enable(false);
         self.send.clear_fifos();
-        let [w0, w1] = &mut self.words;
-        let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
+        let words = &mut self.words[cur];
         let preload = offset.min(n);
-        for &w in &now[..preload] {
+        for &w in &words[..preload] {
             self.send.tx().push(if data_in { w } else { 0 });
         }
 
         let treq = self.recv.rx_treq();
-        let rx = self.recv.rx_fifo_ptr();
-        let tx = self.send.tx_fifo_ptr();
-        // SAFETY: the FIFO pointers belong to the state machines this PHY
-        // owns, and both transfers end (or are dropped, which aborts them)
-        // before the buffer is touched again.
-        let (feed, drain) = unsafe {
-            let feed = (n > preload).then(|| {
-                if data_in {
-                    self.dma.write(&now[preload..n], tx, treq, false)
-                } else {
-                    self.dma.write_zeros::<u32>(n - preload, tx, treq)
-                }
-            });
-            let drain = if data_in {
-                self.dma2.read_discard::<u32>(rx, n, treq)
+        let rx = self.recv.rx_fifo_ptr() as u32;
+        let tx = self.send.tx_fifo_ptr() as u32;
+        let sink = (&raw mut DMA_SINK) as u32;
+        let zero = (&raw const DMA_ZERO) as u32;
+        if data_in {
+            dma_start(DRAIN, rx, sink, n, false, false, treq);
+        } else {
+            dma_start(DRAIN, rx, words.as_mut_ptr() as u32, n, false, true, treq);
+        }
+        if n > preload {
+            if data_in {
+                let from = words[preload..].as_ptr() as u32;
+                dma_start(FEED, from, tx, n - preload, true, false, treq);
             } else {
-                self.dma2.read(rx as *const u32, &mut now[..n], treq, false)
-            };
-            (feed, drain)
-        };
-        self.send.set_enable(true);
-        overlap(other);
-        let feed = async {
-            if let Some(f) = feed {
-                f.await;
+                dma_start(FEED, zero, tx, n - preload, false, false, treq);
             }
-        };
-        let result = guarded(join(feed, drain), &mut self.rst, filter).await;
+        }
+        self.send.set_enable(true);
+        self.burst = Some(cur);
+    }
+
+    /// Waits for the running burst, if any, to count its last ACK.
+    async fn finish_burst(&mut self) -> Result<(), BusError> {
+        if self.burst.is_none() {
+            return Ok(());
+        }
+        let filter = self.cycles_100ns * 5;
+        let done = guarded(
+            until(|| !dma_busy(DRAIN) && !dma_busy(FEED)),
+            &mut self.rst,
+            filter,
+        )
+        .await;
+        self.stop_burst();
+        done?;
+        self.phase_end = Instant::now();
+        Ok(())
+    }
+
+    /// Stops the burst engines; aborts the channels of an unfinished burst.
+    fn stop_burst(&mut self) {
+        if self.burst.take().is_some() {
+            dma_abort(FEED);
+            dma_abort(DRAIN);
+        }
         self.send.set_enable(false);
         self.recv.set_enable(false);
-        result.map(|_| ())
     }
 
     /// Releases every bus signal: BSY, and with it the control drivers,
@@ -791,6 +847,7 @@ impl<'d> V2TargetPhy<'d> {
     /// releases the bus at once (TGT-32).
     fn fail<T>(&mut self, e: BusError) -> Result<T, BusError> {
         debug!("bus error {} in {}", e, self.phase);
+        self.stop_burst();
         self.send.set_enable(false);
         self.recv.set_enable(false);
         if e == BusError::Reset {
@@ -863,6 +920,9 @@ impl TargetPhy for V2TargetPhy<'_> {
 
     async fn release(&mut self) {
         let t = Instant::now();
+        if self.finish_burst().await.is_err() {
+            self.stop_burst();
+        }
         // TGT-8: bus free delay from the end of the last phase. A bus reset
         // during the wait releases the bus at once all the same.
         let free = self.phase_end + Duration::from_micros(u64::from(self.delays.bus_free));
@@ -928,6 +988,60 @@ fn shift(s: Shift) -> ShiftConfig {
         },
         auto_fill: s.auto,
     }
+}
+
+/// DMA channels of the synchronous bursts (`DMA_CH0`, `DMA_CH1`), programmed
+/// through their registers so that a burst can outlive the call that
+/// started it.
+const FEED: usize = 0;
+const DRAIN: usize = 1;
+
+/// Where the DATA IN drain channel writes the ACK words, and the source of
+/// the DATA OUT tokens.
+static mut DMA_SINK: u32 = 0;
+static DMA_ZERO: u32 = 0;
+
+/// Starts a word transfer of `count` words on channel `ch`, paced by `treq`.
+fn dma_start(
+    ch: usize,
+    from: u32,
+    to: u32,
+    count: usize,
+    incr_read: bool,
+    incr_write: bool,
+    treq: embassy_rp::pac::dma::vals::TreqSel,
+) {
+    let p = embassy_rp::pac::DMA.ch(ch);
+    p.read_addr().write_value(from);
+    p.write_addr().write_value(to);
+    #[cfg(feature = "rp2040")]
+    p.trans_count().write(|w| *w = count as u32);
+    #[cfg(feature = "rp2350")]
+    p.trans_count().write(|w| {
+        w.set_mode(0.into());
+        w.set_count(count as u32);
+    });
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+    p.ctrl_trig().write(|w| {
+        w.set_treq_sel(treq);
+        w.set_data_size(embassy_rp::pac::dma::vals::DataSize::SIZE_WORD);
+        w.set_incr_read(incr_read);
+        w.set_incr_write(incr_write);
+        w.set_chain_to(ch as u8);
+        w.set_en(true);
+    });
+    core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+fn dma_busy(ch: usize) -> bool {
+    embassy_rp::pac::DMA.ch(ch).ctrl_trig().read().busy()
+}
+
+fn dma_abort(ch: usize) {
+    embassy_rp::pac::DMA
+        .chan_abort()
+        .write(|w| w.set_chan_abort(1 << ch));
+    while dma_busy(ch) {}
 }
 
 /// Chunk `index` of `data`; empty past the end.
