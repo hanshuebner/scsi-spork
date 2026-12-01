@@ -53,6 +53,9 @@ const SD_MAX_HZ: u32 = 50_000_000;
 
 static IMAGE: ConstStaticCell<[u8; RAMDISK_BYTES]> = ConstStaticCell::new([0; RAMDISK_BYTES]);
 
+/// How often the card slot is checked (PLT-058).
+const SLOT_CHECK: embassy_time::Duration = embassy_time::Duration::from_secs(5);
+
 /// The v2 board: 8 IDs, narrow bus (PLT-).
 const BOARD: Board = Board {
     ids: 8,
@@ -170,6 +173,7 @@ async fn main(_spawner: Spawner) {
     let mut last_mode: Option<HostMode> = None;
     let mut reset = true;
     let mut mark = Instant::now();
+    let mut next_check = Instant::now() + SLOT_CHECK;
     loop {
         if reset {
             for t in targets.targets.iter_mut() {
@@ -180,11 +184,14 @@ async fn main(_spawner: Spawner) {
             Timer::after_millis(2).await;
             reset = false;
         }
-        // While the bus is free, the card slot is checked every 5 s
-        // (PLT-058).
-        let waited = select(phy.wait_selection(targets.id_mask()), Timer::after_secs(5)).await;
-        let Either::First(selected) = waited else {
+        // The card slot is checked every 5 s, at the next moment the bus
+        // is free, also while commands keep arriving (PLT-058).
+        if Instant::now() >= next_check {
             card.poll(&mut targets).await;
+            next_check = Instant::now() + SLOT_CHECK;
+        }
+        let waited = select(phy.wait_selection(targets.id_mask()), Timer::at(next_check)).await;
+        let Either::First(selected) = waited else {
             continue;
         };
         let data = match selected {

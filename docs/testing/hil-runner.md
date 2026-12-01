@@ -46,6 +46,20 @@ the blank card through the RAW fallback (no images on it) as ID 1 and, on
 the PC, partition it (`sfdisk`, one type-7 partition from sector 2048),
 `mkfs.exfat` it, and copy a 64 MB file of that name onto it.
 
+When ID 3 does not answer the scan, `rescan.sh` resets the adapter
+(`spork-hil-priv reset-host` reloads the aic7xxx driver) and scans once
+more: an adapter whose error recovery failed starts no commands at all
+until it is reset.
+
+`hil/sim-pull.sh` (manual, under the board lock, after flashing) simulates
+pulling and reinserting the SD card: it sets the firmware's `SPORK_SD_FAIL`
+over the debug probe, which makes every SD command time out as with an
+empty slot, while the host reads ID 4, and prints the slot-check counters
+`SPORK_SLOT_STATS` (checks, answered, failed, removals, reinits, last
+status). Expected: reads fail with MEDIUM ERROR within tens of
+milliseconds, the removal is declared after two failed checks (about
+10 s), and reads work again a few seconds after the flag is cleared.
+
 Exit codes of all `hil/` scripts: 0 pass, 1 test failure, 2 rig failure.
 
 ## Board lock

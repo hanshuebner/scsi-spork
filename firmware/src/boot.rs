@@ -104,6 +104,17 @@ impl Targets {
     }
 }
 
+/// Counters of the slot checks, for reading over the debug probe (the
+/// symbol keeps its name): checks, status answered, status failed,
+/// removals, reinits, and the last card status word.
+#[unsafe(no_mangle)]
+pub static SPORK_SLOT_STATS: [portable_atomic::AtomicU32; 6] =
+    [const { portable_atomic::AtomicU32::new(0) }; 6];
+
+fn count(i: usize) {
+    SPORK_SLOT_STATS[i].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+}
+
 /// The SD card slot, watched for removal and insertion while the bus is
 /// free (PLT-058).
 pub struct Card {
@@ -167,18 +178,23 @@ impl Card {
                 info!("Stack: {} bytes never used so far", unused);
             }
         }
+        count(0);
         let mut state = self.shared.borrow_mut();
         match &mut *state {
             CardState::Ready(card) => {
-                if card.0.status().await.is_ok() {
+                if let Ok(status) = card.0.status().await {
+                    count(1);
+                    SPORK_SLOT_STATS[5].store(status, core::sync::atomic::Ordering::Relaxed);
                     self.failures = 0;
                     return;
                 }
+                count(2);
                 self.failures += 1;
                 if self.failures < 2 {
                     return;
                 }
                 warn!("SD card removed, trying to reinit");
+                count(3);
                 targets.drop_card_targets();
                 if let CardState::Ready(card) =
                     core::mem::replace(&mut *state, CardState::Absent(None))
@@ -191,6 +207,7 @@ impl Card {
                 match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
                     Ok(card) => {
                         info!("SD card reinit succeeded");
+                        count(4);
                         sd_card::log_card(&card);
                         *state = CardState::Ready(sd_card::SdCard(card));
                         self.failures = 0;

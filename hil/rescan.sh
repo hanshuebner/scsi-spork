@@ -19,6 +19,18 @@ for _ in $(seq 1 20); do
     [ -n "$dev" ] && break
     sleep 0.5
 done
+if [ -z "$dev" ]; then
+    # A wedged adapter starts no commands at all; resetting it clears that.
+    log "ID 3 does not answer; resetting the adapter and scanning again"
+    $PRIV reset-host || rig_fail "cannot reset the adapter"
+    $PRIV delete; sleep 1
+    timeout 120 $PRIV scan || log "scan of ID 3 ended with an error"
+    for _ in $(seq 1 20); do
+        dev=$(disk_dev)
+        [ -n "$dev" ] && break
+        sleep 0.5
+    done
+fi
 [ -n "$dev" ] || test_fail "ID 3 does not answer the scan"
 
 vendor=$(tr -d ' ' < "$SDEV/vendor")

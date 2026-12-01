@@ -17,7 +17,7 @@ SPI=/sys/class/spi_transport/target$HOST:0:$ID
 MNT=/run/spork-hil/mnt
 
 usage() {
-    echo "usage: spork-hil-priv [--id 3|4] delete|scan|min-period NS|revalidate|flush|mount|umount" >&2
+    echo "usage: spork-hil-priv [--id 3|4] delete|scan|min-period NS|revalidate|flush|mount|umount|reset-host" >&2
     exit 64
 }
 
@@ -47,6 +47,12 @@ mount)
     mount -t ext2 -o nosuid,nodev,noexec "/dev/$dev" "$MNT" ;;
 umount)
     if mountpoint -q "$MNT"; then umount "$MNT"; fi ;;
+reset-host)
+    # Reloads the AHA-2940UW driver: resets an adapter that stopped
+    # starting commands, and the bus with it. host0 carries only the
+    # emulated disks.
+    [ "$(cat /sys/class/scsi_host/host$HOST/proc_name)" = aic7xxx ] || exit 1
+    modprobe -r aic7xxx && modprobe aic7xxx && sleep 8 ;;
 *)
     usage ;;
 esac

@@ -34,6 +34,12 @@ const DATA: usize = 2;
 const CRC: usize = 3;
 const COUNT: usize = 4;
 
+/// Set over the debug probe, makes every command time out as with an
+/// empty slot: card removal for tests on the rig (the symbol keeps its
+/// name).
+#[unsafe(no_mangle)]
+pub static SPORK_SD_FAIL: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+
 /// Most blocks one call moves.
 pub const MAX_BLOCKS: usize = 256;
 
@@ -427,6 +433,11 @@ impl<'d> Sdio<'d> {
         resp: Resp,
         out: &mut [u8; 17],
     ) -> Result<(), BusError> {
+        if SPORK_SD_FAIL.load(Ordering::Relaxed) != 0 {
+            let deadline = Instant::now() + COMMAND_TIMEOUT;
+            while !timed_out(deadline) {}
+            return Err(BusError::Timeout);
+        }
         let bits = resp.bits();
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         while pio().fstat().read().rxempty() & 1 << CMD_SM == 0 {
