@@ -12,6 +12,7 @@
 #[cfg(feature = "mock")]
 extern crate std;
 
+pub mod diag;
 mod engine;
 #[cfg(feature = "mock")]
 pub mod mock;

@@ -699,11 +699,10 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         }
     }
 
-    /// DSK-52: the first MODE SENSE of pages 03h, 04h or 3Fh checks the
-    /// capacity against the geometry.
-    fn check_geometry(&mut self, cdb: &Cdb<'_>) {
-        let page = cdb.field(2, 1) as u8 & 0x3F;
-        if self.geometry_checked || !matches!(page, 0x03 | 0x04 | 0x3F) {
+    /// DSK-52: the first MODE SENSE of pages 03h, 04h or 3Fh, or RECEIVE
+    /// DIAGNOSTIC RESULTS, checks the capacity against the geometry.
+    fn check_geometry(&mut self) {
+        if self.geometry_checked {
             return;
         }
         self.geometry_checked = true;
@@ -811,7 +810,13 @@ impl<S: ImageStore, T: Delay, const N: usize> LogicalUnit for Disk<S, T, N> {
                 self.iomega_non_sense(cdb, data).await
             }
             opcode::MODE_SENSE_6 | opcode::MODE_SENSE_10 => {
-                self.check_geometry(cdb);
+                if matches!(cdb.field(2, 1) as u8 & 0x3F, 0x03 | 0x04 | 0x3F) {
+                    self.check_geometry();
+                }
+                Err(CommandError::Unsupported)
+            }
+            opcode::RECEIVE_DIAGNOSTIC_RESULTS => {
+                self.check_geometry();
                 Err(CommandError::Unsupported)
             }
             OMTI_DEFINE_FLEXIBLE_DISK_FORMAT => Ok(()),

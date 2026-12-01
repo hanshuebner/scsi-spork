@@ -1099,3 +1099,20 @@ fn dsk_47_mac_check_on_an_image() {
     let w = embassy_futures::block_on(mac::check(&mut Mem::new(BLOCKS * 512))).unwrap();
     assert_eq!(w, mac::MacWarnings::default());
 }
+
+#[test]
+fn dsk_78_dsk_52_translate_address_uses_disk_geometry() {
+    let mut c = config(DeviceType::Fixed);
+    c.geometry = Some(spork_disk::Geometry {
+        heads: 2,
+        sectors_per_track: 5,
+    });
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    let page = [0x40, 0, 0, 0x0A, 0, 4, 0, 0, 0, 13, 0, 0, 0, 0];
+    select(&mut t, cmd(&[0x1D, 0x10, 0, 0, 14, 0]).data(&page));
+    let ini = select(&mut t, cmd(&[0x1C, 0, 0, 0, 14, 0]));
+    // LBA 13 = cylinder 1, head 0, sector 3 → 3 × 512 bytes from index.
+    assert_eq!(&ini.data_in()[6..], &[0, 0, 1, 0, 0, 0, 0x06, 0x00]);
+    // 64 blocks are not a whole number of 10-block cylinders.
+    assert!(t.unit_mut().take_events().geometry_mismatch);
+}

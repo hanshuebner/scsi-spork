@@ -6,6 +6,7 @@ use scsi_core::message::{self, Length, Message, code};
 use scsi_core::sense::asc;
 use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 
+use crate::diag::{self, TRANSLATE_LEN};
 use crate::mode::{self, ModeParameters, SelectRequest, SenseRequest};
 use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
 use crate::unit::{CommandError, Context, DataPhase, LogicalUnit};
@@ -53,12 +54,26 @@ enum Flow {
     BusFree,
 }
 
+/// A reservation of the target (TGT-92).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Reservation {
+    /// The initiator slot the target is reserved for.
+    holder: usize,
+    /// The initiator slot that made the reservation.
+    requester: usize,
+    third_party: bool,
+}
+
 /// One emulated target with its logical unit and per-initiator state.
 pub struct Target<L> {
     config: TargetConfig,
     unit: L,
     sense: [Option<Sense>; SLOTS],
     unit_attention: [Option<Asc>; SLOTS],
+    reservation: Option<Reservation>,
+    /// Page sent by each initiator's last SEND DIAGNOSTIC with SelfTest
+    /// clear: page code and up to the translate page's length (TGT-106).
+    diagnostic: [Option<[u8; TRANSLATE_LEN]>; SLOTS],
     period: u8,
     offset: u8,
     width: u8,
@@ -74,6 +89,8 @@ impl<L: LogicalUnit> Target<L> {
             unit,
             sense: [None; SLOTS],
             unit_attention: [Some(asc::POWER_ON_OCCURRED); SLOTS],
+            reservation: None,
+            diagnostic: [None; SLOTS],
             period: 0,
             offset: 0,
             width: 0,
@@ -116,6 +133,7 @@ impl<L: LogicalUnit> Target<L> {
             }
         }
         self.sense = [None; SLOTS];
+        self.reservation = None;
         self.period = 0;
         self.offset = 0;
         self.width = 0;
@@ -348,6 +366,7 @@ impl<L: LogicalUnit> Target<L> {
         match op {
             opcode::INQUIRY => return self.inquiry(phy, lun, cdb).await,
             opcode::REQUEST_SENSE => return self.request_sense(phy, slot, lun, cdb).await,
+            opcode::REPORT_LUNS => return report_luns(phy, cdb).await,
             _ => {}
         }
         if self.config.report_unit_attention {
@@ -358,6 +377,15 @@ impl<L: LogicalUnit> Target<L> {
         if lun != 0 && op < 0xD0 {
             return Err(illegal(asc::LOGICAL_UNIT_NOT_SUPPORTED));
         }
+        // TGT-73 steps 10 and 11.
+        match op {
+            opcode::RESERVE_6 => return self.reserve(slot, cdb),
+            opcode::RELEASE_6 => return self.release(slot, cdb),
+            _ => {}
+        }
+        if self.reservation.is_some_and(|r| r.holder != slot) {
+            return Err(CommandError::Status(Status::ReservationConflict));
+        }
         let ctx = Context {
             initiator: (slot != UNIDENTIFIED).then_some(slot as u8),
             mode: self.mode,
@@ -366,6 +394,14 @@ impl<L: LogicalUnit> Target<L> {
         match self.unit.execute(&ctx, cdb, &mut data).await {
             Err(CommandError::Unsupported) => {}
             done => return done,
+        }
+        // TGT-73 step 15.
+        match op {
+            opcode::SEND_DIAGNOSTIC => return self.send_diagnostic(phy, slot, cdb).await,
+            opcode::RECEIVE_DIAGNOSTIC_RESULTS => {
+                return self.receive_diagnostic(phy, slot, cdb).await;
+            }
+            _ => {}
         }
         // TGT-73 step 16.
         if let Some(params) = self.unit.mode_parameters() {
@@ -386,6 +422,98 @@ impl<L: LogicalUnit> Target<L> {
         } else {
             Err(illegal(asc::INVALID_COMMAND_OPERATION_CODE))
         }
+    }
+
+    /// RESERVE(6) (TGT-90 to TGT-92).
+    fn reserve(&mut self, slot: usize, cdb: &Cdb<'_>) -> Result<(), CommandError> {
+        let (third_party, id) = reservation_fields(cdb)?;
+        if self
+            .reservation
+            .is_some_and(|r| !may_release(r, slot, third_party, id))
+        {
+            return Err(CommandError::Status(Status::ReservationConflict));
+        }
+        self.reservation = Some(Reservation {
+            holder: if third_party { id } else { slot },
+            requester: slot,
+            third_party,
+        });
+        Ok(())
+    }
+
+    /// RELEASE(6) (TGT-93).
+    fn release(&mut self, slot: usize, cdb: &Cdb<'_>) -> Result<(), CommandError> {
+        let (third_party, id) = reservation_fields(cdb)?;
+        match self.reservation {
+            Some(r) if !may_release(r, slot, third_party, id) => {
+                Err(CommandError::Status(Status::ReservationConflict))
+            }
+            _ => {
+                self.reservation = None;
+                Ok(())
+            }
+        }
+    }
+
+    /// SEND DIAGNOSTIC (TGT-105, TGT-106).
+    async fn send_diagnostic<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        slot: usize,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        if cdb.field(1, 1) & 0x04 != 0 {
+            return Ok(());
+        }
+        let mut len = cdb.field(3, 2) as usize;
+        let mut page = [0u8; TRANSLATE_LEN];
+        let head = len.min(TRANSLATE_LEN);
+        if head > 0 {
+            phy.receive(Phase::DataOut, &mut page[..head]).await?;
+        }
+        len -= head;
+        let mut rest = [0u8; 64];
+        while len > 0 {
+            let n = len.min(rest.len());
+            phy.receive(Phase::DataOut, &mut rest[..n]).await?;
+            len -= n;
+        }
+        self.diagnostic[slot] = (head > 0).then_some(page);
+        Ok(())
+    }
+
+    /// RECEIVE DIAGNOSTIC RESULTS (TGT-106, DSK-78).
+    async fn receive_diagnostic<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        slot: usize,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        let mut out = [0u8; TRANSLATE_LEN];
+        let len = match self.diagnostic[slot] {
+            None => {
+                out[..6].copy_from_slice(&diag::SUPPORTED_PAGES);
+                6
+            }
+            Some(page) if page[0] == 0x00 => {
+                out[..6].copy_from_slice(&diag::SUPPORTED_PAGES);
+                6
+            }
+            Some(page) if page[0] == diag::TRANSLATE_ADDRESS => {
+                let params = self
+                    .unit
+                    .mode_parameters()
+                    .ok_or_else(|| illegal(asc::INVALID_FIELD_IN_CDB))?;
+                out = diag::translate(&page, &params)?;
+                TRANSLATE_LEN
+            }
+            Some(_) => return Err(illegal(asc::INVALID_FIELD_IN_CDB)),
+        };
+        let n = len.min(cdb.field(3, 2) as usize);
+        if n > 0 {
+            phy.send(Phase::DataIn, &out[..n]).await?;
+        }
+        Ok(())
     }
 
     /// INQUIRY (TGT-95 to TGT-101).
@@ -495,6 +623,36 @@ impl<L: LogicalUnit> Target<L> {
 
 fn illegal(a: Asc) -> CommandError {
     Sense::new(SenseKey::IllegalRequest, a).into()
+}
+
+/// 3rdPty and the third-party device ID of RESERVE/RELEASE(6); the extent
+/// bit is rejected (TGT-90, TGT-91).
+fn reservation_fields(cdb: &Cdb<'_>) -> Result<(bool, usize), CommandError> {
+    let b1 = cdb.field(1, 1) as u8;
+    if b1 & 0x01 != 0 {
+        return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+    }
+    Ok((b1 & 0x10 != 0, usize::from((b1 >> 1) & 0x07)))
+}
+
+/// The requester may release (or replace) reservation `r` (TGT-93).
+fn may_release(r: Reservation, slot: usize, third_party: bool, id: usize) -> bool {
+    if third_party {
+        r.third_party && r.requester == slot && r.holder == id
+    } else {
+        r.holder == slot
+    }
+}
+
+/// REPORT LUNS (TGT-112): LUN 0 only.
+async fn report_luns<P: TargetPhy>(phy: &mut P, cdb: &Cdb<'_>) -> Result<(), CommandError> {
+    if cdb.field(2, 1) != 0 || cdb.field(6, 4) < 16 {
+        return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+    }
+    let mut list = [0u8; 16];
+    list[3] = 0x08;
+    phy.send(Phase::DataIn, &list).await?;
+    Ok(())
 }
 
 /// Data phases of the current command, passed to the logical unit.
