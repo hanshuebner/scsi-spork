@@ -37,7 +37,9 @@ lands.
      offset 8, DMA-paced so the offset holds, and passes data checks on the
      2940UW at 72, 100 and 200 ns. On the RP2350 the code runs from RAM;
      DATA IN streams across calls. From the RAM image, O_DIRECT reads reach
-     12.6 MB/s with 256 KiB requests (PLT-160: 10.8 MB/s); writes 6.9 MB/s.
+     12.3–12.6 MB/s with 256 KiB requests (PLT-160: 10.8 MB/s) and writes
+     10.7 MB/s; DATA OUT streams through three buffers with the decoder in
+     the pinned XIP cache.
    - Deferred: RP2040 runs and logic-analyzer measurements (selection
      response, data setup before REQ, sampling after ACK, the RP2040 floors
      of TGT-38).
