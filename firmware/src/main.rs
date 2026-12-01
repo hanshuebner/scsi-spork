@@ -10,7 +10,7 @@ mod ramdisk;
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
-use embassy_rp::peripherals::{DMA_CH0, PIO0};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::Timer;
 use scsi_target::{
@@ -25,7 +25,7 @@ use ramdisk::{BLOCK, BLOCKS, RamDisk};
 
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
 });
 
 /// Target ID of the bring-up RAM disk, until configuration is read from SD.
@@ -40,6 +40,7 @@ async fn main(_spawner: Spawner) {
     let mut phy = V2TargetPhy::new(
         pio::Pio::new(p.PIO0, Irqs),
         dma::Channel::new(p.DMA_CH0, Irqs),
+        dma::Channel::new(p.DMA_CH1, Irqs),
         Pins {
             db: (
                 p.PIN_0, p.PIN_1, p.PIN_2, p.PIN_3, p.PIN_4, p.PIN_5, p.PIN_6, p.PIN_7, p.PIN_8,
@@ -59,7 +60,7 @@ async fn main(_spawner: Spawner) {
 
     let config = TargetConfig {
         id: RAMDISK_ID,
-        sync: None,
+        sync: Some(phy::SYNC_LIMITS),
         scsi2: true,
         report_unit_attention: true,
         delays: BusDelays::default(),

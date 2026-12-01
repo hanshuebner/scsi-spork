@@ -40,6 +40,7 @@ use core::future::Future;
 
 use cortex_m::asm;
 use defmt::{debug, trace, warn};
+use embassy_futures::join::join;
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
 use embassy_rp::Peri;
@@ -50,13 +51,14 @@ use embassy_rp::peripherals::{
     PIN_20, PIN_21, PIN_22, PIN_26, PIN_27, PIN_28, PIO0,
 };
 use embassy_rp::pio::{
-    Common, Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
+    Common, Config, Direction, FifoJoin, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
 };
 use embassy_time::{Duration, Instant, Timer};
 use fixed::FixedU32;
 use scsi_core::bus;
 use scsi_target::{BusDelays, BusError, Phase, TargetPhy};
-use spork_pio::{PIO_MAX_HZ, Shift, SmProgram};
+use spork_pio::sync::{SyncTiming, sync_timing};
+use spork_pio::{PIO_MAX_HZ, Shift, SmProgram, with_delay};
 
 use crate::board::v2_desktop as pins;
 
@@ -66,8 +68,19 @@ const NO_PROGRESS: Duration = Duration::from_secs(5);
 /// SEL still asserted this long after BSY ends the selection (TGT-14).
 const SEL_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// Bytes per DMA transfer; the bus words of one chunk sit in RAM.
-const CHUNK: usize = 256;
+/// Bytes per DMA transfer; the bus words of one chunk sit in RAM. A
+/// synchronous burst covers one chunk, so blocks up to this size transfer
+/// without a pause (DSK-60).
+const CHUNK: usize = 2048;
+
+/// What the synchronous PHY offers in SDTR (TGT-37, TGT-38): the Fast-20
+/// floor at 150 MHz, and an offset the joined 8-entry TX FIFO of the REQ
+/// state machine holds, so the DMA never overruns it.
+pub const SYNC_LIMITS: scsi_target::SyncLimits = scsi_target::SyncLimits {
+    min_period: 21,
+    max_offset: 8,
+    max_width_exponent: 0,
+};
 
 const PHASE_LINES: u32 = 1 << pins::OCD_ISEL | 1 << pins::OMSG_IBSY | 1 << pins::OIO_IIO;
 
@@ -120,6 +133,20 @@ pub struct V2TargetPhy<'d> {
     send_cfg: Config<'d, PIO0>,
     recv_cfg: Config<'d, PIO0>,
     sel_cfg: Config<'d, PIO0>,
+    /// SM0 runs `sync_req`, SM1 `sync_ack` in synchronous DATA phases.
+    sync_req_cfg: Config<'d, PIO0>,
+    sync_ack_cfg: Config<'d, PIO0>,
+    /// Address of `sync_req` and its unpatched instructions.
+    sync_req_origin: u8,
+    sync_req_code: [u16; 2],
+    /// PIO clock divider of the asynchronous programs, and the clock it
+    /// gives.
+    base_divider: u16,
+    pio_hz: u32,
+    /// The current synchronous agreement: pulse shape and offset.
+    sync: Option<(SyncTiming, usize)>,
+    /// Second channel of the synchronous transfers.
+    dma2: dma::Channel<'d>,
     data: [Pin<'d, PIO0>; 9],
     req: Pin<'d, PIO0>,
     dma: dma::Channel<'d>,
@@ -149,6 +176,7 @@ impl<'d> V2TargetPhy<'d> {
     pub fn new(
         pio: Pio<'d, PIO0>,
         dma: dma::Channel<'d>,
+        dma2: dma::Channel<'d>,
         p: Pins<'d>,
         reset: ResetSense<'d>,
     ) -> Self {
@@ -204,25 +232,41 @@ impl<'d> V2TargetPhy<'d> {
         let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &data[i]);
 
         let sys_hz = embassy_rp::clocks::clk_sys_freq();
-        let divider = FixedU32::from_num(sys_hz.div_ceil(PIO_MAX_HZ).max(1));
+        let base_divider = sys_hz.div_ceil(PIO_MAX_HZ).max(1) as u16;
+        let divider = FixedU32::from_num(base_divider);
+        // The sync ACK sampler needs the data and ACK pins without the
+        // two-cycle synchronizer delay (TGT-28 hold times).
+        let bypass = u32::from(bus::WORD_MASK) | 1 << pins::OACK_IACK;
+        common.set_input_sync_bypass(bypass, bypass);
 
-        let send_cfg = configure(
+        let (send_cfg, _) = configure(
             &mut common,
             &pins::target::send(),
             &data_refs,
             &req,
             divider,
         );
-        let recv_cfg = configure(
+        let (recv_cfg, _) = configure(
             &mut common,
             &pins::target::receive(),
             &data_refs,
             &req,
             divider,
         );
-        let sel_cfg = configure(
+        let (sel_cfg, _) = configure(
             &mut common,
             &pins::target::select(),
+            &data_refs,
+            &req,
+            divider,
+        );
+        let sync_req = pins::target::sync_req();
+        let sync_req_code = [sync_req.program.code[0], sync_req.program.code[1]];
+        let (sync_req_cfg, sync_req_origin) =
+            configure(&mut common, &sync_req, &data_refs, &req, divider);
+        let (sync_ack_cfg, _) = configure(
+            &mut common,
+            &pins::target::sync_ack(),
             &data_refs,
             &req,
             divider,
@@ -241,6 +285,14 @@ impl<'d> V2TargetPhy<'d> {
             send_cfg,
             recv_cfg,
             sel_cfg,
+            sync_req_cfg,
+            sync_ack_cfg,
+            sync_req_origin,
+            sync_req_code,
+            base_divider,
+            pio_hz: sys_hz / u32::from(base_divider),
+            sync: None,
+            dma2,
             data,
             req,
             dma,
@@ -415,6 +467,16 @@ impl<'d> V2TargetPhy<'d> {
     async fn send_phase(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
         self.enter_phase(phase).await?;
+        if let (Phase::DataIn, Some((timing, offset))) = (phase, self.sync) {
+            for chunk in data.chunks(CHUNK) {
+                for (w, &b) in self.words.iter_mut().zip(chunk) {
+                    *w = u32::from(bus::LEVELS[usize::from(b)]);
+                }
+                self.sync_burst(true, chunk.len(), timing, offset).await?;
+            }
+            self.phase_end = Instant::now();
+            return Ok(());
+        }
         // A stalled state machine keeps driving its side-set, so only the
         // one in use may run (SM1 would hold REQ released over SM0).
         self.recv.set_enable(false);
@@ -442,15 +504,28 @@ impl<'d> V2TargetPhy<'d> {
         if buf.is_empty() {
             return Ok(());
         }
-        self.send.set_enable(false);
-        start(&mut self.recv, &self.recv_cfg);
-        self.recv.tx().push((buf.len() - 1) as u32);
+        let sync = match (phase, self.sync) {
+            (Phase::DataOut, Some(agreement)) => Some(agreement),
+            _ => None,
+        };
+        if sync.is_none() {
+            self.send.set_enable(false);
+            start(&mut self.recv, &self.recv_cfg);
+            self.recv.tx().push((buf.len() - 1) as u32);
+        }
         let mut parity_ok = true;
         for chunk in buf.chunks_mut(CHUNK) {
-            let words = &mut self.words[..chunk.len()];
-            let xfer = self.recv.rx().dma_pull(&mut self.dma, words, false);
-            guarded(xfer, &mut self.rst, filter).await?;
-            for (b, &w) in chunk.iter_mut().zip(words.iter()) {
+            match sync {
+                Some((timing, offset)) => {
+                    self.sync_burst(false, chunk.len(), timing, offset).await?
+                }
+                None => {
+                    let words = &mut self.words[..chunk.len()];
+                    let xfer = self.recv.rx().dma_pull(&mut self.dma, words, false);
+                    guarded(xfer, &mut self.rst, filter).await?;
+                }
+            }
+            for (b, &w) in chunk.iter_mut().zip(self.words.iter()) {
                 let levels = w as u16;
                 *b = bus::byte_of(levels);
                 parity_ok &= bus::parity_ok(levels);
@@ -462,6 +537,87 @@ impl<'d> V2TargetPhy<'d> {
         } else {
             Err(BusError::Parity)
         }
+    }
+
+    /// One synchronous burst of `n` bytes (TGT-27, TGT-28, TGT-37). DATA
+    /// IN sends `words[..n]`; DATA OUT samples into `words[..n]`.
+    ///
+    /// SM1 runs `sync_ack`, one RX word per ACK. SM0 runs `sync_req` with
+    /// its REQ halves patched for the agreement, one REQ per TX word. The
+    /// first `offset` words go into SM0 up front; after that, both DMA
+    /// channels are paced by SM1's RX DREQ, each keeping its own count of
+    /// it: the second channel drains SM1 (into `words` or nowhere) and the
+    /// first feeds SM0 one more word (data or a token) per ACK. So at most
+    /// `offset` REQs are ever waiting for their ACK, and the burst is done
+    /// when the last ACK has been counted.
+    async fn sync_burst(
+        &mut self,
+        data_in: bool,
+        n: usize,
+        timing: SyncTiming,
+        offset: usize,
+    ) -> Result<(), BusError> {
+        let filter = self.cycles_100ns * 5;
+        self.send.set_enable(false);
+        self.recv.set_enable(false);
+
+        // REQ pulse shape for this agreement.
+        let pio = embassy_rp::pac::PIO0;
+        let bits = pins::target::SYNC_REQ_SIDE_SET_BITS;
+        let origin = usize::from(self.sync_req_origin);
+        for (index, delay) in [
+            (pins::target::SYNC_REQ_NEGATE, timing.negate_delay()),
+            (pins::target::SYNC_REQ_ASSERT, timing.assert_delay()),
+        ] {
+            let instr = with_delay(self.sync_req_code[index], bits, delay);
+            pio.instr_mem(origin + index)
+                .write(|w| w.set_instr_mem(instr));
+        }
+        self.sync_req_cfg.clock_divider = FixedU32::from_num(self.base_divider * timing.divider);
+
+        start(&mut self.recv, &self.sync_ack_cfg);
+        self.send.restart();
+        self.send.set_config(&self.sync_req_cfg);
+        self.send.set_enable(false);
+        self.send.clear_fifos();
+        let preload = offset.min(n);
+        for i in 0..preload {
+            let w = if data_in { self.words[i] } else { 0 };
+            self.send.tx().push(w);
+        }
+
+        let treq = self.recv.rx_treq();
+        let rx = self.recv.rx_fifo_ptr();
+        let tx = self.send.tx_fifo_ptr();
+        // SAFETY: the FIFO pointers belong to the state machines this PHY
+        // owns, and both transfers end (or are dropped, which aborts them)
+        // before `words` is touched again.
+        let (feed, drain) = unsafe {
+            let feed = (n > preload).then(|| {
+                if data_in {
+                    self.dma.write(&self.words[preload..n], tx, treq, false)
+                } else {
+                    self.dma.write_zeros::<u32>(n - preload, tx, treq)
+                }
+            });
+            let drain = if data_in {
+                self.dma2.read_discard::<u32>(rx, n, treq)
+            } else {
+                self.dma2
+                    .read(rx as *const u32, &mut self.words[..n], treq, false)
+            };
+            (feed, drain)
+        };
+        self.send.set_enable(true);
+        let feed = async {
+            if let Some(f) = feed {
+                f.await;
+            }
+        };
+        let result = guarded(join(feed, drain), &mut self.rst, filter).await;
+        self.send.set_enable(false);
+        self.recv.set_enable(false);
+        result.map(|_| ())
     }
 
     /// Releases every bus signal: BSY, and with it the control drivers,
@@ -524,9 +680,19 @@ impl TargetPhy for V2TargetPhy<'_> {
         self.atn.is_low()
     }
 
-    fn set_transfer_mode(&mut self, _period: u8, offset: u8, width_exponent: u8) {
-        if offset != 0 || width_exponent != 0 {
-            warn!("synchronous and wide transfers are not implemented; staying asynchronous");
+    fn set_transfer_mode(&mut self, period: u8, offset: u8, width_exponent: u8) {
+        self.sync = match offset {
+            0 => None,
+            o => match sync_timing(period, self.pio_hz) {
+                Some(t) => Some((t, usize::from(o))),
+                None => {
+                    warn!("no REQ timing for period {}; asynchronous", period);
+                    None
+                }
+            },
+        };
+        if width_exponent != 0 {
+            warn!("wide transfers are not supported on this board");
         }
     }
 
@@ -556,7 +722,7 @@ fn configure<'d>(
     data: &[&Pin<'d, PIO0>; 9],
     req: &Pin<'d, PIO0>,
     divider: FixedU32<fixed::types::extra::U8>,
-) -> Config<'d, PIO0> {
+) -> (Config<'d, PIO0>, u8) {
     let loaded = common.load_program(&p.program);
     let mut cfg = Config::default();
     match p.side_set_base {
@@ -583,7 +749,10 @@ fn configure<'d>(
     cfg.shift_in = shift(p.shift_in);
     cfg.shift_out = shift(p.shift_out);
     cfg.clock_divider = divider;
-    cfg
+    if p.join_tx {
+        cfg.fifo_join = FifoJoin::TxOnly;
+    }
+    (cfg, loaded.origin)
 }
 
 fn shift(s: Shift) -> ShiftConfig {

@@ -36,7 +36,10 @@ impl LogicalUnit for RamDisk {
             device_type_modifier: 0,
             version: 2,
             response_format: 2,
-            capabilities: Capabilities::default(),
+            capabilities: Capabilities {
+                synchronous: true,
+                ..Capabilities::default()
+            },
             vendor: b"SPORK",
             product: b"RAMDISK",
             revision: env!("CARGO_PKG_VERSION").as_bytes(),
