@@ -3,17 +3,15 @@
 Prefixes: **CFG-** configuration, **PLT-** platform, **PNL-** front panel
 (part of the platform), **INI-** initiator mode.
 
-This document describes the externally observable behavior of the existing
-BlueSCSI v2 / Ultra firmware (release line `2026.08.18-dev`, main branch) as
-requirements for the reimplementation. Behavior that exists only on
-unmerged development branches is marked **[branch]**. Treat those
-requirements as candidate features, not as compatibility obligations.
+This document specifies configuration, platform support, the front panel
+and initiator mode of the firmware. The front panel (§2.17), tape imaging
+and DAT audio imaging (§3.7) are candidate features: they are specified so
+they can be implemented, and the other requirements do not depend on them.
 
 "Shall" marks a requirement. "Informative" marks background the implementer
-needs, but which is not itself a requirement. Where the existing firmware
-behaves in a way that is probably a defect, the requirement states the
-intended behavior, and the open question at the end records what the
-existing firmware actually does.
+needs, but which is not itself a requirement. Questions that remain open are
+collected in `open-questions.md` and referenced as "open question
+OQ-PLT-n".
 
 Related documents: SCSI target protocol (TGT-), block and optical devices
 including the ROM drive and CD audio playback (DSK-, CDR-), tape, printer,
@@ -116,10 +114,10 @@ network and Toolbox (TAP-, PRN-, NET-, TBX-).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `System` | string | empty | System preset (§1.5). Unknown name: log `Unknown System preset name <x>, using default settings`. |
-| `Quirks` | int | 1 (Apple) | Host quirks profile (§1.13). |
+| `Quirks` | int | 1 (Apple) | Host quirks profile (§1.13). The Apple default serves classic Macintosh hosts, the largest user group (CFG-130). |
 | `SelectionDelay` | int ms | 255 | Delay after selection before responding. 255 = automatic: 1 ms when the host has not shown SCSI-2 behavior, otherwise 0. 0 = none. Any other value = that many ms. The XEBEC quirk always uses 1 ms. |
 | `MaxSyncSpeed` | int MB/s | 20 | Highest synchronous rate offered. <5: asynchronous only; <10: Fast-5 cap; <20: Fast-10 cap; ≥20: Fast-20. |
-| `PhyMode` | int | 0 | Accepted and logged. Has no effect. |
+| `PhyMode` | int | 0 | Accepted and logged so existing configuration files load without error. Has no effect. |
 | `InitPreDelay` | int ms | 0 | Delay after SD mount and reclock, before SCSI initialization. |
 | `InitPostDelay` | int ms | 0 | Delay after SCSI initialization. |
 | `EnableUnitAttention` | bool | No | Report UNIT ATTENTION after reset and medium change (TGT-). |
@@ -135,7 +133,7 @@ network and Toolbox (TAP-, PRN-, NET-, TBX-).
 | `USBMassStoragePresentImages` | bool | No | In card-reader mode, present the configured images as USB LUNs instead of the raw SD card. |
 | `InvertStatusLED` | bool | No | Invert the status LED polarity. |
 | `DisableStatusLED` | bool | No | Turn the status LED off permanently. Logs `-- DisableStatusLED = Yes`. |
-| `SpeedGrade` | string | `Default` | MCU clock profile (PLT-CLK). |
+| `SpeedGrade` | string | `Default` | MCU clock profile (PLT-041). |
 | `MaxBusWidth` | int | Ultra Wide: 1; others: 0 | 0 = 8-bit; 1 = 16-bit. Values above what the board supports are clamped with a log line. |
 | `PhaseChangeDelay` | int µs | 0 | Extra delay on every bus phase change. 0 = automatic: 100 µs when the host has not shown SCSI-2 behavior. |
 | `DataPhaseDelay` | int µs | 0 | Delay before entering DATA IN or DATA OUT. 0 = automatic: 400 µs when the host has not shown SCSI-2 behavior. |
@@ -146,23 +144,23 @@ network and Toolbox (TAP-, PRN-, NET-, TBX-).
 | `DebugLogMask` | int bitmask | all IDs | With debug on, only log debug messages for selected targets whose bit is set. Masked to N bits. |
 | `DebugIgnoreBusyFree` | bool | No | With debug on, suppress BUS_FREE/BUS_BUSY trace lines. |
 | `DisableROMDrive` | bool | No | Do not activate a programmed ROM drive (DSK-). |
-| `ROMDriveSCSIID` | int 0–7 | from ROM header | Override the ROM drive SCSI ID. |
-| `EnableToolbox` | bool | Yes | Enable the BlueSCSI Toolbox vendor commands (TBX-). |
+| `ROMDriveSCSIID` | int 0 to N−1 | from ROM header | Override the ROM drive SCSI ID. A value outside the board's ID range is logged and ignored. |
+| `EnableToolbox` | bool | Yes (No under the `AS400` preset) | Enable the BlueSCSI Toolbox vendor commands (TBX-). |
 | `ToolBoxSharedDir` | path | `/shared` | Toolbox shared-file directory (TBX-). |
 | `WiFiSSID` | string ≤ 32 | empty | Wi-Fi network (NET-). Logged. |
-| `WiFiPassword` | string ≤ 63 | empty | Wi-Fi passphrase (NET-). Logged as `[set]`. |
+| `WiFiPassword` | string ≤ 64 | empty | Wi-Fi passphrase of 8–63 characters, or a 64-hex-digit PSK (NET-). Logged as `[set]`. |
 | `WiFiSecurity` | `WPA2`, `WPA2AES`, `WPA3`, `WPA3WPA2` | `WPA2` | Wi-Fi security mode (NET-). Unknown values log a message and use WPA2. |
 | `WiFiMACAddress` | `xx:xx:xx:xx:xx:xx` | chip default | MAC address override (NET-). A malformed value logs `Invalid WiFiMACAddress format` and is ignored. |
 | `SCAModelLEDEnable` | bool | No | Ultra Wide SCA model only: drive the activity LED through the SCA connector's LED line (§1.12). |
 | `DisableI2C` | bool | No | v2 boards from 2023_09a on: turn off the I2C bus on GPIO16/17 and use those pins as two plain buttons (PLT-BTN). Ignored when initiator mode is active. |
 | `InitiatorMode` | bool | No | Start in initiator mode (§3). |
-| `InitiatorID` | int 0–7 | 7 | Own SCSI ID in initiator mode. |
+| `InitiatorID` | int 0 to N−1 | 7 | Own SCSI ID in initiator mode. |
 | `InitiatorMaxRetry` | int | 5 | Read retries per failed block before skipping a sector. |
 | `InitiatorUseRead10` | bool | auto-detect | Force READ(10) on (Yes) or off (No). Leaving the key out means auto-detect. |
 | `InitiatorIdentify` | bool | Yes | Select with ATN and send IDENTIFY. |
 | `InitiatorVHD` | bool | No | Write fixed-VHD images (§3.5). |
 | `InitiatorImageHandling` | int 0–2 | 1 | What to do when the output file exists: 0 skip, 1 new numbered copy, 2 overwrite. |
-| `InitiatorParity` | bool | Yes | Check parity on data from the target (see INI-OQ). |
+| `InitiatorParity` | bool | Yes | Check parity on data from the target (INI-015). |
 | `InitiatorBusWidth` | int 0–1 | Ultra Wide: 1 | Requested bus width in initiator mode. Setting the key explicitly makes it mandatory (INI-034). |
 | `InitiatorMSC` | bool | No | Expose the targets on the bus as USB mass storage (§3.6). |
 | `InitiatorMSCInitDelay` | int ms | 300 | Delay before entering USB MSC initiator mode. |
@@ -173,10 +171,10 @@ network and Toolbox (TAP-, PRN-, NET-, TBX-).
 
 - **CFG-021** All device keys of §1.4 shall also be accepted in `[SCSI]`.
   There they set the default for every ID.
-- **CFG-022** **[branch]** Front panel builds add `EnableFrontPanel` (bool,
-  default No) (PNL-003). DAT audio initiator builds add `AudioMode`,
-  `AudioFrameSize` and `InitiatorMaxNullFrames` (INI-091). Tape-imaging
-  builds add `Density` (INI-090).
+- **CFG-022** Builds with front panel support add `EnableFrontPanel` (bool;
+  default Yes on Ultra and Ultra Wide, No on v2 boards) (PNL-003). Initiator
+  mode adds `AudioMode`, `AudioFrameSize` and `InitiatorMaxNullFrames`
+  (INI-091) and `Density` (INI-090).
 
 ## 1.4 Per-device keys, section `[SCSIn]`
 
@@ -196,7 +194,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `Serial` | string ≤ 16 | SD card serial | Unit serial number. |
 | `RightAlignStrings` | bool | No | Right-align Vendor, Product and Version in their fields. |
 | `NameFromImage` | bool | No | Take Vendor from the first 8 characters of the image base name and Product from the next 8. |
-| `BlockSize` | int | 512 (2048 optical) | Logical block size. |
+| `BlockSize` | int | 512 (2048 optical) | Logical block size. The supported range is open question OQ-DSK-1 in `open-questions.md`. |
 | `SectorsPerTrack` | int | auto | Geometry reported in MODE SENSE (DSK-). |
 | `HeadsPerCylinder` | int | auto | Geometry reported in MODE SENSE. |
 | `PrefetchBytes` | int | 8192 | Read prefetch buffer size. 0 = off; logs `---- Read prefetch disabled`. |
@@ -247,6 +245,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `NeXT` | Quirks = None; SectorsPerTrack = 139; HeadsPerCylinder = 4 |
 | `PC-9801-55` | Quirks = PC-9801-55; EnableSCSI2 = No; SectorsPerTrack = 25; HeadsPerCylinder = 8; default Vendor = `NECBLUE` (the host requires Vendor to start with `NEC`) |
 | `Generic` | Quirks = None |
+| `AS400` | Quirks = AS/400; EnableUnitAttention = Yes; EnableSCSI2 = Yes; EnableToolbox = No (IBM AS/400 hosts, TGT- Section 16) |
 
 - **CFG-041** When a non-empty known preset is active, the firmware shall
   log `Using system preset "<name>"`.
@@ -350,18 +349,23 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 - **CFG-073** The character after the prefix shall be the SCSI ID
   character. On narrow builds only `0`–`7` are valid. On Ultra Wide
   `0`–`9` and `A`–`F` are valid. `HD10` is ID 1, LUN 0; ID 10 is written
-  `HDA0` or `HDA`.
+  `HDA0` or `HDA`. A letter `A`–`F` counts as an ID character only when it
+  is followed by a digit, a non-alphanumeric character or the end of the
+  name, so `HDfoo.img` and `CDaudio.iso` carry no ID (DSK-14).
   - If the name has more than 2 characters but the third is not a valid ID
     character, the firmware shall assign IDs from a counter that starts at
-    0 and goes up by one per such file. It then logs
-    `Some images did not specify a SCSI ID. Last file will be used at ID <n>`.
+    0 and goes up by one per such file (open question OQ-PLT-1). It then
+    logs `Some images did not specify a SCSI ID. Last file will be used at
+    ID <n>`.
   - If the name has exactly 2 characters, the ID shall be 1.
-- **CFG-074** The fourth character is the LUN digit. Only LUN 0 is
-  supported. Any other digit shall be treated as LUN 0.
+- **CFG-074** The fourth character, when it is a digit, is the LUN digit.
+  Only LUN 0 is supported (TGT-2). A non-zero LUN digit shall be treated as
+  LUN 0 and logged as `-- LUN <d> in <name> is not supported, using LUN 0`.
 - **CFG-075** Block size: if the name contains `_`, the decimal number
-  right after the first `_` shall be the block size, provided it is
-  between 8 and 65536 inclusive. Example: `HD10_512.hda` gives ID 1, LUN 0,
-  512 bytes. Otherwise CFG-012 applies.
+  right after the first `_` shall be the block size, provided it lies in
+  the supported block size range (open question OQ-DSK-1
+  in `open-questions.md`). Example: `HD10_512.hda` gives ID 1, LUN 0, 512
+  bytes. Otherwise CFG-012 applies.
 - **CFG-076** Files with these extensions shall be ignored silently:
   `.rom_loaded`, `.cue`, `.txt`, `.rtf`, `.md`, `.nfo`, `.pdf`, `.doc`,
   `.ini`, `.mid`, `.midi`, `.aiff`, `.mp3`, `.m4a`, `.ori`. Files with
@@ -534,7 +538,10 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 ## 1.13 Quirks selection
 
 - **CFG-130** `Quirks` shall select one host compatibility profile for all
-  devices. The profile's behavior is specified in TGT-, DSK-, TAP-.
+  devices. The profile's behavior is specified in TGT-, DSK-, TAP-. The
+  default is Apple (1), because classic Macintosh hosts are the most common
+  hosts and need the Apple INQUIRY identities and mode page 30h; other
+  hosts select their profile with `Quirks` or `System`.
 
 | Value | Name |
 |---|---|
@@ -546,6 +553,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | 16 | X68000 |
 | 32 | EWSD |
 | 64 | PC-9801-55 |
+| 128 | AS/400 (TGT- Section 16) |
 
 - **CFG-131** With Quirks = Apple, at image open, the firmware shall check
   each fixed-disk image unless `DisableMacSanityCheck` is set:
@@ -590,11 +598,14 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
   period, and `boot_with_offset_value` that offset, for every negotiation.
   The period shall be raised to the nearest value the PHY can sustain,
   with a log line.
-- **CFG-143** The per-mode cycle-count keys tune the existing PIO
-  implementation. The reimplementation shall accept the file and all its
-  keys and apply `clk_hz`, the PLL values and the forced sync settings. It
-  may map the remaining keys onto its own PHY or ignore them, logging that
-  they were ignored (CFG-OQ-3).
+- **CFG-143** The firmware shall accept the file and all its keys and
+  apply `clk_hz`, the PLL values, the forced sync settings and the
+  `[scsi_20]`, `[scsi_10]` and `[scsi_5]` `max_sync` floors. The cycle-count
+  keys (`req_delay_cc`, `delay0_cc`, `delay1_cc`, the `*_adjust_cc` keys,
+  `read_delay1_cc`, `delay_100ns_cycles`, `clk_period_ps`) and the `[sdio]`
+  and `[audio]` divider keys describe PIO programs of a particular PHY
+  design; the firmware shall apply those its PHY has an equivalent for and
+  log each key it ignores as `-- bluescsi_timings.ini: <key> ignored`.
 
 ---
 
@@ -649,8 +660,8 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
     - log `I2C not supported on this rev of hardware` (debug);
     - turn initiator mode off;
     - read buttons from the option switch lines;
-    - send the log to UART0 TX on GPIO16 at 115200 baud, except on S/PDIF
-      builds.
+    - send the log to UART0 TX on GPIO16, except on S/PDIF builds
+      (PLT-075a).
   - S/PDIF builds on 2023_09a and later log
     `SPDIF Mode Enabled - I2C Disabled`. Other builds log `I2C Supported`.
 - **PLT-012** Ultra and Ultra Wide have no earlier revision. They always
@@ -721,7 +732,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - SD pins: internal pull-ups.
   - DATA_DIR, RST output and BSY output: configured first, as outputs at
     the inactive level, before any other SCSI pin. The board has external
-    pull-ups on these.
+    pull-ups on these. The inactive level of DATA_DIR is the receive
+    direction (low on boards where high means the board drives the bus), so
+    the transceiver never drives the bus while the data GPIOs are still
+    inputs. DATA_DIR shall be set to drive only immediately before the
+    firmware drives data onto the bus.
 
 ### 2.3.2 Ultra (RP2350B, narrow)
 
@@ -751,7 +766,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | 29 | RST output; high asserts RST (inverted) |
 | 30 | status LED |
 | 31 | UART0 TX (debug) |
-| 32–35 | [branch] front panel SPI0: 32 RX, 33 CS, 34 SCK, 35 TX (PNL-020) |
+| 32–35 | front panel SPI0: 32 RX, 33 CS, 34 SCK, 35 TX (PNL-020) |
 | 37 | I2S BCLK |
 | 38 | I2S WS (S/PDIF builds: spare button input) |
 | 39 | I2S DOUT (S/PDIF builds: S/PDIF output) |
@@ -792,10 +807,10 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | 38 | I2S WS |
 | 39 | I2S DOUT |
 | 40 | status LED; also defined as the debug UART pin |
-| 41, 44, 46, 47 | [branch] front panel SPI1: 41 CS, 44 RX, 46 SCK, 47 TX |
+| 41, 44, 46, 47 | front panel SPI1: 41 CS, 44 RX, 46 SCK, 47 TX (open question OQ-PLT-3) |
 | 42 | I2C1 SDA (I/O expander 0x20, SCA expander 0x22/0x21) |
 | 43 | I2C1 SCL |
-| 44 | reserved for a future eject button |
+| 44 | reserved for a future eject button (also listed as panel SPI RX; open question OQ-PLT-3) |
 
 - **PLT-031** Ultra Wide shall calculate SCSI parity in software: odd
   parity per byte, DBP for DB0–7 and DBP1 for DB8–15.
@@ -817,8 +832,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | Ultra, Ultra Wide | 155.25 MHz |
 
 - **PLT-041** `SpeedGrade` names are case-insensitive. An unknown name
-  logs that it doesn't match any speed grade and uses `Default`. Grades map
-  to system clocks as follows ("–" means no reclock):
+  logs that it doesn't match any speed grade and uses `Default`. Every
+  clock profile the firmware supports shall be selectable by a name. Grades
+  map to system clocks as follows ("–" means no reclock):
 
 | Grade | RP2040 | RP2350 (Pico 2 builds) | Ultra / Ultra Wide |
 |---|---|---|---|
@@ -828,7 +844,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | `C` | 133 MHz | 175 MHz | 175 MHz |
 | `AudioSPDIF` | 203.2 MHz | 203.2 MHz | 203.2 MHz |
 | `AudioI2S` | 203.2 MHz | 203.2 MHz | 155.25 MHz |
-| `WifiRM2` | 125 MHz | 125 MHz | 150 MHz |
+| `WifiRM2` | 150 MHz | 150 MHz | 150 MHz |
+| `Base203` | 203.2 MHz | 203.2 MHz | 203.2 MHz |
+| `Base155` | 155.25 MHz | 155.25 MHz | 155.25 MHz |
 | `Custom` | from `bluescsi_timings.ini` (CFG-140) | same | same |
 
 - **PLT-042** On Ultra with a detected RM2 module, the firmware shall
@@ -879,12 +897,13 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | Fast-5 | 80 ns | 25 ns |
 
   - At each clock, the device shall not offer a synchronous period shorter
-    than it can sustain on DATA OUT. The existing receive path needs about
-    15 clock cycles per byte on RP2040 and 13 on RP2350 narrow. That gives
-    ~16.7 MB/s (60 ns period) on RP2040 and ~19 MB/s (52 ns) on RP2350 at
-    about 250 MHz.
+    than it can sustain on DATA OUT. A PIO receive path of about 15 clock
+    cycles per byte on RP2040 and 13 on RP2350 narrow gives ~16.7 MB/s
+    (60 ns period) on RP2040 and ~19 MB/s (52 ns) on RP2350 at about
+    250 MHz.
   - Base sync period limits per clock: Fast-20 12 (48 ns), or 14 (56 ns)
-    at 155.25 MHz; Fast-10 25 (100 ns); Fast-5 50 (200 ns).
+    at 155.25 MHz; Fast-10 25 (100 ns); Fast-5 50 (200 ns) at every clock,
+    including TurboMax (TGT-38).
 
 ## 2.5 SD card (PLT-SD)
 
@@ -939,11 +958,17 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   4. Set bit 0 to 1.
   5. Wait 30 ms.
   6. Hand the SDIO lines back to the PIO.
-- **PLT-054** Informative: SD clock rates.
-  - v2: the data clock is the system clock divided by 5. That is 40.6 MHz
-    at 203.2 MHz (about 20 MB/s) and 31 MHz at 155.25 MHz.
-  - Ultra: the default and high-speed waveforms divide by 5 and the UHS
-    waveform by 3. UHS is only selected above 240 MHz, where it gives about
+- **PLT-054** SD clock rates:
+  - The SD data clock shall not exceed 25 MHz unless the card has been
+    switched to High Speed (SDR25, up to 50 MHz) with CMD6, or to a UHS-I
+    mode (SD Physical Layer Specification, bus speed modes). On v2 boards
+    the firmware shall switch a card that supports High Speed to it before
+    raising the clock above 25 MHz, and otherwise keep the clock at or
+    below 25 MHz.
+  - Informative: on v2 a data clock of the system clock divided by 5 gives
+    40.6 MHz at 203.2 MHz (about 20 MB/s) and 31 MHz at 155.25 MHz. On
+    Ultra the default and high-speed waveforms divide by 5 and the UHS
+    waveform by 3; UHS is only selected above 240 MHz, where it gives about
     84 MHz.
 - **PLT-055** Mounting:
   1. Try the first partition (MBR/GPT) with FAT12/16/32 or exFAT.
@@ -967,6 +992,10 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   0x41 Kingston, 0x6F STMicroelectronics, 0x74 Transcend, 0x76 Patriot,
   0x82 Sony, 0x9C Angelbird, 0xAD Lexar/Raspberry Pi.
 - **PLT-057** No card at boot:
+  - Before waiting for a card, the firmware shall decide between target
+    mode, initiator mode and MSC initiator mode from the hardware switches
+    (CFG-121); without a card the ini file is not available. MSC initiator
+    mode then starts without a card (INI-086).
   - The firmware shall log `No SD card detected, please check SD card slot
     to make sure it is in correctly`. In initiator mode it logs `... imaging
     to SD card not possible` instead.
@@ -1042,6 +1071,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - If the USB reader falls more than the buffer size behind, output shall
     skip ahead to the next line break about 512 bytes past the oldest
     retained byte.
+- **PLT-075a** The UART log shall run at 115200 baud, 8N1, on every board
+  that has a UART log pin, and shall keep that rate across reclocking
+  (the UART divider is recomputed for each system clock).
 - **PLT-076** Bootloader log hand-over:
   - The bootloader shall copy the last up to 2 KiB of its log into a RAM
     region that survives a software reset, marked with a magic value.
@@ -1106,6 +1138,14 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | v2 S/PDIF builds on 2023_09a+ | button 1 = GPIO16 |
 | Ultra, Ultra Wide | no physical buttons; the front panel takes their place |
 
+- **PLT-090a** On pre-09a boards, where buttons share the ATN and ACK input
+  pins, button inputs shall be sampled only while the bus is free (BSY and
+  SEL negated) and the board is not selected. ATN and ACK are negated
+  during bus free, so bus activity cannot look like a button press.
+- **PLT-090b** On 2023_09a and later v2 boards, GPIO16/17 belong to the I2C
+  bus unless `DisableI2C` is set; without `DisableI2C` (and on non-S/PDIF
+  builds) the board has no physical eject buttons, and the front panel
+  (§2.17) is the eject control.
 - **PLT-091** Button states shall be debounced for 50 ms. A press (released
   to pressed) of button b shall eject every removable device (optical,
   removable, MO, floppy, ZIP, tape) whose `EjectButton` mask contains b.
@@ -1147,14 +1187,16 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | `b` | Arm a reboot into the ROM USB (UF2) bootloader; `y` confirms |
 | any other | Clear an armed reboot, logging `Cleared reboot setting` |
 
-  The reboot into mass storage shall write 0x005EEDED to watchdog scratch
-  register 0, wait 200 ms while still serving USB, then do a system reset
-  request, which keeps the scratch register. Informative: a watchdog reset
+  The reboot into mass storage shall, when `y` confirms, write 0x005EEDED
+  to watchdog scratch register 0, wait 200 ms while still serving USB, then
+  do a system reset request, which keeps the scratch register. Pressing `m`
+  alone shall not write the magic. Informative: a watchdog reset
   can power-cycle some boards (Ultra Wide) and lose the scratch value.
 - **PLT-103** Entering USB mass-storage (card reader) mode:
   - Card-reader mode shall be entered at most once per power-up, during
-    the first boot initialization and not in initiator mode, when at least
-    one of these holds:
+    the first boot initialization, when at least one of these holds.
+    Initiator mode (from the ini file or a switch) is decided first, and
+    card-reader mode shall not be entered when initiator mode is enabled.
     - the scratch magic is set (it is cleared on reading);
     - `EnableUSBMassStorage` is true;
     - `USBMassStoragePresentImages` is true.
@@ -1210,7 +1252,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     match in directory order is used.
   - It logs `Found firmware package <name>`.
 - **PLT-111** Inside the package, the firmware shall find a **stored
-  (uncompressed)** zip entry for its own build. The entry name must:
+  (uncompressed)** zip entry for its own build. An entry whose compression
+  method (local header offset 8) is not 0 (stored) shall be skipped with a
+  log line naming it. The entry name must:
   - start with the build's name prefix (PLT-001); and
   - be exactly as long as the prefix plus 23 characters, e.g.
     `BlueSCSI_Ultra_Wide_2026-08-18_1a2b3c4.bin`.
@@ -1234,9 +1278,12 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     reset.
   - It mounts the SD card over SDIO, with one retry and the no-partition
     fallback.
-  - It looks in the SD root for the first file whose name starts with the
-    build's name prefix and ends in `bin`. It logs `Bootloader version:
-    <date> <time> <platform>` and `Looking for firmware: <prefix>*.bin`.
+  - It looks in the SD root for the first file whose name is either
+    `<prefix>.bin` or `<prefix>` followed by exactly 23 characters ending
+    in `.bin` (the naming rule of PLT-111), case-insensitively. Names of
+    any other length are not candidates, so another build's image with a
+    longer prefix never matches. It logs `Bootloader version: <date> <time>
+    <platform>` and `Looking for firmware: <prefix>*.bin`.
 - **PLT-114** Firmware image layout:
   - The `.bin` is a raw image of flash starting at flash offset 0, with
     the bootloader in the first 128 KiB.
@@ -1244,8 +1291,8 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     4 KiB sectors (erase, program, read back and verify). The final short
     page is padded with 0xFF.
   - The LED toggles on every page.
-  - It shall reject a file that is not larger than 128 KiB, or larger than
-    1 MiB (see PLT-OQ-5).
+  - It shall reject a file that is not larger than 128 KiB, or larger
+    than the build's main firmware region (PLT-120).
   - It shall reject an image whose first word at offset 128 KiB is not an
     initial stack pointer in SRAM (byte 3 = 0x20) or whose second word is
     not a reset vector in flash (byte 7 = 0x10). It logs `Invalid firmware
@@ -1263,7 +1310,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 - **PLT-117** Updates can also be done over USB: the `b` console command or
   the BOOTSEL button starts the ROM UF2 bootloader, and the user drags the
   build's `.uf2` file onto it.
-- **PLT-118** **[branch]** On front-panel builds the update package may
+- **PLT-118** On builds with front panel support the update package may
   also carry the panel firmware (PNL-089).
 
 ## 2.11 Flash layout
@@ -1279,7 +1326,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 - **PLT-121** ROM drive storage format:
   - A 4 KiB header page followed by the image data.
   - The header starts with the 8-byte magic `ROMDRIVE`, then:
-    - SCSI ID (int32, valid 0–7);
+    - SCSI ID (int32, valid 0 to N−1 of the board; another value makes
+    the ROM drive use ID from `ROMDriveSCSIID` or, without it, fail to
+    activate with a log line);
     - image size in bytes (uint32);
     - block size (uint32);
     - device type (uint32, CFG-030 numbering);
@@ -1341,6 +1390,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | Ultra, Ultra Wide | I2S to an external DAC on GPIO37 (BCLK), 38 (WS) and 39 (DOUT). 16-bit stereo at 44.1 kHz, generated by a PIO (block 2 on RP2350). |
 | other builds | none |
 
+  Ultra Wide has no S/PDIF output: its GPIO30/31 carry SCSI I/O and C/D.
   CD audio playback behavior is specified in CDR-.
 - **PLT-141** At audio setup:
   - S/PDIF builds log `BlueSCSI CD Audio Enabled - Use SPDIF on I2C SCL
@@ -1356,7 +1406,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 - **PLT-143** Sample encoding (S/PDIF biphase coding or I2S volume scaling)
   shall run on core 1, double-buffered, fed by DMA. Audio buffers are
   refilled from the SD card in the main loop.
-- **PLT-144** **[branch]** When initiator mode is enabled on an S/PDIF
+- **PLT-144** When initiator mode is enabled on an S/PDIF
   build, the S/PDIF state machine and pin shall be released and audio shall
   stay off, because the initiator read accelerator needs that PIO.
 
@@ -1404,20 +1454,16 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 
 ## 2.16 Test mode
 
-- **PLT-170** The current firmware has no self-test or manufacturing test
-  mode. **[branch, 2023]** An older branch read `[SCSI] TestMode`,
-  `PreTest` and `TestBlinkLength` (ms, default 500; 8 ms in pre-test). It
-  toggled every SCSI control line and each data bit in turn for probing
-  and automated board testing. The reimplementation's test features are
-  specified in TST-/DIA-.
+- **PLT-170** Self-test and manufacturing test features are specified in
+  TST- and DIA- (`new-capabilities.md`).
 
 ---
 
-## 2.17 Front panel (PNL-) [branch]
+## 2.17 Front panel (PNL-)
 
-This section describes the front panel support on the `frontpanel-pr`
-development branch. It drives an external ESP32-C3 "open-retro-storage
-front panel". Panel firmware v0.5.0 is the pinned version.
+The front panel is an external ESP32-C3 "open-retro-storage front panel".
+Panel firmware v0.5.0 is the pinned counterpart; the wire format of this
+section is the one that firmware implements (protocol version 1).
 
 **Terms.** The **panel** is the ESP32 board. It is always the bus master,
 has its own display, controls and Wi-Fi web UI, and runs the
@@ -1434,15 +1480,22 @@ ID. Multi-byte wire values are little-endian unless stated.
 - **PNL-002** The RP2040 wireless and RP2040 S/PDIF builds shall not
   include panel support. The panel needs about 16 KB of static RAM, and on
   the S/PDIF build its clock pin is the S/PDIF output.
-- **PNL-003** `[SCSI] EnableFrontPanel` (bool, default No) shall turn the
-  I2C panel link on v2 on or off. When it is off, GPIO16/17 keep their
-  other uses.
-- **PNL-004** On Ultra and Ultra Wide, the SPI panel link shall start
-  whenever an SD card was present at boot, regardless of
-  `EnableFrontPanel`.
-- **PNL-005** The link shall be set up once per boot: after SD mount and
-  reclocking, before SCSI starts. It is not set up if there was no SD card
-  at boot.
+- **PNL-003** `[SCSI] EnableFrontPanel` (bool) shall turn the panel link
+  on or off on every board. Default: Yes on Ultra and Ultra Wide, whose
+  panel SPI pins have no other use; No on v2 boards, where GPIO16/17 are
+  shared. When it is off, GPIO16/17 keep their other uses.
+- **PNL-004** On Ultra and Ultra Wide, the SPI panel link shall start when
+  `EnableFrontPanel` is on.
+- **PNL-004a** The firmware shall refuse to enable the I2C panel link, logging
+  the reason, when:
+  - the board is pre-09a (GPIO17 is the REQ output there);
+  - the build is an S/PDIF build (GPIO17 is the S/PDIF output);
+  - `DisableI2C` is set (GPIO16/17 are buttons).
+- **PNL-005** The link shall be set up once per boot: after SD mount (or
+  after the no-card wait has started, PLT-057) and reclocking, before SCSI
+  starts. Without an SD card at boot the configuration file is unavailable,
+  so the build default of `EnableFrontPanel` applies. Commands that need
+  the card report their file errors until a card is inserted (PLT-058).
 - **PNL-006** With a non-default `EnableFrontPanel`, the settings dump
   shall show `-- EnableFrontPanel = Yes`.
 - **PNL-007** On a build without panel support with `EnableFrontPanel` set,
@@ -1479,8 +1532,9 @@ ID. Multi-byte wire values are little-endian unless stated.
     async result with no header in between.
   - The async state then returns to IDLE.
 - **PNL-015** A read returns at most the header length, capped at 128
-  bytes for requests ≤ 128 and at 4096 otherwise. Reads past the staged
-  data return 0x00.
+  bytes for sync responses and at 4096 for async results. Reads past the
+  staged data return 0x00. A sync read never takes data from the async
+  result buffer (PNL-029).
 - **PNL-016** Write payload bytes beyond 4096 shall be discarded. The
   payload length used is the smaller of the header length and the bytes
   received. A header write shorter than 5 bytes shall be ignored.
@@ -1507,7 +1561,8 @@ ID. Multi-byte wire values are little-endian unless stated.
   claim the channels, it logs `Panel SPI: Failed to claim DMA channels` and
   leaves the panel disabled.
 - **PNL-022** Transaction phases, set up back to back from interrupt
-  context:
+  context (CS framing and the header-to-data gap: open question
+  OQ-PLT-2):
   1. 5-byte header from the master. The board sends 5 zero bytes at the
      same time.
   2. Read command with non-zero length, other than 0x81: the board sends
@@ -1543,12 +1598,15 @@ Header, 5 bytes:
 - **PNL-028** Read commands (0x80–0x87) shall be answered synchronously
   from interrupt context, without touching the SD card or the SCSI bus.
 - **PNL-029** Sync responses shall use their own 128-byte buffer, separate
-  from the 4096-byte async result buffer.
+  from the 4096-byte async result buffer. A sync read with a length above
+  128 bytes shall return the sync response followed by 0x00 bytes and
+  shall leave the async result buffer and state untouched.
 - **PNL-030** Write commands (0x42–0x7F, bit 6 set) shall be accepted in
   interrupt context, which sets the state to PROCESSING. They run in the
   main loop.
 - **PNL-031** Async state values: 0 IDLE, 1 PROCESSING, 2 READY, 3 ERROR.
-  There is one async result buffer.
+  The state byte of 0x81 carries these four values. There is one async
+  result buffer.
 - **PNL-032** Operation-ready (0x81) returns the state byte, then the
   result size (u16 LE). The size is non-zero only when READY.
 - **PNL-033** A command with an empty result reports READY with size 0. A
@@ -1570,7 +1628,7 @@ Header, 5 bytes:
 
 | Opcode | Command | Arg | Response |
 |---|---|---|---|
-| 0x80 | Poll status | – | 1 byte, always 0x00. 0x01–0x03 are reserved. |
+| 0x80 | Poll status | – | 1 byte, 0x00 (OK). 0x01–0x03 are reserved by the protocol and not sent. |
 | 0x81 | Poll operation ready | – | 3 bytes (PNL-032) |
 | 0x83 | Device status | index | 1 byte: 0 no image, 1 loaded |
 | 0x84 | Panel firmware info | – | 49 bytes (cached result of 0x50) |
@@ -1592,13 +1650,13 @@ Header, 5 bytes:
 |---|---|---|
 | 0 | 1 | Alive marker 0xA5 |
 | 1 | 1 | Protocol version 1 |
-| 2 | 1 | Flags: bit 0 image inserted, bit 1 audio playing (never set), bit 2 tray open/ejected |
-| 3 | 1 | Disc type: 0 none, 1 data CD (any optical target), 4 hard disk (any other type). 2/3 reserved. |
-| 4 | 1 | Audio status, always 0x15 |
+| 2 | 1 | Flags: bit 0 image inserted, bit 1 CD audio playing on this target, bit 2 tray open/ejected |
+| 3 | 1 | Disc type: 0 none, 1 data CD (optical target whose first track is data, or without a cue sheet), 2 audio CD (optical target whose cue sheet has only audio tracks), 3 mixed-mode CD (data and audio tracks), 4 hard disk (any other type) |
+| 4 | 1 | Audio status of this target as READ SUB-CHANNEL reports it (CDR-52): 0x11 playing, 0x12 paused, 0x13 completed, 0x14 error, 0x15 no status |
 | 5 | 1 | Device status: 0 no image, 1 loaded, 6 tray open. 2–5 reserved. |
 | 6 | 1 | Operating mode: 0 target, 1 initiator |
-| 7 | 1 | Current track, always 0 |
-| 8 | 3 | Track position M/S/F, always 0 |
+| 7 | 1 | Current track number while audio plays or is paused, else 0 |
+| 8 | 3 | Current audio position M/S/F (absolute, binary) while audio plays or is paused, else 0 |
 | 11 | 64 | Loaded image name |
 
   The tray-open flag shall be set when the target is enabled, ejectable
@@ -1608,8 +1666,10 @@ Header, 5 bytes:
   detects initiator mode.
 - **PNL-042** 0x85 shall be answered from a per-target snapshot kept by
   the main loop (PNL-098), never from live image state.
-- **PNL-043** 0x86 shall return: the last async opcode, a state byte (1
-  after any async command, 0 after reset), progress 0 and result 0.
+- **PNL-043** 0x86 shall return: the last async opcode, the async state
+  of PNL-031, progress (0 while PROCESSING; for an upload, received bytes
+  × 100 / declared size; 100 once READY or ERROR) and result (0 for READY,
+  1 for ERROR, 0 otherwise).
 - **PNL-044** 0x87 layout:
 
 | Offset | Size | Field |
@@ -1638,7 +1698,7 @@ Header, 5 bytes:
 
 | Opcode | Command | Arg | Payload | Result |
 |---|---|---|---|---|
-| 0x42 | Directory entry count | – | – | 4 bytes, **big-endian** u32 |
+| 0x42 | Directory entry count | – | – | 4 bytes, **big-endian** u32 (the pinned panel firmware reads it big-endian) |
 | 0x43 | Entry info | entry index | – | 68 bytes |
 | 0x44 | Select entry | s16 index; −1 = parent | optional 1 byte: device index | 1 byte code |
 | 0x45 | Current path | – | – | NUL-terminated path |
@@ -1647,7 +1707,7 @@ Header, 5 bytes:
 | 0x48 | Loaded image status | index | – | 216 bytes |
 | 0x49 | Previous image | index | – | empty, or ERROR |
 | 0x4A | Next image | index | – | empty, or ERROR |
-| 0x4B | Load image by name | – | path | empty, or ERROR |
+| 0x4B | Load image by name | – | path, optional 1 byte after the NUL: device index | empty, or ERROR |
 | 0x50 | Check panel firmware | – | – | 49 bytes |
 | 0x51 | Read panel firmware chunk | chunk index (if payload < 4 bytes) | optional u32 byte offset | ≤ 4096 bytes |
 | 0x52 | Start upload | – | size u32, name length u16, name | empty, or ERROR |
@@ -1662,7 +1722,7 @@ Header, 5 bytes:
 | 0x5B | Rename | – | `old\0new\0` | 1 byte |
 | 0x5C | Create empty file | – | path | 1 byte |
 | 0x5D | Make directory | – | path | 1 byte |
-| 0x7F | Reset panel session | – | – | none |
+| 0x7F | Reset panel session | – | – | empty |
 
 - **PNL-046** For an unknown write opcode, the board shall log `Panel:
   Unknown write cmd <n>` and set ERROR.
@@ -1746,7 +1806,8 @@ Header, 5 bytes:
   find the predecessor, wrapping to the last image.
 - **PNL-064** Load by name:
   - Refuses paths with a `..` component and firmware-owned files.
-  - Always loads onto the lowest enabled target.
+  - Loads onto the device index given after the path's NUL, or onto the
+    lowest enabled target when the payload ends at the NUL.
   - Closes an open optical tray after success.
   - Reports ERROR on failure.
 - **PNL-065** The ejectable types shall match the physical button:
@@ -1792,11 +1853,13 @@ Header, 5 bytes:
     zeros, logged as `Panel: SHA256 hardware busy, skipping firmware hash`
     and `Panel: SHA256 calculation failed`.
 - **PNL-074** 0x51 returns up to 4096 bytes from the given byte offset
-  (default arg × 4096). An offset past the end, or an I/O error, reports
+  (default arg × 4096). The byte offset (0x51) and the chunk index (0x58)
+  are the addressing the pinned panel firmware uses for each command. An offset past the end, or an I/O error, reports
   ERROR.
 - **PNL-075** The board shall never flash, check or reboot the panel. The
   panel decides for itself from the version and hash.
-- **PNL-076** Start upload:
+- **PNL-076** Start upload (the u32 size limits uploads to less than
+  4 GiB):
   - The name length must be 1–63 and fully present, otherwise `Panel:
     Invalid filename length` and ERROR. A payload under 6 bytes logs
     `Panel: Invalid upload start payload size` and ERROR.
@@ -1818,8 +1881,9 @@ Header, 5 bytes:
   Abandoned file upload timed out, releasing SHA-256 and file handle`.
 - **PNL-080** Uploads of 512 MiB or more shall still hash correctly.
 - **PNL-081** Start download: close any earlier download, open the path,
-  and return a code (0 OK, 1 not found/bad path, 2 reserved) and the size
-  (u32). Log `Panel: File download started: <path> (<n> bytes)`.
+  and return a code (0 OK, 1 not found/bad path, 2 file too large: 4 GiB or
+  more, which the u32 size cannot express) and the size (u32, 0 for codes
+  1 and 2). Log `Panel: File download started: <path> (<n> bytes)`.
 - **PNL-082** Download chunk:
   - Returns up to 4096 bytes at chunk index × 4096. Past the end, with no
     download active, or on an I/O error it reports ERROR.
@@ -1854,9 +1918,12 @@ Header, 5 bytes:
   - progress 0;
   - result 0.
 - **PNL-087** 0x56 logs `Panel: Firmware update requested, rebooting...`,
-  posts an empty READY result, and reboots about 2 s later.
+  posts an empty READY result, and reboots about 2 s later. A main
+  firmware update from the panel is an update package uploaded to the SD
+  root with 0x52–0x54 followed by 0x56; the reboot applies it (PLT-110).
 - **PNL-088** 0x7F returns the cursor to `/`, closes all panel file
-  handles, clears the snapshot and logs `Panel: Reset`.
+  handles, clears the snapshot, logs `Panel: Reset` and completes as READY
+  with size 0.
 - **PNL-089** Panel firmware in the update package:
   - On panel builds, when processing an update package (PLT-110), the board
     shall first look for a stored entry named exactly
@@ -1880,22 +1947,23 @@ Header, 5 bytes:
     from the pinned panel release.
   - The packager rejects the file unless its first byte is 0xE9 (ESP32
     image magic).
+  - Text in the package that names the panel entry shall name it
+    `bluescsi-frontpanel.bin`.
   - A release build fails if the pinned asset can't be downloaded.
 
 ### 2.17.8 Initiator reporting to the panel
 
 - **PNL-093** Phase values:
-  - 0 idle;
+  - 0 idle: target mode, or initiator mode before the first probe;
   - 1 scanning;
   - 2 imaging;
-  - 3 complete: every ID 0–7 imaged or skipped. Logged once as
-    `Initiator: all SCSI IDs imaged - imaging complete`, after which
-    probing stops;
-  - 4 error.
-
-  0 and 4 are never produced.
+  - 3 complete: every ID 0 to N−1 other than the initiator's own imaged or
+    skipped. Logged once as `Initiator: all SCSI IDs imaged - imaging
+    complete`, after which probing stops;
+  - 4 error: imaging cannot proceed because no usable SD card is present
+    (INI-003).
 - **PNL-094** Per-target status values: 0 not found, 1 found, 2 imaging,
-  3 done, 4 error/skipped.
+  3 done, 4 error/skipped. Each value shall be produced in its state.
 
   Skip reasons:
   - 0 none;
@@ -1917,7 +1985,10 @@ Header, 5 bytes:
     - imaged bitmask for IDs 0–7 (1), including its own bit;
     - last speed in kB/s (2), 0 when idle;
     - image path (32);
-    - reserved (2).
+    - imaged bitmask for IDs 8–15 (1), 0 on narrow buses;
+    - reserved (1).
+
+  In target mode the header shall report phase 0 and current ID 0xFF.
   - Then, for each ID other than its own with status ≠ 0, a 50-byte entry:
     - ID, peripheral type, ANSI version, status (1 byte each);
     - sector count, sector size, sectors done, bad sectors (u32 each);
@@ -1945,7 +2016,7 @@ Header, 5 bytes:
   - The initiator flags the bus busy from selection to bus free and polls
     the panel at the end of each command.
   - On SPI the panel interrupt stays active (PNL-025). On I2C it is
-    suspended during each command (PNL-018).
+    suspended during each command (PNL-018; open question OQ-PLT-4).
 - **PNL-101** The SPI panel interrupt shares priority with the SCSI DMA
   buffer-swap interrupt. Its interrupt-context work shall be limited to
   DMA setup and capturing the CRC.
@@ -1968,7 +2039,7 @@ Header, 5 bytes:
   but not supported.` and stays in target mode.
 - **INI-002** When initiator mode starts:
   - the firmware shall log `SCSI Initiator Mode`;
-  - log the initiator ID (`InitiatorID set to ID <n>`; a value above 7
+  - log the initiator ID (`InitiatorID set to ID <n>`; a value above N−1
     logs an "illegal value" message and uses 7);
   - switch the GPIOs to initiator directions (§2.3);
   - perform a bus reset (INI-018);
@@ -1979,13 +2050,15 @@ Header, 5 bytes:
 - **INI-003** The SD card is needed for imaging. Without one, the firmware
   shall log `No SD card detected, imaging to SD card not possible` and keep
   retrying the mount every 5 s. Imaging starts once a card is present.
-- **INI-004** **[branch]** Front-panel builds report initiator progress to
+- **INI-004** Builds with front panel support report initiator progress to
   the panel (§2.17.8).
 
 ## 3.2 Bus-level behavior
 
 - **INI-010** Selection:
-  1. The initiator shall release all outputs and assert BSY.
+  1. The initiator shall wait until BSY and SEL have both been negated for
+     at least a bus settle delay plus a bus free delay (1.2 µs, SCSI-2
+     5.7.4, 5.7.6, 6.1.1), then release all outputs and assert BSY.
   2. It shall watch the data bus for 10 µs. If any data bit is asserted
      (another device arbitrating), it shall back off: log `bus is busy`
      (debug), release everything, and report "no response". It always
@@ -1997,10 +2070,13 @@ Header, 5 bytes:
      response".
   5. On response it shall release the data bus and then SEL.
 
-  Selection is always done in 8-bit mode. Informative: full SCSI-2
-  arbitration (bus free delay, arbitration delay, priority comparison) is
-  not done. The firmware cannot drive individual data bits during
-  arbitration.
+  Selection is always done in 8-bit mode. The boards drive the data bus
+  as a whole through one direction-controlled transceiver, so they cannot
+  assert only their own ID bit during arbitration; SCSI-2 priority
+  arbitration (SCSI-2 6.1.2) is therefore not performed. Instead the
+  initiator yields whenever another device is on the bus (step 2), which
+  makes it safe on buses with other initiators and makes it lose every
+  contention.
 - **INI-011** With `InitiatorIdentify` on (default), ATN shall be asserted
   before selection.
   - In the first MESSAGE OUT phase, the initiator shall negate ATN before
@@ -2041,7 +2117,8 @@ Header, 5 bytes:
   target leaves the phase: I/O asserted, or C/D or MSG changed.
 - **INI-015** Received data shall be parity-checked (odd parity). A parity
   error shall fail the transfer, which then returns zero bytes.
-  `InitiatorParity = No` shall turn this check off (INI-OQ-1).
+  `InitiatorParity = No` shall turn this check off and log `Initiator Mode
+  Skipping Parity Check.`.
 - **INI-016** Reads with an even length into an even address should use a
   hardware-accelerated receive path. It shall be functionally the same as
   INI-014.
@@ -2074,8 +2151,11 @@ Header, 5 bytes:
 
   This is done when initiator mode starts, and whenever a reset has been
   requested (by the watchdog, PLT-131) before the next command, logging
-  `Executing BUS RESET after aborted command`. RST is active-high at the
-  GPIO on Ultra boards (PLT-025, PLT-030); see INI-OQ-2.
+  `Executing BUS RESET after aborted command`. On Ultra boards the RST
+  output GPIO (29 on Ultra, 36 on Ultra Wide) shall be configured as an
+  output in initiator mode; it is active-high at the GPIO (PLT-025,
+  PLT-030), and the release path shall drive it low. On v2 boards, whether
+  RST can be driven in initiator mode is open question OQ-PLT-5.
 - **INI-019** Waiting for bus free after a command:
   - Release all signals and wait for BSY to be negated.
   - If the target asserts REQ while still busy, read and discard bytes
@@ -2137,18 +2217,19 @@ Header, 5 bytes:
 | 0x00 direct access | Disk, or Removable when the RMB bit is set |
 | 0x05 CD/DVD | Optical |
 | 0x07 optical memory | MO |
-| 0x01 sequential (tape) | Imaged as a direct-access device; see §3.7 for the tape loop |
+| 0x01 sequential (tape) | Tape imaging (INI-090), or DAT audio capture with `AudioMode` (INI-091) |
 | 0x04 write-once | Imaged as a direct-access device |
 | 0x08 media changer | Imaged as a direct-access device |
 | 0x0C disk array | Imaged as a direct-access device |
 | any other | Skipped: `SCSI Peripheral device type id <t> unsupported. Skipping this device`; marked imaged |
 
-  Types imaged as direct-access log `No specific handler for the device
+  Types 0x04, 0x08 and 0x0C log `No specific handler for the device
   type, treating as Direct Access Device.`
-- **INI-036** If the image would be 4 GiB or larger (≥ 0xFFFFFFFF bytes)
-  and the card isn't exFAT, the firmware shall log that the target is too
-  large for the file system, advise exFAT, and mark the target imaged
-  (skipped).
+- **INI-036** If the image would be 4 GiB or larger (more than 0xFFFFFFFF
+  bytes, the FAT32 maximum file size) and the card isn't exFAT, the
+  firmware shall log that the target is too large for the file system,
+  advise exFAT, and mark the target imaged (skipped). Log messages shall
+  not describe a partial image of such a target.
 - **INI-037** READ command selection:
   - Unless `InitiatorUseRead10` is set, the firmware shall test READ(10)
     by reading LBA 0, 1 sector. Success means READ(10) is used.
@@ -2193,7 +2274,8 @@ Header, 5 bytes:
   exists. On exFAT it shall be preallocated to full size; on FAT32 it
   shall not be, so an interrupted copy can't leave a full-size file of
   stale data. If the file can't be created, the firmware shall log `Failed
-  to open file for writing: <name>` and try again on the next pass.
+  to open file for writing: <name>` and try again on the next pass (open
+  question OQ-PLT-7).
 - **INI-045** Imaging start shall be logged as `Starting to copy drive data
   to <name>`.
 
@@ -2239,13 +2321,14 @@ Header, 5 bytes:
     not be asked again, and does so.
   - For VHD output it then appends the VHD footer (§3.5).
   - Finally it closes the file.
-- **INI-053** Once every ID has been imaged or skipped, the initiator shall
-  keep running the scan loop and do nothing else. **[branch]** Front-panel
-  builds stop probing at that point and report "complete".
+- **INI-053** Once every ID other than its own has been imaged or skipped,
+  the initiator shall stop probing, log `Initiator: all SCSI IDs imaged -
+  imaging complete` once, and report phase "complete" to the front panel
+  (PNL-093). It keeps serving USB, the panel and the LED.
 - **INI-055** If `[SCSIn] InitiatorStartSector` is set for the target, the
   copy shall start at that LBA. It is logged as `Using Alternate Start
-  Sector <lba> For SCSI ID <n>`. The file position is not adjusted (see
-  INI-OQ-4).
+  Sector <lba> For SCSI ID <n>`. The file offset for that LBA is open
+  question OQ-PLT-6.
 
 ### 3.3.3 LED and logging
 
@@ -2380,32 +2463,36 @@ Header, 5 bytes:
   the firmware shall log `USB MSC: <n> commands, <kB/s> kB/s` when commands
   were handled. The LED shall be on during each target access.
 - **INI-086** USB MSC initiator mode shall not need an SD card, and SD
-  hot-plug handling shall be off in this mode (see INI-OQ-10).
+  hot-plug handling shall be off in this mode. When it is selected by a
+  hardware switch, it shall start without a card (PLT-057).
 
-## 3.7 Tape imaging and DAT audio [branch]
+## 3.7 Tape imaging and DAT audio
 
-These two features exist only on development branches: `pr388` for tape
-imaging and `initiator-audio` for DAT audio. Both are candidates for the
-reimplementation and are not required for compatibility.
+Both are candidate features (see the introduction).
 
-- **INI-090** **[branch]** Tape imaging (sequential device, type 0x01):
+- **INI-090** Tape imaging (sequential device, type 0x01):
   - The probe shall skip READ CAPACITY and send READ BLOCK LIMITS (0x05)
     instead. Maximum = bytes 1–3, minimum = bytes 4–5. Equal values mean
     fixed-block mode.
   - Output name `TP<i>0_imaged.dat`. No space check; no preallocation.
-  - Before reading, MODE SELECT(6) shall set the density code. The
-    parameter list is 12 bytes: header `00 00 10 08`, block descriptor
-    `<density> 00 00 00 00 00 00 02`. The density comes from `[SCSI]
-    Density` (default 0x80); see INI-OQ-6.
+  - Before reading, MODE SELECT(6) shall select variable-block mode and the
+    density. The parameter list is 12 bytes: header `00 00 10 08`, block
+    descriptor `<density> 00 00 00 00 00 00 00` (block length 0 selects
+    variable-block mode, SCSI-2 10.3.3). The density comes from `[SCSI]
+    Density`; default 0x00 (the drive's default density).
   - Reads shall be variable-block READ(6) commands with the transfer
-    length in bytes. Fixed-block mode is not supported and logs an error.
-  - Each read shall append to the file.
-  - BLANK CHECK after data has been read marks the end of the medium and
-    ends imaging. BLANK CHECK before any data logs `Reload Tape!` and
-    fails.
-  - Other errors shall log the filemark and EOM bits from the sense data,
-    then SPACE (0x11) over one block.
-- **INI-091** **[branch]** DAT audio mode (`[SCSI] AudioMode = Yes`):
+    length in bytes. On a drive reporting min = max (fixed-block only),
+    reads shall be fixed-block READ(6) commands (FIXED = 1) of whole blocks
+    of that length.
+  - Each read shall append the bytes transferred to the file.
+  - BLANK CHECK after data has been read marks the end of data and ends
+    imaging. BLANK CHECK before any data logs `Reload Tape!` and fails.
+  - A read ending with FILEMARK set is not an error: the filemark is
+    already passed (SCSI-2 10.2.4), and reading continues with the next
+    tape file.
+  - Other errors shall log the sense key, ASC/ASCQ and the FILEMARK and EOM
+    bits, then SPACE (0x11) over one block and continue.
+- **INI-091** DAT audio mode (`[SCSI] AudioMode = Yes`):
   - For DDS/DAT drives, the firmware shall skip READ CAPACITY. It reads
     frames of `AudioFrameSize` bytes (default 5822) with variable-length
     READ(6), assuming an unknown length.
@@ -2471,8 +2558,8 @@ reimplementation and are not required for compatibility.
   - The Wi-Fi driver must not claim it. On W modules, Wi-Fi shall be shut
     down when no network device is configured, before initiator mode
     starts.
-  - **[branch]** On RP2040 S/PDIF builds, the S/PDIF output shall be
-    released when initiator mode starts (PLT-144).
+  - On RP2040 S/PDIF builds, the S/PDIF output shall be released when
+    initiator mode starts (PLT-144).
 - **INI-104** Pre-09a v2 boards cannot run initiator mode. Their REQ input
   pin (GPIO19) is the SEL output, and they have no I2C.
 - **INI-105** In initiator mode the board shall not supply termination
@@ -2481,155 +2568,3 @@ reimplementation and are not required for compatibility.
 - **INI-106** Initiator transfers shall be 8-bit, or 16-bit on Ultra Wide
   after negotiation, and always asynchronous. Commands, messages and status
   shall always use 8 bits.
-
----
-
-# 4. Open questions
-
-## Configuration
-
-- **CFG-OQ-1** `PhyMode` is read and logged but has no effect. Drop it or
-  reserve it?
-- **CFG-OQ-2** Default `Quirks` is Apple (1), not None. This makes Apple
-  INQUIRY identities and Apple checks the default for all users. Confirm
-  this stays the default.
-- **CFG-OQ-3** `bluescsi_timings.ini` cycle-count keys tune the existing
-  PIO programs and the `[sdio] clk_div_pio` key only feeds a log line.
-  Which keys should the new PHY honor?
-- **CFG-OQ-4** An image name with an invalid ID character gets IDs from a
-  counter starting at 0, not 1. A 2-character name gets ID 1. Is the
-  0-based counter intended? ID 0 often clashes with the host's internal
-  disk.
-- **CFG-OQ-5** The 4th character of an image name is parsed as the LUN,
-  but only LUN 0 exists. Any LUN digit silently means LUN 0.
-- **CFG-OQ-6** On the 2023_09a+ v2 board, button inputs on the I2C pins are
-  only active with `DisableI2C`. Without it the board has no physical
-  eject buttons, unless the expander or panel supplies them.
-- **CFG-OQ-7** `ROMDriveSCSIID` accepts 0–7 even on Ultra Wide. The ROM
-  header check accepts IDs 0–8 (off by one).
-
-## Platform
-
-- **PLT-OQ-1** WifiRM2 grade on non-I2S builds (RP2040 and Pico 2) gives
-  125 MHz because there is no table entry. Is 150 MHz intended?
-- **PLT-OQ-2** After a reclock, UART0 is re-initialized at 1,000,000 baud,
-  while pre-09a boards start their log UART at 115200. Which rate should
-  the UART log use?
-- **PLT-OQ-3** The USB console `m` command writes the reboot-to-MSC magic
-  as soon as `m` is pressed, not when `y` confirms. Pressing `m` and then
-  cancelling still makes the next reboot enter card-reader mode.
-  Intended: write it on confirm.
-- **PLT-OQ-4** Card-reader mode is checked before initiator mode is
-  decided. With `InitiatorMode` set and a USB host attached, card-reader
-  mode (default on) is entered first. Should initiator mode suppress it?
-- **PLT-OQ-5** The bootloader rejects firmware files over 1 MiB, while
-  Ultra builds reserve 4 MiB for firmware. Ultra images must currently stay
-  under 1 MiB. What is the real limit?
-- **PLT-OQ-6** The bootloader matches `<prefix>*bin` with no length check.
-  A `BlueSCSI_Pico_2_DaynaPORT.bin` left on the card would match the
-  `BlueSCSI_Pico` prefix and be flashed onto an RP2040 board, and the
-  vector check would not catch it. The new firmware should check the
-  length as PLT-111 does, or embed a board ID.
-- **PLT-OQ-7** The zip parser's compression-method check is ineffective.
-  A deflated entry would be extracted raw and only caught by the CRC
-  check. The new firmware should reject non-stored entries explicitly.
-- **PLT-OQ-8** SD clock rates (PLT-054) were inferred from the PIO cycle
-  structure and need measuring. On v2, what is the actual SDIO clock at
-  203.2 MHz, and does the card get switched to high-speed mode?
-- **PLT-OQ-9** On pre-09a boards, buttons SW1 and SW2 share the SCSI ATN
-  and ACK input pins and are polled continuously. Normal ATN/ACK activity
-  could look like button presses (the 50 ms debounce mitigates this).
-  Confirm the hardware isolates the option switches.
-- **PLT-OQ-10** The v2 board's DATA_DIR is driven high (board drives the
-  bus) at early init on v2, while all data GPIOs are still inputs with
-  pull-ups. Verify this doesn't glitch the bus at power-up; the safer
-  default is low.
-- **PLT-OQ-11** Ultra Wide S/PDIF pin definitions (GPIO30/31) clash with
-  SCSI I/O and C/D. S/PDIF is not built for Ultra Wide; confirm it is
-  unsupported.
-
-## Front panel
-
-- **PNL-OQ-1** Header comments give 76, 45 and 212 bytes for playback
-  status, firmware info and loaded-image status; the real sizes are 75, 49
-  and 216. The real sizes are used here. Confirm with the panel firmware.
-- **PNL-OQ-2** The operation-ready byte is documented as 0/1 but carries
-  the 0–3 state. Does the panel rely on 0–3?
-- **PNL-OQ-3** The directory entry count is the only big-endian field.
-  Keep it for compatibility?
-- **PNL-OQ-4** The firmware chunk read takes a byte offset; the download
-  chunk read takes a chunk index. Intended?
-- **PNL-OQ-5** Command status (0x86) never reports READY, ERROR, progress
-  or result. Is it unused?
-- **PNL-OQ-6** Reset (0x7F) never posts a result, so the state stays
-  PROCESSING. Should it complete as READY?
-- **PNL-OQ-7** Poll status (0x80) always returns OK.
-- **PNL-OQ-8** 0x59 in target mode reports phase "scanning" with a stale
-  ID. Should it report idle?
-- **PNL-OQ-9** Several defined codes are never produced (PNL-093, PNL-094,
-  PNL-040).
-- **PNL-OQ-10** On wide buses, the imaged bitmask and the "all imaged"
-  test only cover IDs 0–7.
-- **PNL-OQ-11** A sync read longer than 128 bytes uses the async buffer
-  and can overwrite a pending result.
-- **PNL-OQ-12** What SPI CS framing does the panel use (one assertion or
-  one per phase), and what gap must there be between header and data so
-  the board can arm DMA?
-- **PNL-OQ-13** Ultra Wide panel CS is on GPIO41 while the data and clock
-  lines are on 44/46/47. Confirm the board wiring.
-- **PNL-OQ-14** The I2C link is still suspended during initiator commands;
-  SPI no longer is. Should I2C match?
-- **PNL-OQ-15** Should the SPI panel be gated by `EnableFrontPanel`, and
-  should it run without an SD card at boot?
-- **PNL-OQ-16** Enabling the I2C panel on a pre-09a board takes over the
-  REQ output (GPIO17). On Pico_2_Audio_SPDIF it clashes with the S/PDIF
-  output. `DisableI2C`, applied later, silently cuts the link. None of
-  this is guarded. The new firmware should refuse these combinations.
-- **PNL-OQ-17** Upload and download sizes are 32-bit. Files of 4 GiB or
-  more on exFAT can't be shown or transferred.
-- **PNL-OQ-18** The package README text names `bluescsi-*-frontpanel.bin`
-  but the entry is `bluescsi-frontpanel.bin`.
-- **PNL-OQ-19** Load-by-name always targets the lowest enabled ID. Should
-  it take a device index?
-- **PNL-OQ-20** 0x56 only reboots. Is a panel-driven main firmware upload
-  intended?
-
-## Initiator
-
-- **INI-OQ-1** `InitiatorParity = No` only logs `Initiator Mode Skipping
-  Parity Check.`; the parity check stays on. INI-015 requires the setting
-  to work.
-- **INI-OQ-2** RST output in initiator mode: the firmware sets the RST
-  output level but, in initiator mode, never enables that GPIO as an output
-  on any board.
-  - On v2, the RST output shares GPIO22 with I/O, which is set as an input
-    in initiator mode.
-  - On Ultra boards, RST out (GPIO29/36) is configured as an input at
-    boot.
-
-  Measure whether the RST pulse of INI-018 reaches the bus. The release
-  path on Ultra Wide also sets the RST output latch high, which would
-  assert RST if the pin were an output. Check the polarity per board.
-- **INI-OQ-3** Selection doesn't wait for bus free, use the arbitration
-  delay, or compare IDs. It yields to any other initiator. Is full SCSI-2
-  arbitration wanted, given the board can't drive single data bits?
-- **INI-OQ-4** `InitiatorStartSector` starts reading at the given LBA, but
-  the file position stays at 0. Data for LBA s lands at file offset 0, and
-  the file is shorter. Intended (partial dump) or should the file offset
-  match the LBA?
-- **INI-OQ-5** Tape (type 0x01) is accepted on main but imaged as a direct
-  access device via READ CAPACITY and READ(6)/(10), which fails on real
-  tapes. Should main skip tapes until the tape loop (INI-090) is merged?
-- **INI-OQ-6** On the tape branch, the `Density` key is read and logged,
-  but MODE SELECT always sends 0x80.
-- **INI-OQ-7** The wide build scans IDs 0–15 but limits `InitiatorID` to
-  0–7.
-- **INI-OQ-8** A file that cannot be created (INI-044) is retried on every
-  pass without limit. Should a target be skipped after repeated failures?
-- **INI-OQ-9** The 4 GiB check uses ≥ 0xFFFFFFFF bytes. The completion
-  message still mentions images "limited to first 4 GiB", a behavior that
-  no longer exists.
-- **INI-OQ-10** At boot the firmware waits for an SD card (blink code 5)
-  before it has decided on initiator mode. In practice even MSC initiator
-  mode can't start without a card, including when it is selected by the
-  Ultra switches. INI-086 requires it to start without one.

@@ -19,6 +19,8 @@ Conventions:
 - Generic target behavior (bus phases, REQUEST SENSE formats, unit attention
   delivery, reservations, INQUIRY EVPD pages) is specified in
   `target-core.md`; this document refers to it where block devices depend on it.
+- Questions that the standards cannot settle are listed in
+  `open-questions.md` and referenced as "open question OQ-DSK-n".
 
 ## 1. Device types and identification
 
@@ -59,7 +61,9 @@ Conventions:
   outside 20–7E shall be replaced by spaces.
 - DSK-8: With `NameFromImage=1`, the vendor field shall be set to the first 8
   characters of the image file name (without directory and extension) and the
-  first 8 bytes of the product field to the next 8 characters.
+  product field to the following characters, up to 16. Both fields are
+  space-padded when the name is shorter, and formatted per DSK-7; nothing
+  from configured or default strings remains in them.
 - DSK-9: The system preset `PC-9801-55` shall default the vendor to `NECBLUE`.
   The device preset `Device=ST32430N` shall set type fixed, vendor `SEAGATE`,
   product `ST32430N`, and a raw SD sector range 0–4397055.
@@ -82,8 +86,11 @@ Conventions:
   tape (`TP`), printer (`PR`) and network (`NE`, `AM`) prefixes specified
   elsewhere.
 - DSK-14: The character at name position 3 (index 2) shall be the SCSI ID:
-  `0`–`9`, or `A`–`F`/`a`–`f` for IDs 10–15 on wide boards. An ID outside the
-  board's range or an invalid character shall assign IDs from a counter
+  `0`–`9`, or `A`–`F`/`a`–`f` for IDs 10–15 on wide boards. A letter counts
+  as an ID only when it is followed by a LUN digit, a non-alphanumeric
+  character or the end of the name (`HDA_512.img`, `CDb.iso`), so that names
+  such as `HDfoo.img` or `CDaudio.iso` carry no ID. An ID outside the board's
+  range, or a name without an ID character, shall assign IDs from a counter
   starting at 0 for each such file.
 - DSK-15: The character at position 4 is a LUN digit; only LUN 0 is supported
   and any other value shall be treated as LUN 0.
@@ -91,6 +98,7 @@ Conventions:
   first `_` in the file name when it lies in 8–65536 (e.g. `HD10_512.hda`,
   `CD3_2048.iso`); otherwise the per-target `BlockSize` key applies, and when
   that is 0 the default shall be 2048 for CD-ROM and 512 for everything else.
+  The supported block size range is open question OQ-DSK-1.
 - DSK-17: A file shall be ignored when its name does not start with a letter or
   digit, when it is hidden, or when its extension (case-insensitive) is one of
   `.rom_loaded .cue .txt .rtf .md .nfo .pdf .doc .ini .mid .midi .aiff .mp3
@@ -154,9 +162,11 @@ Conventions:
   whose first three characters match the mounted image's first three
   characters case-insensitively (e.g. `CD3-a.iso`, `cd3_b.bin`).
 - DSK-32: The next image (on eject, DSK-80) shall be, in directory and prefix
-  mode, the name sorting directly after the current one, wrapping to the
-  first; in `IMGn` mode, the next non-empty `IMGn` key, wrapping to `IMG0`
-  after the first empty key.
+  mode, the entry sorting directly after the currently mounted entry,
+  wrapping to the first; the currently mounted entry is the image file, the
+  `.cue` file or the cue folder as listed in the image set (never the image
+  directory itself). In `IMGn` mode, it is the next non-empty `IMGn` key,
+  wrapping to `IMG0` after the first empty key.
 - DSK-33: An empty image directory shall disable directory mode for the target
   with a log message.
 
@@ -175,7 +185,10 @@ Conventions:
   512 bytes, or any other check failure shall reject the image with a logged
   reason.
 - DSK-37: A valid VHD shall expose the current size from the footer as the
-  disk data starting at file offset 0.
+  disk data starting at file offset 0: the capacity is current size / 512,
+  and the footer itself is never addressable by READ, WRITE or READ
+  CAPACITY. A current size larger than the file size minus 512 shall reject
+  the image.
 - DSK-38: When neither `SectorsPerTrack` nor `HeadsPerCylinder` is configured,
   a VHD's footer geometry (heads at offset 58, sectors per track at offset 59)
   shall be used when both are non-zero.
@@ -203,7 +216,11 @@ Conventions:
   header page) shall be refused.
 - DSK-45: After the SD scan, a programmed ROM drive shall be activated as a
   read-only image unless `[SCSI] DisableROMDrive=1`, or its ID is already in
-  use. `[SCSI] ROMDriveSCSIID=<0-7>` shall override the stored ID.
+  use. `[SCSI] ROMDriveSCSIID` shall override the stored ID. Both the stored
+  ID and `ROMDriveSCSIID` are valid only within the board's ID range (0–7,
+  or 0–15 on wide boards); an out-of-range `ROMDriveSCSIID` is ignored with
+  a log message, and a ROM drive with no valid ID from either source is not
+  activated (log message).
 - DSK-46: The ROM drive shall be available without an SD card inserted.
 
 ### 2.4 Mac image checks
@@ -241,8 +258,9 @@ Conventions:
 
   Unmatched sizes shall log a warning and use DSK-49, rate 500 kbit/s and
   medium type 02 (more than one head) or 01. Configured
-  `SectorsPerTrack`/`HeadsPerCylinder` take precedence over the table. (This
-  is the behavior of the `floppy-geometry` development branch; see Q-1.)
+  `SectorsPerTrack`/`HeadsPerCylinder` take precedence over the table. Mode
+  page 05h (DSK-92) and the medium type in the mode parameter header
+  (DSK-88) report these values.
 - DSK-51: Cylinder count for mode pages shall be capacity / (heads × sectors),
   rounded down.
 - DSK-52: When a host uses MODE SENSE pages 03/04/3F or RECEIVE DIAGNOSTIC
@@ -261,14 +279,17 @@ fallback for CD-ROM commands not handled in section 9.
   shall be ignored.
 - DSK-54: WRITE(6) 0A, WRITE(10) 2A, WRITE(12) AA and WRITE(16) 8A shall
   write blocks to the image, with the same length rules.
-- DSK-55: A 16-byte command with an LBA above FFFFFFFF shall fail with
-  `05/2100`.
+- DSK-55: Capacities and LBAs shall be handled as 64-bit values throughout:
+  16-byte commands carry a 64-bit LBA, and every range check (DSK-56) is
+  done without truncation or wrap-around. The image size is limited only by
+  the file system and card.
 - DSK-56: A transfer with LBA + length beyond the capacity shall fail with
   `05/2100` (LOGICAL BLOCK ADDRESS OUT OF RANGE) before any data phase.
 - DSK-57: A transfer length of 0 in the 10/12/16-byte forms shall complete with
   GOOD and no data.
 - DSK-58: An SD read failure shall end the command with `03/1100`, a write
-  failure with `03/0C02`, an image positioning failure with `03/0200`.
+  failure with `03/0C02`, an image positioning failure with `03/0200`, each
+  with the information field set to the failing block (TGT-81).
 - DSK-59: With parity checking enabled, a parity error during a write data
   phase shall end the command with `0B/4700` without writing the affected
   data.
@@ -288,7 +309,8 @@ fallback for CD-ROM commands not handled in section 9.
   bit 1) clear shall read the range from the image and return GOOD, or
   `03/1100` on a read failure. With BytChk set, the host's data shall be
   received and compared block by block; a difference shall end with `0E/1D00`
-  (MISCOMPARE DURING VERIFY OPERATION).
+  (MISCOMPARE DURING VERIFY OPERATION). The information field holds the LBA
+  of the first failing or miscomparing block (TGT-81).
 - DSK-65: WRITE AND VERIFY(10) 2E, (12) AE and (16) 8E shall write the data,
   read it back and compare, ending with `0E/1D00` on a difference.
 - DSK-66: A verify length of 0 shall return GOOD; range checks follow
@@ -321,37 +343,44 @@ fallback for CD-ROM commands not handled in section 9.
 - DSK-72: SEEK(6) 0B and SEEK(10) 2B shall fail with `05/2100` when the LBA is
   ≥ capacity, else return GOOD after about 10 ms for floppies and SCSI-1
   hosts and about 10 µs otherwise.
-- DSK-73: REZERO UNIT 01, PRE-FETCH 34, SYNCHRONIZE CACHE 35, LOCK UNLOCK CACHE
-  36 and PREVENT ALLOW MEDIUM REMOVAL 1E shall return GOOD without effect.
+- DSK-73: REZERO UNIT 01, PRE-FETCH 34, SYNCHRONIZE CACHE 35 and LOCK UNLOCK
+  CACHE 36 shall return GOOD without effect.
+- DSK-73a: PREVENT ALLOW MEDIUM REMOVAL 1E: byte 4 bit 0 (Prevent) shall be
+  recorded per target and initiator; the medium is locked while any
+  initiator prevents removal (SCSI-2 9.2.4). On a fixed disk the command
+  returns GOOD without effect. The lock is cleared by bus reset, BUS DEVICE
+  RESET and power-on. While locked, an eject requested by START STOP UNIT
+  shall fail with `05/5302` (MEDIUM REMOVAL PREVENTED); eject buttons and
+  Toolbox image selection override the lock, as the emergency eject of a
+  real drive does.
 - DSK-74: READ DEFECT DATA 37 shall return a 4-byte header: 00, CDB byte 2
   echoed, defect list length 0000, truncated to the allocation length (bytes
   7–8).
 - DSK-75: TEST UNIT READY 00 shall report, in this order: `02/0402` when the
   unit was stopped by START STOP UNIT or no image is open; `02/3A00` when the
-  medium is ejected (and then perform the automatic reinsertion of DSK-82);
-  GOOD otherwise.
+  medium is ejected (DSK-82 then applies); GOOD otherwise.
 - DSK-76: An unsupported opcode shall be answered with the TEST UNIT READY
   result when that is not GOOD, otherwise with `05/2000`. READ LONG, WRITE
-  LONG, WRITE SAME and REASSIGN BLOCKS are not implemented and follow this
-  rule.
+  LONG and REASSIGN BLOCKS are not implemented and follow this rule. WRITE
+  SAME(10) is specified in TGT-167.
 - DSK-77: On a magneto-optical device, ERASE(10) 2C and ERASE(12) AC shall
   return GOOD without effect.
 - DSK-78: RECEIVE DIAGNOSTIC RESULTS 1C after SEND DIAGNOSTIC 1D shall support
-  page 00 (supported pages: 00, 40) and page 40 (translate address): the
-  supplied address (format 0 LBA, 4 physical byte: 3-byte cylinder, head,
-  4-byte bytes from index; 5 physical sector: 3-byte cylinder, head, 4-byte
-  sector) shall be translated into the requested format using the current
-  geometry and block size, returning 14 bytes truncated to the allocation
-  length. Other pages shall fail with `05/2400`.
+  page 00 (supported pages: 00, 40) and page 40 (translate address) as
+  specified in TGT-106, using the current geometry and block size.
 
 ## 5. Removable media, eject and media change
 
-- DSK-79: START STOP UNIT 1B on a fixed disk without LoEj (byte 4 bit 1) shall
-  set the unit started (Start=1) or stopped (Start=0, DSK-75). On a fixed disk
-  with LoEj, or on any removable disk, Zip, floppy or magneto-optical device
-  (regardless of LoEj), Start=1 shall close the tray and Start=0 shall toggle:
-  eject a loaded medium, or close an ejected one. The Immed bit shall be
-  ignored. CD-ROM: CDR-60.
+- DSK-79: START STOP UNIT 1B (SCSI-2 9.2.17), Immed bit ignored:
+  - LoEj (byte 4 bit 1) clear: Start=1 sets the unit started, Start=0 sets it
+    stopped (DSK-75), on every block type.
+  - LoEj set on a removable disk, Zip, floppy or magneto-optical device:
+    Start=0 ejects the medium (GOOD without effect when already ejected;
+    `05/5302` while removal is prevented, DSK-73a); Start=1 loads it (closes
+    the tray; GOOD without effect when already loaded).
+  - LoEj set on a fixed disk: LoEj is ignored and Start acts as with LoEj
+    clear (a fixed disk has no removable medium).
+  CD-ROM: CDR-60.
 - DSK-80: Ejecting shall mark the medium ejected, blink the status LED
   `EjectBlinkTimes` times (default 20) with period `EjectBlinkPeriod` ms
   (default 50), and immediately mount the next image of the target's image set
@@ -359,9 +388,10 @@ fallback for CD-ROM commands not handled in section 9.
 - DSK-81: Closing the tray of an ejected medium shall clear the ejected state
   and, when `EnableUnitAttention=1`, post unit attention `06/2800`
   (NOT READY TO READY CHANGE, MEDIUM MAY HAVE CHANGED).
-- DSK-82: With `ReinsertAfterEject=1` (default), after TEST UNIT READY has
-  reported `02/3A00` once, the tray shall close automatically so that the next
-  command sees the new medium.
+- DSK-82: With `ReinsertAfterEject=1` (default), after a command (TEST UNIT
+  READY or a medium-access command, DSK-86) has reported `02/3A00` once, the
+  tray shall close automatically so that the next command sees the new
+  medium.
 - DSK-83: With `ReinsertCDOnInquiry=1` (default), completing an INQUIRY shall
   close the tray of an ejected device of any type.
 - DSK-84: Up to two eject buttons (bit mask 1 and 2) shall be supported.
@@ -372,9 +402,16 @@ fallback for CD-ROM commands not handled in section 9.
 - DSK-85: On boards with a physical eject button and no `EjectButton` set
   anywhere, buttons 1 and 2 shall be assigned automatically to the first two
   removable-type targets in ID order.
-- DSK-86: Removable disk, Zip, floppy and magneto-optical devices report media
-  state only through TEST UNIT READY; reads and writes are not refused while
-  ejected (Q-8).
+- DSK-86: While the medium is ejected, every medium-access command (READ,
+  WRITE, VERIFY, WRITE AND VERIFY, WRITE SAME, SEEK, PRE-FETCH, SYNCHRONIZE
+  CACHE, READ CAPACITY, FORMAT UNIT, READ DEFECT DATA, and on CD-ROM READ
+  TOC, READ CD, READ HEADER, READ SUB-CHANNEL, READ DISC INFORMATION, READ
+  TRACK INFORMATION and the PLAY AUDIO commands) shall fail with `02/3A00`
+  (MEDIUM NOT PRESENT) before any data phase. INQUIRY, REQUEST SENSE, REPORT
+  LUNS, MODE SENSE, MODE SELECT, START STOP UNIT, PREVENT ALLOW MEDIUM
+  REMOVAL, RESERVE, RELEASE, SEND/RECEIVE DIAGNOSTIC, READ/WRITE BUFFER, GET
+  CONFIGURATION, GET EVENT STATUS NOTIFICATION, MECHANISM STATUS and Toolbox
+  commands work without a medium.
 
 ## 6. Mode parameters
 
@@ -425,7 +462,8 @@ fallback for CD-ROM commands not handled in section 9.
   length exceeding the list, or a page header or page extending past the list
   shall fail with `05/1A00`.
 - DSK-94: A block descriptor of at least 8 bytes shall set the block size from
-  its bytes 5–7; values outside 64–8192 shall fail with `05/2600`.
+  its bytes 5–7; values outside 64–8192 shall fail with `05/2600` (range:
+  open question OQ-DSK-1).
 - DSK-95: Page 03 with length other than 16 or a bytes-per-sector value
   outside 64–8192 shall fail with `05/2600`; otherwise it sets the block size.
   Page 0E is handled per CDR-71. A page code 00 shall end parsing with GOOD.
@@ -505,7 +543,10 @@ fallback for CD-ROM commands not handled in section 9.
   preceded by a non-alphanumeric separator (`castles.bin` matches
   `CD3_castles.bin`); a directory part in the reference shall be ignored.
   Otherwise the cue sheet is rejected.
-- CDR-7: Cue sheets up to at least 4 KiB shall be supported (Q-15).
+- CDR-7: Cue sheets describing up to 99 tracks (the Red Book maximum) shall
+  be parsed completely, whatever their size in bytes. A cue sheet that cannot
+  be parsed completely shall be rejected with a log message, never used
+  truncated.
 - CDR-8: Capacity of a cue-sheet CD shall be the lead-out LBA: last track data
   start + (size of its data file − its file offset) / its sector size.
 - CDR-9: The lead-out LBA of a CD without a cue sheet shall be image size /
@@ -527,8 +568,10 @@ fallback for CD-ROM commands not handled in section 9.
   continue in the next track/file, each part with its own sector format.
 - CDR-14: A read beyond the end of the last data file shall fail with
   `05/2100`. Read failures shall end with `03/1106` (CIRC UNRECOVERED ERROR).
-- CDR-15: Reads from the unstored pregap of a track shall return data
-  (content unspecified) without error (Q-11).
+- CDR-15: Reads (READ, READ CD) from the unstored pregap of a track shall
+  return zero-filled sectors in the requested format without error; reads
+  from LBAs after the pregap read the track's data at its file offset
+  (CDR-4).
 - CDR-16: READ CD BE: expected sector type (byte 1 bits 2–4: 0 any, 1 CD-DA,
   2 Mode 1; other values never match), LBA bytes 2–5, 24-bit length bytes 6–8,
   main channel selection byte 9, sub-channel byte 10. READ CD MSF B9: start
@@ -574,7 +617,7 @@ fallback for CD-ROM commands not handled in section 9.
   session 01, then 00, control, first track number, 00, start address of the
   first track. Without a cue sheet: control 14, track 01, LBA 0 or MSF
   00:02:00. With a cue sheet: control and track number of the first track
-  and its data start as LBA (Q-12).
+  and its data start, as LBA or MSF per the MSF bit.
 - CDR-27: Format 2 (full TOC) with byte 6 > 1 shall fail with `05/2400`.
   Otherwise: header (data length, first session 01, last session 01), then
   11-byte descriptors: session 01, ADR/control, TNO 00, POINT, ATIME 00 00 00,
@@ -584,10 +627,13 @@ fallback for CD-ROM commands not handled in section 9.
   A0 when the first track is audio, for A1/A2 when the last track is audio,
   and for audio tracks. Without a cue sheet: one data track at 00:02:00,
   lead-out from capacity.
-- CDR-28: READ TOC with a cue sheet shall stop audio playback (Q-13).
+- CDR-28: READ TOC, READ DISC INFORMATION and READ TRACK INFORMATION shall
+  not affect audio playback on any target.
 - CDR-29: With the Apple quirk, format 0 with control byte (CDB byte 9) 80
-  shall return format 2 with all P-times in BCD, and control byte 40 shall
-  return format 1 (Matshita-style vendor flags).
+  shall return format 2 in BCD: all P-times, the track-number POINT values
+  and the track numbers in the PMIN of A0 and A1 are BCD-encoded, as in the
+  Q sub-channel. Control byte 40 shall return format 1 (Matshita-style
+  vendor flags).
 - CDR-30: READ HEADER 44: returns 8 bytes: mode (00 for an audio track, 01
   otherwise), three 00, and the requested address (LBA bytes 2–5) in LBA or
   MSF (byte 1 bit 1) form.
@@ -596,16 +642,19 @@ fallback for CD-ROM commands not handled in section 9.
   01, first and last track in last session 01, disc type 00, all other bytes
   00. With a cue sheet, first track, first track in last session and last
   track shall come from the cue sheet. Allocation length bytes 7–8.
-- CDR-32: READ TRACK INFORMATION 52: byte 1 bit 0 selects track number (1) or
-  LBA (0) addressing of bytes 2–5. 28 bytes: data length 001A, track number
-  01, session 01, 00, track mode 04 (00 for audio), data mode 8F, 00, track
-  start address, next writable address FFFFFFFF, free blocks 0, fixed packet
-  size 0, track size. Without a cue sheet: track 1 of the whole disc; an LBA ≥
-  capacity fails with `05/2400`. With a cue sheet: the matching track (by
-  number, or the track containing the LBA, an LBA before the first track
-  matching the first track) with start = data start and size = distance to the
-  next track's data start or to the lead-out; no match fails with `05/2400`
-  (Q-14).
+- CDR-32: READ TRACK INFORMATION 52: byte 1 bits 1–0 select the meaning of
+  bytes 2–5: 00 LBA, 01 track number, 10 session number (MMC); 11 fails
+  with `05/2400`. Session 1 selects the first track; any other session
+  number fails with `05/2400`. 28 bytes: data length 001A, byte 2 track
+  number, byte 3 session number 01, byte 4 00, byte 5 track mode 04 (00 for
+  audio), byte 6 data mode 8F, byte 7 00, track start address, next writable
+  address FFFFFFFF, free blocks 0, fixed packet size 0, track size. Without
+  a cue sheet: track 1 of the whole disc; an LBA ≥ capacity fails with
+  `05/2400`. With a cue sheet: the matching track (by number, or the track
+  containing the LBA, an LBA before the first track matching the first
+  track) with start = data start and size = distance to the next track's
+  data start or to the lead-out; no match fails with `05/2400`.
+  Allocation length bytes 7–8.
 - CDR-33: GET CONFIGURATION 46: RT byte 1 bits 0–1 (values > 2 fail with
   `05/2400`), starting feature bytes 2–3, allocation length bytes 7–8.
   Header: 4-byte data length (total − 4), 2 reserved bytes, current profile
@@ -615,7 +664,7 @@ fallback for CD-ROM commands not handled in section 9.
     (not current).
   - 0001 core, 0B, 08: interface 00000001 (SCSI), 03 (DBE, INQ2), 3 × 00.
   - 0002 morphing, 07, 04: 02 (OCEvent), 3 × 00.
-  - 0003 removable medium, 03, 04: 28 (tray loader, eject), 3 × 00.
+  - 0003 removable medium, 03, 04: 29 (tray loader, eject, lock), 3 × 00.
   - 0010 random readable, 00/01 (current = loaded), 08: block size 00000800,
     blocking 0001 when loaded else 0000, 00, 00.
   - 001D multi-read, 00/01, 00.
@@ -626,13 +675,19 @@ fallback for CD-ROM commands not handled in section 9.
   RT 0 returns every feature with code ≥ start; RT 1 the same but features
   0010, 001D, 001E and 0103 only when loaded; RT 2 only the feature equal to
   start.
-- CDR-34: GET EVENT STATUS NOTIFICATION 4A with Polled (byte 1 bit 0) clear
-  shall fail with `05/2400`. With a pending media event: 8 bytes: length 0006,
-  class 04 (media), supported classes 04, event code (02 new media, 03 media
-  removal), media status 01, start slot 00, end slot 00; the event is then
-  cleared, and when the drive is ejected with `ReinsertAfterEject=1` the tray
-  shall close (posting a new-media event). Without a pending event: 4 bytes:
-  length 0002, 00, supported classes 04 (Q-16).
+- CDR-34: GET EVENT STATUS NOTIFICATION 4A (MMC): Polled (byte 1 bit 0)
+  clear shall fail with `05/2400`. Notification class request byte 4,
+  allocation length bytes 7–8; the response is truncated to the allocation
+  length. Supported classes byte = 10 (media class only).
+  - Media class (byte 4 bit 4) not requested: 4 bytes: event data length
+    0002, byte 2 = 80 (NEA, no event available), byte 3 = 10.
+  - Media class requested: 8 bytes: event data length 0006, byte 2 = 04
+    (media class), byte 3 = 10, byte 4 = event code (02 new media, 03 media
+    removal, 00 no change when no event is pending), byte 5 = media status
+    (bit 1 media present when loaded, bit 0 tray open when ejected), bytes
+    6–7 start and end slot 00. A reported event is cleared; when the drive
+    is ejected with `ReinsertAfterEject=1` the tray shall then close
+    (posting a new-media event).
 - CDR-35: MECHANISM STATUS BD: 8 bytes: 00, 20 while audio is playing else 00,
   24-bit current audio LBA, 00 slots, slot table length 0000; allocation
   length bytes 8–9.
@@ -668,16 +723,17 @@ fallback for CD-ROM commands not handled in section 9.
   of FFFFFFFF in the LBA forms shall mean the current position.
 - CDR-44: A play request shall first stop playback on this target. Length 0
   shall only set the play position and return GOOD. A start inside a non-audio
-  track, an image without a cue sheet, or a range the output cannot play shall
-  fail with `05/6400`.
+  track or an image without a cue sheet shall fail with `05/6400`.
 - CDR-45: Playback shall stream the 16-bit little-endian stereo 44.1 kHz
   samples of the audio tracks, continue across consecutive audio tracks until
   the requested length is played, produce silence for unstored pregaps, and
-  return GOOD immediately (Immed behavior).
+  return GOOD immediately (Immed behavior). Every audio output (I2S and
+  S/PDIF) shall behave identically for all play commands: any length is
+  played, on any target ID of the board, using the cue sheet track
+  information of CDR-4.
 - CDR-46: PLAY AUDIO TRACK/INDEX 48 (start track byte 4, start index byte 5,
   end track byte 7, end index byte 8) shall play from the start track's data
-  start to the end of the end track on I2S builds; indices are ignored. On
-  other audio builds it shall fail with `05/0000`.
+  start to the end of the end track; indices are ignored.
 - CDR-47: PAUSE/RESUME 4B: byte 8 bit 0 = resume. When playback is active on
   this target, pause shall output silence and resume shall continue; otherwise
   `05/2C00` (COMMAND SEQUENCE ERROR).
@@ -703,11 +759,11 @@ fallback for CD-ROM commands not handled in section 9.
 - CDR-54: Volume per target shall initialize to `CDAVolume` (0–255, default
   3F) on both ports and channel selection to port 0 = 01, port 1 = 02.
   `[SCSI] MaxVolume` (percent, default 100) shall scale the output.
-- CDR-55: With the I2S output, the left channel shall be scaled by the port 0
-  volume and the right by the port 1 volume, each × `MaxVolume`/100; a port
-  whose channel selection lacks its own bit (port 0: 01, port 1: 02) shall be
-  muted. With S/PDIF, both channels shall use the average of the two port
-  volumes divided by 4, with the same muting (Q-18).
+- CDR-55: On every audio output, the left channel shall be scaled by the
+  port 0 volume and the right by the port 1 volume, each × `MaxVolume`/100;
+  a port whose channel selection lacks its own bit (port 0: 01, port 1: 02)
+  shall be muted. Volume and channel selection are kept for every target ID
+  of the board (0–15 on wide boards).
 
 ### 9.6 Vendor commands
 
@@ -720,18 +776,22 @@ fallback for CD-ROM commands not handled in section 9.
 - CDR-57: With the Apple quirk, CD (AppleCD Audio Player fast-forward/rewind)
   shall not be handled and shall end with `05/2000`.
 - CDR-58: With `VendorExtensions` bit 0 set and the Toolbox disabled, D8
-  (Plextor raw read, 12-byte CDB: LUN byte 1 bits 0–2, LBA bytes 2–5, count
-  bytes 6–9, sub-code byte 10) shall return raw 2352-byte sectors from file
-  offset (LBA − 2 − file start LBA) × 2352. A non-zero LUN or sub-code shall
-  fail with `05/2400`, an LBA below 2 with `05/2100` (Q-19).
+  (Plextor READ CD-DA, 12-byte CDB: LUN byte 1 bits 0–2, LBA bytes 2–5,
+  count bytes 6–9, sub-code byte 10) shall return raw 2352-byte sectors of
+  the addressed LBAs (the same LBA numbering as READ(10), LBA 0 = 00:02:00),
+  read from file offset (LBA − file start LBA) × 2352. A non-zero LUN or
+  sub-code shall fail with `05/2400`; an LBA range beyond the lead-out with
+  `05/2100`. The vendor extension does not change READ CD (CDR-16…20).
 - CDR-59: With the Toolbox enabled (default), D0–DA shall be Toolbox commands
   with 10-byte CDBs and shall take precedence over CDR-56/58.
 
 ### 9.7 Tray, media change and image switching
 
 - CDR-60: START STOP UNIT 1B on a CD-ROM shall stop audio. With LoEj set,
-  Start=1 shall close the tray and Start=0 shall eject a loaded disc or close
-  an ejected tray. Without LoEj it shall return GOOD without effect.
+  Start=1 shall close the tray (GOOD without effect when closed) and Start=0
+  shall eject the disc (GOOD without effect when already ejected; `05/5302`
+  while removal is prevented, DSK-73a). Without LoEj it shall return GOOD
+  without further effect.
 - CDR-61: Ejecting shall set the ejected state, queue media event 03, blink
   the LED per DSK-80 and mount the next image of the target's set.
 - CDR-62: Closing the tray of an ejected drive shall clear the ejected state,
@@ -748,7 +808,8 @@ fallback for CD-ROM commands not handled in section 9.
 - CDR-65: `StartEjected=1` shall start a CD-ROM with the tray open and keep it
   open against automatic reinsertion, INQUIRY reinsertion and bus-reset
   reinsertion until an image is selected through the Toolbox or an eject
-  button / START STOP UNIT eject action occurs (Q-6).
+  button press or START STOP UNIT load or eject request occurs; any of
+  these clears the `StartEjected` state and is then carried out.
 - CDR-66: A bus reset, BUS DEVICE RESET or ABORT message shall stop all audio
   and, for each CD-ROM not in `StartEjected` state: when the target has
   multiple images and is not on the first, mount the first image; otherwise
@@ -772,83 +833,7 @@ fallback for CD-ROM commands not handled in section 9.
   audio, or for non-CD targets, page 0E shall fail with `05/2600`.
 - CDR-72: Page 2A (capabilities), length 0E: 00, 00, byte 4 = 01 (audio play)
   on audio builds else 00, byte 5 = 03 (CD-DA, accurate stream), byte 6 = 28
-  (tray, eject; no lock), byte 7 = 03 (separate volume and mute) on audio builds
+  (tray, eject) OR 01 (lock supported) OR 02 while removal is prevented
+  (lock state, DSK-73a), byte 7 = 03 (separate volume and mute) on audio builds
   else 00, max speed 0562 (1378 kB/s), volume levels 0100 on audio builds else
   0000, buffer size 0040 (64 KiB), current speed 0562.
-
-## Open questions
-
-- Q-1: Floppy geometry: the main line reports a fixed 1.44 MB page 05 (1 head,
-  18 sectors, 8192 bytes per sector, 80 cylinders, precomp/reduced current
-  0080), medium type 1E, and auto-geometry of 18 sectors × 80 *heads* for
-  images ≤ 2880 blocks. DSK-50 follows the `floppy-geometry` branch, which
-  fixes this. Confirm the branch behavior is wanted (and the medium-type codes
-  in its table, e.g. 01 for 400K).
-- Q-2: VHD: READ CAPACITY, reads and writes are bounded by the file size, so
-  the 512-byte footer is exposed as an extra last block (and writable), while
-  geometry uses the footer's size. The new firmware should probably exclude
-  the footer.
-- Q-3: Images above 2 TiB (at 512-byte blocks): read/write range checks use a
-  32-bit capacity and wrap; READ CAPACITY(16) uses 64 bits. Define a limit.
-- Q-4: Block sizes > 32768 (allowed from file names up to 65536) cannot be
-  transferred by the existing data path; MODE SELECT limits to 64–8192. Pick
-  one supported range.
-- Q-5: Image switching for `.cue` files selected in a CD image directory
-  compares against the directory's own name, so cycling can skip or repeat
-  discs whose names sort before the directory name.
-- Q-6: `StartEjected`: eject button and START STOP UNIT close requests are
-  silently refused on a CD-ROM while the setting is active (only a Toolbox
-  image selection clears it), contradicting the documented intent "until
-  Toolbox or button". CDR-65 states the intent.
-- Q-7: START STOP UNIT Start=0 on an ejected removable/CD drive closes the
-  tray (toggle). A fixed disk with LoEj ejects and switches images. Keep?
-- Q-8: Apart from TEST UNIT READY and unknown opcodes, no command (READ, READ
-  TOC, READ CAPACITY…) reports `02/3A00` while ejected; real drives do. Should
-  media access commands report NOT READY while ejected?
-- Q-9: PREVENT ALLOW MEDIUM REMOVAL is ignored and does not block eject
-  buttons; page 2A and feature 0003 claim no lock support. Keep?
-- Q-10: Prefetch is keyed only by target and LBA and is not invalidated when
-  an image is switched, so the first read after a swap can return up to 8 KiB
-  of the previous disc. DSK-99 requires invalidation.
-- Q-11: The unstored-pregap handling in READ CD appears inverted: offsets
-  within the pregap fail with `03/1106`, offsets beyond it read from file
-  offset 0. CDR-15 states the intent.
-- Q-12: READ TOC format 1 with a cue sheet ignores the MSF bit (always LBA).
-- Q-13: READ TOC, full TOC and READ TRACK INFORMATION with a cue sheet stop
-  audio on all targets (internal file handle sharing); MMC does not require
-  this.
-- Q-14: READ TRACK INFORMATION with a cue sheet writes the track number into
-  the session-number byte (3) and leaves byte 2 at 01. Only the address/number
-  type bit 0 is decoded (session addressing not supported).
-- Q-15: Cue sheets larger than half the transfer buffer (32 KiB) or 4 KiB (I2S
-  playback copy) are truncated. Define a maximum.
-- Q-16: GET EVENT STATUS NOTIFICATION ignores the allocation length and the
-  requested class mask, reports media status 01 (tray open) for every event,
-  and reports "no event" with class byte 00 instead of setting NEA.
-- Q-17: Full TOC in BCD (Apple variant) converts P-times but not track numbers
-  in A0/A1.
-- Q-18: The two audio backends differ: S/PDIF averages the port volumes,
-  divides by 4 and ignores `MaxVolume`; S/PDIF needs a cue sheet trackinfo and
-  rejects plays shorter than ~8 KiB; I2S keeps per-target channel/volume
-  tables sized for 8 IDs, leaving IDs 8–15 on Ultra Wide muted. Unify.
-- Q-19: Plextor D8 subtracts 2 from the LBA and refuses LBA < 2; with the
-  Plextor extension enabled, READ CD requests for synthesized headers or Q
-  sub-channel produce malformed data. Verify against a real Plextor drive.
-- Q-20: MISCOMPARE and VERIFY read errors record the failing LBA, but the
-  standard sense format only reports the information field for MEDIUM ERROR,
-  HARDWARE ERROR and ABORTED COMMAND, and then reports the command's starting
-  LBA rather than the failing one.
-- Q-21: RECEIVE DIAGNOSTIC translate address, physical sector format, takes the
-  head from the wrong byte of the parameter data.
-- Q-22: ROM drive headers with stored ID 8 are accepted although ID 8 is not a
-  narrow-bus ID; ROMDriveSCSIID only accepts 0–7 even on wide boards.
-- Q-23: `NameFromImage` leaves NUL bytes in vendor/product fields for short
-  names and keeps product bytes 8–15 from the configuration.
-- Q-24: Root-level file names with a hex-letter third character (e.g.
-  `HDfoo.img`, `CDaudio.iso`) map to IDs 10–15 on wide boards and fall back to
-  counter IDs on narrow boards.
-- Q-25: The Zip 250 and Jaz identities exist as constants but are unused;
-  SyQuest has no dedicated identity. Add device types?
-- Q-26: The MIT-licensed CUEParser library used by the existing firmware
-  (separate upstream project) could be reused or ported; CDR-4 describes its
-  observable semantics.

@@ -6,3 +6,83 @@ Questions raised while implementing, with the source that resolved them.
   and the SH204/Megafile and SLM804 technical documentation are not on
   bitsavers. Sources needed for ACSI timing (CS/ACK pulse widths, IRQ
   response time) and the SLM printer protocol.
+
+## Product decisions left open by the requirement documents
+
+### OQ-TGT-1: INQUIRY padding to the allocation length
+- Document: target-core.md (TGT-98)
+- Question: INQUIRY returns exactly allocation-length bytes, zero-padded beyond the INQUIRY data. SCSI-2 8.2.5 ends the data phase at min(allocation length, available data). No host that needs the padding is known.
+- Options: a) return min(allocation length, data length) as the standard says; b) keep the zero padding for all hosts; c) pad only under a quirk once a host that needs it is identified.
+- Recommendation: a), and add c) when a host turns out to depend on the padding.
+
+### OQ-DSK-1: Supported block size range
+- Document: block-and-optical.md (DSK-16, DSK-94), tape-printer-network-toolbox.md (TAP-13), platform-config-initiator.md (CFG-075, `BlockSize`)
+- Question: Block sizes from file names are accepted from 8 to 65536 bytes, MODE SELECT accepts 64 to 8192, and the data path must handle whatever is accepted. Which single range applies to file names, the `BlockSize` key and MODE SELECT?
+- Options: a) 64–8192 everywhere; b) 256–8192 everywhere; c) 64–32768 or larger, if a host needs blocks above 8 KiB.
+- Recommendation: a), one range for all three sources, widened only for a host that needs it.
+
+### OQ-DSK-2: Further removable-disk identities
+- Document: block-and-optical.md (DSK-1, DSK-4)
+- Question: Should Iomega Zip 250, Jaz and SyQuest drives get device types with their own INQUIRY identities and vendor pages, like Zip 100?
+- Options: a) add them as device types; b) leave them to `Vendor`/`Product` configuration of a removable disk.
+- Recommendation: b) until a host is known that checks more than the INQUIRY strings; track candidates in `docs/research/device-support-survey.md`.
+
+### OQ-DSK-3: Cue sheet parser implementation
+- Document: block-and-optical.md (CDR-4)
+- Question: CDR-4 describes the observable semantics of the MIT-licensed CUEParser library used by earlier firmware. Should the new firmware port that library or implement CDR-4 independently?
+- Options: a) independent Rust implementation from CDR-4 and the cue sheet format; b) port of the MIT library.
+- Recommendation: a), which keeps the clean-room boundary simple; CDR-4 is complete enough to implement from.
+
+### OQ-TAP-1: Disconnect during COPY
+- Document: tape-printer-network-toolbox.md (TAP-107, TGT-7)
+- Question: A real TDC 3820 disconnects after receiving the COPY parameter list and reselects the host when the copy ends (manual appendix A); this personality holds the bus for the whole copy. Does TAMOS time out on long copies without disconnect?
+- Options: a) keep holding the bus; b) disconnect and reselect for COPY, using the reselection support of the mixed initiator/target work (MIX-3).
+- Recommendation: a) until a long TAMOS backup shows a timeout, then b).
+
+### OQ-TBX-1: SEND_FILE_10 offset reference
+- Document: tape-printer-network-toolbox.md (TBX-14)
+- Question: Is the offset in SEND_FILE_10 (bytes 3–5, 512-byte units) an absolute file offset, or relative to the current file position (current + offset × 512)? The Toolbox host applications work with relative positioning; their actual offsets are not recorded.
+- Options: a) absolute file offset; b) relative to the current position.
+- Recommendation: a) if the client sources or a bus trace of a multi-chunk upload show absolute offsets (or offsets of 0 for sequential chunks, which work either way); verify before implementing.
+
+### OQ-PLT-1: First ID for image names without an ID character
+- Document: platform-config-initiator.md (CFG-073)
+- Question: Image names whose third character is not a valid ID character get IDs from a counter starting at 0, while a bare two-character name gets ID 1. ID 0 often collides with a host's internal disk.
+- Options: a) keep the counter at 0; b) start the counter at 1; c) assign the lowest ID not yet claimed by any image.
+- Recommendation: c), so unnamed images never displace explicitly numbered ones; keep the log line naming the chosen ID.
+
+### OQ-PLT-2: Front panel SPI chip-select framing and header-to-data gap
+- Document: platform-config-initiator.md (PNL-020, PNL-022)
+- Question: Does the panel assert CS once per transaction or once per phase (header, data), and how long does it wait between the header and the data phase, i.e. how much time does the board have to arm the data-phase DMA?
+- Options: a) measure the pinned panel firmware v0.5.0 on a logic analyzer; b) define the framing in the protocol and change the panel firmware to match.
+- Recommendation: a), then specify the board to accept both framings and state the minimum gap it needs.
+
+### OQ-PLT-3: Ultra Wide front panel SPI pins
+- Document: platform-config-initiator.md (PLT-030, PNL-020)
+- Question: The panel CS is on GPIO41 while RX/SCK/TX are on 44/46/47, and GPIO44 is also listed as reserved for a future eject button. Which wiring does the Ultra Wide board actually have?
+- Options: a) confirm GPIO41/44/46/47 from the board schematic and drop the eject-button reservation of GPIO44; b) move one of the functions if the schematic differs.
+- Recommendation: a), check the Ultra Wide schematic in `hardware/` and update the pin table to match it.
+
+### OQ-PLT-4: I2C front panel during initiator commands
+- Document: platform-config-initiator.md (PNL-018, PNL-100)
+- Question: The I2C panel interrupt is suspended from selection to bus free in initiator mode (the panel sees NACKs), while the SPI panel stays active at about 1 % throughput cost. Should I2C stay active too?
+- Options: a) keep suspending I2C during initiator commands; b) keep it active like SPI.
+- Recommendation: a) until a measurement on RP2040 shows the I2C interrupt does not disturb initiator transfer timing.
+
+### OQ-PLT-5: RST output in initiator mode on v2 boards
+- Document: platform-config-initiator.md (INI-018, PLT-020)
+- Question: On v2 boards the RST output shares GPIO22 with the I/O signal, which is an input in initiator mode, so the initiator bus reset may never reach the bus. Can a v2 board assert RST as an initiator, and with which polarity and pin state?
+- Options: a) measure on hardware and drive GPIO22 as RST output for the reset pulse if the transceiver routing allows it; b) document that v2 boards cannot reset the bus in initiator mode and recover from hung targets by other means.
+- Recommendation: a) measure first; fall back to b) with a log line when the pulse cannot reach the bus.
+
+### OQ-PLT-6: File offset for InitiatorStartSector
+- Document: platform-config-initiator.md (INI-055, INI-070)
+- Question: With `InitiatorStartSector` = s, should the data of LBA s land at file offset 0 (a partial dump) or at offset s × sector size (an image with the same layout as the disk, usable to resume an interrupted copy)?
+- Options: a) file offset 0, file shorter than the disk; b) file offset s × sector size, the preceding range left as zeros or as already present in an existing file.
+- Recommendation: b), and make it resume into an existing file of that name instead of creating a numbered copy (INI-042).
+
+### OQ-PLT-7: Repeated failure to create an initiator output file
+- Document: platform-config-initiator.md (INI-044)
+- Question: When the output file cannot be created, the target is retried on every pass without limit. Should it be skipped after repeated failures?
+- Options: a) retry forever, logging each failure; b) retry forever but log only the first failure per target; c) skip the target (panel skip reason) after a fixed number of consecutive failures.
+- Recommendation: b), because the cause (write-protected or full card) can be fixed by the user without a reboot.

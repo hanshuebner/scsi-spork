@@ -18,6 +18,9 @@ Conventions:
   in `target-core.md`, `block-and-optical.md` and
   `platform-config-initiator.md`. This document states only what is specific
   to the device classes below, or where they differ.
+- Questions that the standards cannot settle are listed in
+  `open-questions.md` and referenced as "open question OQ-TAP-n" or
+  "OQ-TBX-n".
 
 ---
 
@@ -56,13 +59,15 @@ Conventions:
 - TAP-8: Per-device configuration keys in `[SCSIn]` (integers accept decimal
   or `0x` hex):
   - `TapeDensity` — density code reported in MODE SENSE until the host selects
-    one; default `0x13` (DDS). Example: `0x10` (QIC-150) for a Tandberg
-    TDC 3820, `0x11` (QIC-525).
+    one; default `0x13` (DDS), or `0x11` (QIC-525) for the Tandberg TDC 3820
+    personality (TAP-100). Example: `0x10` (QIC-150).
   - `TapeCapacityMB` — tape length limit in units of 2^20 bytes; `0` (default)
     means unlimited.
 - TAP-9: Tape devices shall participate in eject-button assignment like other
   removable devices.
-- TAP-10: Every time a tape image is (re)opened the tape state shall be reset:
+- TAP-10: Every time a tape image is (re)opened — at startup, on an image
+  switch by eject button, LOAD UNLOAD or the Toolbox — the tape state shall
+  be reset:
   head at beginning of tape, filemark/EOM sense flags cleared, current tape
   file = first, record-format detection (TAP-40) re-run.
 - TAP-11: An eject (eject button, or LOAD UNLOAD with the LOAD bit clear,
@@ -87,8 +92,9 @@ Conventions:
   - when the block length is non-zero and within 64–8192, select fixed block
     mode with that block length;
   - when the block length is non-zero and outside 64–8192, fail with
-    `ILLEGAL REQUEST` / `26 00` (invalid field in parameter list). (Buffered
-    mode and density are stored before this check.)
+    `ILLEGAL REQUEST` / `26 00` (invalid field in parameter list).
+  - A MODE SELECT that fails stores nothing: buffered mode, density and block
+    mode keep their previous values (TGT-139).
   - A parameter list shorter than its header, or a block descriptor length
     exceeding the received data, shall fail with `ILLEGAL REQUEST` / `1A 00`.
   - VMS mounts a tape by sending block length 0; this must succeed.
@@ -118,7 +124,10 @@ Conventions:
   VALID bit set (byte 0 = F0h), byte 2 = sense key | FILEMARK (80h) | EOM
   (40h) | ILI (20h), bytes 3–6 = 32-bit information field (two's complement
   for negative residues), byte 7 = 10 (additional length), bytes 12–13 =
-  ASC/ASCQ. Sense data shall be cleared after it is reported by REQUEST SENSE.
+  ASC/ASCQ. Sense data, including the FILEMARK, EOM and ILI flags and the
+  information field, shall be cleared after it is reported by REQUEST SENSE
+  and at the start of every other command (TGT-77), for raw and record images
+  alike.
 - TAP-19: The following ASC/ASCQ values are used by tape commands:
   `00 00` none, `00 01` filemark detected, `00 02` end-of-partition/medium
   detected, `00 04` beginning-of-partition/medium detected, `00 05`
@@ -132,8 +141,10 @@ Conventions:
   any of FILEMARK, EOM or ILI set shall end with CHECK CONDITION.
 - TAP-21: EOM shall mean only the physical end or beginning of the medium:
   it is set for (a) a write or COPY refused because it would cross
-  `TapeCapacityMB`, (b) a reverse SPACE that reaches beginning of tape. It
-  shall not be set for end of data.
+  `TapeCapacityMB` (`VOLUME OVERFLOW` / `00 02`), (b) a reverse SPACE that
+  reaches beginning of tape (`NO SENSE` / `00 04`). It shall not be set for
+  end of data. Raw and record images report filemarks, end of data and end
+  of medium with the same sense keys and ASC/ASCQ (TAP-50…69).
 - TAP-22: With the OMTI quirk on a tape, REQUEST SENSE shall return the
   non-standard OMTI layout: allocation length clamped to 4–12 bytes, zero
   filled; byte 0 = 10h (tape exception) for UNIT ATTENTION, BLANK CHECK, and
@@ -141,7 +152,9 @@ Conventions:
   for other non-zero keys; 00h for NO SENSE; bytes 1–3 = LUN bits from the
   CDB and a 21-bit LBA; and in the extra tape bytes: byte 11 = 88h for BLANK
   CHECK, byte 5 = 81h for UNIT ATTENTION, byte 4 = 81h for ILLEGAL REQUEST
-  `21 00`.
+  `21 00`. A filemark (FILEMARK set, any sense key) shall be reported as
+  byte 0 = 10h (tape exception) with byte 4 = 81h (QIC-02 tape sense byte 0:
+  exception, file mark detected; OMTI 5000 Series Reference, sense bytes).
 - TAP-23: With the OMTI quirk, READ, WRITE and VERIFY on a raw image shall
   behave as if the FIXED bit were set.
 
@@ -155,20 +168,20 @@ Conventions:
   - **single-file tape**: one image file holds one tape file; the end of the
     file is its filemark;
   - **folder tape**: a folder holds one image file per tape file, ordered by
-    case-insensitive name. Sub-directories, hidden files, names not starting
-    with a letter or digit, and names with an extension the generic image
-    filter ignores (text, ini, cue, archive and audio extensions such as
-    `.txt`, `.ini`, `.cue`, `.zip`, `.tar`, `.gz`, `.wav`, …) are not part of
-    the tape.
+    case-insensitive name. Every regular file whose name starts with a letter
+    or digit and that is not hidden is a tape file, whatever its extension
+    (tape files are typically archives such as `.tar` or `.gz`).
+    Sub-directories are not part of the tape.
 - TAP-31: An empty folder tape shall get an empty file `tape.000` created when
   the image is opened.
 - TAP-32: A tape whose only tape file is empty is **blank**: it holds no
   filemark; a read at beginning of tape reports end of data (BLANK CHECK).
   A single filemark written on a blank tape shall not be stored (the tape stays
   blank); the first data block or a second filemark makes it non-blank.
-- TAP-33: The head position shall be an absolute block count from beginning
-  of tape across all tape files (filemarks do not occupy a position). The
-  device also tracks the index of the current tape file; an index equal to the
+- TAP-33: The head position shall be a logical position from beginning of
+  tape across all tape files: the number of blocks and filemarks between
+  beginning of tape and the head, as for record images (TAP-46). The device
+  also tracks the index of the current tape file; an index equal to the
   number of tape files means "behind the last filemark".
 - TAP-34: When the host writes data behind the last filemark: on a folder tape
   a new tape file shall be created (named per TAP-36); on a single-file tape
@@ -185,7 +198,7 @@ Conventions:
   that run within its width (`tape_001.tap` → `tape_002.tap`); if there is no
   digit run, or the increment overflows its width (all nines), insert `_001`
   before the extension (`backup.tap` → `backup_001.tap`). If the resulting
-  name is too long, the write shall fail with `VOLUME OVERFLOW` / `00 00`
+  name is too long, the write shall fail with `VOLUME OVERFLOW` / `00 02`
   with EOM set; if the file cannot be created, `MEDIUM ERROR` / `0C 02`; if it
   cannot be opened, `MEDIUM ERROR` / `3A 00`.
 - TAP-37: If a folder tape's next file cannot be found or opened when needed,
@@ -193,74 +206,75 @@ Conventions:
 
 #### Commands on raw images
 
-- TAP-50 READ(6) (08h): CDB byte 1 bit 0 FIXED, bit 1 SILI; bytes 2–4 transfer
-  length.
+- TAP-50 READ(6) (08h): CDB byte 1 bit 0 FIXED, bit 1 SILI; bytes 2–4
+  transfer length. Each block of the tape file is one logical block of the
+  live block length.
+  - FIXED=1 while in variable block mode, or FIXED=1 and SILI=1 together →
+    `ILLEGAL REQUEST` / `24 00`. Length 0 → GOOD, no motion.
   - FIXED=1: transfer length = number of blocks.
-  - FIXED=0: one block of the live block length is transferred; length 0 is a
-    no-op with GOOD; a length smaller than the block length without SILI shall
-    fail with `ILLEGAL REQUEST` / `24 00`; a larger length is not an error.
+  - FIXED=0: one block is read; min(requested length, block length) bytes are
+    transferred and the head moves behind the block. If the requested length
+    differs from the block length and SILI=0, the command ends CHECK
+    CONDITION `NO SENSE` / `00 00` with ILI set and information = requested
+    length − block length as signed 32-bit (SCSI-2 10.2.4).
   - If the read would pass the end of the current tape file, the blocks up to
-    the end shall be transferred, then: if a filemark remains to be reported,
-    the head moves into the next tape file and the command ends CHECK CONDITION
-    `NO SENSE` / `00 00` with FILEMARK set; otherwise (end of data, including a
-    blank tape) CHECK CONDITION `BLANK CHECK` / `00 00`. In both cases the
-    information field = untransferred amount: blocks not read (FIXED=1) or the
-    requested byte count (FIXED=0).
+    the end shall be transferred, then: if a filemark follows, the head moves
+    behind it into the next tape file and the command ends CHECK CONDITION
+    `NO SENSE` / `00 01` with FILEMARK set; at end of data (including a blank
+    tape) the head stays at end of data and the command ends `BLANK CHECK` /
+    `00 05`, EOM not set. In both cases the information field = blocks not
+    read (FIXED=1) or the requested byte count (FIXED=0).
   - A read that ends exactly at the end of a tape file shall return GOOD; the
     following read reports the filemark.
-  - No image open: CHECK CONDITION `MEDIUM ERROR` / `3A 00` with FILEMARK set.
+  - No image open: CHECK CONDITION `NOT READY` / `3A 00`.
 - TAP-51 WRITE(6) (0Ah): CDB as READ (bit 0 FIXED).
+  - FIXED=1 in variable block mode → `ILLEGAL REQUEST` / `24 00`.
   - FIXED=0: length 0 → GOOD no-op; any other length must equal the live block
     length, else `ILLEGAL REQUEST` / `24 00`; one block is written.
-  - Before writing, if `TapeCapacityMB` is non-zero and (head + blocks) × block
-    length would exceed it, nothing shall be written and the command fails
-    `VOLUME OVERFLOW` / `00 00`, EOM set, information = blocks (FIXED=1) or
-    byte count (FIXED=0).
+  - Before writing, if `TapeCapacityMB` is non-zero and the data bytes between
+    beginning of tape and the head plus the bytes to write would exceed it,
+    nothing shall be written and the command fails `VOLUME OVERFLOW` /
+    `00 02`, EOM set, information = blocks (FIXED=1) or byte count (FIXED=0).
   - Read-only image: `DATA PROTECT` / `27 00`.
   - Data is then written at the head after the cut of TAP-35 and the head
     advances by the blocks written.
 - TAP-52 WRITE FILEMARKS (10h): bytes 2–4 count.
-  - Count 0: flush buffered data to the SD card, GOOD (no write-protect
-    check).
+  - WSmk (byte 1 bit 1) set → `ILLEGAL REQUEST` / `24 00` (setmarks are not
+    supported).
+  - Count 0: flush buffered data to the SD card, GOOD. No write-protect check
+    applies, since the medium is not modified.
   - Otherwise: cut at head (read-only → `DATA PROTECT` / `27 00`). If the head
     is inside a tape file, the end of that file is the first filemark. Each
     further filemark creates a new empty tape file on a folder tape; on a
     single-file tape further filemarks are not stored (logged). The head ends
     behind the last filemark written. GOOD.
-  - The WSmk (setmark) bit is ignored on raw images.
 - TAP-53 SPACE (11h): byte 1 bits 2–0 code, bytes 2–4 count as 24-bit two's
-  complement (negative = toward beginning of tape).
-  - Code 0 (blocks): moves within the current tape file. Forward past the end
-    of the file: head stops behind the filemark (in the next file),
-    CHECK CONDITION `NO SENSE` / `00 00` FILEMARK set, information = blocks not
-    spaced; at end of data instead `BLANK CHECK` / `00 00` with the same
-    information. Backward past the start of the file: if a previous file exists,
-    head stops at the end of the previous file (beginning-of-tape side of the
-    filemark), `NO SENSE` FILEMARK set, information = magnitude of blocks not
-    spaced; at beginning of tape, head at 0, `NO SENSE` / `00 00` with EOM set,
-    information = magnitude not spaced. Count 0 → GOOD.
-  - Code 1 (filemarks): forward over `count` filemarks; if fewer remain, head
-    goes behind the last filemark, `BLANK CHECK` / `00 00`, information = count
-    not spaced. Backward: the head ends at the end of the tape file preceding
-    the last filemark passed; beyond beginning of tape, head at BOT, EOM set,
-    `NO SENSE` / `00 00`, information = magnitude not spaced.
-  - Code 3 (end of data): head goes behind the last filemark; GOOD.
-  - Other codes (including setmarks): `ILLEGAL REQUEST` / `24 00`.
-- TAP-54 LOCATE (2Bh): bytes 3–6 block address. On raw images the address is a
-  position within the currently loaded image file: an address ≥ the file's
-  block count fails `ILLEGAL REQUEST` / `21 00`; otherwise the head moves there
-  after a ~10 ms delay, GOOD. (See open question Q-T3.)
+  complement (negative = toward beginning of tape). Codes 0 (blocks), 1
+  (filemarks) and 3 (end of data) shall behave as TAP-63, with the blocks of
+  the tape files as data records and the end of each tape file as a
+  filemark: the same head positions, sense keys, ASC/ASCQ (`00 01` FILEMARK,
+  `00 05` BLANK CHECK at end of data, `00 04` with EOM at beginning of tape)
+  and information field, negated for a reverse SPACE (SCSI-2 10.2.12). Other
+  codes (including setmarks): `ILLEGAL REQUEST` / `24 00`.
+- TAP-54 LOCATE (2Bh): CP bit (byte 1 bit 1) with partition byte 8 ≠ 0 →
+  `ILLEGAL REQUEST` / `24 00`. Otherwise bytes 3–6 are a logical position
+  (TAP-33) and the head moves in front of the object at that position, across
+  all tape files of a folder tape (BT bit ignored), after a ~10 ms delay;
+  GOOD. A position beyond end of data leaves the head at end of data and ends
+  `BLANK CHECK` / `00 05`, information 0.
 - TAP-55 READ POSITION (34h): returns 20 bytes: byte 0 = BOP (80h) when the
-  head is at 0, ORed with EOP (40h) when `TapeCapacityMB` is non-zero and
-  head × block length ≥ the limit; bytes 1–3 zero; bytes 4–7 first block
-  location = head position; bytes 8–11 last block location = head position;
-  bytes 12–19 zero.
+  head is at beginning of tape, ORed with EOP (40h) when `TapeCapacityMB` is
+  non-zero and the data bytes before the head reach the limit; bytes 1–3
+  zero; bytes 4–7 first block location = logical position of the head
+  (TAP-33); bytes 8–11 last block location = the same; bytes 12–19 zero.
 - TAP-56 READ BLOCK LIMITS (05h): returns 6 bytes: byte 0 = 0, bytes 1–3
   maximum block length = live block length, bytes 4–5 minimum block length =
   live block length.
-- TAP-57 VERIFY (13h): BYTCMP (byte 1 bit 1) set → `ILLEGAL REQUEST` / `24 00`.
-  Otherwise GOOD and the head advances by the transfer length (FIXED=1) or by
-  1 block (FIXED=0), without checking data.
+- TAP-57 VERIFY (13h): BYTCMP (byte 1 bit 1) set → `ILLEGAL REQUEST` /
+  `24 00`; FIXED=1 in variable block mode → `ILLEGAL REQUEST` / `24 00`;
+  length 0 → GOOD. Otherwise the head moves forward over `length` blocks
+  (FIXED=1) or one block (FIXED=0) without checking data, stopping and
+  reporting at a filemark or end of data exactly as READ does (TAP-50).
 - TAP-58 ERASE (19h): cut the tape at the head (TAP-35); read-only →
   `DATA PROTECT` / `27 00`; GOOD. The head does not move. LONG/IMMED ignored.
 - TAP-59 REWIND (01h): head to beginning of tape, first tape file; GOOD.
@@ -318,9 +332,6 @@ Conventions:
 
 #### Commands on record images
 
-Every command below except READ BLOCK LIMITS and READ POSITION shall clear
-the FILEMARK, EOM and ILI flags and the information field first.
-
 - TAP-60 READ(6):
   - FIXED=1 while in variable block mode → `ILLEGAL REQUEST` / `24 00`.
     FIXED=1 and SILI=1 together → `ILLEGAL REQUEST` / `24 00`.
@@ -358,8 +369,9 @@ the FILEMARK, EOM and ILI flags and the information field first.
     start and end `MEDIUM ERROR` / `0C 00`, information = length (variable) or
     blocks remaining (fixed).
   - The image shall be flushed to the SD card after every WRITE.
-- TAP-62 WRITE FILEMARKS: WSmk set → `ILLEGAL REQUEST` / `24 00`; read-only →
-  `DATA PROTECT` / `27 00` (also for count 0); count 0 → GOOD (flush only);
+- TAP-62 WRITE FILEMARKS: WSmk set → `ILLEGAL REQUEST` / `24 00`; count 0 →
+  GOOD (flush only, no write-protect check, as TAP-52); read-only →
+  `DATA PROTECT` / `27 00`;
   capacity insufficient for all → nothing written, `VOLUME OVERFLOW` /
   `00 02`, EOM, information = count. Write failure → `MEDIUM ERROR` / `0C 00`,
   information = filemarks not written. Flush after the command.
@@ -423,9 +435,9 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
   length. COPY AND VERIFY (3Ah) — byte 1 bit 0 PAD (BYTCHK bit 1 ignored),
   bytes 3–5 parameter list length. COPY AND VERIFY behaves exactly as COPY
   (the destination is an image file; there is nothing further to verify).
-- TAP-81: Parameter list length 0 → GOOD, no data phase. Length > 256 →
-  `ILLEGAL REQUEST` / `1A 00` without data phase. Otherwise receive the
-  parameter list in DATA OUT.
+- TAP-81: Parameter list length 0 → GOOD, no data phase. Length > 3076
+  (header + 256 segment descriptors) → `ILLEGAL REQUEST` / `1A 00` without
+  data phase. Otherwise receive the parameter list in DATA OUT.
 - TAP-82: Parameter list: 4-byte header (byte 0 bits 7–3 = function code;
   other header bits ignored), followed by 12-byte segment descriptors:
   byte 0 = source SCSI ID (bits 7–5) and LUN (bits 2–0); byte 1 = destination
@@ -452,7 +464,7 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
     `ILLEGAL REQUEST` / `26 00`. With PAD = 1, the last tape block is padded
     with zero bytes.
   - Disk range beyond the image → `COPY ABORTED` / `21 00`.
-  - `TapeCapacityMB` would be exceeded → `VOLUME OVERFLOW` / `00 00`, EOM set,
+  - `TapeCapacityMB` would be exceeded → `VOLUME OVERFLOW` / `00 02`, EOM set,
     nothing written.
   - Then the tape is prepared as for WRITE (write-protect, cut at head, new
     tape file behind the last filemark on folder tapes, TAP-34/35) and the
@@ -465,7 +477,10 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
   - Disk range beyond image → `COPY ABORTED` / `21 00`; disk read-only →
     `COPY ABORTED` / `27 00`.
   - If the tape blocks needed exceed the blocks left before the end of the
-    current tape file: nothing copied, FILEMARK set, `COPY ABORTED` / `00 00`.
+    current tape file, nothing is copied and the command ends `COPY ABORTED`:
+    with `00 01` and FILEMARK set when a filemark ends the tape file, or with
+    `00 05` (end-of-data detected) when the head is at or the tape file ends
+    at end of data, including a head behind the last filemark.
   - Otherwise copy blocks × disk block size bytes from the head onto the
     disk; with PAD = 1 the unused tail of the last tape block is skipped.
     Tape read failure → `COPY ABORTED` / `11 00`, disk write failure →
@@ -475,12 +490,13 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
 
 ### 1.8 Host profiles that must work
 
-- TAP-90 (TAMOS, Nixdorf 8870 Quattro/46): configured as a Tandberg
-  TDC 3820 QIC streamer via `[SCSIn] Vendor`/`Product` (identity strings
-  supplied by the user), `TapeDensity = 0x10`, raw single-file image with
-  512-byte blocks. Labeling a tape (fixed-block WRITEs and WRITE FILEMARKS)
-  and backing up a disk emulated by the same BlueSCSI via COPY function code
-  00h (and restoring via 01h), with the PAD bit honored, shall work.
+- TAP-90 (TAMOS, Nixdorf 8870 Quattro/46): configured with the Tandberg
+  TDC 3820 personality (TAP-100) and a raw single-file image with 512-byte
+  blocks. Labeling a tape (fixed-block WRITEs and WRITE FILEMARKS) and
+  backing up a disk emulated by the same BlueSCSI via COPY function code
+  00h (and restoring via 01h), with the PAD bit honored, shall work. TAMOS
+  has been verified with `TapeDensity = 0x10` (QIC-150), plausibly because
+  a QIC-150 cartridge type was configured.
 - TAP-91 (SunOS 4.1.4 `st` driver, SPARCclassic): `tar` to the no-rewind
   device, REWIND, `tar` listing, `mt fsf` and `mt status` across two archives
   shall work. This depends on READ BLOCK LIMITS, MODE SENSE density/block
@@ -494,19 +510,105 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
 - TAP-93: Hosts probe a fresh tape by reading at beginning of tape and expect
   BLANK CHECK on a blank tape (TAP-32, TAP-60).
 
-### 1.9 Initiator-side tape imaging (unmerged branch, informative)
+### 1.9 Initiator-side tape imaging
 
-A third-party branch (not on main) adds imaging of real tape drives in
-initiator mode. It is listed so the initiator requirements can take it into
-account; it is not normative.
+- TAP-95: Imaging real tape drives in initiator mode is specified in
+  `platform-config-initiator.md` (INI-090). Images it produces shall be
+  readable as raw tape images (TAP-30).
 
-- TAP-95 (optional): In initiator mode, a target reporting device type 01h may
-  be imaged to `TP00_imaged.dat`-style files: READ BLOCK LIMITS instead of READ
-  CAPACITY (fixed if min = max), MODE SELECT(6) with a 12-byte list setting
-  the density code in the block descriptor, variable-length READ(6) of a fixed
-  byte count per command, termination on BLANK CHECK after data was read,
-  SPACE over a filemark when a read ends with FILEMARK, no file
-  preallocation.
+
+### 1.10 Tandberg TDC 3820 personality
+
+Behavior of a Tandberg Data SLR2 525MB (TDC 3820 MK2) QIC streamer, per the
+TDC 4000 Series SCSI-2 Interface Functional Specification (Tandberg Data
+423042, May 1997), chapters 8 (COPY), 10 (INQUIRY), 15/16 (MODE SELECT/MODE
+SENSE), 24 (REQUEST SENSE) and appendix A. Everything not stated here
+follows the generic tape requirements of this section.
+
+- TAP-100: `[SCSIn] Device = TDC3820` shall select the personality for that
+  target: device type tape, `TapeDensity` default `0x11` (QIC-525), block
+  length 512. Explicit keys override these defaults.
+- TAP-101: Standard INQUIRY (51 bytes, no BlueSCSI identification suffix):
+
+  | Byte | Value |
+  |---|---|
+  | 0 | 01h (`7Fh` for LUN ≠ 0, TGT-101) |
+  | 1 | 80h (RMB) |
+  | 2 | 02h (ANSI version 2) |
+  | 3 | 02h (response data format 2) |
+  | 4 | 2Eh (additional length 46) |
+  | 5–6 | 00h |
+  | 7 | 18h (Sync, Link) |
+  | 8–15 | `TANDBERG` |
+  | 16–31 | ` TDC 3820` (leading space) padded with spaces |
+  | 32 | PROM ID character `=` (Tandberg standard SCSI-2) |
+  | 33–34 | PROM revision, two decimal ASCII digits |
+  | 35 | PROM type `:` (released) |
+  | 36–37 | option level, two decimal ASCII digits |
+  | 38–44 | `CREATED` |
+  | 45–50 | software date as six ASCII digits, month, day, year |
+
+  Bytes 32–35 default to `=00:` and are replaced by the `Version` key;
+  bytes 36–37 default to `00`; bytes 45–50 hold the firmware build date.
+  `Vendor` and `Product` keys replace bytes 8–31 as usual (TGT-148).
+- TAP-102: Density: MODE SENSE shall report the density of the loaded
+  cartridge, which is `TapeDensity` (default 11h, QIC-525; 10h selects a
+  QIC-150 cartridge, 0Fh QIC-120). MODE SELECT accepts density codes 00h
+  (keep the current density), 0Fh, 10h and 11h; a non-zero code is reported
+  from then on until the image is reopened (TAP-10). Any other density code
+  → `ILLEGAL REQUEST` / `26 00`.
+- TAP-103: The block length is fixed at 512 bytes. MODE SELECT with a block
+  descriptor block length other than 512 (including 0, variable mode) →
+  `ILLEGAL REQUEST` / `26 00`. READ BLOCK LIMITS reports 512 / 512.
+- TAP-104: REQUEST SENSE (chapter 24): 30 bytes of sense data, additional
+  length (byte 7) 16h. Byte 0 70h, or F0h when the information field is
+  valid; byte 1 segment number after a COPY error, else 0; byte 2 FILEMARK,
+  EOM, ILI and sense key; bytes 3–6 information; bytes 8–9 source and
+  destination sense pointers (0 unless set by TAP-106); bytes 12–13
+  ASC/ASCQ; bytes 14–29 zero. After a COPY data transfer error the
+  failing device's status byte follows at byte 30 and its sense data from
+  byte 31, and the additional length is 17h + number of those sense bytes.
+  Returned length = min(allocation length, 8 + additional length);
+  allocation length 0 returns no data.
+- TAP-105: COPY parameter checks (chapter 8, appendix A), in addition to
+  TAP-80…83; the error codes are those of the manual's error table:
+  - a parameter list shorter than the 4-byte header → `ILLEGAL REQUEST` /
+    `1A 00`; a last segment descriptor shorter than 12 bytes →
+    `ILLEGAL REQUEST` / `1A 00` with the segment number in byte 1;
+  - non-zero reserved header bits (byte 0 bits 4–0, bytes 1–3) →
+    `ILLEGAL REQUEST` / `26 00`;
+  - a tape ID/LUN that is not this target with LUN 0 → `ILLEGAL REQUEST` /
+    `26 00`;
+  - stream block length other than 0200h or 0000h → `ILLEGAL REQUEST` /
+    `26 00`;
+  - a disk block size other than 256, 512, 1024, 2048 or 4096 →
+    `ILLEGAL REQUEST` / `00 00`;
+  - segment descriptor byte 0 bit 3 (CAT, catenate) set in the last
+    segment → `ILLEGAL REQUEST` / `26 00`.
+- TAP-106: COPY execution: a segment whose byte count is not a multiple of
+  512 is an inexact segment. With CAT set, the remainder is carried over
+  and combined with the data of the next segment into whole 512-byte tape
+  blocks. With CAT clear and PAD clear, or when the total of all segments
+  is not a multiple of 512, the command ends `ILLEGAL REQUEST` / `26 00`
+  for that segment without transferring its data. With PAD set, TAP-85/86
+  apply (TAMOS has been verified with PAD honored; the manual itself
+  requires PAD = 0). Errors during the transfer end with sense key `COPY
+  ABORTED`, the segment number in byte 1 and the information field set to
+  the disk blocks of the segment not yet copied:
+  - tape-side errors (filemark, end of data, end of medium, tape read or
+    write failure) → ASC/ASCQ `44 00`, with status 02h at byte 30 and from
+    byte 31 the tape's internally generated sense (manual section 8.8, 15
+    bytes): 70h, 00h, FILEMARK/EOM/ILI and sense key as TAP-50/51 would
+    report them, four 00h, 07h, four 00h, ASC, ASCQ, 00h; destination
+    (backup) or source (restore) sense pointer = 30;
+  - disk-side errors (range beyond the image, read or write failure, write
+    protection) → ASC/ASCQ `00 00`, with status 02h at byte 30 and the
+    sense data the disk target would report for the equivalent READ or
+    WRITE (block/optical document) from byte 31, source (backup) or
+    destination (restore) sense pointer = 30.
+- TAP-107: The TDC 3820 disconnects during COPY (appendix A); this
+  personality holds the bus for the whole COPY (TGT-7) and does not require
+  the disconnect privilege. Disconnect support is open question OQ-TAP-1.
 
 ---
 
@@ -519,7 +621,9 @@ conversion.
 - PRN-1: A target becomes a printer when a directory named `PRn` (n = ID
   character) exists at the SD root, or an image file whose name starts with
   `PR` + ID character exists (a placeholder of any size, including empty), or
-  `[SCSIn] Type = 9`. The spool directory `/PRn` shall be created if missing.
+  `[SCSIn] Type = 9`. The spool directory `/PRn`, n being the same ID
+  character as in the registration name (`/PRA` for ID 10), shall be
+  created if missing.
 - PRN-2: INQUIRY: peripheral device type 02h; byte 2 (ANSI version) = 0; byte 3
   (response format) = 0; additional length byte 4 = 1Fh; vendor `APPLE`,
   product `PERSONAL LASER`, revision `1.00` (also under Apple quirks); followed
@@ -552,8 +656,9 @@ conversion.
 - PRN-8 PRINT (0Ah): CDB byte 5 bit 7 = "print the page". If band data has
   been written to the current spool file: record the PRINT command (empty
   payload); if bit 7 is set, close the spool file (the next recorded command
-  starts a new file). If no band data has been written, do nothing. GOOD in
-  all cases.
+  starts a new file) and clear the band-data state, so that the next file
+  counts as having no band data until a band is written. If no band data has
+  been written, do nothing. GOOD in all cases.
 - PRN-9: Any recorded command opens a new spool file if none is open. A spool
   file that has received no band data and has had no write for 10 seconds
   shall be deleted (and its sequence number reused) at the next attempt to
@@ -591,10 +696,10 @@ conversion.
 ### 3.2 Configuration keys (section `[SCSI]`)
 
 - NET-5: `WiFiSSID` — SSID to join at startup (max 32 characters).
-- NET-6: `WiFiPassword` — passphrase (8–63 characters) or 64-hex-digit PSK.
-  Empty means an open network. A value too long shall be rejected with an
-  error log and no join. (Main stores at most 31/62 characters; a pending
-  branch extends to 32/64 with terminator — implement 32 and 64.)
+- NET-6: `WiFiPassword` — passphrase (8–63 characters) or 64-hex-digit PSK,
+  up to 64 characters. Empty means an open network. A longer value shall be
+  rejected with an error log and no join. `WiFiSSID` accepts up to 32
+  characters.
 - NET-7: `WiFiSecurity` — `WPA2` (default; WPA/WPA2 mixed PSK), `WPA2AES`,
   `WPA3` (SAE), `WPA3WPA2` (WPA3/WPA2 transition); case-insensitive; unknown
   values log a message and use `WPA2`. Used for all joins with a non-empty
@@ -617,7 +722,9 @@ conversion.
   configured and the bus is free, retry joining after 10 s, doubling the
   interval after each attempt, at most 5 attempts; an explicit join from the
   host resets the counter and interval. A link reaching join state resets the
-  counter.
+  counter. Reconnection uses the credentials of the most recent successful
+  or attempted join: a host JOIN (NET-36) replaces the configuration-file
+  SSID, passphrase and security for reconnection until reboot.
 - NET-13: Log once per status change: bad authentication (naming the
   `WiFiPassword` and `WiFiSecurity` settings), SSID not found, connection
   failed, connected without IP. If association has not completed 30 s after a
@@ -630,7 +737,9 @@ conversion.
   is enabled (NET-23). Each queued frame shall be padded with zeros to 60
   bytes when shorter, followed by a 4-byte CRC-32 (IEEE 802.3, appended least
   significant byte first); the stored length includes the CRC. Frames longer
-  than 1516 bytes shall be dropped. The queue holds 20 frames in a ring.
+  than 1516 bytes shall be dropped. The queue holds 20 frames in a ring; when
+  it is full, a newly received frame shall be dropped (and counted in the
+  log) and the queued frames kept.
 - NET-16: Frames sent by the host shall be transmitted unchanged.
 
 ### 3.4 DaynaPORT SCSI/Link command set
@@ -642,7 +751,7 @@ conversion.
   goes to the network handler, which completes unknown
   opcodes (including TEST UNIT READY and READ CAPACITY) with GOOD and no data.
 - NET-18 READ(6) 08h — receive packets. Allocation size = CDB bytes 3–4.
-  - Size = 1 → CHECK CONDITION (no specific sense).
+  - Size = 1 → CHECK CONDITION `ILLEGAL REQUEST` / `24 00`.
   - Queue empty → send 6 zero bytes, GOOD.
   - Otherwise, for each packet sent: a 6-byte header — bytes 0–1 = packet
     length (including CRC), bytes 2–4 = 0, byte 5 = 10h if another packet
@@ -659,7 +768,7 @@ conversion.
   each followed by that many bytes, terminated by a preamble with length 0.
   Lengths above 1520 are clamped. Parity errors are logged only. GOOD.
 - NET-20 09h — return 18 bytes: MAC (6) followed by three 32-bit zero
-  counters, regardless of allocation length.
+  counters, truncated to the allocation length (CDB byte 4).
 - NET-21 0Ch (set interface mode), 80h (set mode), 1Ah (mode sense) → GOOD,
   no data.
 - NET-22 0Dh — add multicast address: receive CDB bytes 3–4 bytes; the first
@@ -692,11 +801,12 @@ Shared by DaynaPORT and Amiga devices. Size = CDB bytes 3–4.
   current association: SSID (up to 32 characters), the real BSSID of the
   access point, current RSSI, channel, and flags bit 0 set only when the join
   used a passphrase and the link has reached at least join state.
-- NET-36 05h JOIN: size must be exactly 130, else CHECK CONDITION (no specific
-  sense). Receive: SSID 64 bytes, key 64 bytes, channel 1 byte, pad 1 byte.
-  Each field shall be NUL-terminated by the device even when the host fills
-  all 64 bytes (a 64-digit hex PSK). An SSID longer than 32 characters →
-  CHECK CONDITION. Start a join (open auth if key empty, else per
+- NET-36 05h JOIN: size must be exactly 130, else CHECK CONDITION
+  `ILLEGAL REQUEST` / `24 00` without data phase. Receive: SSID 64 bytes, key
+  64 bytes, channel 1 byte, pad 1 byte. Each field shall be NUL-terminated
+  by the device even when the host fills all 64 bytes (a 64-digit hex PSK).
+  An SSID longer than 32 characters → CHECK CONDITION `ILLEGAL REQUEST` /
+  `26 00`. Start a join (open auth if key empty, else per
   `WiFiSecurity`), reset reconnect state, GOOD. The credentials are not saved
   to the configuration file.
 - NET-37: Unknown sub-commands → GOOD, no data.
@@ -716,9 +826,9 @@ Shared by DaynaPORT and Amiga devices. Size = CDB bytes 3–4.
     (length including CRC, at least 64, clipped to size − 6; byte 5 = 10h if
     more queued) + one packet; sent as header, ~80 µs pause, data.
 - NET-42 1Ch/08h (alternate read): same data as READ(6), sent in one DATA IN
-  transfer; when (CDB byte 2 & BFh) = A8h, the length is padded to at least 90
-  bytes and to 90 + a multiple of 24, capped at size (excess bytes sent as a
-  second transfer).
+  transfer; when (CDB byte 2 & BFh) = A8h, the length is padded with zero
+  bytes to at least 90 bytes and to 90 + a multiple of 24, but never beyond
+  the allocation size.
 - NET-43 WRITE(6) 0Ah: size = CDB bytes 3–4. Batch mode (byte 2 bit 6): size
   < 4 → `ILLEGAL REQUEST` / `24 00`; receive `size` bytes: 2-byte packet count,
   then per packet 2-byte length + data; stop on inconsistency. Non-batch:
@@ -738,7 +848,7 @@ DOS, etc.) for file exchange, CD image switching and device discovery.
 ### 4.1 Enablement and discovery
 
 - TBX-1: `[SCSI] EnableToolbox` (boolean, default on; default off under the
-  AS/400 system preset where that preset exists). When enabled, opcodes
+  AS400 system preset). When enabled, opcodes
   D0h–DAh shall be handled by the Toolbox on every target and every device
   type, after INQUIRY, REQUEST SENSE, LUN checks (opcodes ≥ D0h are accepted on
   any LUN), unit attention and reservation checks, and before any
@@ -763,20 +873,22 @@ DOS, etc.) for file exchange, CD image switching and device discovery.
 - TBX-5: COUNT_FILES, LIST_FILES and SEND_FILE_PREP shall create the effective
   directory if missing; on failure → CHECK CONDITION `ILLEGAL REQUEST`
   (ASC 0). LIST_CDS and COUNT_CDS shall not create directories.
-- TBX-6: The CD directory of a target is `CDn` (relative to the SD root, n =
-  the addressed target's ID character `0`–`9`/`A`–`F`).
+- TBX-6: The CD directory of a target is its image directory when it has one
+  (`ImgDir`, or the `CDn` directory found at startup, DSK-28); otherwise
+  `CDn` (relative to the SD root, n = the addressed target's ID character
+  `0`–`9`/`A`–`F`).
 
 ### 4.3 Listing and counting rules
 
 - TBX-7: Directory entries are enumerated in directory order. A shared-dir
   listing includes files and sub-directories; it excludes empty names and
   names starting with `.`. A CD listing excludes directories and names failing
-  the generic image filename filter (TAP-30 list of ignored extensions, first
-  character must be alphanumeric), and names starting with `.`.
+  the generic image filename filter (DSK-17), and names starting with `.`.
 - TBX-8: Names longer than 32 characters shall be truncated to 32 characters.
   Validation shall be applied to the truncated name, identically in counting,
   listing and index lookup, so that index k means the same file in COUNT,
-  LIST, GET_FILE and SET_NEXT_CD.
+  LIST, GET_FILE and SET_NEXT_CD. A directory read error ends the
+  enumeration at that point, identically in all of them.
 - TBX-9: At most 100 entries are listed.
 
 ### 4.4 Commands
@@ -786,7 +898,9 @@ key 05h with ASC 00h unless stated.
 
 - TBX-10 D2h COUNT_FILES: count entries of the effective directory (TBX-7/8);
   return 1 byte. More than 100 entries → CHECK CONDITION `ILLEGAL REQUEST`
-  with ASC/ASCQ `00 01` ("too many files").
+  with ASC/ASCQ `00 01` ("too many files"). Toolbox host applications test
+  for this vendor code; the sense key ILLEGAL REQUEST distinguishes it from
+  the tape FILEMARK code `NO SENSE` / `00 01`.
 - TBX-11 D0h LIST_FILES: return 40 bytes per entry, up to 100 entries
   (data length = 40 × count, independent of the CDB allocation length):
   byte 0 = index (0-based); byte 1 = type (00h directory, 01h file);
@@ -794,11 +908,13 @@ key 05h with ASC 00h unless stated.
   NUL); bytes 35–39 = file size, 40-bit big-endian.
 - TBX-12 D1h GET_FILE: byte 1 = file index; bytes 2–5 = offset in 4096-byte
   units; byte 6 = number of 4096-byte blocks (0 means 1). When the offset is
-  0, the file with that index is opened (closing any open transfer); if it
-  cannot be opened for reading → CHECK CONDITION `ILLEGAL REQUEST`. Return the
-  bytes at offset × 4096, up to blocks × 4096 bytes, capped by the file end
-  and the 64 KiB transfer buffer. When the transfer reaches the file end, the
-  file is closed.
+  0, or no file is open, or the open file is not the one with that index, the
+  file with that index is opened (closing any open transfer); an index
+  beyond the listing, an index naming a directory, or a file that cannot be
+  opened for reading → CHECK CONDITION `ILLEGAL REQUEST`. Return the bytes
+  at offset × 4096, up to blocks × 4096 bytes, capped by the file end and
+  the 64 KiB transfer buffer; file sizes and offsets are handled as 64-bit
+  values. When the transfer reaches the file end, the file is closed.
 - TBX-13 D3h SEND_FILE_PREP: receive 33 bytes in DATA OUT: a file name (max 32
   characters, NUL-terminated). Create or truncate that file in the effective
   directory for writing. Refuse (CHECK CONDITION `ILLEGAL REQUEST`) when the
@@ -806,11 +922,12 @@ key 05h with ASC 00h unless stated.
   file, not by name, so same-named files in other folders are allowed), or
   when it cannot be opened writable.
 - TBX-14 D4h SEND_FILE_10: requires an open upload file, else CHECK CONDITION
-  `ILLEGAL REQUEST`. Byte count = CDB byte 6 × 512 when byte 6 ≠ 0, else CDB
-  bytes 1–2 (legacy, 1–65535). Bytes 3–5 = offset in 512-byte units. A byte
-  count above the 64 KiB buffer → close the file, CHECK CONDITION. Receive the
-  bytes and write them at the offset (see Q-B2); a write error → close the
-  file, CHECK CONDITION. GOOD otherwise.
+  `ILLEGAL REQUEST`. Byte count = CDB byte 6 × 512 when byte 6 ≠ 0 (1–128
+  blocks, up to 65,536 bytes), else CDB bytes 1–2 (legacy, 1–65535). Bytes
+  3–5 = offset in 512-byte units. A byte count above the 64 KiB buffer →
+  close the file, CHECK CONDITION. Receive the bytes and write them at the
+  offset (reference point: open question OQ-TBX-1); a write error → close
+  the file, CHECK CONDITION. GOOD otherwise.
 - TBX-15 D5h SEND_FILE_END: flush and close the upload file. GOOD.
 - TBX-16 D6h TOGGLE_DEBUG: byte 1 = 0 → set debug logging to byte 2 (non-zero
   = on), GOOD; byte 1 ≠ 0 → return 1 byte, 01h if debug logging is on else
@@ -821,11 +938,14 @@ key 05h with ASC 00h unless stated.
 - TBX-19 D8h SET_NEXT_CD: byte 1 = index into the CD listing. Switch the
   addressed target's image to `CDn/<name>`; on success the drive shall appear
   ejected until the host next queries it, then reinserted with a media-change
-  event (new media) for CD-ROMs, and a "start ejected" setting is cleared. If
-  the switch fails → CHECK CONDITION `ILLEGAL REQUEST`.
+  event (new media) for CD-ROMs, and a "start ejected" setting is cleared. An
+  index beyond the CD listing, or a failed switch → CHECK CONDITION
+  `ILLEGAL REQUEST`, with the current image unchanged.
 - TBX-20 D9h METADATA: byte 1 = sub-command; byte 8 = allocation length
-  (sub-commands 00h/01h: 0 means 8; above 8 → CHECK CONDITION `ILLEGAL
-  REQUEST`). Unknown sub-command → CHECK CONDITION `ILLEGAL REQUEST`.
+  (sub-commands 00h/01h: 0 means 8; above 8 for 01h, or above the number of
+  SCSI IDs of the board (8, or 16 on wide boards) for 00h → CHECK CONDITION
+  `ILLEGAL REQUEST`). Unknown sub-command → CHECK CONDITION `ILLEGAL
+  REQUEST`.
   - 00h LIST_DEVICES: one byte per SCSI ID (8, or 16 on wide boards): the
     device type code of the enabled target (0 fixed, 1 removable, 2 optical,
     3 floppy, 4 MO, 5 tape, 6 network, 7 Zip, 8 Amiga network, 9 printer) or
@@ -834,9 +954,11 @@ key 05h with ASC 00h unless stated.
     01h large transfers (> 512 bytes), 02h large send chunks (32 KiB), 04h
     SET_WORKING_DIR supported (firmware reports 07h); bytes 2–7 = 0.
   - 02h SET_WORKING_DIR: byte 8 = path length. 0 → no data phase, no change,
-    GOOD. Otherwise receive min(length, 64) bytes; an empty string (first byte
-    NUL) resets to the shared directory; else the path (max 63 characters) is
-    the new working directory. GOOD.
+    GOOD. Otherwise receive exactly `length` bytes; an empty string (first
+    byte NUL) resets to the shared directory; a path of up to 63 characters
+    (up to the first NUL) becomes the new working directory, GOOD; a longer
+    path → CHECK CONDITION `ILLEGAL REQUEST` with the working directory
+    unchanged.
   - 03h GET_WORKING_DIR: byte 8 = allocation length (0 → 64, capped at 64).
     Return exactly that many bytes: the effective directory path,
     NUL-terminated (truncated if needed), zero-padded.
@@ -846,107 +968,3 @@ key 05h with ASC 00h unless stated.
   `platform-config-initiator.md`).
 - TBX-22: Any file upload or image switch shall invalidate read caches that
   might hold stale data of the affected file.
-
----
-
-## 5. Open questions
-
-### Tape
-
-- Q-T1: Raw and record images report filemark and end-of-data differently:
-  raw uses ASC `00 00` for FILEMARK/BLANK CHECK and `VOLUME OVERFLOW` with
-  ASC `00 00`; record images use `00 01`, `00 05`, `00 02`. Raw reverse SPACE
-  reports positive residue magnitudes; record images report negative residues
-  (SCSI-2 says negative). Should the implementation unify on the record-image
-  behavior? Hosts tested (SunOS, TAMOS) used raw images.
-- Q-T2: Raw READ with FIXED=0, SILI=1 and a length smaller than the block
-  length transfers a whole block — more bytes than requested. A real drive
-  would transfer `length` bytes and set ILI. Raw variable READ with a length
-  larger than the block length returns GOOD without ILI.
-- Q-T3: Raw LOCATE treats the address as a position within the currently
-  loaded image file of a folder tape but sets the absolute head position, so
-  on any tape file other than the first the position and file become
-  inconsistent. LOCATE to end of data (address = file length) is refused.
-  Raw READ POSITION reports block positions that do not count filemarks;
-  record images count them. What should LOCATE/READ POSITION mean on folder
-  tapes?
-- Q-T4: Raw VERIFY advances the head without bounds checks (it can move past
-  the end of the file and past filemarks without reporting them).
-- Q-T5: Raw WRITE FILEMARKS ignores the WSmk bit; record images reject it.
-  Raw WRITE FILEMARKS with count 0 skips the write-protect check; record
-  images apply it.
-- Q-T6: Raw tape sense flags (FILEMARK/EOM/information) are not cleared at
-  the start of each command, only after REQUEST SENSE; a stale information
-  field can be reported if the host skips REQUEST SENSE.
-- Q-T7: The head position of a raw tape is not reset when the image is
-  switched by the eject button (LOAD UNLOAD rewinds first). TAP-10 requires a
-  reset; confirm.
-- Q-T8: The OMTI sense format maps NO SENSE with FILEMARK to byte 0 = 00h, so
-  an OMTI host cannot see filemarks.
-- Q-T9: Folder tape files with extensions such as `.tar` or `.gz` are
-  silently not part of the tape (generic image filter). Is that intended?
-- Q-T10: Raw READ with no image open sets FILEMARK together with
-  `MEDIUM ERROR` / `3A 00`; `NOT READY` / `3A 00` would be standard.
-- Q-T11: COPY tape → disk with the head at end of data (behind the last
-  filemark) reports FILEMARK/`COPY ABORTED` instead of BLANK CHECK.
-- Q-T12: The exact TDC 3820 INQUIRY strings (vendor `TANDBERG`, product
-  e.g. ` TDC 3800`/`TDC 3820`, revision) TAMOS expects are not recorded in the
-  firmware; they are user-configured. Capture them from the TAMOS setup or a
-  real drive and ship a device preset.
-- Q-T13: TAMOS may need disconnect/reselect during long COPY operations
-  (MIX-3); the current firmware holds the bus for the whole copy.
-- Q-T14: MODE SELECT stores buffered mode and density even when the command
-  then fails on an invalid block length.
-
-### Printer
-
-- Q-P1: After a finalizing PRINT the band-data flag stays set, so a PRINT
-  without new bands opens a new spool file containing only that PRINT record
-  (later deleted only if the abandon rule applies, which requires the flag to
-  be clear). Probably unintended.
-- Q-P2: The spool directory is created as `/PR` + decimal ID (`/PR10` for
-  ID 10) while registration uses the ID character (`PRA`). Wide IDs ≥ 10 are
-  inconsistent.
-
-### Network
-
-- Q-N1: The receive ring has no overflow check: when the write index catches
-  up with the read index the whole queue appears empty and up to 20 frames are
-  lost. Drop the newest frame instead?
-- Q-N2: Reconnection after link loss always uses the configuration-file SSID
-  and password, not credentials set by a SCSI JOIN.
-- Q-N3: READ(6) with allocation size 1 and a bad JOIN size end CHECK
-  CONDITION with sense key NO SENSE.
-- Q-N4: The Amiga 24-byte padding mode sends "extra" bytes from the start of
-  the buffer when the padded length exceeds the allocation size; the
-  intended content is unclear.
-- Q-N5: DaynaPORT 09h always returns 18 bytes regardless of the allocation
-  length.
-
-### Toolbox
-
-- Q-B1: On main, LIST_FILES validates the full name and truncates afterwards
-  while COUNT_FILES and the index lookup truncate first; for CD listings a
-  truncation that changes the extension can make indices disagree. TBX-8
-  fixes the rule (truncate, then validate everywhere); confirm against
-  clients. COUNT also stops on directory read errors, LIST does not.
-- Q-B2: SEND_FILE_10 positions the write relative to the current file
-  position (current + offset × 512), not absolutely. Existing clients
-  apparently send offsets that work with this; verify against the client
-  protocol before choosing absolute positioning.
-- Q-B3: SEND_FILE_10 with CDB byte 6 = 128 computes 65,536 bytes into a
-  16-bit count, which becomes 0; counts above 128 are refused. Valid range is
-  effectively 1–127 blocks.
-- Q-B4: GET_FILE uses 32-bit sizes, so files ≥ 4 GiB cannot be transferred
-  completely. GET_FILE with an index naming a directory does not fail; with
-  a non-zero offset and no open file it returns no data with GOOD.
-- Q-B5: LIST_DEVICES is limited to 8 bytes by the allocation-length check, so
-  IDs 8–15 on wide boards cannot be reported.
-- Q-B6: SET_NEXT_CD with an index beyond the listing tries to open the
-  directory `CDn/` itself.
-- Q-B7: The CD directory is always `CDn` even when the target uses `ImgDir`
-  or another image directory.
-- Q-B8: COUNT_FILES' "too many files" code ASC/ASCQ `00 01` collides with the
-  standard "filemark detected" code.
-- Q-B9: SET_WORKING_DIR with a length above 64 reads only 64 bytes while the
-  host may send more.
