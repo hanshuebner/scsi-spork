@@ -429,6 +429,7 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         let (image, buf) = self.image_and_buf();
         let mut pos = r.lba * bs;
         let end = pos + u64::from(r.blocks) * bs;
+        data.expect_data_out(usize::try_from(end - pos).unwrap_or(usize::MAX));
         while pos < end {
             let len = piece_len(bs, N, end - pos);
             data.data_out(&mut buf[..len])

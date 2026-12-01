@@ -188,8 +188,15 @@ pub struct V2TargetPhy<'d> {
     /// Buffer of the synchronous DATA IN burst still running after `send`
     /// returned.
     burst: Option<usize>,
-    /// Start and size of the running burst, for the profile.
+    /// Start and size of the running burst.
     burst_start: (Instant, usize),
+    /// The running burst is DATA IN.
+    burst_in: bool,
+    /// DATA OUT bytes announced by the logical unit and not yet requested
+    /// from the initiator.
+    out_expected: usize,
+    /// A received DATA OUT chunk: buffer, bytes taken, bytes received.
+    rx_ready: Option<(usize, usize, usize)>,
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -337,6 +344,9 @@ impl<'d> V2TargetPhy<'d> {
             patched: None,
             burst: None,
             burst_start: (Instant::from_ticks(0), 0),
+            burst_in: false,
+            out_expected: 0,
+            rx_ready: None,
         }
     }
 
@@ -482,6 +492,8 @@ impl<'d> V2TargetPhy<'d> {
         if self.phase == Some(phase) {
             return Ok(());
         }
+        self.out_expected = 0;
+        self.rx_ready = None;
         let was_in = self.phase.is_some_and(to_initiator);
         let is_in = to_initiator(phase);
         if was_in && !is_in {
@@ -658,25 +670,34 @@ impl<'d> V2TargetPhy<'d> {
 
     async fn receive_phase(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
-        self.finish_burst().await?;
+        let sync = match (phase, self.sync) {
+            (Phase::DataOut, Some(agreement)) => Some(agreement),
+            _ => None,
+        };
+        if self.burst_in || sync.is_none() {
+            self.finish_burst().await?;
+        }
         let t = Instant::now();
         self.enter_phase(phase).await?;
         self.xfer_start = self.prof.add(Stage::Enter, t, 0);
         if buf.is_empty() {
             return Ok(());
         }
-        let sync = match (phase, self.sync) {
-            (Phase::DataOut, Some(agreement)) => Some(agreement),
-            _ => None,
-        };
-        let parity_ok = if sync.is_none() && buf.len() <= SHORT {
+        if let Some((timing, offset)) = sync {
+            let parity_ok = self.stream_data_out(buf, timing, offset).await?;
+            self.phase_end = Instant::now();
+            return if parity_ok || !self.check_parity {
+                Ok(())
+            } else {
+                Err(BusError::Parity)
+            };
+        }
+        let parity_ok = if buf.len() <= SHORT {
             self.receive_short(buf)?
         } else {
-            if sync.is_none() {
-                self.send.set_enable(false);
-                start(&mut self.recv, &self.recv_cfg);
-                self.recv.tx().push((buf.len() - 1) as u32);
-            }
+            self.send.set_enable(false);
+            start(&mut self.recv, &self.recv_cfg);
+            self.recv.tx().push((buf.len() - 1) as u32);
             // Each chunk comes in while the CPU decodes the previous one
             // from the other buffer.
             let mut parity_ok = true;
@@ -685,30 +706,18 @@ impl<'d> V2TargetPhy<'d> {
             for piece in buf.chunks_mut(CHUNK) {
                 let n = piece.len();
                 let done = prev.take();
-                let ok = &mut parity_ok;
-                let overlap = |other: &mut [u32; CHUNK]| {
-                    if let Some(bytes) = done {
-                        *ok &= decode(other, bytes);
-                    }
-                };
-                match sync {
-                    Some((timing, offset)) => {
-                        self.sync_burst(false, cur, n, timing, offset, overlap)
-                            .await?
-                    }
-                    None => {
-                        let [w0, w1] = &mut self.words;
-                        let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
-                        let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
-                        overlap(other);
-                        guarded(xfer, &mut self.rst, filter).await?;
-                    }
+                let [w0, w1] = &mut self.words;
+                let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
+                let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
+                if let Some(bytes) = done {
+                    parity_ok &= decode(&other[..bytes.len()], bytes);
                 }
+                guarded(xfer, &mut self.rst, filter).await?;
                 prev = Some(piece);
                 cur ^= 1;
             }
             if let Some(bytes) = prev {
-                parity_ok &= decode(&self.words[cur ^ 1], bytes);
+                parity_ok &= decode(&self.words[cur ^ 1][..bytes.len()], bytes);
             }
             parity_ok
         };
@@ -720,20 +729,62 @@ impl<'d> V2TargetPhy<'d> {
         }
     }
 
-    /// One synchronous burst of `n` bytes from or into buffer `cur`, with
-    /// `overlap` running on the other buffer while it is on the bus.
-    async fn sync_burst(
+    /// Synchronous DATA OUT as a stream across calls: bursts of up to one
+    /// chunk receive the bytes the logical unit announced
+    /// ([`TargetPhy::expect_data_out`]), and each call takes its bytes from
+    /// the received chunks. When a burst completes, the next one starts at
+    /// once into the other buffer, and the completed chunk is decoded while
+    /// it runs; so the bus keeps going while the logical unit stores a
+    /// piece and asks for the next. A call beyond the announced bytes
+    /// receives its own length. Returns whether all bytes had odd parity.
+    async fn stream_data_out(
         &mut self,
-        data_in: bool,
-        cur: usize,
-        n: usize,
+        buf: &mut [u8],
         timing: SyncTiming,
         offset: usize,
-        overlap: impl FnOnce(&mut [u32; CHUNK]),
-    ) -> Result<(), BusError> {
-        self.start_burst(data_in, cur, n, timing, offset);
-        overlap(&mut self.words[cur ^ 1]);
-        self.finish_burst().await
+    ) -> Result<bool, BusError> {
+        let ready = self.rx_ready.map_or(0, |(_, pos, len)| len - pos);
+        let running = if self.burst.is_some() {
+            self.burst_start.1
+        } else {
+            0
+        };
+        self.out_expected = self
+            .out_expected
+            .max(buf.len().saturating_sub(ready + running));
+        let mut filled = 0;
+        let mut parity_ok = true;
+        while filled < buf.len() {
+            if let Some((b, pos, len)) = self.rx_ready {
+                let take = (len - pos).min(buf.len() - filled);
+                parity_ok &= decode(
+                    &self.words[b][pos..pos + take],
+                    &mut buf[filled..filled + take],
+                );
+                filled += take;
+                self.rx_ready = (pos + take < len).then_some((b, pos + take, len));
+                continue;
+            }
+            if let Some(b) = self.burst {
+                let n = self.burst_start.1;
+                self.finish_burst().await?;
+                self.rx_ready = Some((b, 0, n));
+                self.start_ahead(b ^ 1, timing, offset);
+                continue;
+            }
+            self.start_ahead(0, timing, offset);
+        }
+        Ok(parity_ok)
+    }
+
+    /// Starts the next DATA OUT burst into buffer `cur`, if announced bytes
+    /// remain.
+    fn start_ahead(&mut self, cur: usize, timing: SyncTiming, offset: usize) {
+        let n = self.out_expected.min(CHUNK);
+        if n > 0 {
+            self.out_expected -= n;
+            self.start_burst(false, cur, n, timing, offset);
+        }
     }
 
     /// Starts a synchronous burst of `n` bytes from or into buffer `cur`
@@ -808,6 +859,7 @@ impl<'d> V2TargetPhy<'d> {
         }
         self.send.set_enable(true);
         self.burst = Some(cur);
+        self.burst_in = data_in;
         self.burst_start = (Instant::now(), n);
     }
 
@@ -929,6 +981,10 @@ impl TargetPhy for V2TargetPhy<'_> {
         if width_exponent != 0 {
             warn!("wide transfers are not supported on this board");
         }
+    }
+
+    fn expect_data_out(&mut self, bytes: usize) {
+        self.out_expected = bytes;
     }
 
     fn set_delays(&mut self, delays: BusDelays) {
@@ -1075,12 +1131,11 @@ fn encode(words: &mut [u32; CHUNK], bytes: &[u8]) {
 }
 
 /// The bytes in sampled FIFO words; whether all had odd parity.
-fn decode(words: &[u32; CHUNK], bytes: &mut [u8]) -> bool {
+fn decode(words: &[u32], bytes: &mut [u8]) -> bool {
     let mut ok = true;
     for (b, &w) in bytes.iter_mut().zip(words.iter()) {
-        let levels = w as u16;
-        *b = bus::byte_of(levels);
-        ok &= bus::parity_ok(levels);
+        *b = bus::byte_of(w as u16);
+        ok &= bus::PARITY_OK[(w & u32::from(bus::WORD_MASK)) as usize];
     }
     ok
 }

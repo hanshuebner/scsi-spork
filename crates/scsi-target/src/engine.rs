@@ -668,4 +668,8 @@ impl<P: TargetPhy> DataPhase for PhyData<'_, P> {
     async fn data_out(&mut self, buf: &mut [u8]) -> Result<(), BusError> {
         self.phy.receive(Phase::DataOut, buf).await
     }
+
+    fn expect_data_out(&mut self, bytes: usize) {
+        self.phy.expect_data_out(bytes);
+    }
 }

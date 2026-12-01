@@ -42,6 +42,18 @@ pub const fn parity_ok(levels: u16) -> bool {
     (!levels & WORD_MASK).count_ones() % 2 == 1
 }
 
+/// [`parity_ok`] for every bus word, indexed by its bits 0–8; a table
+/// lookup in place of a bit count, for receiving at bus speed.
+pub const PARITY_OK: [bool; 512] = {
+    let mut t = [false; 512];
+    let mut i = 0;
+    while i < 512 {
+        t[i] = parity_ok(i as u16);
+        i += 1;
+    }
+    t
+};
+
 /// The byte on DB0–DB7, or `None` when the parity check fails.
 pub const fn from_levels(levels: u16) -> Option<u8> {
     if parity_ok(levels) {
@@ -65,6 +77,13 @@ mod tests {
         for b in 0..=255u8 {
             assert_eq!(LEVELS[usize::from(b)], to_levels(b));
             assert!(parity_ok(to_levels(b)));
+        }
+    }
+
+    #[test]
+    fn tgt_26_parity_table_matches_parity_ok() {
+        for levels in 0..512u16 {
+            assert_eq!(PARITY_OK[usize::from(levels)], parity_ok(levels));
         }
     }
 

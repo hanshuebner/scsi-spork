@@ -49,6 +49,10 @@ pub struct Context {
 pub trait DataPhase {
     async fn data_in(&mut self, data: &[u8]) -> Result<(), BusError>;
     async fn data_out(&mut self, buf: &mut [u8]) -> Result<(), BusError>;
+
+    /// Announces that the following `data_out` calls of this command take
+    /// `bytes` in all, so the PHY can receive ahead.
+    fn expect_data_out(&mut self, _bytes: usize) {}
 }
 
 /// A device personality.

@@ -123,6 +123,11 @@ pub trait TargetPhy {
     /// Sets the host-dependent delays for the current connection.
     fn set_delays(&mut self, delays: BusDelays);
 
+    /// The DATA OUT phase about to start carries `bytes` in all, received
+    /// with one or more [`TargetPhy::receive`] calls; a PHY may receive
+    /// ahead of the calls.
+    fn expect_data_out(&mut self, _bytes: usize) {}
+
     /// Waits the bus free delay, releases all signals and goes to BUS FREE.
     async fn release(&mut self);
 }
