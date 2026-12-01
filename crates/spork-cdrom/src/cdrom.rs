@@ -959,7 +959,8 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     }
 
     /// Apple READ CD-DA / READ CD-DA MSF (CDR-56) and Plextor READ CD-DA
-    /// (CDR-58): raw 2352-byte sectors.
+    /// (CDR-58): raw 2352-byte sectors through the track layout
+    /// (OQ-CDR-4).
     async fn read_cd_da<D: DataPhase>(
         &mut self,
         cdb: &Cdb<'_>,
@@ -1428,7 +1429,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     }
 
     /// Starts playback of `length` sectors from `start` (`None`: the
-    /// current position) (CDR-43, CDR-44).
+    /// current position) (CDR-43, CDR-44, OQ-CDR-7).
     fn play(&mut self, start: Option<u64>, length: u64) -> Result<(), CommandError> {
         self.check_audio()?;
         self.readiness()?;

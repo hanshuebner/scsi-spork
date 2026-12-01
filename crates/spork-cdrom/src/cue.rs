@@ -12,7 +12,8 @@
 //! silence), followed by the sectors stored in the file from the track's
 //! start time on (a stored pregap between `INDEX 00` and `INDEX 01`, then
 //! the track data), and ends with its unstored postgap (`POSTGAP`).
-//! Unstored gaps shift every later LBA of the disc.
+//! Unstored gaps shift every later LBA of the disc (OQ-CDR-1 to
+//! OQ-CDR-3).
 
 use crate::msf::FRAMES_PER_SECOND;
 

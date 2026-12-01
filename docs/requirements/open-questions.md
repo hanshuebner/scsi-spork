@@ -74,6 +74,47 @@ Questions raised while implementing, with the source that resolved them.
   the SCSI-2 sense tape drivers expect for an empty drive, where TGT-75
   gives `04 02` for other device types. Decided by the product owner
   (2026-12-01).
+- OQ-CDR-1 (block-and-optical CDR-4): the disc LBA of a cue sheet time
+  adds "all unstored pregaps of earlier tracks", while the start LBA of
+  the second and later files already lies behind those pregaps. Resolved
+  from the cue sheet format: `PREGAP` is silence on the disc that no data
+  file holds, and each data file follows the previous file's last sector
+  on the disc. Pregaps accumulate within a file; the start of a later
+  file carries the pregaps of the files before it.
+- OQ-CDR-2 (block-and-optical CDR-4): `POSTGAP` is not listed. Resolved
+  from the cue sheet format: it is silence after the track's data that
+  no data file holds. It moves every later LBA like a `PREGAP`, reads as
+  zero-filled sectors (CDR-15) and plays as silence.
+- OQ-CDR-3 (block-and-optical CDR-4): a track with both `INDEX 00` and
+  `PREGAP`, and the first track of a file whose `INDEX 01` lies behind
+  the file start without `INDEX 00`. Resolved from the cue sheet format:
+  the unstored pregap comes first, then the stored sectors from the
+  track's `INDEX 00` (or `INDEX 01`) on; the sectors before the first
+  track's index in a file are that track's stored pregap.
+- OQ-CDR-4 (block-and-optical CDR-56, CDR-58): READ CD-DA reads at file
+  offset (LBA − file start LBA) × 2352, which addresses the wrong sectors
+  behind an unstored pregap or in a file that also holds 2048-byte data
+  sectors. Resolved from the CDR-4 layout: READ CD-DA reads each LBA
+  through its track's sector mapping, which equals the formula for files
+  of 2352-byte sectors without unstored gaps. Unstored gaps return
+  silence; tracks without 2352-byte sectors and images without a cue
+  sheet fail with `05/6400`.
+- OQ-CDR-5 (block-and-optical CDR-56, CDR-58): the Apple quirk and
+  `VendorExtensions` bit 0 both define D8h. Resolved: the per-device
+  setting is the explicit choice, so D8h follows the Plextor layout when
+  the bit is set; D9h stays Apple READ CD-DA MSF under the quirk.
+- OQ-CDR-6 (block-and-optical CDR-11, CDR-37): a block size other than
+  2048 set by MODE SELECT on a cue-sheet CD. Resolved from CDR-11 and
+  CDR-37: reads of a cue-sheet CD return 2048 bytes of user data per
+  block and its capacity stays the lead-out LBA; the block size governs
+  images without a cue sheet (DSK-53) and is what READ CAPACITY and the
+  block descriptor report.
+- OQ-CDR-7 (block-and-optical CDR-43, CDR-44): play requests whose start
+  lies at or beyond the lead-out, before 00:02:00, or behind their end.
+  Resolved from SCSI-2 14.2.2 to 14.2.5: a start beyond the lead-out is
+  not found and fails with `05/2100`; an MSF start before 00:02:00 plays
+  from LBA 0; a start MSF behind the end MSF fails with `05/2400`; an end
+  track beyond the last plays to the end of the disc.
 
 ## Product decisions
 

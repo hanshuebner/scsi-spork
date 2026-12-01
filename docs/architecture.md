@@ -8,6 +8,7 @@
 | `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, diagnostics, the MODE SENSE/SELECT framework, dispatch to logical units; a scripted initiator for host tests (feature `mock`) |
 | `crates/spork-config` | `no_std`, host and MCU | `bluescsi.ini` parsing, settings with presets, INQUIRY identity strings, image naming and discovery |
 | `crates/spork-disk` | `no_std`, host and MCU | Direct-access personality (fixed, removable, floppy, MO, Zip) over the `ImageStore` trait; geometry, VHD footer validation, Mac image check |
+| `crates/spork-cdrom` | `no_std`, host and MCU | CD-ROM personality over the `CdFiles` of a disc: cue sheet parsing and track layout, user-data and raw reads, TOC, disc and track information, the CD audio play state, tray and media events, CD mode pages |
 | `crates/spork-fs` | `no_std`, host and MCU | FAT12/16/32 and exFAT on a `BlockDevice`: MBR/GPT partitions, directories in on-disk order with long names, files mapped to extents; the discovery `Fs` and the `ImageStore`s for files and raw sector ranges |
 | `crates/spork-sd` | `no_std`, host and MCU | SD card protocol: CRC7 and the 4-line CRC16, command frames and responses, card registers, initialization and block reads and writes over the `SdBus` trait |
 | `crates/spork-tape` | `no_std`, host and MCU | Sequential-access personality: raw tapes (single file or folder of tape files), SIMH TAP and TPC record images, the Tandberg TDC 3820 personality, COPY between the tape and a disk of the same device |
@@ -16,8 +17,7 @@
 | `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
 
 Planned crates, added when their first code lands: further device
-personalities (CD-ROM, …), image formats (CUE/BIN),
-initiator engine, trace format and decoder, a
+personalities, initiator engine, trace format and decoder, a
 signal-level bus simulator, and a host CLI for traces and images.
 
 Everything above the PHY is `no_std` without an allocator and is tested on

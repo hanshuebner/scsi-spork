@@ -138,6 +138,31 @@ lands.
      quirk; verification with TAMOS on the Nixdorf 8870 (OQ-TAP-1,
      OQ-TAP-3), SunOS and VMS (TAP-91, TAP-92).
 6. **CD-ROM** (CDR-), removable and MO, floppy, SASI personalities (SAS-).
+   - In place (host-tested, `crates/spork-cdrom`): the CD-ROM unit over
+     `CdFiles` (the data files of a disc, opened one at a time) with
+     `SingleImage` for `.iso`/`.bin`; cue sheets parsed in chunks with
+     FILE, TRACK modes, INDEX, PREGAP, POSTGAP and up to 99 tracks on
+     several files, the disc layout and lead-out (CDR-1 to CDR-8,
+     OQ-CDR-1 to OQ-CDR-3); READ with user data from 2048- and 2352-byte
+     sectors and silent gaps, READ CD/READ CD MSF with sector types, main
+     channel selections and the Q sub-channel, VERIFY, write protection
+     (CDR-11 to CDR-21, CDR-40); READ TOC formats 0–2 with the Apple
+     variants, READ HEADER, READ DISC/TRACK INFORMATION, GET
+     CONFIGURATION, GET EVENT STATUS NOTIFICATION, MECHANISM STATUS,
+     READ CAPACITY, SEEK (CDR-22 to CDR-39); the play state of PLAY
+     AUDIO(10/12), MSF and TRACK/INDEX, PAUSE/RESUME, STOP and READ
+     SUB-CHANNEL with the sectors for an audio output and the port gains
+     (CDR-41 to CDR-55); Apple and Plextor READ CD-DA (CDR-56 to CDR-58);
+     tray, removal lock, reinsertion, host-selected images, StartEjected,
+     reset handling and media events (CDR-60 to CDR-67); mode pages 0Dh,
+     0Eh and 2Ah (CDR-68 to CDR-72). The engine lets device pages report
+     their own changeable and default values.
+   - Open: the firmware wiring (`CdFiles` on the SD card for cue folders
+     and `.bin`/`.cue` pairs, cue discovery and the CDR-6 name check,
+     next image on eject, first image after reset, log lines for the
+     `Events`); the audio outputs (I2S, S/PDIF) and the one-player rule
+     across targets (CDR-50); Toolbox commands D0h–DAh (CDR-59);
+     removable, MO, floppy and SASI personalities.
 7. **USB** mass storage and console; firmware update from SD.
 8. **WiFi**: DaynaPORT emulation (NET-), web interface (WEB-) on core 1.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
