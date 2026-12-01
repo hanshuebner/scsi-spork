@@ -156,8 +156,8 @@ async fn main(_spawner: Spawner) {
         Ok(card) => {
             sd_card::log_card(&card);
             let mut card = sd_card::SdCard(card);
-            sd_card::probe(&mut card, &mut image[..32768]).await;
-            image[..32768].fill(0);
+            sd_card::probe(&mut card, &mut image[..]).await;
+            image.fill(0);
         }
         Err((_, e)) => warn!(
             "No SD card detected, please check SD card slot to make sure it is in correctly ({})",

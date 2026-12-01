@@ -184,13 +184,18 @@ impl<B: SdBus> Card<B> {
         Ok(())
     }
 
-    /// Writes whole sectors from `buf` at `lba`: CMD24 for one, CMD25 with
-    /// CMD12 for more.
+    /// Writes whole sectors from `buf` at `lba`: CMD24 for one; for more,
+    /// ACMD23 with the block count so the card erases ahead, then CMD25
+    /// and CMD12.
     pub async fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error> {
         let addr = self.address(lba, buf.len())?;
         let mut out = [0u8; 17];
         let mut stop_out = [0u8; 17];
         let multi = buf.len() > SECTOR;
+        if multi {
+            app(&mut self.bus, self.info.rca).await?;
+            r1(&mut self.bus, 23, (buf.len() / SECTOR) as u32).await?;
+        }
         let index = if multi { 25 } else { 24 };
         let stop = frame(12, 0);
         let r = self
@@ -445,8 +450,16 @@ mod tests {
         block_on(card.write(200, &data[..512])).unwrap();
         let n = sim.log.len();
         assert_eq!(
-            &sim.log[n - 5..],
-            &[(25, 100), (12, 0), (18, 100), (12, 0), (24, 200)]
+            &sim.log[n - 7..],
+            &[
+                (55, 0x1234 << 16),
+                (23, 8),
+                (25, 100),
+                (12, 0),
+                (18, 100),
+                (12, 0),
+                (24, 200)
+            ]
         );
     }
 

@@ -145,6 +145,7 @@ impl SimCard {
                 self.selected = arg == RCA << 16;
                 Self::r48(7, self.status(), true)
             }
+            (true, 23) => Self::r48(23, self.status(), true),
             (true, 6) => {
                 assert_eq!(arg, 2);
                 self.wide = true;

@@ -39,6 +39,11 @@ pub const MAX_BLOCKS: usize = 256;
 static mut CRCS: [u32; 2 * MAX_BLOCKS] = [0; 2 * MAX_BLOCKS];
 static mut COUNT_WORD: u32 = 0;
 
+/// Time spent waiting for the card's busy signal, in microseconds, and
+/// the number of waits; for tuning.
+pub static BUSY_US: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(0);
+pub static BUSY_WAITS: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+
 const CMD_SM: usize = 0;
 const RX_SM: usize = 1;
 const TX_SM: usize = 2;
@@ -361,12 +366,15 @@ impl<'d> Sdio<'d> {
     }
 
     fn wait_not_busy(&mut self) -> Result<(), BusError> {
-        let deadline = Instant::now() + BUSY_TIMEOUT;
+        let start = Instant::now();
+        let deadline = start + BUSY_TIMEOUT;
         while !dat0_high() {
             if timed_out(deadline) {
                 return Err(BusError::Timeout);
             }
         }
+        BUSY_US.fetch_add(start.elapsed().as_micros(), Ordering::Relaxed);
+        BUSY_WAITS.fetch_add(1, Ordering::Relaxed);
         Ok(())
     }
 

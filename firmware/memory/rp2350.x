@@ -5,9 +5,9 @@ MEMORY {
      * outside the QMI windows; code here is fetched over the core's code
      * bus, separate from data on the system bus. */
     FAST_RAM : ORIGIN = 0x13FFC000, LENGTH = 16K
-    RAM   : ORIGIN = 0x20000000, LENGTH = 512K
-    SRAM8 : ORIGIN = 0x20080000, LENGTH = 4K
-    SRAM9 : ORIGIN = 0x20081000, LENGTH = 4K
+    /* SRAM0-7 and the two 4K banks SRAM8/9 above them, contiguous; the
+     * stack starts at the top, in SRAM9. */
+    RAM   : ORIGIN = 0x20000000, LENGTH = 520K
 }
 
 SECTIONS {
