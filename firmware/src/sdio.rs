@@ -39,11 +39,9 @@ pub const MAX_BLOCKS: usize = 256;
 
 static mut CRCS: [u32; 2 * MAX_BLOCKS] = [0; 2 * MAX_BLOCKS];
 static mut COUNT_WORD: u32 = 0;
-
-/// Time spent waiting for the card's busy signal, in microseconds, and
-/// the number of waits; for tuning.
-pub static BUSY_US: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(0);
-pub static BUSY_WAITS: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+/// The CRC words of the block being written, sent by DMA right after its
+/// data: the card's clock runs on, so the stream must not pause.
+static mut TX_CRC: [u32; 2] = [0; 2];
 
 const CMD_SM: usize = 0;
 const RX_SM: usize = 1;
@@ -367,15 +365,24 @@ impl<'d> Sdio<'d> {
     }
 
     fn wait_not_busy(&mut self) -> Result<(), BusError> {
-        let start = Instant::now();
-        let deadline = start + BUSY_TIMEOUT;
+        let deadline = Instant::now() + BUSY_TIMEOUT;
         while !dat0_high() {
             if timed_out(deadline) {
                 return Err(BusError::Timeout);
             }
         }
-        BUSY_US.fetch_add(start.elapsed().as_micros(), Ordering::Relaxed);
-        BUSY_WAITS.fetch_add(1, Ordering::Relaxed);
+        Ok(())
+    }
+
+    async fn wait_not_busy_yielding(&mut self) -> Result<(), BusError> {
+        let deadline = Instant::now() + BUSY_TIMEOUT;
+        while !dat0_high() {
+            if timed_out(deadline) {
+                defmt::debug!("SD write: busy timeout");
+                return Err(BusError::Timeout);
+            }
+            embassy_futures::yield_now().await;
+        }
         Ok(())
     }
 
@@ -554,7 +561,10 @@ impl<'d> Sdio<'d> {
         Ok(())
     }
 
-    fn write_sync(
+    /// Writes blocks; yields while the card is busy and while DMA sends a
+    /// block, so other work of the task (the bus receiving the next piece)
+    /// runs meanwhile.
+    async fn write_blocks(
         &mut self,
         frame: &[u8; 6],
         out: &mut [u8; 17],
@@ -568,29 +578,57 @@ impl<'d> Sdio<'d> {
         if status & spork_sd::cmd::status::ERRORS != 0 {
             return Err(BusError::Timeout);
         }
+        // The receiver stays in status mode for the whole write: after each
+        // token it waits for the sender's next IRQ.
+        self.start_rx(true);
+        let mut blocks = buf.chunks(block).peekable();
+        let mut crc = blocks.peek().map_or(0, |d| crc16x4(d));
         let mut r = Ok(());
-        for data in buf.chunks(block) {
-            r = self.write_block(data);
-            if r.is_err() {
-                break;
+        while let Some(data) = blocks.next() {
+            match self.write_block(data, crc, blocks.peek().copied()).await {
+                Ok(next) => crc = next,
+                Err(e) => {
+                    r = Err(e);
+                    break;
+                }
             }
         }
+        self.stop_rx();
         if let Some((f, o)) = stop {
             self.command_sync(f, Resp::Short, o)?;
         }
-        self.wait_not_busy()?;
+        self.wait_not_busy_yielding().await?;
         r
     }
 
-    fn write_block(&mut self, data: &[u8]) -> Result<(), BusError> {
-        let crc = crc16x4(data);
-        self.wait_not_busy()?;
-        self.start_rx(true);
+    /// Sends one block with its CRC `crc` and checks the card's CRC status;
+    /// computes the CRC of `next` while DMA sends this one and returns it.
+    async fn write_block(
+        &mut self,
+        data: &[u8],
+        crc: u64,
+        next: Option<&[u8]>,
+    ) -> Result<u64, BusError> {
+        self.wait_not_busy_yielding().await?;
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         self.push(RX_SM, 7, deadline)?;
         self.push(TX_SM, sd::tx_count(data.len()), deadline)?;
         self.push(TX_SM, sd::TX_LEAD, deadline)?;
         let txf = pio().txf(TX_SM).as_ptr() as u32;
+        // SAFETY: DMA reads the CRC words only during this block.
+        unsafe { TX_CRC = [(crc >> 32) as u32, crc as u32] };
+        dma_setup(
+            CRC,
+            (&raw const TX_CRC) as u32,
+            txf,
+            2,
+            true,
+            false,
+            treq_tx(TX_SM),
+            false,
+            CRC,
+            false,
+        );
         dma_setup(
             DATA,
             data.as_ptr() as u32,
@@ -600,38 +638,55 @@ impl<'d> Sdio<'d> {
             false,
             treq_tx(TX_SM),
             true,
-            DATA,
+            CRC,
             true,
         );
+        let next_crc = next.map_or(0, crc16x4);
         let mut r = Ok(0);
-        while dma_busy(DATA) {
+        while dma_busy(DATA)
+            || dma_busy(CRC)
+            || pac::DMA.ch(CRC).read_addr().read() != (&raw const TX_CRC) as u32 + 8
+        {
             if timed_out(deadline) {
+                defmt::debug!("SD write: block DMA timeout");
                 r = Err(BusError::Timeout);
                 break;
             }
+            embassy_futures::yield_now().await;
         }
         if r.is_ok() {
-            r = self
-                .push(TX_SM, (crc >> 32) as u32, deadline)
-                .and_then(|_| self.push(TX_SM, crc as u32, deadline))
-                .and_then(|_| self.pull(RX_SM, deadline));
+            // The CRC status token follows the block's end bit.
+            while pio().fstat().read().rxempty() & 1 << RX_SM != 0 {
+                if timed_out(deadline) {
+                    defmt::debug!(
+                        "SD write: no CRC status; rx pc {} tx pc {} irq {:x}",
+                        pio().sm(RX_SM).addr().read().addr(),
+                        pio().sm(TX_SM).addr().read().addr(),
+                        pio().irq().read().irq()
+                    );
+                    r = Err(BusError::Timeout);
+                    break;
+                }
+                embassy_futures::yield_now().await;
+            }
+            if r.is_ok() {
+                r = Ok(pio().rxf(RX_SM).read());
+            }
         }
         let word = match r {
             Ok(w) => w,
             Err(e) => {
-                dma_abort(1 << DATA);
-                self.stop_rx();
+                dma_abort(1 << DATA | 1 << CRC);
                 self.reset_tx();
                 return Err(e);
             }
         };
-        self.stop_rx();
         let bit = |i: u32| (word >> (28 - 4 * i)) & 1;
         let token = (bit(0) << 2 | bit(1) << 1 | bit(2)) as u8;
         if token != 0b010 {
             return Err(BusError::WriteRejected(token));
         }
-        Ok(())
+        Ok(next_crc)
     }
 }
 
@@ -690,6 +745,6 @@ impl SdBus for Sdio<'_> {
         block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
     ) -> Result<(), BusError> {
-        self.write_sync(frame, out, buf, block, stop)
+        self.write_blocks(frame, out, buf, block, stop).await
     }
 }

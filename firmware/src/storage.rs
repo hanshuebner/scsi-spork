@@ -33,7 +33,16 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
-        self.0.borrow_mut().read(lba, buf).await
+        let r = self.0.borrow_mut().read(lba, buf).await;
+        if let Err(e) = r {
+            defmt::warn!(
+                "SD read of {} sectors at {} failed: {}",
+                buf.len() / 512,
+                lba,
+                e
+            );
+        }
+        r
     }
 
     #[allow(
@@ -41,7 +50,16 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Self::Error> {
-        self.0.borrow_mut().write(lba, data).await
+        let r = self.0.borrow_mut().write(lba, data).await;
+        if let Err(e) = r {
+            defmt::warn!(
+                "SD write of {} sectors at {} failed: {}",
+                data.len() / 512,
+                lba,
+                e
+            );
+        }
+        r
     }
 }
 

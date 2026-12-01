@@ -163,6 +163,47 @@ pub struct Disk<S, T, B = [u8; 8192]> {
     buf: B,
 }
 
+/// WRITE without verify, pieces in the halves of `buf` in turn: the image
+/// writes one piece while the bus receives the next (PLT-060). Each piece
+/// is written only after it was received without parity error.
+async fn write_overlapped<S: ImageStore, D: DataPhase>(
+    image: &mut S,
+    buf: &mut [u8],
+    data: &mut D,
+    mut pos: u64,
+    end: u64,
+    bs: u64,
+) -> Result<(), CommandError> {
+    let half = buf.len() / 2;
+    let (mut cur, mut next) = buf.split_at_mut(half);
+    let mut len = piece_len(bs, half, end - pos);
+    data.data_out(&mut cur[..len])
+        .await
+        .map_err(|e| data_out_error(e, pos / bs))?;
+    loop {
+        let at = pos + len as u64;
+        if at >= end {
+            return image
+                .write(pos, &cur[..len])
+                .await
+                .map_err(|e| write_error(e, pos / bs));
+        }
+        let next_len = piece_len(bs, half, end - at);
+        // The image write goes first: it starts its transfer before the
+        // bus receive takes over.
+        let (written, received) = join(
+            image.write(pos, &cur[..len]),
+            data.data_out(&mut next[..next_len]),
+        )
+        .await;
+        written.map_err(|e| write_error(e, pos / bs))?;
+        received.map_err(|e| data_out_error(e, at / bs))?;
+        core::mem::swap(&mut cur, &mut next);
+        pos = at;
+        len = next_len;
+    }
+}
+
 fn sense(key: SenseKey, a: Asc) -> CommandError {
     Sense::new(key, a).into()
 }
@@ -480,6 +521,9 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         let mut pos = r.lba * bs;
         let end = pos + u64::from(r.blocks) * bs;
         data.expect_data_out(usize::try_from(end - pos).unwrap_or(usize::MAX));
+        if !verify && bs as usize <= buf.len() / 2 {
+            return write_overlapped(image, buf, data, pos, end, bs).await;
+        }
         while pos < end {
             let len = piece_len(bs, buf.len(), end - pos);
             data.data_out(&mut buf[..len])
