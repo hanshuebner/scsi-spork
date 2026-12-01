@@ -444,6 +444,121 @@ fn fat12_16_root_directory_full() {
     }
 }
 
+/// Grows `path` to `size` and writes `data` behind its old end.
+fn append(card: &mut Card, path: &str, data: &[u8]) -> DirEntry {
+    let vol = mount(card);
+    let mut e = block_on(vol.lookup(card, path.as_bytes()))
+        .unwrap()
+        .unwrap();
+    let old = e.size;
+    block_on(vol.set_size(card, &mut e, old + data.len() as u64)).unwrap();
+    let file: File<64> = block_on(File::open(&vol, card, &e)).unwrap();
+    block_on(file.write(card, old, data)).unwrap();
+    e
+}
+
+#[test]
+fn tap_35_files_grow_in_place_and_are_cut() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let cb = cluster_bytes(&mut card) as usize;
+        create(&mut card, "/", "tape.000", 0).unwrap();
+        // Pieces smaller and larger than a cluster.
+        let data = pattern(3 * cb + 300, 3);
+        let mut at = 0;
+        for piece in [100, cb - 100, 2 * cb, 300] {
+            let e = append(&mut card, "/tape.000", &data[at..at + piece]);
+            at += piece;
+            assert_eq!(e.size, at as u64);
+            assert_eq!(e.valid_size, at as u64);
+            assert!(e.contiguous || mount(&mut card).fs_type() != FsType::ExFat);
+        }
+        let vol = mount(&mut card);
+        let file: File<1> = block_on(vol.open_file(&mut card, b"/tape.000")).unwrap();
+        assert_eq!(file.fragments(), 1, "{name}");
+        assert_eq!(read_all(&mut card, &file), data);
+        let stats = check(&mut card);
+        assert_eq!(stats.free, before.free - 4, "{name}");
+
+        // Cut inside the second cluster, then to nothing, then grow again.
+        let mut e = block_on(vol.lookup(&mut card, b"/tape.000"))
+            .unwrap()
+            .unwrap();
+        block_on(vol.set_size(&mut card, &mut e, cb as u64 + 5)).unwrap();
+        let file: File<1> = block_on(vol.open_file(&mut card, b"/tape.000")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data[..cb + 5]);
+        assert_eq!(check(&mut card).free, before.free - 2, "{name}");
+        block_on(vol.set_size(&mut card, &mut e, 0)).unwrap();
+        assert_eq!(e.first_cluster, 0);
+        assert_eq!(check(&mut card).free, before.free, "{name}");
+        append(&mut card, "/tape.000", &data[..cb + 1]);
+        let file: File<1> = block_on(vol.open_file(&mut card, b"/tape.000")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data[..cb + 1]);
+        assert_eq!(check(&mut card).free, before.free - 2, "{name}");
+    }
+}
+
+#[test]
+fn tap_35_growth_past_a_used_cluster_chains_the_file() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let cb = cluster_bytes(&mut card) as usize;
+        let data = pattern(3 * cb, 8);
+        create(&mut card, "/", "tape.000", 0).unwrap();
+        append(&mut card, "/tape.000", &data[..cb]);
+        // A second growing file takes the cluster behind the first.
+        create(&mut card, "/", "tape.001", 0).unwrap();
+        append(&mut card, "/tape.001", &data[..1]);
+        append(&mut card, "/tape.000", &data[cb..]);
+        let vol = mount(&mut card);
+        let e = block_on(vol.lookup(&mut card, b"/tape.000"))
+            .unwrap()
+            .unwrap();
+        assert!(!e.contiguous);
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/tape.000")).unwrap();
+        assert_eq!(file.fragments(), 2, "{name}");
+        assert_eq!(read_all(&mut card, &file), data);
+        assert_eq!(check(&mut card).free, before.free - 4, "{name}");
+
+        // Cutting back into the first piece frees the chained clusters.
+        let mut e = e;
+        block_on(vol.set_size(&mut card, &mut e, 10)).unwrap();
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/tape.000")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data[..10]);
+        assert_eq!(check(&mut card).free, before.free - 2, "{name}");
+        block_on(vol.remove(&mut card, b"/tape.000")).unwrap();
+        assert_eq!(check(&mut card).free, before.free - 1, "{name}");
+        let file: File<1> = block_on(vol.open_file(&mut card, b"/tape.001")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data[..1]);
+    }
+}
+
+#[test]
+fn tap_35_resize_errors() {
+    let mut card = Card::fixture("fat16-mbr");
+    let vol = mount(&mut card);
+    let mut ro = block_on(vol.lookup(&mut card, b"/readonly.img"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        block_on(vol.set_size(&mut card, &mut ro, 1)),
+        Err(Error::ReadOnly)
+    );
+    let mut e = create(&mut card, "/", "big.tap", 0).unwrap().entry;
+    assert_eq!(
+        block_on(vol.set_size(&mut card, &mut e, 1 << 32)),
+        Err(Error::FileTooLarge)
+    );
+    assert_eq!(
+        block_on(vol.set_size(&mut card, &mut e, vol.size_bytes())),
+        Err(Error::NoSpace)
+    );
+    assert_eq!(e.size, 0);
+    check(&mut card);
+}
+
 /// Runs the operations of the tests above on one card; the result is
 /// what `fsck` checks.
 fn scenario(name: &str) -> Card {
@@ -484,6 +599,20 @@ fn scenario(name: &str) -> Card {
     }
     let (c, _) = create_filled(&mut card, "/", "HD50.bin", 3 * cb);
     assert_eq!(c.fragments, 3);
+    // Tape files that grew and were cut (TAP-35); the volume is full, so
+    // two of them first give back clusters.
+    block_on(vol.remove(&mut card, b"/REST.BIN")).unwrap();
+    for name in ["tape.000", "tape.001"] {
+        create(&mut card, "/", name, 0).unwrap();
+    }
+    let data = pattern(5 * cb as usize + 17, 4);
+    append(&mut card, "/tape.000", &data[..cb as usize + 3]);
+    append(&mut card, "/tape.001", &data[..10]);
+    append(&mut card, "/tape.000", &data[cb as usize + 3..]);
+    let mut e = block_on(vol.lookup(&mut card, b"/tape.000"))
+        .unwrap()
+        .unwrap();
+    block_on(vol.set_size(&mut card, &mut e, 2 * cb + 1)).unwrap();
     check(&mut card);
     card
 }

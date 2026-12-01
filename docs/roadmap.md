@@ -131,10 +131,19 @@ lands.
      length rules, 30-byte sense data, catenated segments and COPY error
      sense (TAP-100 to TAP-107). The engine gained unit-encoded REQUEST
      SENSE data and a whole-list MODE SELECT check.
-   - Open: the firmware wiring (a `TapeFolder` on the SD card, `CopyPeers`
-     over the disk targets, eject and image cycling, log lines for the
-     `Events`); `Device = TDC3820` in `spork-config` with its density
-     default; the OMTI REQUEST SENSE layout (TAP-22) with the engine's OMTI
+   - In place (firmware): discovery slots of type Tape are served as tape
+     targets beside the disks (one tape at a time, in a RAM slot sharing
+     the disks' transfer buffer): tape image files on the card that grow
+     and are cut (`Volume::set_size`, `TapeFileStore`), folder tapes
+     (`CardTape`), COPY over the disk targets of the device, log lines for
+     the `Events`; `Device = TDC3820` with its density default and the
+     build date in its INQUIRY data. Tested on the lab PC with the Linux
+     `st` driver: raw single-file and folder tapes in fixed and variable
+     mode, SIMH TAP records, filemarks, spacing, LOCATE, `tar`, MODE
+     SENSE/SELECT round trips, the TAP-94 label read, COPY both ways
+     between the tape and the RAM disk and from a file image.
+   - Open: eject and image cycling (TAP-10, TAP-11); more than one tape at
+     a time; the OMTI REQUEST SENSE layout (TAP-22) with the engine's OMTI
      quirk; verification with TAMOS on the Nixdorf 8870 (OQ-TAP-1,
      OQ-TAP-3), SunOS and VMS (TAP-91, TAP-92).
 6. **CD-ROM** (CDR-), removable and MO, floppy, SASI personalities (SAS-).

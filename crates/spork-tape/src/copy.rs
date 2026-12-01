@@ -12,7 +12,7 @@
 use scsi_core::sense::asc;
 use scsi_core::{Asc, Cdb, Sense, SenseKey, opcode};
 use scsi_target::{CommandError, DataPhase};
-use spork_disk::{Delay, StoreError};
+use spork_disk::{Buffer, Delay, StoreError};
 
 use crate::raw::RawError;
 use crate::store::{CopyDisk, CopyPeers, TapeFolder};
@@ -185,11 +185,14 @@ struct Run {
     offset: u64,
 }
 
-impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
-    /// Bytes copied per step: the buffer behind the parameter list, in
-    /// whole 512-byte units.
-    const CHUNK: usize = (N - MAX_PARAMETER_LIST) / 512 * 512;
+/// Bytes copied per step: the buffer behind the parameter list, in whole
+/// 512-byte units.
+fn chunk(buf: &mut [u8]) -> &mut [u8] {
+    let n = (buf.len() - MAX_PARAMETER_LIST) / 512 * 512;
+    &mut buf[MAX_PARAMETER_LIST..MAX_PARAMETER_LIST + n]
+}
 
+impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
     /// COPY (18h) and COPY AND VERIFY (3Ah).
     pub(crate) async fn copy<D: DataPhase>(
         &mut self,
@@ -220,7 +223,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
                 Sense::new(SenseKey::IllegalRequest, asc::PARAMETER_LIST_LENGTH_ERROR).into(),
             );
         }
-        data.data_out(&mut self.buf[..len]).await?;
+        data.data_out(&mut self.buf.bytes()[..len]).await?;
         let tdc = self.tdc();
         let length_error =
             |segment: usize| (segment, Fail::parameters(asc::PARAMETER_LIST_LENGTH_ERROR));
@@ -228,14 +231,15 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
             if len < HEADER_LEN || (len - HEADER_LEN) % SEGMENT_LEN != 0 {
                 return Err(length_error((len.saturating_sub(HEADER_LEN)) / SEGMENT_LEN));
             }
-            let header = &self.buf[..HEADER_LEN];
+            let buf = self.buf.bytes();
+            let header = &buf[..HEADER_LEN];
             let function = header[0] >> 3;
             let invalid = (0, Fail::parameters(asc::INVALID_FIELD_IN_PARAMETER_LIST));
             if function > 1 {
                 return Err(invalid);
             }
             let count = (len - HEADER_LEN) / SEGMENT_LEN;
-            let last = Segment::parse(&self.buf[len - SEGMENT_LEN..len]);
+            let last = Segment::parse(&buf[len - SEGMENT_LEN..len]);
             if tdc && last.catenate {
                 return Err((count - 1, invalid.1));
             }
@@ -252,7 +256,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
         };
         for i in 0..count {
             let at = HEADER_LEN + i * SEGMENT_LEN;
-            let segment = Segment::parse(&self.buf[at..at + SEGMENT_LEN]);
+            let segment = Segment::parse(&self.buf.bytes()[at..at + SEGMENT_LEN]);
             let last = i + 1 == count;
             if let Err((not_copied, fail)) = self.segment(&segment, last, &mut run).await {
                 return Err(self.report(i, not_copied, fail, backup));
@@ -405,7 +409,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
         while done < bytes {
             let not_copied = blocks - (done / dbs) as u32;
             let (raw, buf, peers) = self.raw_parts().expect("raw tape");
-            let chunk = &mut buf[MAX_PARAMETER_LIST..MAX_PARAMETER_LIST + Self::CHUNK];
+            let chunk = chunk(buf);
             let n = (bytes - done).min(chunk.len() as u64) as usize;
             peers
                 .read(disk_id, start + done, &mut chunk[..n])
@@ -420,7 +424,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
         let (raw, buf, _) = self.raw_parts().expect("raw tape");
         if carry == 0 {
             let padding = advance * u64::from(tbs) - total;
-            let zeros = &mut buf[MAX_PARAMETER_LIST..MAX_PARAMETER_LIST + Self::CHUNK];
+            let zeros = chunk(buf);
             zeros.fill(0);
             let mut at = total;
             while at < total + padding {
@@ -494,7 +498,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
         while done < bytes {
             let not_copied = blocks - (done / dbs) as u32;
             let (raw, buf, peers) = self.raw_parts().expect("raw tape");
-            let chunk = &mut buf[MAX_PARAMETER_LIST..MAX_PARAMETER_LIST + Self::CHUNK];
+            let chunk = chunk(buf);
             let n = (bytes - done).min(chunk.len() as u64) as usize;
             raw.read_at_head(tbs, run.offset + done, &mut chunk[..n])
                 .await

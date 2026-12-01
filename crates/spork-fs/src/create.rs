@@ -514,7 +514,7 @@ impl Volume {
 
     /// Patches the stream extension of the exFAT entry set at `loc` and
     /// renews the set checksum.
-    async fn update_stream<D: BlockDevice>(
+    pub(crate) async fn update_stream<D: BlockDevice>(
         &self,
         dev: &mut D,
         loc: Loc,
@@ -578,7 +578,7 @@ impl Volume {
         }
     }
 
-    async fn read_slots<D: BlockDevice>(
+    pub(crate) async fn read_slots<D: BlockDevice>(
         &self,
         dev: &mut D,
         loc: Loc,
@@ -595,7 +595,7 @@ impl Volume {
         Ok(())
     }
 
-    async fn write_slots<D: BlockDevice>(
+    pub(crate) async fn write_slots<D: BlockDevice>(
         &self,
         dev: &mut D,
         loc: Loc,

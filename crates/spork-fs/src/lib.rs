@@ -13,11 +13,17 @@
 //!   [`Volume::set_valid_size`], [`Volume::remove`]: new files with long
 //!   names, preallocated contiguously where possible, and removal
 //!   (CFG-071, CFG-101, CFG-105). Directories grow by a cluster when full.
+//! - [`Volume::set_size`]: files grow behind their last cluster and are
+//!   cut (tape images, TAP-35).
 //! - [`CardFs`], [`FileStore`], [`RawStore`]: the adapters to image
 //!   discovery (`spork_config::discovery::Fs`) and to the disk personality
 //!   (`spork_disk::ImageStore`).
+//! - [`TapeFileStore`], [`CardTape`]: the adapters to the tape personality
+//!   (`spork_tape::TapeImage`, `spork_tape::TapeFolder`): tape image files
+//!   and folder tapes.
 //!
-//! Existing files keep their size: writes stay within it. New entries
+//! Writes through [`File`] stay within the file's size; [`Volume::set_size`]
+//! changes it. New entries
 //! carry the timestamp 1980-01-01 00:00. exFAT name hashes use the
 //! volume's up-case table.
 //!
@@ -37,6 +43,8 @@ mod error;
 mod file;
 mod io;
 mod partition;
+mod resize;
+mod tape;
 mod volume;
 
 pub use adapters::{CardFs, CardHooks, FileStore, RawStore};
@@ -46,4 +54,5 @@ pub use dir::{Attributes, Dir, DirEntry, DirIter, NAME_BUF_LEN};
 pub use error::Error;
 pub use file::{Extent, File};
 pub use partition::{Partition, Scheme};
+pub use tape::{CardTape, TAPE_PATH_MAX, TapeFileStore};
 pub use volume::{FsType, Volume};

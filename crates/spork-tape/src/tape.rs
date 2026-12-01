@@ -9,7 +9,7 @@ use scsi_target::{
 };
 use spork_config::identity::Identity;
 use spork_config::settings::{DeviceSettings, Quirks, SystemSettings};
-use spork_disk::{Delay, Geometry, ImageStore, StoreError};
+use spork_disk::{Buffer, Delay, Geometry, ImageStore, StoreError};
 
 use crate::name::Extension;
 use crate::raw::{RawError, RawTape, Stop};
@@ -314,8 +314,9 @@ fn signed24(v: u64) -> i64 {
 
 /// A tape target on a tape image. `F` holds the tape files (a folder tape
 /// or a [`SingleFile`](crate::SingleFile)), `P` gives COPY access to the
-/// disks of the same device, `N` is the size of the transfer buffer.
-pub struct Tape<F: TapeFolder, P, T, const N: usize = 8192> {
+/// disks of the same device, `B` is the transfer buffer (at least 4 KiB:
+/// it holds a COPY parameter list and a chunk of copied data, TAP-81).
+pub struct Tape<F: TapeFolder, P, T, B = [u8; 8192]> {
     pub(crate) config: TapeConfig,
     medium: Option<Medium<F>>,
     pub(crate) peers: P,
@@ -327,18 +328,25 @@ pub struct Tape<F: TapeFolder, P, T, const N: usize = 8192> {
     firmware_tail: [u8; FIRMWARE_ID_MAX + 1],
     firmware_tail_len: usize,
     tdc_tail: [u8; 15],
-    pub(crate) buf: [u8; N],
+    pub(crate) buf: B,
 }
 
-impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
-    /// The transfer buffer holds a COPY parameter list and a chunk of
-    /// copied data (TAP-81).
-    const BUFFER_OK: () = assert!(N >= 4096, "the tape buffer needs at least 4 KiB");
-
-    /// A tape target without a tape; [`insert`](Self::insert) loads one.
+impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, [u8; N]> {
+    /// A tape target without a tape with its own transfer buffer;
+    /// [`insert`](Tape::insert) loads one.
     pub fn new(config: TapeConfig, peers: P, delay: T) -> Self {
-        #[allow(clippy::let_unit_value)]
-        let () = Self::BUFFER_OK;
+        Self::with_buffer(config, peers, delay, [0u8; N])
+    }
+}
+
+impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
+    /// A tape target without a tape on the transfer buffer `buf`;
+    /// [`insert`](Self::insert) loads one.
+    pub fn with_buffer(config: TapeConfig, peers: P, delay: T, mut buf: B) -> Self {
+        assert!(
+            buf.bytes().len() >= 4096,
+            "the tape buffer needs at least 4 KiB"
+        );
         let mut firmware_tail = [0u8; FIRMWARE_ID_MAX + 1];
         let len = config.firmware_id.len().min(FIRMWARE_ID_MAX);
         firmware_tail[..len].copy_from_slice(&config.firmware_id[..len]);
@@ -357,7 +365,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
             // The Toolbox API version byte (0) follows the string.
             firmware_tail_len: len + 1,
             tdc_tail,
-            buf: [0u8; N],
+            buf,
         }
     }
 
@@ -538,9 +546,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
     }
 
     /// The raw tape, the transfer buffer and the COPY peers.
-    pub(crate) fn raw_parts(&mut self) -> Option<(&mut RawTape<F>, &mut [u8; N], &mut P)> {
+    pub(crate) fn raw_parts(&mut self) -> Option<(&mut RawTape<F>, &mut [u8], &mut P)> {
         match &mut self.medium {
-            Some(Medium::Raw(raw)) => Some((raw, &mut self.buf, &mut self.peers)),
+            Some(Medium::Raw(raw)) => Some((raw, self.buf.bytes(), &mut self.peers)),
             _ => None,
         }
     }
@@ -615,9 +623,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
             fixed = true;
         }
         match self.medium.as_mut().expect("ready") {
-            Medium::Raw(raw) => raw_read(raw, &mut self.buf, bs, fixed, sili, len, data).await,
+            Medium::Raw(raw) => raw_read(raw, self.buf.bytes(), bs, fixed, sili, len, data).await,
             Medium::Record { tape, .. } => {
-                record_read(tape, &mut self.buf, bs, fixed, sili, len, data).await
+                record_read(tape, self.buf.bytes(), bs, fixed, sili, len, data).await
             }
         }
     }
@@ -666,7 +674,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
                 if extends {
                     self.events.single_file_extended = true;
                 }
-                raw_write(raw, &mut self.buf, bs, blocks, data).await
+                raw_write(raw, self.buf.bytes(), bs, blocks, data).await
             }
             Medium::Record { tape, .. } => {
                 let framing = tape.framing();
@@ -683,7 +691,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
                     return Err(overflow_sense(len as i64).into());
                 }
                 tape.cut().await.map_err(|_| write_failure(len as i64))?;
-                record_write(tape, &mut self.buf, rec_len, count, fixed, data).await
+                record_write(tape, self.buf.bytes(), rec_len, count, fixed, data).await
             }
         }
     }
@@ -947,9 +955,9 @@ fn piece_len(block: u64, buffer: usize, remaining: u64) -> usize {
 }
 
 /// Sends `bytes` from the head of a raw tape without moving it.
-async fn raw_send<F: TapeFolder, D: DataPhase, const N: usize>(
+async fn raw_send<F: TapeFolder, D: DataPhase>(
     raw: &mut RawTape<F>,
-    buf: &mut [u8; N],
+    buf: &mut [u8],
     bs: u32,
     bytes: u64,
     info: i64,
@@ -957,7 +965,7 @@ async fn raw_send<F: TapeFolder, D: DataPhase, const N: usize>(
 ) -> Result<(), CommandError> {
     let mut done = 0;
     while done < bytes {
-        let n = piece_len(u64::from(bs), N, bytes - done);
+        let n = piece_len(u64::from(bs), buf.len(), bytes - done);
         raw.read_at_head(bs, done, &mut buf[..n])
             .await
             .map_err(|e| raw_error(e, info))?;
@@ -968,9 +976,9 @@ async fn raw_send<F: TapeFolder, D: DataPhase, const N: usize>(
 }
 
 /// READ(6) on a raw tape (TAP-50).
-async fn raw_read<F: TapeFolder, D: DataPhase, const N: usize>(
+async fn raw_read<F: TapeFolder, D: DataPhase>(
     raw: &mut RawTape<F>,
-    buf: &mut [u8; N],
+    buf: &mut [u8],
     bs: u32,
     fixed: bool,
     sili: bool,
@@ -1004,9 +1012,9 @@ async fn raw_read<F: TapeFolder, D: DataPhase, const N: usize>(
 
 /// Receives `blocks` blocks and writes them at the head of a raw tape,
 /// which was prepared for writing; the head moves behind them.
-async fn raw_write<F: TapeFolder, D: DataPhase, const N: usize>(
+async fn raw_write<F: TapeFolder, D: DataPhase>(
     raw: &mut RawTape<F>,
-    buf: &mut [u8; N],
+    buf: &mut [u8],
     bs: u32,
     blocks: u64,
     data: &mut D,
@@ -1015,7 +1023,7 @@ async fn raw_write<F: TapeFolder, D: DataPhase, const N: usize>(
     data.expect_data_out(usize::try_from(bytes).unwrap_or(usize::MAX));
     let mut done = 0;
     while done < bytes {
-        let n = piece_len(u64::from(bs), N, bytes - done);
+        let n = piece_len(u64::from(bs), buf.len(), bytes - done);
         let received = data.data_out(&mut buf[..n]).await;
         let written = match received {
             Ok(()) => raw
@@ -1037,9 +1045,9 @@ async fn raw_write<F: TapeFolder, D: DataPhase, const N: usize>(
 }
 
 /// Sends `len` bytes of a record from image offset `at`.
-async fn record_send<S: TapeImage, D: DataPhase, const N: usize>(
+async fn record_send<S: TapeImage, D: DataPhase>(
     tape: &mut RecordTape<S>,
-    buf: &mut [u8; N],
+    buf: &mut [u8],
     at: u64,
     len: u64,
     info: i64,
@@ -1047,7 +1055,7 @@ async fn record_send<S: TapeImage, D: DataPhase, const N: usize>(
 ) -> Result<(), CommandError> {
     let mut done = 0;
     while done < len {
-        let n = (len - done).min(N as u64) as usize;
+        let n = (len - done).min(buf.len() as u64) as usize;
         tape.image_mut()
             .read(at + done, &mut buf[..n])
             .await
@@ -1076,9 +1084,9 @@ fn record_stop<S: TapeImage>(
 }
 
 /// READ(6) on a record tape (TAP-60).
-async fn record_read<S: TapeImage, D: DataPhase, const N: usize>(
+async fn record_read<S: TapeImage, D: DataPhase>(
     tape: &mut RecordTape<S>,
-    buf: &mut [u8; N],
+    buf: &mut [u8],
     bs: u32,
     fixed: bool,
     sili: bool,
@@ -1135,9 +1143,9 @@ async fn record_read<S: TapeImage, D: DataPhase, const N: usize>(
 
 /// Writes `count` records of `len` bytes at the head of a record tape,
 /// which was cut there (TAP-61). A failing record is cut away.
-async fn record_write<S: TapeImage, D: DataPhase, const N: usize>(
+async fn record_write<S: TapeImage, D: DataPhase>(
     tape: &mut RecordTape<S>,
-    buf: &mut [u8; N],
+    buf: &mut [u8],
     len: u32,
     count: u64,
     fixed: bool,
@@ -1157,7 +1165,7 @@ async fn record_write<S: TapeImage, D: DataPhase, const N: usize>(
                 .map_err(|_| write_failure(info))?;
             let mut done = 0u64;
             while done < u64::from(len) {
-                let n = (u64::from(len) - done).min(N as u64) as usize;
+                let n = (u64::from(len) - done).min(buf.len() as u64) as usize;
                 data.data_out(&mut buf[..n]).await.map_err(data_out_error)?;
                 tape.image_mut()
                     .write(at + done, &buf[..n])
@@ -1176,7 +1184,7 @@ async fn record_write<S: TapeImage, D: DataPhase, const N: usize>(
     tape.image_mut().flush().await.map_err(|_| write_failure(0))
 }
 
-impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> LogicalUnit for Tape<F, P, T, N> {
+impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P, T, B> {
     fn inquiry(&self) -> StandardInquiry<'_> {
         self.inquiry_for(HostMode::Scsi2)
     }

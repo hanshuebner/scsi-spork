@@ -51,7 +51,11 @@ PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
  * then calls embassy-rp's __pre_init, already in RAM. */
 /* Code that runs only at start-up stays in flash (uncached, since the
  * XIP cache is pinned as FAST_RAM): the boot module, configuration
- * parsing and discovery, card initialization and mounting. Its sections
+ * parsing and discovery, card initialization and mounting, dropping the
+ * card's bus on removal, the Unicode tables of name handling. The tape
+ * personality, its card adapters and the firmware's calls into it
+ * (module `tapes`) run from there too: a tape command
+ * spends its time on the bus and the card, little in its own code. Its sections
  * are named after the functions' paths (v0 mangling: length-prefixed
  * module names). It runs where it is loaded, 1 MB into the flash, ahead
  * of the load images of .ram_text and .fast_text. */
@@ -64,7 +68,8 @@ SECTIONS {
         *(.text._R*7sd_card8log_card*)
         *(.text._R*7sd_card10write_test*)
         *(.text._R*7sd_card13measure_reads*)
-        *(.text._R*4card4init*)
+        *(.text._R*8spork_sd4card*4init*)
+        *(.text._R*9drop_glue*5spork4sdio4Sdio*)
         *(.text._R*8spork_fs6volume*)
         *(.text._R*8spork_fs3dir*)
         *(.text._R*8spork_fs9partition*)
@@ -72,8 +77,13 @@ SECTIONS {
         *(.text._R*10embassy_rp6clocks*)
         *(.text._R*8spork_fs5alloc*)
         *(.text._R*8spork_fs6create*)
+        *(.text._R*8spork_fs6resize*)
+        *(.text._R*8spork_fs4tape*)
+        *(.text._R*10spork_tape*)
+        *(.text._R*5spork5tapes*)
         *(.text._R*4core3fmt*)
         *(.text._R*4core7unicode*)
+        *(.rodata._R*4core7unicode*)
         *(.text._R*5defmt*)
     } > RAM_TEXT_LOAD
 } INSERT BEFORE .ram_text;

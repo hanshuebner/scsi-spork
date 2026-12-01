@@ -86,3 +86,30 @@ impl BlockDevice for Card {
 }
 
 pub use embassy_futures::block_on;
+
+/// A card shared by several handles, as the firmware shares the SD card.
+#[derive(Clone)]
+pub struct Shared(pub std::rc::Rc<std::cell::RefCell<Card>>);
+
+impl Shared {
+    pub fn new(card: Card) -> Self {
+        Shared(std::rc::Rc::new(std::cell::RefCell::new(card)))
+    }
+}
+
+impl BlockDevice for Shared {
+    type Error = OutOfCard;
+
+    fn sectors(&self) -> u64 {
+        self.0.borrow().sectors()
+    }
+
+    async fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), OutOfCard> {
+        // The card in memory completes at once.
+        block_on(self.0.borrow_mut().read(lba, buf))
+    }
+
+    async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), OutOfCard> {
+        block_on(self.0.borrow_mut().write(lba, data))
+    }
+}

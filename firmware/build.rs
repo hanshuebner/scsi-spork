@@ -42,6 +42,12 @@ fn main() {
         "cargo:rustc-env=SPORK_COMMIT={commit}{}",
         if dirty { "-dirty" } else { "" }
     );
+    // The date of that commit as MMDDYY: the build date in the TDC 3820
+    // INQUIRY data (TAP-101).
+    let date = git(&["log", "-1", "--format=%cd", "--date=format:%m%d%y"])
+        .filter(|d| d.len() == 6)
+        .unwrap_or_else(|| "000000".into());
+    println!("cargo:rustc-env=SPORK_BUILD_DATE={date}");
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
 }

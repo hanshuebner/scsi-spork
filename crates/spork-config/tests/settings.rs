@@ -266,6 +266,24 @@ fn cfg_045_device_preset() {
 }
 
 #[test]
+fn tap_100_tdc3820_preset() {
+    let (s, d) =
+        settings("[SCSI4]\nDevice=tdc3820\n[SCSI5]\nDevice=TDC3820\nTapeDensity=0x10\nProduct=X\n");
+    assert!(d.is_empty());
+    let tape = DeviceType::Tape;
+    let dev = &s.devices[4];
+    assert_eq!(dev.preset, Some(DevicePreset::Tdc3820));
+    assert_eq!(dev.device_type, Some(tape));
+    assert_eq!(dev.tape_density, 0x11);
+    assert_eq!(dev.vendor.resolve(tape), Some(&b"TANDBERG"[..]));
+    assert_eq!(dev.product.resolve(tape), Some(&b" TDC 3820"[..]));
+    assert_eq!(dev.version.resolve(tape), Some(&b"=00:"[..]));
+    // Explicit keys override the preset.
+    assert_eq!(s.devices[5].tape_density, 0x10);
+    assert_eq!(s.devices[5].product.resolve(tape), Some(&b"X"[..]));
+}
+
+#[test]
 fn cfg_040_pc9801_vendor_default_yields_to_keys() {
     let (s, _) = settings("[SCSI]\nSystem=PC-9801-55\n");
     assert_eq!(

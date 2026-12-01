@@ -12,10 +12,11 @@ embassy-futures.workspace = true
 heapless.workspace = true
 spork-config.workspace = true
 spork-disk.workspace = true
+spork-tape.workspace = true
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
 flate2 = "1.1"
 
 [features]
-defmt = ["dep:defmt", "heapless/defmt", "spork-config/defmt", "spork-disk/defmt"]
+defmt = ["dep:defmt", "heapless/defmt", "spork-config/defmt", "spork-disk/defmt", "spork-tape/defmt"]

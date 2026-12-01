@@ -151,9 +151,9 @@ impl TapeFolder for Folder {
         self.files.borrow()[index].1.size()
     }
 
-    fn name(&self, index: usize, out: &mut [u8; NAME_MAX]) -> usize {
+    fn last_name(&self, out: &mut [u8; NAME_MAX]) -> usize {
         let files = self.files.borrow();
-        let n = &files[index].0;
+        let n = &files[files.len() - 1].0;
         out[..n.len()].copy_from_slice(n);
         n.len()
     }

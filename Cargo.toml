@@ -41,6 +41,7 @@ spork-disk = { path = "crates/spork-disk" }
 spork-fs = { path = "crates/spork-fs" }
 spork-pio = { path = "crates/spork-pio" }
 spork-sd = { path = "crates/spork-sd" }
+spork-tape = { path = "crates/spork-tape" }
 defmt = "1.0"
 heapless = "0.9"
 embassy-futures = "0.1"

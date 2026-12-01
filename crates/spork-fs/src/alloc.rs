@@ -235,7 +235,7 @@ impl Alloc {
     }
 
     /// Marks cluster `c` in use in the exFAT bitmap, or free.
-    async fn set_bit<D: BlockDevice>(
+    pub(crate) async fn set_bit<D: BlockDevice>(
         &mut self,
         vol: &Volume,
         dev: &mut D,
@@ -307,8 +307,9 @@ impl Alloc {
 
     /// Allocates `n` clusters (`n` > 0): the first run of `n` free
     /// consecutive clusters, or when there is none, free clusters in
-    /// ascending order. `prefer` is taken first when it is free and `n`
-    /// is 1 (a directory growing into the cluster behind it).
+    /// ascending order. The `n` clusters from `prefer` are taken first
+    /// when they are free (a directory growing into the cluster behind
+    /// it, a file placed at the start of a long free run).
     ///
     /// FAT volumes link the clusters into a chain ending in an
     /// end-of-chain mark. exFAT marks them in the bitmap; a single run is
@@ -326,12 +327,15 @@ impl Alloc {
         if vol.fs_type() == FsType::ExFat && vol.bitmap_cluster() == 0 {
             return Err(Error::Unsupported);
         }
-        let start = match prefer {
-            Some(p) if n == 1 && vol.valid_cluster(p) && self.is_free(vol, dev, p).await? => {
-                Some(p)
+        let mut start = prefer;
+        if let Some(p) = prefer {
+            for c in p..p.saturating_add(n) {
+                if !vol.valid_cluster(c) || !self.is_free(vol, dev, c).await? {
+                    start = None;
+                    break;
+                }
             }
-            _ => None,
-        };
+        }
         let (free, run) = self.scan(vol, dev, n).await?;
         if free < n {
             return Err(Error::NoSpace);
@@ -490,6 +494,40 @@ impl Alloc {
                 let s = self.bitmap.get_mut(dev, vol.partition().start).await?;
                 s[112] = percent;
                 self.bitmap.flush(dev).await
+            }
+            FsType::Fat12 | FsType::Fat16 => Ok(()),
+        }
+    }
+
+    /// Records a change of the free cluster count by `delta` without a
+    /// scan: the FSInfo free count on FAT32 when it is valid, PercentInUse
+    /// FFh ("not available") on exFAT.
+    pub(crate) async fn adjust_free<D: BlockDevice>(
+        &mut self,
+        vol: &Volume,
+        dev: &mut D,
+        delta: i64,
+    ) -> Result<(), Error<D::Error>> {
+        match vol.fs_type() {
+            FsType::Fat32 => {
+                if let Some(s) = self.fsinfo(vol, dev).await? {
+                    let count = le32(s, 488);
+                    if count <= vol.clusters() {
+                        let count = (i64::from(count) + delta).clamp(0, i64::from(vol.clusters()));
+                        s[488..492].copy_from_slice(&(count as u32).to_le_bytes());
+                    }
+                    self.bitmap.flush(dev).await?;
+                }
+                Ok(())
+            }
+            FsType::ExFat => {
+                // PercentInUse is outside the boot checksum.
+                let boot = vol.partition().start;
+                if self.bitmap.get(dev, boot).await?[112] != 0xFF {
+                    self.bitmap.get_mut(dev, boot).await?[112] = 0xFF;
+                    self.bitmap.flush(dev).await?;
+                }
+                Ok(())
             }
             FsType::Fat12 | FsType::Fat16 => Ok(()),
         }

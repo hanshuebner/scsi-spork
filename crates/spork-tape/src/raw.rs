@@ -332,8 +332,7 @@ impl<F: TapeFolder> RawTape<F> {
     /// Creates the tape file following the last one (TAP-36).
     async fn create_next(&mut self) -> Result<(), RawError> {
         let mut name = [0u8; NAME_MAX];
-        let last = self.count() - 1;
-        let len = self.folder.name(last, &mut name);
+        let len = self.folder.last_name(&mut name);
         let mut next = [0u8; NAME_MAX];
         let n = next_name(&name[..len], &mut next).ok_or(RawError::NameTooLong)?;
         if let Some((o, file)) = self.open.take() {

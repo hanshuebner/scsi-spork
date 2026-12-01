@@ -49,9 +49,9 @@ pub trait TapeFolder {
     /// Size in bytes of tape file `index` while it is closed.
     fn size(&self, index: usize) -> u64;
 
-    /// Writes the name of tape file `index` into `out` and returns its
-    /// length.
-    fn name(&self, index: usize, out: &mut [u8; NAME_MAX]) -> usize;
+    /// Writes the name of the last tape file into `out` and returns its
+    /// length; a new tape file's name follows from it (TAP-36).
+    fn last_name(&self, out: &mut [u8; NAME_MAX]) -> usize;
 
     async fn open(&mut self, index: usize) -> Result<Self::File, FolderError>;
 
@@ -105,7 +105,7 @@ impl<S: TapeImage> TapeFolder for SingleFile<S> {
         self.file.as_ref().map_or(self.size, |f| f.size())
     }
 
-    fn name(&self, _index: usize, _out: &mut [u8; NAME_MAX]) -> usize {
+    fn last_name(&self, _out: &mut [u8; NAME_MAX]) -> usize {
         0
     }
 

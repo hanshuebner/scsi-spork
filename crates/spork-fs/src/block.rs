@@ -8,7 +8,9 @@ pub const SECTOR_SIZE: usize = 512;
 /// `read` and `write` move whole sectors: the buffer length is a multiple
 /// of [`SECTOR_SIZE`], and one call covers as many consecutive sectors as
 /// the buffer holds. File reads and writes pass large aligned transfers in
-/// one call, so the driver can issue multi-block commands (PLT-060).
+/// one call, so the driver can issue multi-block commands (PLT-060). The
+/// buffer may start at any address: a file written at arbitrary byte
+/// offsets (tape record images) passes slices of the caller's buffer.
 pub trait BlockDevice {
     /// Driver error, reported unchanged inside [`crate::Error::Device`].
     type Error: Copy + core::fmt::Debug;

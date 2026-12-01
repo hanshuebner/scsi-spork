@@ -1409,6 +1409,7 @@ dependencies = [
  "spork-fs",
  "spork-pio",
  "spork-sd",
+ "spork-tape",
  "static_cell",
 ]
 
@@ -1422,6 +1423,7 @@ dependencies = [
  "heapless",
  "spork-config",
  "spork-disk",
+ "spork-tape",
 ]
 
 [[package]]

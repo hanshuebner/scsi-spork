@@ -158,6 +158,20 @@ impl SharedBuffer {
     }
 }
 
+#[cfg(feature = "rp2350")]
+impl SharedBuffer {
+    /// The PHY's chunk buffers as scratch space while no bus phase runs;
+    /// the transfer buffer behind them keeps its contents.
+    ///
+    /// # Safety
+    ///
+    /// The PHY runs no bus phase while the returned slice is in use.
+    pub unsafe fn chunk_scratch() -> &'static mut [u8] {
+        // SAFETY: the caller keeps the PHY idle (see above).
+        unsafe { core::slice::from_raw_parts_mut(idle(), CHUNK_BYTES) }
+    }
+}
+
 impl Buffer for SharedBuffer {
     fn bytes(&mut self) -> &mut [u8] {
         // SAFETY: commands run one at a time (see `new`), so only the disk

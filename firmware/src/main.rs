@@ -14,6 +14,8 @@ mod sdio;
 #[cfg(feature = "rp2350")]
 mod stack;
 mod storage;
+mod tapes;
+mod unit;
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
@@ -234,6 +236,7 @@ async fn main(_spawner: Spawner) {
             continue;
         };
         let result = target.run(&mut phy, sel).await;
+        target.unit_mut().after_command(sel.target);
         mark = phy.prof.end_connection(mark, 1024);
         if let Err(e) = result {
             warn!("selection by {} ended with {}", sel.initiator, e);

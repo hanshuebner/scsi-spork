@@ -11,6 +11,20 @@ use crate::sdio::{MAX_BLOCKS, Sdio};
 
 pub struct SdCard<'d>(pub Card<Sdio<'d>>);
 
+/// The SD bus moves data by word DMA, so buffers start on a word.
+fn aligned(buf: &[u8]) -> bool {
+    buf.as_ptr() as usize % 4 == 0
+}
+
+/// A sector buffer on a word for transfers of buffers that are not.
+static mut BOUNCE: [u32; SECTOR / 4] = [0; SECTOR / 4];
+
+fn bounce() -> &'static mut [u8] {
+    // SAFETY: the card handles one transfer at a time, from the one task
+    // that uses the card; each use ends before the next sector's.
+    unsafe { core::slice::from_raw_parts_mut((&raw mut BOUNCE).cast::<u8>(), SECTOR) }
+}
+
 impl BlockDevice for SdCard<'_> {
     type Error = Error;
 
@@ -19,6 +33,14 @@ impl BlockDevice for SdCard<'_> {
     }
 
     async fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Error> {
+        if !aligned(buf) {
+            for (i, sector) in buf.chunks_mut(SECTOR).enumerate() {
+                let b = bounce();
+                self.0.read(lba + i as u64, b).await?;
+                sector.copy_from_slice(b);
+            }
+            return Ok(());
+        }
         let max = MAX_BLOCKS * SECTOR;
         for (i, piece) in buf.chunks_mut(max).enumerate() {
             self.0.read(lba + (i * MAX_BLOCKS) as u64, piece).await?;
@@ -27,6 +49,14 @@ impl BlockDevice for SdCard<'_> {
     }
 
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Error> {
+        if !aligned(data) {
+            for (i, sector) in data.chunks(SECTOR).enumerate() {
+                let b = bounce();
+                b.copy_from_slice(sector);
+                self.0.write(lba + i as u64, b).await?;
+            }
+            return Ok(());
+        }
         let max = MAX_BLOCKS * SECTOR;
         for (i, piece) in data.chunks(max).enumerate() {
             self.0.write(lba + (i * MAX_BLOCKS) as u64, piece).await?;

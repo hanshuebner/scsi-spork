@@ -97,12 +97,19 @@ impl SystemPreset {
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum DevicePreset {
     St32430n,
+    /// Tandberg TDC 3820 tape (TAP-100).
+    Tdc3820,
 }
 
 impl DevicePreset {
     pub fn from_name(name: &[u8]) -> Option<Self> {
-        name.eq_ignore_ascii_case(b"ST32430N")
-            .then_some(DevicePreset::St32430n)
+        if name.eq_ignore_ascii_case(b"ST32430N") {
+            Some(DevicePreset::St32430n)
+        } else if name.eq_ignore_ascii_case(b"TDC3820") {
+            Some(DevicePreset::Tdc3820)
+        } else {
+            None
+        }
     }
 }
 
@@ -595,6 +602,14 @@ fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
             d.device_type = Some(DeviceType::Fixed);
             d.sector_sd_begin = 0;
             d.sector_sd_end = 4_397_055;
+        }
+        DevicePreset::Tdc3820 => {
+            // TAP-100, TAP-101: tape, QIC-525, the Tandberg identity.
+            d.device_type = Some(DeviceType::Tape);
+            d.tape_density = 0x11;
+            d.vendor.preset = Some(b"TANDBERG");
+            d.product.preset = Some(b" TDC 3820");
+            d.version.preset = Some(b"=00:");
         }
     }
 }
