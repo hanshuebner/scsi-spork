@@ -1,6 +1,6 @@
-//! Tape targets: opening a tape on the card, the disks COPY reaches, the
-//! calls from [`Unit`] into the tape personality, and the log lines of its
-//! events. The module runs
+//! Tape targets: opening a tape on the card, the volume that follows an
+//! unload, the disks COPY reaches, the calls from [`Unit`] into the tape
+//! personality, and the log lines of its events. The module runs
 //! from the flash with the tape personality (`memory/rp2350.x`); the
 //! calls are kept out of line so their code stays here.
 //!
@@ -10,16 +10,58 @@ use scsi_core::Sense;
 use scsi_core::inquiry::StandardInquiry;
 use scsi_target::mode::{ModeParameters, ModeSelect};
 use scsi_target::{Context, HostMode, LogicalUnit, SENSE_DATA_MAX, Target};
-use spork_config::discovery::Slot;
+use spork_config::discovery::{Path, Slot, following_image, split_path};
 use spork_disk::{ImageStore, StoreError};
-use spork_fs::{CardTape, Volume};
+use spork_fs::{CardFs, CardTape, Volume};
 use spork_log::Text;
-use spork_tape::{CopyDisk, CopyPeers, Extension, Format, Tape, TapeConfig, TapeFolder};
+use spork_tape::{
+    CopyDisk, CopyPeers, Extension, Format, NextVolume, Tape, TapeConfig, TapeFolder, next_volume,
+};
 
 use crate::ram_image::TimerDelay;
 use crate::storage::{SdHandle, SharedBuffer};
 use crate::textlog::{log_info, log_warn};
-use crate::unit::{DiskUnit, TapeFiles, TapeUnit, Unit};
+use crate::unit::{DiskUnit, TAPE_SLOTS, TapeFiles, TapeUnit, Unit};
+
+/// Where the tape of a target comes from: its SCSI ID, the image it has
+/// loaded and how that was found, and the card it is on. The volume after
+/// an unload follows from it (TAP-11, TAP-98).
+struct Loaded {
+    id: u8,
+    slot: Slot,
+    vol: Volume,
+    card: SdHandle,
+}
+
+/// The loaded image of each tape slot's target.
+static mut LOADED: [Option<Loaded>; TAPE_SLOTS] = [const { None }; TAPE_SLOTS];
+
+/// The table of loaded images.
+fn table() -> &'static mut [Option<Loaded>; TAPE_SLOTS] {
+    // SAFETY: the targets task is the only user of the table, one command
+    // or start-up step at a time, and holds no reference across calls.
+    unsafe { &mut *(&raw mut LOADED).cast::<[Option<Loaded>; TAPE_SLOTS]>() }
+}
+
+/// The loaded image of the tape at SCSI ID `id`.
+fn loaded(id: u8) -> Option<&'static mut Loaded> {
+    table().iter_mut().flatten().find(|l| l.id == id)
+}
+
+/// Records the image a tape target loaded at start-up.
+fn remember(loaded: Loaded) {
+    if let Some(entry) = table()
+        .iter_mut()
+        .find(|e| e.as_ref().is_none_or(|l| l.id == loaded.id))
+    {
+        *entry = Some(loaded);
+    }
+}
+
+/// Forgets the loaded images; their targets are gone.
+pub fn forget() {
+    table().fill_with(|| None);
+}
 
 /// The disk targets of this device by SCSI ID, for COPY between a disk and
 /// a tape (TAP-83). [`set_disks`] renews the table whenever the targets
@@ -106,28 +148,43 @@ impl CopyPeers for DiskPeers {
 /// a tape stay on the stack it runs on.
 pub fn open(
     vol: &Volume,
-    mut card: SdHandle,
+    card: SdHandle,
     slot: &Slot,
     config: TapeConfig,
     out: &mut Option<TapeUnit>,
 ) -> bool {
+    // SAFETY: the targets run one command at a time in this task.
+    let buf = unsafe { SharedBuffer::new() };
+    let tape = out.insert(Tape::with_buffer(config, DiskPeers, TimerDelay, buf));
+    if !load(vol, card, &slot.path, tape) {
+        return false;
+    }
+    remember(Loaded {
+        id: config.id,
+        slot: slot.clone(),
+        vol: *vol,
+        card,
+    });
+    true
+}
+
+/// Loads the image at `path`, a single image file or a folder tape, into
+/// `tape` (TAP-10) and logs what it is.
+#[inline(never)]
+fn load(vol: &Volume, mut card: SdHandle, path: &[u8], tape: &mut TapeUnit) -> bool {
     use embassy_futures::block_on;
-    let entry = match block_on(vol.lookup(&mut card, &slot.path)) {
+    let entry = match block_on(vol.lookup(&mut card, path)) {
         Ok(Some(e)) => e,
         Ok(None) | Err(_) => {
-            log_warn!("---- Could not open {}", Text(&slot.path));
+            log_warn!("---- Could not open {}", Text(path));
             return false;
         }
     };
     let files: TapeFiles = if entry.attributes.is_dir() {
-        match block_on(CardTape::folder(vol, card, &slot.path)) {
+        match block_on(CardTape::folder(vol, card, path)) {
             Ok(f) => f,
             Err(e) => {
-                log_warn!(
-                    "---- Could not read folder tape {}: {:?}",
-                    Text(&slot.path),
-                    e
-                );
+                log_warn!("---- Could not read folder tape {}: {:?}", Text(path), e);
                 return false;
             }
         }
@@ -135,12 +192,9 @@ pub fn open(
         CardTape::single(vol, card, entry)
     };
     let folder = files.is_folder();
-    let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
-    // SAFETY: the targets run one command at a time in this task.
-    let buf = unsafe { SharedBuffer::new() };
-    let tape = out.insert(Tape::with_buffer(config, DiskPeers, TimerDelay, buf));
+    let (_, name) = split_path(path);
     if block_on(tape.insert(files, Extension::of(name))).is_err() {
-        log_warn!("---- Could not load the tape {}", Text(&slot.path));
+        log_warn!("---- Could not load the tape {}", Text(path));
         return false;
     }
     let format = match tape.framing().map(|f| f.format) {
@@ -148,23 +202,70 @@ pub fn open(
         Some(Format::Tpc) => "TPC",
         Some(Format::Tap) => "SIMH TAP",
     };
+    let block_size = tape.config().block_size;
     if folder {
         // Counted after loading: an empty folder tape gets its first file.
         let count = tape.raw_folder().map_or(0, |f| f.count());
         log_info!(
             "---- Folder tape, {} tape files, {}-byte blocks",
             count,
-            config.block_size
+            block_size
         );
     } else {
         log_info!(
             "---- Tape image of {} bytes, {} format, {}-byte blocks",
             entry.size,
             format,
-            config.block_size
+            block_size
         );
     }
     true
+}
+
+/// Unloads the tape of `id` and chooses the next volume (TAP-11, TAP-98):
+/// the next image of its directory, or a new empty image named after a
+/// full last volume, or the first image again. `None` without a loaded
+/// image on record.
+#[inline(never)]
+fn next_tape(t: &mut TapeUnit, id: u8) -> Option<Path> {
+    let l = loaded(id)?;
+    let create = t.config().create_volumes && t.is_full() && !t.is_folder();
+    embassy_futures::block_on(t.remove());
+    let mut fs = CardFs::new(l.card, l.vol);
+    let path = match next_volume(&mut fs, &l.slot, false, create) {
+        NextVolume::Load(path) => path,
+        NextVolume::Keep => l.slot.path.clone(),
+        NextVolume::Create(path) => {
+            let (dir, name) = split_path(&path);
+            match embassy_futures::block_on(l.vol.create_file(&mut l.card, dir, name, 0)) {
+                Ok(_) => {
+                    log_info!("SCSI ID {}: created the tape volume {}", id, Text(&path));
+                    path
+                }
+                Err(e) => {
+                    log_warn!(
+                        "SCSI ID {}: could not create the tape volume {}: {:?}",
+                        id,
+                        Text(&path),
+                        e
+                    );
+                    following_image(&mut fs, &l.slot, false, true)
+                        .unwrap_or_else(|| l.slot.path.clone())
+                }
+            }
+        }
+    };
+    Some(path)
+}
+
+/// Loads the volume at `path` into the tape of `id`.
+#[inline(never)]
+fn load_next(t: &mut TapeUnit, id: u8, path: Path) {
+    let Some(l) = loaded(id) else { return };
+    log_info!("SCSI ID {}: loading the tape {}", id, Text(&path));
+    if load(&l.vol, l.card, &path, t) {
+        l.slot.path = path;
+    }
 }
 
 /// Logs what happened in the tape during the last command (TAP-11,
@@ -186,7 +287,12 @@ pub fn after_command(t: &mut TapeUnit, id: u8) {
         );
     }
     if events.ejected {
-        log_info!("SCSI ID {}: tape ejected", id);
+        log_info!("SCSI ID {}: tape unloaded", id);
+        // Each step gets the whole idle stack.
+        let next = crate::boot::on_idle_stack(Some("Choosing the next tape"), || next_tape(t, id));
+        if let Some(path) = next {
+            crate::boot::on_idle_stack(Some("Loading the next tape"), || load_next(t, id, path));
+        }
     }
 }
 
@@ -218,6 +324,16 @@ pub fn mode_parameters(t: &TapeUnit) -> Option<ModeParameters> {
 #[inline(never)]
 pub fn mode_page(t: &TapeUnit, ctx: &Context, code: u8, out: &mut [u8]) -> usize {
     t.mode_page(ctx, code, out)
+}
+
+#[inline(never)]
+pub fn mode_page_for(t: &TapeUnit, ctx: &Context, code: u8, pc: u8, out: &mut [u8]) -> usize {
+    t.mode_page_for(ctx, code, pc, out)
+}
+
+#[inline(never)]
+pub fn take_unit_attention(t: &mut TapeUnit) -> Option<scsi_core::Asc> {
+    t.take_unit_attention()
 }
 
 #[inline(never)]

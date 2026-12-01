@@ -219,7 +219,9 @@ fn tap_47_tap_69_capacity_includes_framing() {
     let s = sense(&mut t);
     assert_eq!((s.byte2, s.asc, s.ascq, s.info), (0x0D | EOM, 0, 2, 5));
     let ini = run_out(&mut t, &write6(false, 4), &[1; 4]);
-    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.status(), [0x02]);
+    let s = sense(&mut t);
+    assert_eq!((s.byte2, s.asc, s.ascq, s.info), (EOM, 0, 2, 0));
     let (flags, _) = position(&mut t);
     assert_eq!(flags, 0x40);
     let s = check(&mut t, &write_filemarks(1));

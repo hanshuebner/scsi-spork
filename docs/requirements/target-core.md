@@ -802,8 +802,9 @@ be selected on its own and per device (new-capabilities SCF-20 to SCF-25).
   current live block size; 0 for a tape in variable-block mode).
 - TGT-135: Page control: PC = 1 (changeable values) returns every page,
   including page 00h, with all bytes after the 2-byte page header zeroed,
-  except page 03h bytes 12-13 (data bytes per sector) = `FF FF`. PC = 0, 2
-  and 3 all return current values.
+  except page 03h bytes 12-13 (data bytes per sector) = `FF FF` and the
+  tape page 10h byte 8 = `01` (REW, TAP-16). PC = 0, 2 and 3 all return
+  current values.
 - TGT-136: Pages in this order for page code 3Fh, and individually by code
   (SCSI-1 mode means TGT-20):
 
@@ -820,7 +821,7 @@ be selected on its own and per device (new-capabilities SCF-20 to SCF-25).
   | 0Ch | SCSI-2 mode, not optical, not tape | `0C 16` + 22 zero bytes (not notched) |
   | 0Dh, 0Eh | optical | CD device and CD audio control pages (block/optical document) |
   | 2Fh | Zip 100 | `2F 04 5C 0F FF 0F` |
-  | 10h | tape | `10 0E 00 00 00 00 00 01 00 00 10 00 00 00 00 00` (device configuration, TAP-16) |
+  | 10h | tape | `10 0E 00 00 00 00 00 01 00 00 18 00 00 00 00 00` (device configuration, TAP-16) |
   | 2Ah | optical | CD capabilities page (block/optical document) |
   | 30h | Apple quirk | `30 16` + `APPLE COMPUTER, INC   ` (22 chars, space padded) |
   | 31h | Toolbox enabled | `31 2A` + ASCII `BlueSCSI is the BEST STOLEN FROM BLUESCSI` + `00` |

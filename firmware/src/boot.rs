@@ -127,6 +127,7 @@ impl Targets {
             }
         }
         self.tapes.release();
+        crate::tapes::forget();
         crate::tapes::set_disks(self.targets);
     }
 }

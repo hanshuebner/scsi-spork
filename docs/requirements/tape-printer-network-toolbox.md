@@ -64,8 +64,11 @@ Conventions:
   - `TapeCapacityMB` — tape length limit in units of 2^20 bytes; `0` (default)
     means unlimited. Device presets of real drives set it (TAP-97).
   - `TapeEarlyWarningKB` — size of the early-warning zone before the
-    capacity limit, in KiB (TAP-96); only with `TapeCapacityMB` set.
-    Default: OQ-TAP-7.
+    capacity limit, in KiB (TAP-96); only with `TapeCapacityMB` set, and
+    at most the capacity. Default: 1 MiB or 1 % of the capacity, whichever
+    is larger, at most half the capacity (OQ-TAP-7).
+  - `TapeCreateVolumes` — bool, default Yes: an unload of a full last
+    volume creates the next one (TAP-98, OQ-TAP-9).
 - TAP-9: Tape devices shall participate in eject-button assignment like other
   removable devices.
 - TAP-10: Every time a tape image is (re)opened — at startup, on an image
@@ -114,12 +117,16 @@ Conventions:
   block length, or when nothing was selected and the image is raw.
 - TAP-16: MODE SENSE page 10h (device configuration) shall be returned for
   page code 10h or 3Fh, 16 bytes in the field layout of SCSI-2 table 200:
-  `10 0E 00 00 00 00 00 01 00 00 10 00 00 00 00 00` (byte 2 active format 0,
+  `10 0E 00 00 00 00 00 01 00 00 18 00 00 00 00 00` (byte 2 active format 0,
   byte 3 active partition 0, bytes 4–5 buffer ratios 0, bytes 6–7 write
-  delay 1 × 100 ms, byte 8 DBR/BIS/RSmk/AVC/SOCF/RBO/REW 0, byte 9 gap size
-  0, byte 10 EOD defined 0 with EEG (10h) set, bytes 11–13 buffer size at
-  early warning 0, byte 14 no compression, byte 15 reserved). With PC=01b
-  (changeable) all bytes after the header shall be zero.
+  delay 1 × 100 ms, byte 8 DBR/BIS/RSmk/AVC/SOCF/RBO 0 and REW (bit 0) as
+  selected, default 0, byte 9 gap size 0, byte 10 EOD defined 0 with EEG
+  (10h) and SEW (08h) set, since every write reaches the image before its
+  status, bytes 11–13 buffer size at early warning 0, byte 14 no
+  compression, byte 15 reserved). With PC=01b (changeable) all bytes after
+  the header shall be zero except byte 8 = 01h: REW is changeable. MODE
+  SELECT with page 10h sets REW from its byte 8 bit 0; the other fields
+  are ignored. REW returns to 0 with the parameters of TAP-12.
 - TAP-17: The notch page (0Ch) shall not be returned for tapes. The other
   generic pages (01h, 02h, 03h, 04h, 07h, 08h, 0Ah, 00h, and the Toolbox page
   31h, TBX-3) are returned for tapes as for disks.
@@ -150,7 +157,9 @@ Conventions:
   COPY refused because it would cross `TapeCapacityMB` (`VOLUME OVERFLOW` /
   `00 02`), (b) a reverse SPACE that reaches beginning of tape (`NO SENSE` /
   `00 04`), (c) writes and filemarks that end in the early-warning zone
-  (TAP-96). It shall not be set for end of data. Raw and record images
+  and, with REW set, reads and spaces that reach it (TAP-96). It shall not
+  be set for end of data, except at or past early warning with REW set
+  (TAP-96). Raw and record images
   report filemarks, end of data and end of medium with the same sense keys
   and ASC/ASCQ (TAP-50…69).
 - TAP-22: With the OMTI quirk on a tape, REQUEST SENSE shall return the
@@ -272,7 +281,8 @@ Conventions:
   `BLANK CHECK` / `00 05`, information 0.
 - TAP-55 READ POSITION (34h): returns 20 bytes: byte 0 = BOP (80h) when the
   head is at beginning of tape, ORed with EOP (40h) when `TapeCapacityMB` is
-  non-zero and the data bytes before the head reach the limit; bytes 1–3
+  non-zero and the data bytes before the head reach early warning (TAP-96,
+  SCSI-2 10.2.6: between early warning and end of partition); bytes 1–3
   zero; bytes 4–7 first block location = logical position of the head
   (TAP-33); bytes 8–11 last block location = the same; bytes 12–19 zero.
 - TAP-56 READ BLOCK LIMITS (05h): returns 6 bytes: byte 0 = 0, bytes 1–3
@@ -416,7 +426,7 @@ Conventions:
   the head stays at end of data and the command ends `BLANK CHECK` / `00 05`,
   information 0.
 - TAP-69 READ POSITION: 20 bytes; byte 0 = BOP (80h) when block number is 0,
-  ORed with EOP (40h) when the image size limit is reached at the head; bytes
+  ORed with EOP (40h) when the head is at or past early warning (TAP-96); bytes
   4–7 and 8–11 = block number; others 0.
 - TAP-70 COPY / COPY AND VERIFY on a record image → `ILLEGAL REQUEST` /
   `20 00` without a data-out phase.
@@ -547,20 +557,68 @@ labels and continue on the next one (SCSI-2 10.1.2, 10.2.14, 10.2.15).
   - What does not fit before EOP is refused as TAP-21 (a) and TAP-51 state
     (`VOLUME OVERFLOW` / `00 02`, EOM set, information = what was not
     written, SCSI-2 10.2.14 a–d).
+  - The position counts what `TapeCapacityMB` counts: data bytes on raw
+    tapes (TAP-51), image bytes including framing on record images
+    (TAP-47). WRITE FILEMARKS with count 0 reports nothing.
   - READ and SPACE report early warning only when the REW bit of page 10h
-    is set (SCSI-2 10.3.3.1); the default REW = 0 reports none.
+    is set (SCSI-2 10.3.3.1, TAP-16); the default REW = 0 reports none.
+    With REW = 1:
+    - a READ ends behind the block or record whose end reaches early
+      warning, and every READ behind it ends after its first block, with
+      CHECK CONDITION `NO SENSE` / `00 02`, EOM and VALID set; information
+      = requested blocks − blocks read (FIXED=1) or requested length −
+      record length (FIXED=0), with ILI also set for a length mismatch
+      without SILI (SCSI-2 10.2.4);
+    - a forward SPACE over blocks or filemarks stops the same way, with
+      information = count − blocks or filemarks spaced (SCSI-2 10.2.12);
+      reverse SPACE and SPACE to end of data report no early warning;
+    - BLANK CHECK at end of data at or past early warning also sets EOM.
+    A filemark, an error or a bad record that ends the command takes
+    precedence.
   - The zone shall hold at least the end-of-volume labels and filemarks a
     host writes after the first warning (SCSI-2 10.2.14 note 154).
 - TAP-97: Device presets of DEC SCSI tape drives used with VMS and the
-  InfoServer (e.g. TZ30, the SCSI drive for TK50 cartridges) shall set the
-  INQUIRY identity, `TapeCapacityMB` and `TapeEarlyWarningKB` of the drive;
-  values from the drive documents (OQ-TAP-8).
+  InfoServer shall set the INQUIRY identity, `TapeCapacityMB` and
+  `TapeDensity` of the drive, values from the drive documents (OQ-TAP-8).
+  `[SCSIn] Device = <name>` selects them (case-insensitive) as device
+  type tape; explicit keys override them. The capacity is the formatted
+  capacity of the drive's cartridge in MiB, rounded down. No DEC document
+  gives an early-warning distance, so `TapeEarlyWarningKB` keeps its
+  default (TAP-8).
+
+  | Name | Cartridge, capacity | Vendor / Product | `TapeCapacityMB` | `TapeDensity` |
+  |---|---|---|---|---|
+  | `TZ30` | CompacTape (TK50), 94.5 MB | defaults (TAP-2), type modifier 30h | 90 | 0Ah |
+  | `TZK10` | QIC-525, 525 MB | `DEC` / `TZK10    (C) DEC` | 500 | 11h |
+  | `TLZ04` | DDS 60 m, 1.2 GB | `DEC` / `TLZ04    (C) DEC` | 1144 | 13h |
+  | `TZ85` | CompacTape III, 2.6 GB | `DEC` / `TZ85     (C) DEC` | 2479 | 17h |
+  | `TZ86` | CompacTape III, 6.0 GB | `DEC` / `TZ86     (C) DEC` | 5722 | 18h |
+  | `TZ87` | CompacTape III, 10 GB | `DEC` / `TZ87     (C) DEC` | 9536 | 19h |
+
+  The TZ30 identifies itself by the device type qualifier 30h in INQUIRY
+  byte 1 and reports no vendor or product; the preset sets `TypeModifier`
+  30h and keeps the default strings.
 - TAP-98: Multi-volume sets. When the host unloads the tape at the end of a
   volume (LOAD UNLOAD with LOAD clear, TAP-75), the device shall switch to
   the next image in the tape's image directory (TAP-11), reset as TAP-10.
   If there is none, it shall create an empty tape image named after the
   current one (TAP-36) and load it, so a save set continues on the next
-  volume without preparing images in advance (OQ-TAP-9).
+  volume without preparing images in advance (OQ-TAP-9):
+  - The next image is the one that sorts after the current one in its
+    image directory (CFG-092) or, for an image found by its `TPn` prefix,
+    among the files with that prefix (CFG-096).
+  - A new volume is created when the current image is the last, is a
+    file (not a folder tape), comes from an image directory or a prefix
+    scan, is recorded up to early warning or beyond (a full volume,
+    TAP-96), and `TapeCreateVolumes` is Yes. Otherwise the directory
+    wraps to its first image (CFG-092).
+  - The new name follows TAP-36 from the current name; an image found by
+    prefix keeps its `TP`, ID character and LUN digit, so `TP5.tap` is
+    followed by `TP5_001.tap`, then `TP5_002.tap`, and `SAVE1.TAP` in
+    an image directory by `SAVE2.TAP`.
+  - The firmware logs the unload, a created volume and the image loaded.
+    When `EnableUnitAttention=1`, loading the next volume posts unit
+    attention `06/2800` (NOT READY TO READY CHANGE, DSK-81).
 
 ### 1.10 Initiator-side tape imaging
 

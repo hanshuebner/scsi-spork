@@ -8,7 +8,7 @@ every entry marked "yes" from a bitsavers mirror into `manuals/pdf/`
 `manuals/pdf/<path>`, files from bitsavers `/components/` at
 `manuals/pdf/components/<path>`.
 
-242 documents, 1222 MB in total, are marked downloaded. Entries marked "no"
+245 documents, 1234 MB in total, are marked downloaded. Entries marked "no"
 are duplicates or large scans with little interface content; fetch them by
 hand when needed.
 
@@ -187,6 +187,8 @@ Links point to bitsavers.org for reference; download through a mirror
 | Quantum DLTtape Handbook 8ed 2001 | [pdf/quantum/DLT/Quantum_DLTtape_Handbook_8ed_2001.pdf](http://www.bitsavers.org/pdf/quantum/DLT/Quantum_DLTtape_Handbook_8ed_2001.pdf) | 1.4 MB | yes | DLTtape handbook; density/format overview. |
 | EK-OTF85-OM-002 Tx85 Series Cartridge Tape Subsystem Owners Manual 199111 | [pdf/dec/magtape/tz8x/EK-OTF85-OM-002_Tx85_Series_Cartridge_Tape_Subsystem_Owners_Manual_199111.pdf](http://www.bitsavers.org/pdf/dec/magtape/tz8x/EK-OTF85-OM-002_Tx85_Series_Cartridge_Tape_Subsystem_Owners_Manual_199111.pdf) | 0.4 MB | yes | DEC TZ85 owners manual; DEC-branded DLT. |
 | EK-TZ86M-IN-A01 TZ8x Magnetic Tape Drive Installation 199309 | [pdf/dec/magtape/tz8x/EK-TZ86M-IN-A01_TZ8x_Magnetic_Tape_Drive_Installation_199309.pdf](http://www.bitsavers.org/pdf/dec/magtape/tz8x/EK-TZ86M-IN-A01_TZ8x_Magnetic_Tape_Drive_Installation_199309.pdf) | 0.2 MB | yes | DEC TZ8x installation; IDs and switches as DEC hosts expect. |
+| EK-0TK50-TM-002 TK50 Tape Drive Subsystem Technical Manual Jul86 | [pdf/dec/magtape/tk50/EK-0TK50-TM-002_Jul86.pdf](http://www.bitsavers.org/pdf/dec/magtape/tk50/EK-0TK50-TM-002_Jul86.pdf) | 5.4 MB | yes | TK50 cartridge format and capacity (94.5 MB formatted), logical and physical end of tape; the medium of the TZ30 preset (TAP-97). |
+| 22 TAPE DRIVES (DEC Datadoc FS Notes Issue 42) | [pdf/dec/fieldService/DEC_Datadoc_FS_Notes_Issue_42_199505/22_TAPE_DRIVES.pdf](http://www.bitsavers.org/pdf/dec/fieldService/DEC_Datadoc_FS_Notes_Issue_42_199505/22_TAPE_DRIVES.pdf) | 1.6 MB | yes | DEC tape drive overview (table 22-1: TZ30, TZK10, TLZ04, TZ8x density, rate and capacity) and field notes; DEC tape presets (TAP-97). |
 | EK-TSZ07-TM-003 TSZ07 Technical Manual 199210 | [pdf/dec/magtape/tsz07/EK-TSZ07-TM-003_TSZ07_Technical_Manual_199210.pdf](http://www.bitsavers.org/pdf/dec/magtape/tsz07/EK-TSZ07-TM-003_TSZ07_Technical_Manual_199210.pdf) | 1.1 MB | yes | DEC TSZ07 SCSI 9-track technical manual; DEC host 9-track personality. |
 | 93-09612-103 96x2 SyncSCSI Ctlr Oper Oct90 | [pdf/kennedy/96xx/93-09612-103_96x2_SyncSCSI_Ctlr_Oper_Oct90.pdf](http://www.bitsavers.org/pdf/kennedy/96xx/93-09612-103_96x2_SyncSCSI_Ctlr_Oper_Oct90.pdf) | 3.5 MB | yes | Kennedy 96x2 synchronous SCSI 9-track controller manual; variable records, densities. |
 | 93-09612-101 96x2 SCSI Ctlr Oper Jun90 | [pdf/kennedy/96xx/93-09612-101_96x2_SCSI_Ctlr_Oper_Jun90.pdf](http://www.bitsavers.org/pdf/kennedy/96xx/93-09612-101_96x2_SCSI_Ctlr_Oper_Jun90.pdf) | 2.9 MB | yes | Kennedy 96x2 SCSI controller operation manual. |
@@ -285,6 +287,7 @@ Links point to bitsavers.org for reference; download through a mirror
 | B01-118-S0709 Future Domain TMC-900 SCSI Host Interface IC Design Manual Apr87 | [pdf/futureDomain/B01-118-S0709_Future_Domain_TMC-900_SCSI_Host_Interface_IC_Design_Manual_Apr87.pdf](http://www.bitsavers.org/pdf/futureDomain/B01-118-S0709_Future_Domain_TMC-900_SCSI_Host_Interface_IC_Design_Manual_Apr87.pdf) | 1.3 MB | yes | Future Domain TMC-900 host interface IC. |
 | SCSI Development Package Version 1.0 1986 | [pdf/apple/apda/SCSI_Development_Package_Version_1.0_1986.pdf](http://www.bitsavers.org/pdf/apple/apda/SCSI_Development_Package_Version_1.0_1986.pdf) | 1.0 MB | yes | Apple SCSI Development Package; SCSI Manager, driver/partition map rules Mac hosts enforce. |
 | AA-PAJ2A-TE VMS Version 5.3 SCSI Device Support Manual 198910 | [pdf/dec/vax/vms/5.3/AA-PAJ2A-TE_VMS_Version_5.3_SCSI_Device_Support_Manual_198910.pdf](http://www.bitsavers.org/pdf/dec/vax/vms/5.3/AA-PAJ2A-TE_VMS_Version_5.3_SCSI_Device_Support_Manual_198910.pdf) | 12.0 MB | yes | VMS SCSI device support; what VMS requires from third-party SCSI devices (inquiry, mode pages). |
+| EK-INFLC-OM InfoServer 1000 Installation and Owners Guide Mar94 | [pdf/dec/ethernet/infoserver/EK-INFLC-OM_InfoServer_1000_Installtion_and_Owners_Guide_Mar94.pdf](http://www.bitsavers.org/pdf/dec/ethernet/infoserver/EK-INFLC-OM_InfoServer_1000_Installtion_and_Owners_Guide_Mar94.pdf) | 4.8 MB | yes | The SCSI drives an InfoServer 1000 serves (table 1-1: TK50Z, TLZ04, TLZ06, TZ85, TZK10, TZK11 with capacities); VMS tapes over LASTport (TAP-94, TAP-97). |
 | AA-PN5HA-TE Ultrix 4.2A Ultrix SCSI-CAM Architecture Jan1992 | [pdf/dec/vax/ultrix-32/4.0_Jun90/AA-PN5HA-TE_Ultrix_4.2A_Ultrix_SCSI-CAM_Architecture_Jan1992.pdf](http://www.bitsavers.org/pdf/dec/vax/ultrix-32/4.0_Jun90/AA-PN5HA-TE_Ultrix_4.2A_Ultrix_SCSI-CAM_Architecture_Jan1992.pdf) | 12.3 MB | yes | Ultrix SCSI/CAM architecture; DEC Unix driver expectations. |
 | AA-PS3GB-TE Writing Device Drivers for the SCSI CAM Architecture Interfaces Feb94 | [pdf/dec/osf/2.0/AA-PS3GB-TE_Writing_Device_Drivers_for_the_SCSI_CAM_Architecture_Interfaces_Feb94.pdf](http://www.bitsavers.org/pdf/dec/osf/2.0/AA-PS3GB-TE_Writing_Device_Drivers_for_the_SCSI_CAM_Architecture_Interfaces_Feb94.pdf) | 14.5 MB | yes | DEC OSF/1 SCSI CAM driver guide; device recognition tables. |
 | 16 SMALL DEVICES - SCSI DSSI ST506 | [pdf/dec/fieldService/DEC_Datadoc_FS_Notes_Issue_42_199505/16_SMALL_DEVICES_-_SCSI_DSSI_ST506.pdf](http://www.bitsavers.org/pdf/dec/fieldService/DEC_Datadoc_FS_Notes_Issue_42_199505/16_SMALL_DEVICES_-_SCSI_DSSI_ST506.pdf) | 3.7 MB | yes | DEC field notes on SCSI devices: RZ/TZ/RRD model data and jumpers. |
@@ -319,6 +322,18 @@ Links point to bitsavers.org for reference; download through a mirror
 | A74027-A AMPRO SCSI Utilities Users Manual 1987 | [pdf/ampro/A74027-A_AMPRO_SCSI_Utilities_Users_Manual_1987.pdf](http://www.bitsavers.org/pdf/ampro/A74027-A_AMPRO_SCSI_Utilities_Users_Manual_1987.pdf) | 1.8 MB | yes | AMPRO SCSI utilities (CP/M SCSI host). |
 | Sytos SCSI Driver Installation 199007 | [pdf/sytron/Sytos_SCSI_Driver_Installation_199007.pdf](http://www.bitsavers.org/pdf/sytron/Sytos_SCSI_Driver_Installation_199007.pdf) | 0.1 MB | yes | Sytos SCSI tape driver install (PC tape backup host). |
 | 007-0604-050 IRIX System Administrators Reference Manual v5.0 Nov 1990 | [pdf/sgi/iris4d/007-0604-050_IRIX_System_Administrators_Reference_Manual_v5.0_Nov_1990.pdf](http://www.bitsavers.org/pdf/sgi/iris4d/007-0604-050_IRIX_System_Administrators_Reference_Manual_v5.0_Nov_1990.pdf) | 31.2 MB | no | IRIX admin reference (large; SCSI device setup is a small part). |
+
+## DEC tape documents outside bitsavers
+
+Sources of the DEC tape presets (TAP-97, OQ-TAP-8) that bitsavers does not
+hold. They are not fetched by `fetch.sh`.
+
+| Document | Content | URL |
+|---|---|---|
+| EK-A0519-UD.C01 MicroVAX 3100 Platform Options Supplement, Jul 1994 | TLZ04/TLZ06 capacities, TZK11 vendor/product ID select jumper | http://www.vaxhaven.com/images/1/13/EK-A0519-UD-C01.pdf |
+| EK-XTZ87-IN.A01 DEC 4000 TZ87 Subsystem Installation, Jan 1994 | TZ87 capacity (10 GB, 20 GB compressed) | https://manx-docs.org/collections/mds-199909/cd3/tape/xtz87ina.pdf |
+| Tru64 UNIX tz(7) manual page (OSF/1 3.0, 4.0F, 5.1B) | Density codes and capacities per DEC tape drive | https://www.typewritten.org/Manual/DEC/Tru64/5.1b/man7/tz.html |
+| Ultrix `scsi_data.c` (1991) | Drive table: TZ30 by device type qualifier 30h, `DEC     TZK10` and `DEC     TLZ04` INQUIRY prefixes | https://stuff.mit.edu/afs/sipb/project/kernel/ultrix.76/sys/data/scsi_data.c |
 
 ## Freely available T10 and SFF drafts outside bitsavers
 

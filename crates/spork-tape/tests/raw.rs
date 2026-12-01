@@ -150,9 +150,15 @@ fn tap_51_tap_21_capacity_limit() {
     let f = Folder::single(&data);
     let mut t = target_with(c, f.clone(), Extension::Other);
     good(&mut t, &space(3, 0));
-    // Two blocks fit exactly; a third does not.
+    // Two blocks fit exactly and reach early warning, which is the end
+    // without an early-warning zone (TAP-96); a third does not fit.
     let ini = run_out(&mut t, &write6(true, 2), &blocks(&[2, 2]));
-    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.status(), [0x02]);
+    let s = sense(&mut t);
+    assert_eq!(
+        (s.byte0, s.byte2, s.asc, s.ascq, s.info),
+        (0xF0, EOM, 0, 2, 0)
+    );
     let ini = run(&mut t, &write6(true, 3));
     assert_eq!(ini.status(), [0x02]);
     let s = sense(&mut t);

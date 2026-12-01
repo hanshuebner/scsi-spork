@@ -116,19 +116,44 @@ Questions raised while implementing, with the source that resolved them.
   from LBA 0; a start MSF behind the end MSF fails with `05/2400`; an end
   track beyond the last plays to the end of the disc.
 
-- OQ-TAP-7 (tape TAP-96): default size of the early-warning zone. It must
-  hold what a host writes after the first warning: VMS BACKUP writes its
-  end-of-volume labels (80-byte records) and filemarks, then unloads.
-  Proposal: 1 MiB, or 1 % of `TapeCapacityMB` if larger; confirm with a
-  VMS BACKUP that spans two volumes.
+- OQ-TAP-7 (tape TAP-96): default size of the early-warning zone.
+  Resolved from SCSI-2 10.2.14 note 154 and what a host writes after the
+  first warning: VMS BACKUP finishes the records it has in flight (up to
+  a few 32 KiB save set blocks), then writes its end-of-volume labels
+  (80-byte records) and filemarks, well under 1 MiB. The default is 1 MiB
+  or 1 % of `TapeCapacityMB`, whichever is larger, so the zone grows with
+  hosts that buffer more on large cartridges, and at most half the
+  capacity, so a small test tape keeps room before early warning. A
+  BACKUP that spans two volumes on a VMS host confirms the size.
 - OQ-TAP-8 (tape TAP-97): capacities and INQUIRY strings of the DEC SCSI
-  tape drives VMS hosts and InfoServers use (TZ30 with TK50 cartridges
-  about 95 MB, TZK10, TLZ04, TZ85/86/87). Resolve from the drive manuals;
-  add them to manuals/catalog.md.
-- OQ-TAP-9 (tape TAP-98): creating the next volume automatically. A real
-  operator mounts a prepared cartridge; creating an empty image when none
-  is left keeps an unattended BACKUP running but fills the card. Decide
-  whether creation needs a setting.
+  tape drives. Resolved from DEC documents for capacities and density
+  codes: TK50/TZ30 94.5 MB formatted (TK50 Technical Manual
+  EK-0TK50-TM-002, specifications; DEC FS Notes 42 ch. 22 table 22-1:
+  TZ30 95 MB); TZK10 up to 525 MB, TLZ04 1.2 GB, TZ85 2.6 GB (InfoServer
+  1000 Installation and Owner's Guide EK-INFLC-OM, table 1-1; FS Notes
+  table 22-1); TZ86 6.0 GB (EK-TZ86M-IN-A01, EK-TF857-SM-004); TZ87 10 GB
+  (EK-XTZ87-IN.A01); density codes 0Ah, 11h, 13h and 17h from SCSI-2
+  table 198, 18h and 19h for TZ86 and TZ87 from the Tru64 tz(7) manual
+  page. Identity: Ultrix `scsi_data.c` matches the TZ30 by device type
+  qualifier 30h without strings, and the TZK10 and TLZ04 by the prefixes
+  `DEC     TZK10` and `DEC     TLZ04`; Tru64 `ddr.dbase` matches `DEC` with
+  `TZ85` and `TZ86`; a SunOS boot log shows `DEC` / `TZ87 (C) DEC` (spaces
+  collapsed in the archive) and a
+  Tru64 listing `TZ89     (C) DEC` and `TLZ10    (C) DEC`, DEC's layout of
+  the model in 9 characters followed by `(C) DEC`. The presets use that
+  layout for every model. Open: the full product strings of the TZK10,
+  TLZ04, TZ85 and TZ86 (only their prefixes are documented, which is what
+  Ultrix and Tru64 match), their revisions, and whether a host needs the
+  SCSI-1 INQUIRY of the TZ30 (no strings, version 1) rather than the
+  SCSI-2 data with qualifier 30h. The TK50Z (TZK50, qualifier 50h, which
+  the InfoServer 1000 lists) has no preset.
+- OQ-TAP-9 (tape TAP-98): creating the next volume automatically.
+  Resolved: creation needs no setting to be safe, because it happens only
+  when a full volume (recorded up to early warning) is unloaded and no
+  image follows it, which is the multi-volume case and leaves ordinary
+  unloads to cycle through the directory (CFG-092). It is on by default;
+  `TapeCreateVolumes = No` turns it off for users who keep a fixed set of
+  prepared images, and the directory then wraps to its first image.
 - OQ-TGT-5 (target-core TGT-99): the VMS quirk serves an INQUIRY allocation
   length of 255 as 254. The firmware returns min(data, allocation length)
   bytes (OQ-TGT-1), so the cut applies only to responses of 255 bytes or

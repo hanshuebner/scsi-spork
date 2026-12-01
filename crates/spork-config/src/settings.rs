@@ -99,17 +99,36 @@ pub enum DevicePreset {
     St32430n,
     /// Tandberg TDC 3820 tape (TAP-100).
     Tdc3820,
+    /// DEC TZ30, TK50 cartridges (TAP-97).
+    Tz30,
+    /// DEC TZK10, QIC (TAP-97).
+    Tzk10,
+    /// DEC TLZ04, DDS (TAP-97).
+    Tlz04,
+    /// DEC TZ85, CompacTape III (TAP-97).
+    Tz85,
+    /// DEC TZ86, CompacTape III (TAP-97).
+    Tz86,
+    /// DEC TZ87, CompacTape III (TAP-97).
+    Tz87,
 }
 
 impl DevicePreset {
     pub fn from_name(name: &[u8]) -> Option<Self> {
-        if name.eq_ignore_ascii_case(b"ST32430N") {
-            Some(DevicePreset::St32430n)
-        } else if name.eq_ignore_ascii_case(b"TDC3820") {
-            Some(DevicePreset::Tdc3820)
-        } else {
-            None
-        }
+        const NAMES: &[(&[u8], DevicePreset)] = &[
+            (b"ST32430N", DevicePreset::St32430n),
+            (b"TDC3820", DevicePreset::Tdc3820),
+            (b"TZ30", DevicePreset::Tz30),
+            (b"TZK10", DevicePreset::Tzk10),
+            (b"TLZ04", DevicePreset::Tlz04),
+            (b"TZ85", DevicePreset::Tz85),
+            (b"TZ86", DevicePreset::Tz86),
+            (b"TZ87", DevicePreset::Tz87),
+        ];
+        NAMES
+            .iter()
+            .find(|(n, _)| name.eq_ignore_ascii_case(n))
+            .map(|&(_, p)| p)
     }
 }
 
@@ -277,6 +296,12 @@ pub struct DeviceSettings<'a> {
     pub sector_sd_end: u64,
     pub vendor_extensions: u32,
     pub tape_capacity_mb: u32,
+    /// `TapeEarlyWarningKB`; `None` takes the default of
+    /// [`DeviceSettings::tape_early_warning_kb`] (TAP-96, OQ-TAP-7).
+    pub tape_early_warning_kb: Option<u32>,
+    /// `TapeCreateVolumes`: an unload at the end of a full volume creates
+    /// the next volume when none is left (TAP-98, OQ-TAP-9).
+    pub tape_create_volumes: bool,
     /// `MaxSyncSpeed` in the device section: overrides the system value
     /// for this ID; below 5 the ID answers SDTR with offset 0.
     pub max_sync_speed: Option<u8>,
@@ -314,10 +339,26 @@ impl Default for DeviceSettings<'_> {
             sector_sd_end: 0,
             vendor_extensions: 0,
             tape_capacity_mb: 0,
+            tape_early_warning_kb: None,
+            tape_create_volumes: true,
             max_sync_speed: None,
             tape_density: 0x13,
             initiator_start_sector: 0,
         }
+    }
+}
+
+impl DeviceSettings<'_> {
+    /// Size of the early-warning zone in KiB (TAP-96): `TapeEarlyWarningKB`,
+    /// or by default 1 MiB or 1 % of `TapeCapacityMB`, whichever is larger,
+    /// at most half the capacity (OQ-TAP-7). 0 without a capacity limit.
+    pub fn tape_early_warning_kb(&self) -> u32 {
+        let capacity_kb = u64::from(self.tape_capacity_mb) * 1024;
+        let kb = match self.tape_early_warning_kb {
+            Some(kb) => u64::from(kb),
+            None => (capacity_kb / 100).max(1024).min(capacity_kb / 2),
+        };
+        kb.min(capacity_kb) as u32
     }
 }
 
@@ -611,7 +652,38 @@ fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
             d.product.preset = Some(b" TDC 3820");
             d.version.preset = Some(b"=00:");
         }
+        // TAP-97, OQ-TAP-8: the formatted capacity of the drive's cartridge
+        // in MiB, rounded down, and its density code. The TZ30 identifies
+        // itself by device type qualifier 30h; the others report vendor
+        // `DEC` and the model in DEC's product field layout.
+        DevicePreset::Tz30 => {
+            dec_tape(d, None, 90, 0x0A);
+            d.type_modifier = 0x30;
+        }
+        DevicePreset::Tzk10 => dec_tape(d, Some(b"TZK10    (C) DEC"), 500, 0x11),
+        DevicePreset::Tlz04 => dec_tape(d, Some(b"TLZ04    (C) DEC"), 1144, 0x13),
+        DevicePreset::Tz85 => dec_tape(d, Some(b"TZ85     (C) DEC"), 2479, 0x17),
+        DevicePreset::Tz86 => dec_tape(d, Some(b"TZ86     (C) DEC"), 5722, 0x18),
+        DevicePreset::Tz87 => dec_tape(d, Some(b"TZ87     (C) DEC"), 9536, 0x19),
     }
+}
+
+/// A DEC tape drive preset (TAP-97): tape type, vendor `DEC` with
+/// `product`, `TapeCapacityMB` and `TapeDensity`. The early-warning zone
+/// keeps its default (OQ-TAP-7).
+fn dec_tape(
+    d: &mut DeviceSettings<'_>,
+    product: Option<&'static [u8]>,
+    capacity_mb: u32,
+    density: u8,
+) {
+    d.device_type = Some(DeviceType::Tape);
+    if product.is_some() {
+        d.vendor.preset = Some(b"DEC");
+        d.product.preset = product;
+    }
+    d.tape_capacity_mb = capacity_mb;
+    d.tape_density = density;
 }
 
 fn read_system<'a, F: FnMut(Diagnostic<'a>)>(
@@ -821,6 +893,10 @@ fn read_device<'a, F: FnMut(Diagnostic<'a>)>(
     r.set_int("SectorSDEnd", 0..=i64::MAX, &mut d.sector_sd_end);
     r.set_int("VendorExtensions", U32, &mut d.vendor_extensions);
     r.set_int("TapeCapacityMB", U32, &mut d.tape_capacity_mb);
+    if let Some(kb) = r.int("TapeEarlyWarningKB", U32) {
+        d.tape_early_warning_kb = Some(kb);
+    }
+    r.bool("TapeCreateVolumes", &mut d.tape_create_volumes);
     if let Some(n) = r.int::<u8>("MaxSyncSpeed", 0..=255) {
         d.max_sync_speed = Some(n);
     }

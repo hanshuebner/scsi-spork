@@ -119,7 +119,7 @@ impl LogicalUnit for Unit {
     }
 
     fn take_unit_attention(&mut self) -> Option<Asc> {
-        each!(self, u => u.take_unit_attention(), u.take_unit_attention())
+        each!(self, u => u.take_unit_attention(), tapes::take_unit_attention(u))
     }
 
     fn ready(&mut self) -> Result<(), Sense> {
@@ -159,7 +159,7 @@ impl LogicalUnit for Unit {
     }
 
     fn mode_page_for(&self, ctx: &Context, code: u8, pc: u8, out: &mut [u8]) -> usize {
-        each!(self, u => u.mode_page_for(ctx, code, pc, out), u.mode_page_for(ctx, code, pc, out))
+        each!(self, u => u.mode_page_for(ctx, code, pc, out), tapes::mode_page_for(u, ctx, code, pc, out))
     }
 
     fn check_mode_page(&self, page: &[u8]) -> Result<(), Sense> {

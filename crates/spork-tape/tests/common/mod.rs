@@ -243,6 +243,8 @@ pub fn config() -> TapeConfig {
         block_size: 512,
         density: 0x13,
         capacity_mb: 0,
+        early_warning_kb: 0,
+        create_volumes: true,
         type_modifier: 0,
         identity: Identity {
             vendor: *b"SPORK   ",

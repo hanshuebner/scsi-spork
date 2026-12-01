@@ -92,16 +92,18 @@ fn tap_16_tap_17_device_configuration_page() {
     let p = &d[12..];
     assert_eq!(
         p,
-        &[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x10, 0, 0, 0, 0, 0]
+        &[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x18, 0, 0, 0, 0, 0]
     );
     // SCSI-2 table 200: write delay time 1, DBR..REW byte 0, gap size 0,
-    // EOD defined 0 with EEG set, no compression.
+    // EOD defined 0 with EEG and SEW set, no compression.
     assert_eq!(u16::from_be_bytes([p[6], p[7]]), 1);
-    assert_eq!((p[8], p[9], p[10]), (0, 0, 0x10));
+    assert_eq!((p[8], p[9], p[10]), (0, 0, 0x18));
     assert_eq!(p.len(), usize::from(p[1]) + 2);
+    // Changeable: REW only (TAP-96).
     let d = mode_sense(&mut t, 0x10, 1);
     assert_eq!(&d[12..14], &[0x10, 0x0E]);
-    assert!(d[14..].iter().all(|&b| b == 0));
+    assert_eq!(d[20], 0x01);
+    assert!(d[14..].iter().enumerate().all(|(i, &b)| b == 0 || i == 6));
     // All pages: no notch page 0Ch, page 10h present.
     let d = good(&mut t, &[0x1A, 0x08, 0x3F, 0, 255, 0]);
     let mut codes = Vec::new();

@@ -57,6 +57,11 @@ pub struct TapeConfig {
     pub density: u8,
     /// `TapeCapacityMB`; 0 is unlimited (TAP-8).
     pub capacity_mb: u32,
+    /// `TapeEarlyWarningKB` as resolved by the settings: the early-warning
+    /// zone in front of the capacity limit (TAP-96).
+    pub early_warning_kb: u32,
+    /// `TapeCreateVolumes` (TAP-98).
+    pub create_volumes: bool,
     pub type_modifier: u8,
     /// Vendor, product and revision (TAP-2, TAP-101).
     pub identity: Identity,
@@ -89,6 +94,8 @@ impl TapeConfig {
             block_size,
             density: device.tape_density,
             capacity_mb: device.tape_capacity_mb,
+            early_warning_kb: device.tape_early_warning_kb(),
+            create_volumes: device.tape_create_volumes,
             type_modifier: device.type_modifier,
             identity,
             firmware_id,
@@ -157,6 +164,8 @@ struct Live {
     buffered: u8,
     mode: BlockMode,
     block_len: u32,
+    /// REW of page 10h: report early warning on READ and SPACE (TAP-96).
+    rew: bool,
 }
 
 impl Live {
@@ -166,6 +175,7 @@ impl Live {
             buffered: 0,
             mode: BlockMode::Default,
             block_len: config.block_size,
+            rew: false,
         }
     }
 }
@@ -248,6 +258,16 @@ pub(crate) fn overflow_sense(info: i64) -> Sense {
     )
 }
 
+/// Early warning: `NO SENSE` / `00 02`, EOM set (TAP-96).
+fn early_warning(info: i64) -> CommandError {
+    eom_sense(
+        SenseKey::NoSense,
+        asc::END_OF_PARTITION_MEDIUM_DETECTED,
+        info,
+    )
+    .into()
+}
+
 fn incorrect_length(info: i64) -> CommandError {
     let mut s = sense_info(SenseKey::NoSense, asc::NO_ADDITIONAL_SENSE, info);
     s.ili = true;
@@ -323,6 +343,9 @@ pub struct Tape<F: TapeFolder, P, T, B = [u8; 8192]> {
     delay: T,
     live: Live,
     ejected: bool,
+    /// A new tape replaced an ejected one: NOT READY TO READY CHANGE for
+    /// the engine (TAP-98, DSK-81).
+    attention: Option<Asc>,
     pub(crate) events: Events,
     pub(crate) detail: Option<CopyDetail>,
     firmware_tail: [u8; FIRMWARE_ID_MAX + 1],
@@ -359,6 +382,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
             peers,
             delay,
             ejected: false,
+            attention: None,
             events: Events::default(),
             detail: None,
             firmware_tail,
@@ -389,8 +413,17 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
     /// of a single image file's name. The head goes to beginning of tape
     /// and the record format is detected (TAP-10, TAP-40). Returns the
     /// folder when its first tape file cannot be opened.
-    pub async fn insert(&mut self, mut folder: F, ext: Extension) -> Result<(), F> {
+    pub async fn insert(&mut self, folder: F, ext: Extension) -> Result<(), F> {
+        let replaces = self.medium.is_some() || self.ejected;
         self.remove().await;
+        let result = self.load_medium(folder, ext).await;
+        if result.is_ok() && replaces {
+            self.attention = Some(asc::NOT_READY_TO_READY_CHANGE);
+        }
+        result
+    }
+
+    async fn load_medium(&mut self, mut folder: F, ext: Extension) -> Result<(), F> {
         if !folder.is_folder() {
             let mut file = match folder.open(0).await {
                 Ok(file) => file,
@@ -522,6 +555,61 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         u64::from(self.config.capacity_mb) << 20
     }
 
+    /// The early-warning position in bytes, `TapeEarlyWarningKB` in front
+    /// of the capacity limit; `None` without a limit (TAP-96).
+    pub(crate) fn early_warning(&self) -> Option<u64> {
+        let limit = self.capacity();
+        (limit != 0).then(|| limit.saturating_sub(u64::from(self.config.early_warning_kb) << 10))
+    }
+
+    /// The early-warning position when READ and SPACE report it: REW set
+    /// in page 10h (TAP-96).
+    fn read_warning(&self) -> Option<u64> {
+        self.early_warning().filter(|_| self.live.rew)
+    }
+
+    /// Bytes in front of the head as counted against `TapeCapacityMB`:
+    /// data bytes on a raw tape (TAP-51), image bytes with framing on a
+    /// record tape (TAP-47).
+    fn used(&self) -> u64 {
+        let bs = self.live.block_len;
+        match &self.medium {
+            Some(Medium::Raw(raw)) => raw.data_before_head(bs),
+            Some(Medium::Record { tape, .. }) => tape.offset(),
+            None => 0,
+        }
+    }
+
+    /// The head is at or past early warning (TAP-96).
+    fn past_warning(&self, ew: Option<u64>) -> bool {
+        ew.is_some_and(|ew| self.used() >= ew)
+    }
+
+    /// Bytes the loaded tape holds, counted as [`used`](Self::used) counts.
+    fn recorded(&self) -> u64 {
+        match &self.medium {
+            Some(Medium::Raw(raw)) => (0..raw.count()).map(|i| raw.size(i)).sum(),
+            Some(Medium::Record { tape, .. }) => tape.image().size(),
+            None => 0,
+        }
+    }
+
+    /// The loaded tape holds no data (TAP-32, TAP-40).
+    pub fn is_blank(&self) -> bool {
+        self.recorded() == 0
+    }
+
+    /// The loaded tape is recorded up to early warning or beyond: a full
+    /// volume (TAP-98).
+    pub fn is_full(&self) -> bool {
+        self.early_warning().is_some_and(|ew| self.recorded() >= ew)
+    }
+
+    /// The loaded tape is a folder tape.
+    pub fn is_folder(&self) -> bool {
+        matches!(&self.medium, Some(Medium::Raw(raw)) if raw.folder().is_folder())
+    }
+
     fn readiness(&self) -> Result<(), CommandError> {
         if self.medium.is_none() || self.ejected {
             Err(not_ready())
@@ -553,11 +641,24 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         }
     }
 
-    /// Moves forward over up to `max` blocks or records (TAP-53, TAP-63).
-    async fn forward(&mut self, max: u64) -> Result<(u64, Stop), CommandError> {
+    /// Moves forward over up to `max` blocks or records (TAP-53, TAP-63);
+    /// with `ew`, stops behind the block or record that reaches early
+    /// warning (TAP-96).
+    async fn forward(&mut self, max: u64, ew: Option<u64>) -> Result<(u64, Stop), CommandError> {
         let bs = self.live.block_len;
         match self.medium.as_mut().ok_or_else(not_ready)? {
-            Medium::Raw(raw) => Ok(raw.forward(max, bs)),
+            Medium::Raw(raw) => {
+                let Some(ew) = ew else {
+                    return Ok(raw.forward(max, bs));
+                };
+                let limit = max.min(blocks_to_warning(raw.data_before_head(bs), ew, bs));
+                match raw.forward(limit, bs) {
+                    (n, Stop::Count) if limit < max || raw.data_before_head(bs) >= ew => {
+                        Ok((n, Stop::EarlyWarning))
+                    }
+                    moved => Ok(moved),
+                }
+            }
             Medium::Record { tape, .. } => {
                 let mut moved = 0;
                 while moved < max {
@@ -566,6 +667,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                         Object::Record { .. } => {
                             tape.pass(end);
                             moved += 1;
+                            if ew.is_some_and(|ew| tape.offset() >= ew) {
+                                return Ok((moved, Stop::EarlyWarning));
+                            }
                         }
                         Object::Filemark => {
                             tape.pass(end);
@@ -622,11 +726,36 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         if self.config.quirks == Quirks::Omti && !self.is_record() {
             fixed = true;
         }
-        match self.medium.as_mut().expect("ready") {
-            Medium::Raw(raw) => raw_read(raw, self.buf.bytes(), bs, fixed, sili, len, data).await,
-            Medium::Record { tape, .. } => {
-                record_read(tape, self.buf.bytes(), bs, fixed, sili, len, data).await
+        let ew = self.read_warning();
+        let read = Read {
+            bs,
+            fixed,
+            sili,
+            len,
+            ew,
+        };
+        let result = match self.medium.as_mut().expect("ready") {
+            Medium::Raw(raw) => raw_read(raw, self.buf.bytes(), read, data).await,
+            Medium::Record { tape, .. } => record_read(tape, self.buf.bytes(), read, data).await,
+        };
+        self.end_of_data_warning(result, ew)
+    }
+
+    /// End of data at or past early warning sets EOM when REW is set
+    /// (TAP-96, SCSI-2 10.2.4, 10.2.12).
+    fn end_of_data_warning(
+        &self,
+        result: Result<(), CommandError>,
+        ew: Option<u64>,
+    ) -> Result<(), CommandError> {
+        match result {
+            Err(CommandError::Check(mut s))
+                if s.key == SenseKey::BlankCheck && self.past_warning(ew) =>
+            {
+                s.eom = true;
+                Err(s.into())
             }
+            r => r,
         }
     }
 
@@ -674,7 +803,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                 if extends {
                     self.events.single_file_extended = true;
                 }
-                raw_write(raw, self.buf.bytes(), bs, blocks, data).await
+                raw_write(raw, self.buf.bytes(), bs, blocks, data).await?;
             }
             Medium::Record { tape, .. } => {
                 let framing = tape.framing();
@@ -691,8 +820,19 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                     return Err(overflow_sense(len as i64).into());
                 }
                 tape.cut().await.map_err(|_| write_failure(len as i64))?;
-                record_write(tape, self.buf.bytes(), rec_len, count, fixed, data).await
+                record_write(tape, self.buf.bytes(), rec_len, count, fixed, data).await?;
             }
+        }
+        self.warn_after_write()
+    }
+
+    /// A write or filemarks that ended at or past early warning end CHECK
+    /// CONDITION with EOM, information 0 (TAP-96).
+    fn warn_after_write(&self) -> Result<(), CommandError> {
+        if self.past_warning(self.early_warning()) {
+            Err(early_warning(0))
+        } else {
+            Ok(())
         }
     }
 
@@ -717,7 +857,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                         .map_err(|e| raw_error(e, count as i64))?;
                     self.events.filemarks_dropped += dropped as u32;
                 }
-                raw.flush().await.map_err(|e| raw_error(e, 0))
+                raw.flush().await.map_err(|e| raw_error(e, 0))?;
             }
             Medium::Record { tape, .. } => {
                 if count > 0 {
@@ -732,8 +872,16 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                             .map_err(|_| write_failure((count - i) as i64))?;
                     }
                 }
-                tape.image_mut().flush().await.map_err(|_| write_failure(0))
+                tape.image_mut()
+                    .flush()
+                    .await
+                    .map_err(|_| write_failure(0))?;
             }
+        }
+        if count > 0 {
+            self.warn_after_write()
+        } else {
+            Ok(())
         }
     }
 
@@ -747,7 +895,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         }
         if code == 3 {
             loop {
-                match self.forward(u64::MAX).await?.1 {
+                match self.forward(u64::MAX, None).await?.1 {
                     Stop::Filemark => {}
                     Stop::Damage => return Err(read_failure(0)),
                     _ => return Ok(()),
@@ -757,11 +905,24 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         if count == 0 {
             return Ok(());
         }
+        let ew = self.read_warning();
+        let result = self.space_count(code, count, ew).await;
+        self.end_of_data_warning(result, ew)
+    }
+
+    /// SPACE over `count` blocks (code 0) or filemarks (code 1); forward
+    /// motion stops at early warning `ew` (TAP-63, TAP-96).
+    async fn space_count(
+        &mut self,
+        code: u64,
+        count: i64,
+        ew: Option<u64>,
+    ) -> Result<(), CommandError> {
         let n = count.unsigned_abs();
         let sign = count.signum();
         if code == 0 {
             let (moved, stop) = if count > 0 {
-                self.forward(n).await?
+                self.forward(n, ew).await?
             } else {
                 self.backward(n).await?
             };
@@ -772,12 +933,13 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                 Stop::EndOfData => Err(end_of_data(info)),
                 Stop::BeginningOfTape => Err(beginning(info)),
                 Stop::Damage => Err(read_failure(info)),
+                Stop::EarlyWarning => Err(early_warning(info)),
             };
         }
         let mut passed = 0;
         while passed < n {
             let (_, stop) = if count > 0 {
-                self.forward(u64::MAX).await?
+                self.forward(u64::MAX, ew).await?
             } else {
                 self.backward(u64::MAX).await?
             };
@@ -786,6 +948,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                 Stop::Filemark => passed += 1,
                 Stop::EndOfData => return Err(end_of_data(info)),
                 Stop::BeginningOfTape => return Err(beginning(info)),
+                Stop::EarlyWarning => return Err(early_warning(info)),
                 Stop::Damage | Stop::Count => return Err(read_failure(info)),
             }
         }
@@ -805,14 +968,14 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
             return Ok(());
         }
         let n = if fixed { len } else { 1 };
-        let (moved, stop) = self.forward(n).await?;
+        let (moved, stop) = self.forward(n, None).await?;
         let info = if fixed {
             (n - moved) as i64
         } else {
             len as i64
         };
         match stop {
-            Stop::Count => Ok(()),
+            Stop::Count | Stop::EarlyWarning => Ok(()),
             Stop::Filemark => Err(filemark(info)),
             Stop::EndOfData | Stop::BeginningOfTape => Err(end_of_data(info)),
             Stop::Damage => Err(read_failure(info)),
@@ -849,17 +1012,12 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
     /// READ POSITION (TAP-55, TAP-69).
     async fn read_position<D: DataPhase>(&mut self, data: &mut D) -> Result<(), CommandError> {
         self.readiness()?;
-        let limit = self.capacity();
-        let bs = self.live.block_len;
-        let (position, used) = match self.medium.as_ref().expect("ready") {
-            Medium::Raw(raw) => (raw.position(bs), raw.data_before_head(bs)),
-            Medium::Record { tape, .. } => (tape.position(), tape.offset()),
-        };
+        let position = self.position();
         let mut out = [0u8; 20];
         if position == 0 {
             out[0] |= 0x80;
         }
-        if limit != 0 && used >= limit {
+        if self.past_warning(self.early_warning()) {
             out[0] |= 0x40;
         }
         let p = (position.min(u64::from(u32::MAX)) as u32).to_be_bytes();
@@ -975,25 +1133,69 @@ async fn raw_send<F: TapeFolder, D: DataPhase>(
     Ok(())
 }
 
-/// READ(6) on a raw tape (TAP-50).
-async fn raw_read<F: TapeFolder, D: DataPhase>(
-    raw: &mut RawTape<F>,
-    buf: &mut [u8],
+/// The parameters of a READ(6).
+#[derive(Clone, Copy)]
+struct Read {
     bs: u32,
     fixed: bool,
     sili: bool,
     len: u64,
+    /// Early-warning position to report, with REW set (TAP-96).
+    ew: Option<u64>,
+}
+
+/// Blocks of `bs` bytes from `used` bytes on whose last one reaches `ew`;
+/// at least one.
+fn blocks_to_warning(used: u64, ew: u64, bs: u32) -> u64 {
+    ew.saturating_sub(used).div_ceil(u64::from(bs)).max(1)
+}
+
+/// A variable-length read of a `block`-byte block ended: early warning
+/// with REW, or a length mismatch without SILI (TAP-50, TAP-60, TAP-96).
+/// The information field is the requested minus the block length.
+fn variable_read_end(r: Read, block: u32, warning: bool) -> Result<(), CommandError> {
+    let ili = r.len != u64::from(block) && !r.sili;
+    let info = r.len as i64 - i64::from(block);
+    if warning {
+        let mut s = eom_sense(
+            SenseKey::NoSense,
+            asc::END_OF_PARTITION_MEDIUM_DETECTED,
+            info,
+        );
+        s.ili = ili;
+        return Err(s.into());
+    }
+    if ili {
+        return Err(incorrect_length(info));
+    }
+    Ok(())
+}
+
+/// READ(6) on a raw tape (TAP-50, TAP-96).
+async fn raw_read<F: TapeFolder, D: DataPhase>(
+    raw: &mut RawTape<F>,
+    buf: &mut [u8],
+    r: Read,
     data: &mut D,
 ) -> Result<(), CommandError> {
+    let Read { bs, len, .. } = r;
     let info = len as i64;
     if raw.at_end_of_data(bs) {
         return Err(end_of_data(info));
     }
     let left = raw.blocks_left(bs);
-    if fixed {
-        let blocks = left.min(len);
+    let reached = |raw: &RawTape<F>| r.ew.is_some_and(|ew| raw.data_before_head(bs) >= ew);
+    if r.fixed {
+        // With REW, the read stops at the block that reaches early warning.
+        let want = r.ew.map_or(len, |ew| {
+            len.min(blocks_to_warning(raw.data_before_head(bs), ew, bs))
+        });
+        let blocks = left.min(want);
         raw_send(raw, buf, bs, blocks * u64::from(bs), info, data).await?;
-        return match raw.forward(len, bs) {
+        return match raw.forward(want, bs) {
+            (_, Stop::Count) if want < len || reached(raw) => {
+                Err(early_warning((len - want) as i64))
+            }
             (_, Stop::Count) => Ok(()),
             (moved, _) => Err(filemark((len - moved) as i64)),
         };
@@ -1004,10 +1206,7 @@ async fn raw_read<F: TapeFolder, D: DataPhase>(
     }
     raw_send(raw, buf, bs, len.min(u64::from(bs)), info, data).await?;
     raw.forward(1, bs);
-    if len != u64::from(bs) && !sili {
-        return Err(incorrect_length(len as i64 - i64::from(bs)));
-    }
-    Ok(())
+    variable_read_end(r, bs, reached(raw))
 }
 
 /// Receives `blocks` blocks and writes them at the head of a raw tape,
@@ -1083,17 +1282,16 @@ fn record_stop<S: TapeImage>(
     }
 }
 
-/// READ(6) on a record tape (TAP-60).
+/// READ(6) on a record tape (TAP-60, TAP-96).
 async fn record_read<S: TapeImage, D: DataPhase>(
     tape: &mut RecordTape<S>,
     buf: &mut [u8],
-    bs: u32,
-    fixed: bool,
-    sili: bool,
-    len: u64,
+    r: Read,
     data: &mut D,
 ) -> Result<(), CommandError> {
-    if !fixed {
+    let Read { bs, len, .. } = r;
+    let reached = |tape: &RecordTape<S>| r.ew.is_some_and(|ew| tape.offset() >= ew);
+    if !r.fixed {
         let info = len as i64;
         let (object, end) = tape.peek().await.map_err(|_| read_failure(info))?;
         let Object::Record {
@@ -1110,10 +1308,7 @@ async fn record_read<S: TapeImage, D: DataPhase>(
         if bad {
             return Err(read_failure((len - n) as i64));
         }
-        if u64::from(rec_len) != len && !sili {
-            return Err(incorrect_length(len as i64 - i64::from(rec_len)));
-        }
-        return Ok(());
+        return variable_read_end(r, rec_len, reached(tape));
     }
     for i in 0..len {
         let info = (len - i) as i64;
@@ -1126,6 +1321,9 @@ async fn record_read<S: TapeImage, D: DataPhase>(
             } if rec_len == bs => {
                 record_send(tape, buf, at, u64::from(bs), info, data).await?;
                 tape.pass(end);
+                if reached(tape) {
+                    return Err(early_warning(info - 1));
+                }
             }
             Object::Record { bad: true, .. } => {
                 tape.pass(end);
@@ -1213,6 +1411,10 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
                 &self.firmware_tail[..self.firmware_tail_len]
             },
         }
+    }
+
+    fn take_unit_attention(&mut self) -> Option<Asc> {
+        self.attention.take()
     }
 
     fn ready(&mut self) -> Result<(), Sense> {
@@ -1317,9 +1519,22 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
             return 0;
         }
         // SCSI-2 table 200: write delay time 1 (bytes 6-7), byte 8 flags
-        // (DBR..REW) 0, gap size 0 (byte 9), EEG (byte 10 bit 4).
-        out[..16].copy_from_slice(&[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x10, 0, 0, 0, 0, 0]);
+        // (DBR..REW) with REW (bit 0) as selected, gap size 0 (byte 9),
+        // EEG and SEW (byte 10 bits 4 and 3): every write reaches the
+        // image before its status.
+        out[..16].copy_from_slice(&[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x18, 0, 0, 0, 0, 0]);
+        out[8] = u8::from(self.live.rew);
         16
+    }
+
+    /// Page 10h: REW is the one changeable field (TAP-16, TGT-135).
+    fn mode_page_for(&self, ctx: &Context, code: u8, pc: u8, out: &mut [u8]) -> usize {
+        let len = self.mode_page(ctx, code, out);
+        if pc == 1 && len > 2 {
+            out[2..len].fill(0);
+            out[8] = 0x01;
+        }
+        len
     }
 
     /// TDC 3820 density codes and block length (TAP-102, TAP-103).
@@ -1341,9 +1556,14 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
         }
     }
 
-    /// TAP-13, TAP-102.
+    /// TAP-13, TAP-102; REW of page 10h (TAP-96).
     fn apply_mode_select(&mut self, select: &ModeSelect<'_>) {
         self.live.buffered = (select.device_specific >> 4) & 0x07;
+        for page in select.pages() {
+            if page[0] & 0x3F == 0x10 && page.len() > 8 {
+                self.live.rew = page[8] & 0x01 != 0;
+            }
+        }
         match select.density {
             Some(0) if self.config.tdc() => {}
             Some(d) => self.live.density = d,

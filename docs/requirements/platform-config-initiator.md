@@ -219,7 +219,8 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `SectorSDEnd` | int | 0 | Raw SD end sector for the same mapping. |
 | `VendorExtensions` | int bitmask | 0 | Bit 0: Plextor 0xD8 CD-DA read command (CDR-). |
 | `TapeCapacityMB` | int | 0 | Tape capacity limit in MB. 0 = unlimited (TAP-). |
-| `TapeEarlyWarningKB` | int | OQ-TAP-7 | Early-warning zone before the capacity limit, in KiB (TAP-96). |
+| `TapeEarlyWarningKB` | int | 1 MiB or 1 % of the capacity, at most half of it | Early-warning zone before the capacity limit, in KiB, at most the capacity (TAP-8, TAP-96). |
+| `TapeCreateVolumes` | bool | Yes | Unloading a full last tape volume creates and loads the next one (TAP-98). |
 | `MaxSyncSpeed` | int MB/s | system `MaxSyncSpeed` | The highest synchronous rate this ID offers, with the system key's steps. Below 5 the ID answers SDTR with offset 0 (asynchronous). For hosts whose synchronous transfers fail with one device: VMS 7.3 through an InfoServer 1000 negotiates SDTR (200 ns, offset 15) with tapes only and its synchronous DATA IN to them stalls. |
 | `TapeDensity` | int | 0x13 | Density code reported until the host selects one (TAP-). |
 | `InitiatorStartSector` | int (decimal) | 0 | Initiator mode only: start imaging ID n at this LBA (INI-055). |
@@ -266,6 +267,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
   - `ST32430N`: Vendor `SEAGATE`, Product `ST32430N`, Version = platform
     revision (PLT-001), Type fixed disk, SectorSDBegin 0, SectorSDEnd
     4397055 (2147 MB).
+  - `TDC3820`: the Tandberg TDC 3820 tape personality (TAP-100).
+  - `TZ30`, `TZK10`, `TLZ04`, `TZ85`, `TZ86`, `TZ87`: DEC tape drives,
+    with identity, `TapeCapacityMB` and `TapeDensity` per TAP-97.
 
   An unknown name shall log
   `Unknown Device preset name <x>, using default settings`. When a preset

@@ -312,3 +312,82 @@ fn cfg_device_max_sync_speed_overrides_the_system_value() {
     let (d, _) = settings("[SCSI3]\nMaxSyncSpeed=0\n");
     assert_eq!((d.max_sync_speed(3), d.max_sync_speed(4)), (0, 20));
 }
+
+#[test]
+fn tap_8_tap_96_early_warning_zone() {
+    let (s, d) = settings(
+        "[SCSI1]\nTapeCapacityMB=95\n\
+         [SCSI2]\nTapeCapacityMB=4000\n\
+         [SCSI3]\nTapeCapacityMB=1\n\
+         [SCSI4]\nTapeCapacityMB=2\nTapeEarlyWarningKB=0x100\n\
+         [SCSI5]\nTapeCapacityMB=2\nTapeEarlyWarningKB=5000\n\
+         [SCSI6]\nTapeEarlyWarningKB=-1\n",
+    );
+    // Default (OQ-TAP-7): 1 MiB or 1 % of the capacity, whichever is
+    // larger, at most half the capacity; 0 without a capacity.
+    assert_eq!(s.devices[0].tape_early_warning_kb, None);
+    assert_eq!(s.devices[0].tape_early_warning_kb(), 0);
+    assert_eq!(s.devices[1].tape_early_warning_kb(), 1024);
+    assert_eq!(s.devices[2].tape_early_warning_kb(), 4000 * 1024 / 100);
+    assert_eq!(s.devices[3].tape_early_warning_kb(), 512);
+    // The key, decimal or hex, limited to the capacity.
+    assert_eq!(s.devices[4].tape_early_warning_kb, Some(256));
+    assert_eq!(s.devices[4].tape_early_warning_kb(), 256);
+    assert_eq!(s.devices[5].tape_early_warning_kb(), 2048);
+    let invalid: Vec<_> = d
+        .iter()
+        .filter_map(|d| match d {
+            Diagnostic::InvalidValue { id, key, .. } => Some((*id, *key)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(invalid, [(Some(6), "TapeEarlyWarningKB")]);
+}
+
+#[test]
+fn tap_98_create_volumes_key() {
+    let (s, d) = settings("[SCSI2]\nTapeCreateVolumes=No\n");
+    assert!(d.is_empty());
+    assert!(s.devices[1].tape_create_volumes);
+    assert!(!s.devices[2].tape_create_volumes);
+}
+
+#[test]
+fn tap_97_dec_tape_presets() {
+    let (s, d) = settings(
+        "[SCSI0]\nDevice=TZ30\n[SCSI1]\nDevice=tzk10\n[SCSI2]\nDevice=TLZ04\n\
+         [SCSI3]\nDevice=TZ85\n[SCSI4]\nDevice=TZ86\n[SCSI5]\nDevice=TZ87\n\
+         [SCSI6]\nDevice=TZ87\nTapeCapacityMB=20000\nTapeEarlyWarningKB=4096\nProduct=X\n",
+    );
+    assert!(d.is_empty());
+    let tape = DeviceType::Tape;
+    let expect: [(DevicePreset, Option<&[u8]>, u32, u8); 6] = [
+        (DevicePreset::Tz30, None, 90, 0x0A),
+        (DevicePreset::Tzk10, Some(b"TZK10    (C) DEC"), 500, 0x11),
+        (DevicePreset::Tlz04, Some(b"TLZ04    (C) DEC"), 1144, 0x13),
+        (DevicePreset::Tz85, Some(b"TZ85     (C) DEC"), 2479, 0x17),
+        (DevicePreset::Tz86, Some(b"TZ86     (C) DEC"), 5722, 0x18),
+        (DevicePreset::Tz87, Some(b"TZ87     (C) DEC"), 9536, 0x19),
+    ];
+    for (dev, (preset, product, mb, density)) in s.devices.iter().zip(expect) {
+        assert_eq!(dev.preset, Some(preset));
+        assert_eq!(dev.device_type, Some(tape));
+        assert_eq!(dev.product.resolve(tape), product);
+        assert_eq!(
+            dev.vendor.resolve(tape),
+            product.map(|_| &b"DEC"[..]),
+            "{preset:?}"
+        );
+        assert_eq!((dev.tape_capacity_mb, dev.tape_density), (mb, density));
+        // The default zone (OQ-TAP-7).
+        assert_eq!(dev.tape_early_warning_kb(), (mb * 1024 / 100).max(1024));
+    }
+    // The TZ30 reports device type qualifier 30h.
+    assert_eq!(s.devices[0].type_modifier, 0x30);
+    assert_eq!(s.devices[1].type_modifier, 0);
+    // Explicit keys override the preset.
+    let dev = &s.devices[6];
+    assert_eq!(dev.tape_capacity_mb, 20000);
+    assert_eq!(dev.tape_early_warning_kb(), 4096);
+    assert_eq!(dev.product.resolve(tape), Some(&b"X"[..]));
+}

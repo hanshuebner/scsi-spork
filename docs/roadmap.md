@@ -166,10 +166,28 @@ lands.
      mode, SIMH TAP records, filemarks, spacing, LOCATE, `tar`, MODE
      SENSE/SELECT round trips, the TAP-94 label read, COPY both ways
      between the tape and the RAM disk and from a file image.
-   - Open: eject and image cycling (TAP-10, TAP-11); more than one tape at
-     a time; the OMTI REQUEST SENSE layout (TAP-22) with the engine's OMTI
-     quirk; verification with TAMOS on the Nixdorf 8870 (OQ-TAP-1,
-     OQ-TAP-3), SunOS and VMS (TAP-91, TAP-92).
+   - In place: tape end and multi-volume sets (TAP-96 to TAP-98). Early
+     warning `TapeEarlyWarningKB` in front of `TapeCapacityMB` on raw,
+     folder and record images, with EOM on writes and filemarks in the
+     zone, VOLUME OVERFLOW at the end, the EOP bit of READ POSITION, and
+     REW in page 10h for READ and SPACE (OQ-TAP-7); DEC presets `TZ30`,
+     `TZK10`, `TLZ04`, `TZ85`, `TZ86`, `TZ87` (OQ-TAP-8); LOAD UNLOAD
+     loads the next image of an image directory or of the `TPn` prefix
+     scan, creates the next volume after a full last one
+     (`TapeCreateVolumes`, OQ-TAP-9) and posts NOT READY TO READY CHANGE.
+     Host-tested with a simulated VMS BACKUP volume switch; tested on the
+     lab PC with `st` on a 2 MB SIMH TAP tape: EOM at early warning (`dd`
+     stops there, the data reads back), VOLUME OVERFLOW with the
+     information field at the end, `mt offline` creating and loading
+     `TP5_001.tap`, writing on it, and the next unload wrapping to
+     `TP5.tap`.
+   - Open: image cycling for `IMGn` image lists and the eject button
+     (TAP-9, TAP-11); more than one tape at a time; the OMTI REQUEST SENSE
+     layout (TAP-22) with the engine's OMTI quirk; the first write to an
+     empty tape image file takes about 3 s on the card; verification with
+     TAMOS on the Nixdorf 8870 (OQ-TAP-1, OQ-TAP-3), SunOS and VMS
+     (TAP-91, TAP-92, a BACKUP spanning two volumes for OQ-TAP-7); the
+     open identity details of OQ-TAP-8.
 6. **CD-ROM** (CDR-), removable and MO, floppy, SASI personalities (SAS-).
    - In place (host-tested, `crates/spork-cdrom`): the CD-ROM unit over
      `CdFiles` (the data files of a disc, opened one at a time) with

@@ -140,7 +140,8 @@ impl Discovery {
     }
 }
 
-fn join(dir: &[u8], name: &[u8]) -> Option<Path> {
+/// `name` in the directory `dir`; `None` when longer than [`PATH_MAX`].
+pub fn join(dir: &[u8], name: &[u8]) -> Option<Path> {
     let mut p = Path::new();
     p.extend_from_slice(dir).ok()?;
     if !dir.ends_with(b"/") {
@@ -546,25 +547,35 @@ pub fn next_image<F: Fs>(
     slot: &Slot,
     wide: bool,
 ) -> Option<Path> {
-    let mut ignore = |_: Event<'_>| {};
     match &slot.source {
-        Source::Directory(dir) => {
-            let current = slot.path.rsplit(|&b| b == b'/').next()?;
-            let next = directory_image(fs, dir, slot.device_type, Some(current), &mut ignore)
-                .or_else(|| directory_image(fs, dir, slot.device_type, None, &mut ignore))?;
-            join(dir, &next)
-        }
         Source::List(index) => {
             let images = &settings.devices[usize::from(id)].images;
             let after = images[index + 1..].iter().flatten().next();
             path_of(after.or_else(|| images.iter().flatten().next())?)
         }
-        Source::Scan => {
-            let (dir, current) = match slot.path.iter().rposition(|&b| b == b'/') {
-                Some(0) => (&b"/"[..], &slot.path[1..]),
-                Some(i) => (&slot.path[..i], &slot.path[i + 1..]),
-                None => (&b"/"[..], &slot.path[..]),
+        _ => following_image(fs, slot, wide, true),
+    }
+}
+
+/// The entry that sorts after the image of `slot` in its image directory
+/// (CFG-092) or among the scanned files of its ID prefix (CFG-096); after
+/// the last one the first with `wrap`, else `None`. `None` as well for
+/// image lists and the RAW fallback.
+pub fn following_image<F: Fs>(fs: &mut F, slot: &Slot, wide: bool, wrap: bool) -> Option<Path> {
+    let mut ignore = |_: Event<'_>| {};
+    match &slot.source {
+        Source::Directory(dir) => {
+            let current = slot.path.rsplit(|&b| b == b'/').next()?;
+            let next = directory_image(fs, dir, slot.device_type, Some(current), &mut ignore);
+            let next = match next {
+                Some(n) => n,
+                None if wrap => directory_image(fs, dir, slot.device_type, None, &mut ignore)?,
+                None => return None,
             };
+            join(dir, &next)
+        }
+        Source::Scan => {
+            let (dir, current) = split_path(&slot.path);
             let prefix = current.get(..3)?;
             let mut first: Option<Name> = None;
             let mut next: Option<Name> = None;
@@ -588,8 +599,17 @@ pub fn next_image<F: Fs>(
                     next = Some(name.clone());
                 }
             }
-            join(dir, &next.or(first)?)
+            join(dir, &next.or(if wrap { first } else { None })?)
         }
-        Source::RawFallback => None,
+        Source::List(_) | Source::RawFallback => None,
+    }
+}
+
+/// The directory of `path` and the name in it.
+pub fn split_path(path: &[u8]) -> (&[u8], &[u8]) {
+    match path.iter().rposition(|&b| b == b'/') {
+        Some(0) => (&b"/"[..], &path[1..]),
+        Some(i) => (&path[..i], &path[i + 1..]),
+        None => (&b"/"[..], path),
     }
 }

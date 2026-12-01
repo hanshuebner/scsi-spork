@@ -49,6 +49,8 @@ pub enum Stop {
     BeginningOfTape,
     /// A record image is damaged at the head.
     Damage,
+    /// The head reached early warning, reported with REW (TAP-96).
+    EarlyWarning,
 }
 
 pub struct RawTape<F: TapeFolder> {
