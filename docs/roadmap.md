@@ -19,8 +19,9 @@ lands.
    parity, synchronous transfers up to the board's floor (TGT-38), ATN
    sampling, bus reset sensing modes (BRD-1a). Measure handshake timing
    with a logic analyzer.
-   - In place (`firmware/src/phy.rs`, builds for both chips, not yet run on
-     hardware): selection latch in PIO, BSY response with ATN sampling and
+   - In place (`firmware/src/phy.rs`; runs on the v2 2023.10a board with a
+     Pico 2 W, where Linux on an AHA-2940UW attaches the RAM disk on ID 3
+     and reads back written data): selection latch in PIO, BSY response with ATN sampling and
      SEL-release timeout, asynchronous send and receive with parity through
      PIO and DMA, phase-line switching, RST sensing with glitch filter in
      all three BRD-1a modes, 5 s no-progress timeout. `firmware/src/ramdisk.rs`
@@ -30,8 +31,8 @@ lands.
      ACK, handshake order, FIFO starvation and selection latching. The
      host delays of TGT-8, TGT-23 and TGT-24 are applied, and a transfer
      timeout (TGT-30) ends in the bus reset procedure.
-   - Open: first run on the board and logic-analyzer measurements of
-     selection response, data setup before REQ and sampling after ACK;
+   - Open: an RP2040 run; logic-analyzer measurements of selection
+     response, data setup before REQ and sampling after ACK;
      synchronous DATA IN/OUT and the TGT-38 floors (targets stay
      asynchronous until then); the TGT-30 log line (CDB, phase, byte
      count); the Xebec selection timings (TGT-13, TGT-14), which come with
