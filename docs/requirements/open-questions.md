@@ -13,7 +13,12 @@ Questions raised while implementing, with the source that resolved them.
   on the 2940UW, 25 rounds of 256 KiB write/read compare equal and reads run
   at 12.6 MB/s; period 15 (60 ns) also passed 20 rounds (14.1 MB/s). Resolve
   with logic-analyzer measurements of data setup and hold at 72 and 60 ns,
-  then set the floor to the shortest period with margin.
+  then set the floor to the shortest period with margin. Until then the
+  floor is period 18 (72 ns). The floor is only the fastest period this
+  target accepts: SDTR settles each initiator on the slower of its own
+  request and the floor, so hosts with coarser period steps (the 2940UW's
+  next step below 100 ns is 72 ns or faster) get their own fastest step
+  that the floor allows.
 - OQ-PLT-8 (platform-config-initiator PLT-160, target-core TGT-38): PLT-160
   asks for at least 10.2 MB/s on an RP2040 v2 board at 125 MHz, but the
   TGT-38 Fast-20 floor for that board is period 30 (120 ns), and one SDTR
@@ -22,7 +27,8 @@ Questions raised while implementing, with the source that resolved them.
   Resolve from the first synchronous measurements on the board: either the
   RP2040 meets a shorter period than TGT-38 lists, or the PLT-160 target
   for the RP2040 becomes the measured value. The integration rig reports
-  throughput against both until then.
+  throughput against both until then. Deferred with the RP2040 validation
+  (product owner, 2026-12-01).
 - OQ-TGT-2 (target-core TGT-139): MODE SELECT(10) allows parameter lists
   up to 65535 bytes, and TGT-139 sets no upper bound. Resolved from SCSI-2
   8.2.8 and 8.3.3: the longest list a direct-access device accepts is the
@@ -46,10 +52,11 @@ Questions raised while implementing, with the source that resolved them.
 - OQ-TAP-3 (tape TAP-82, TAP-105): TAP-82 places the COPY function code in
   header byte 0 bits 7–3 (SCSI-2 8.2.3, function code 01h = 08h), while
   TAP-105 calls byte 0 bits 4–0 reserved for the TDC 3820, which would
-  refuse every restore. Resolved from SCSI-2 8.2.3: the function code is
-  bits 7–3 for both personalities; the TDC 3820 checks bits 2–0 (the
-  SCSI-2 priority field) and bytes 1–3 as reserved. Confirm with a bus
-  trace of a TAMOS restore (TAP-90).
+  refuse every restore. Resolved by the product owner (2026-12-01): the
+  COPY of the existing firmware works with TAMOS, and TAP-82, written from
+  its behaviour, takes the function code from bits 7–3 and ignores the
+  other header bits. The TDC 3820 does the same; TAP-105 no longer checks
+  reserved header bits.
 - OQ-TAP-4 (tape TAP-12, TAP-102): TAP-12 resets the selected density on
   bus reset, TAP-102 keeps the TDC 3820's selected density until the tape
   is reloaded. Resolved from the TDC 4000 specification (423042, load
@@ -62,6 +69,11 @@ Questions raised while implementing, with the source that resolved them.
   bytes in SCSI-1 mode. Resolved from SCSI-2 8.2.14 and TGT-78: the host
   mode decides, as for every other device; a SCSI-2 host (selection with
   ATN) gets no data, a SCSI-1 host 4 bytes.
+- OQ-TAP-6 (tape TAP-3, target-core TGT-75): a tape drive without a tape
+  answers TEST UNIT READY with `NOT READY` / `3A 00` (medium not present),
+  the SCSI-2 sense tape drivers expect for an empty drive, where TGT-75
+  gives `04 02` for other device types. Decided by the product owner
+  (2026-12-01).
 
 ## Product decisions
 

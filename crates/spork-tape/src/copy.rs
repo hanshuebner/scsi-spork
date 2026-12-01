@@ -231,9 +231,6 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
             let header = &self.buf[..HEADER_LEN];
             let function = header[0] >> 3;
             let invalid = (0, Fail::parameters(asc::INVALID_FIELD_IN_PARAMETER_LIST));
-            if tdc && (header[0] & 0x07 != 0 || header[1..].iter().any(|&b| b != 0)) {
-                return Err(invalid);
-            }
             if function > 1 {
                 return Err(invalid);
             }

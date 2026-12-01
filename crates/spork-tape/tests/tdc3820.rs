@@ -132,11 +132,9 @@ fn tap_105_copy_parameter_checks() {
     let (mut t, _) = tdc(&[]);
     t.unit().peers().add(DISK_ID, 512, &[0; 2048]);
     let ok = segment(FROM_DISK, TO_TAPE, 0x200, 1, 0);
-    // Reserved header bits.
+    // Header bits beside the function code are ignored (TAP-82).
     for header in [[0x01, 0, 0, 0], [0x00, 0, 1, 0]] {
-        assert_eq!(copy(&mut t, header, std::slice::from_ref(&ok)), [0x02]);
-        let s = sense_bytes(&mut t);
-        assert_eq!((s[2], s[12]), (0x05, 0x26));
+        assert_eq!(copy(&mut t, header, std::slice::from_ref(&ok)), [0x00]);
     }
     // CAT in the last segment, reported with its segment number.
     let cat = segment(FROM_DISK | CAT, TO_TAPE, 0x200, 1, 0);
@@ -160,7 +158,8 @@ fn tap_105_copy_parameter_checks() {
     assert_eq!(copy(&mut t, BACKUP, &[ok]), [0x02]);
     let s = sense_bytes(&mut t);
     assert_eq!((s[2], s[12], s[13]), (0x05, 0x00, 0x00));
-    assert_eq!(position(&mut t).1, 0);
+    // Only the two copies with extra header bits wrote a block each.
+    assert_eq!(position(&mut t).1, 2);
 }
 
 #[test]

@@ -575,8 +575,6 @@ follows the generic tape requirements of this section.
   - a parameter list shorter than the 4-byte header → `ILLEGAL REQUEST` /
     `1A 00`; a last segment descriptor shorter than 12 bytes →
     `ILLEGAL REQUEST` / `1A 00` with the segment number in byte 1;
-  - non-zero reserved header bits (byte 0 bits 4–0, bytes 1–3) →
-    `ILLEGAL REQUEST` / `26 00`;
   - a tape ID/LUN that is not this target with LUN 0 → `ILLEGAL REQUEST` /
     `26 00`;
   - stream block length other than 0200h or 0000h → `ILLEGAL REQUEST` /
