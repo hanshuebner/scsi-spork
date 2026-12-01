@@ -6,6 +6,8 @@
 
 pub mod image_name;
 pub mod ini;
+pub mod settings;
 
 pub use image_name::{DeviceType, ImageName, NameKind};
 pub use ini::Ini;
+pub use settings::{Board, Diagnostic, Settings};
