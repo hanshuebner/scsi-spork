@@ -45,9 +45,22 @@ jobs:
           cargo fw-rp2040 --locked
           cargo fw-rp2350 --locked
 
+      # UF2 files to drag onto the board in BOOTSEL mode, named after the
+      # version and the commit the first log line reports.
+      - name: UF2
+        run: |
+          set -eu
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "spork-firmware"))')
+          name="scsi-spork-$version-$(git rev-parse --short=10 HEAD)"
+          mkdir -p uf2
+          python3 tools/elf2uf2.py rp2040 target/thumbv6m-none-eabi/release/spork "uf2/$name-rp2040.uf2"
+          python3 tools/elf2uf2.py rp2350 target/thumbv8m.main-none-eabihf/release/spork "uf2/$name-rp2350.uf2"
+
       - uses: actions/upload-artifact@v3
         with:
           name: firmware
           path: |
             target/thumbv6m-none-eabi/release/spork
             target/thumbv8m.main-none-eabihf/release/spork
+            uf2/*.uf2

@@ -62,7 +62,10 @@ Conventions:
     one; default `0x13` (DDS), or `0x11` (QIC-525) for the Tandberg TDC 3820
     personality (TAP-100). Example: `0x10` (QIC-150).
   - `TapeCapacityMB` — tape length limit in units of 2^20 bytes; `0` (default)
-    means unlimited.
+    means unlimited. Device presets of real drives set it (TAP-97).
+  - `TapeEarlyWarningKB` — size of the early-warning zone before the
+    capacity limit, in KiB (TAP-96); only with `TapeCapacityMB` set.
+    Default: OQ-TAP-7.
 - TAP-9: Tape devices shall participate in eject-button assignment like other
   removable devices.
 - TAP-10: Every time a tape image is (re)opened — at startup, on an image
@@ -142,12 +145,14 @@ Conventions:
   present, `47 00` SCSI parity error, `02 00` no seek complete.
 - TAP-20: A command that ends with sense key `NO SENSE` and ASC `00 00` but
   any of FILEMARK, EOM or ILI set shall end with CHECK CONDITION.
-- TAP-21: EOM shall mean only the physical end or beginning of the medium:
-  it is set for (a) a write or COPY refused because it would cross
-  `TapeCapacityMB` (`VOLUME OVERFLOW` / `00 02`), (b) a reverse SPACE that
-  reaches beginning of tape (`NO SENSE` / `00 04`). It shall not be set for
-  end of data. Raw and record images report filemarks, end of data and end
-  of medium with the same sense keys and ASC/ASCQ (TAP-50…69).
+- TAP-21: EOM shall mean only the physical end or beginning of the medium
+  and the early-warning zone before the end: it is set for (a) a write or
+  COPY refused because it would cross `TapeCapacityMB` (`VOLUME OVERFLOW` /
+  `00 02`), (b) a reverse SPACE that reaches beginning of tape (`NO SENSE` /
+  `00 04`), (c) writes and filemarks that end in the early-warning zone
+  (TAP-96). It shall not be set for end of data. Raw and record images
+  report filemarks, end of data and end of medium with the same sense keys
+  and ASC/ASCQ (TAP-50…69).
 - TAP-22: With the OMTI quirk on a tape, REQUEST SENSE shall return the
   non-standard OMTI layout: allocation length clamped to 4–12 bytes, zero
   filled; byte 0 = 10h (tape exception) for UNIT ATTENTION, BLANK CHECK, and
@@ -526,14 +531,46 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
     `NO SENSE` / `00 00` with VALID and ILI set and information = 65455
     (requested − record length, TAP-60).
 
-### 1.9 Initiator-side tape imaging
+### 1.9 Tape end and multi-volume sets
+
+A real cartridge ends (a TK50 after about 95 MB); hosts such as VMS BACKUP
+rely on the drive's early warning to close a volume with end-of-volume
+labels and continue on the next one (SCSI-2 10.1.2, 10.2.14, 10.2.15).
+
+- TAP-96: Early warning (SCSI-2 10.1.2, 10.2.14, 10.2.15). With
+  `TapeCapacityMB` set, the early-warning position (EW) lies
+  `TapeEarlyWarningKB` before the capacity limit (end of partition, EOP):
+  - A WRITE or WRITE FILEMARKS whose data or filemarks all fit before EOP
+    but end at or past EW, or that starts between EW and EOP, shall write
+    everything and end CHECK CONDITION, sense key `NO SENSE`, ASC/ASCQ
+    `00 02`, EOM and VALID set, information = 0.
+  - What does not fit before EOP is refused as TAP-21 (a) and TAP-51 state
+    (`VOLUME OVERFLOW` / `00 02`, EOM set, information = what was not
+    written, SCSI-2 10.2.14 a–d).
+  - READ and SPACE report early warning only when the REW bit of page 10h
+    is set (SCSI-2 10.3.3.1); the default REW = 0 reports none.
+  - The zone shall hold at least the end-of-volume labels and filemarks a
+    host writes after the first warning (SCSI-2 10.2.14 note 154).
+- TAP-97: Device presets of DEC SCSI tape drives used with VMS and the
+  InfoServer (e.g. TZ30, the SCSI drive for TK50 cartridges) shall set the
+  INQUIRY identity, `TapeCapacityMB` and `TapeEarlyWarningKB` of the drive;
+  values from the drive documents (OQ-TAP-8).
+- TAP-98: Multi-volume sets. When the host unloads the tape at the end of a
+  volume (LOAD UNLOAD with LOAD clear, TAP-75), the device shall switch to
+  the next image in the tape's image directory (TAP-11), reset as TAP-10.
+  If there is none, it shall create an empty tape image named after the
+  current one (TAP-36) and load it, so a save set continues on the next
+  volume without preparing images in advance (OQ-TAP-9).
+
+### 1.10 Initiator-side tape imaging
 
 - TAP-95: Imaging real tape drives in initiator mode is specified in
-  `platform-config-initiator.md` (INI-090). Images it produces shall be
-  readable as raw tape images (TAP-30).
+  `platform-config-initiator.md` (INI-090). It produces SIMH TAP images
+  (TAP-40): record lengths, filemarks and end of data survive, and the
+  image plays back as the tape it came from.
 
 
-### 1.10 Tandberg TDC 3820 personality
+### 1.11 Tandberg TDC 3820 personality
 
 Behavior of a Tandberg Data SLR2 525MB (TDC 3820 MK2) QIC streamer, per the
 TDC 4000 Series SCSI-2 Interface Functional Specification (Tandberg Data

@@ -116,6 +116,26 @@ Questions raised while implementing, with the source that resolved them.
   from LBA 0; a start MSF behind the end MSF fails with `05/2400`; an end
   track beyond the last plays to the end of the disc.
 
+- OQ-TAP-7 (tape TAP-96): default size of the early-warning zone. It must
+  hold what a host writes after the first warning: VMS BACKUP writes its
+  end-of-volume labels (80-byte records) and filemarks, then unloads.
+  Proposal: 1 MiB, or 1 % of `TapeCapacityMB` if larger; confirm with a
+  VMS BACKUP that spans two volumes.
+- OQ-TAP-8 (tape TAP-97): capacities and INQUIRY strings of the DEC SCSI
+  tape drives VMS hosts and InfoServers use (TZ30 with TK50 cartridges
+  about 95 MB, TZK10, TLZ04, TZ85/86/87). Resolve from the drive manuals;
+  add them to manuals/catalog.md.
+- OQ-TAP-9 (tape TAP-98): creating the next volume automatically. A real
+  operator mounts a prepared cartridge; creating an empty image when none
+  is left keeps an unattended BACKUP running but fills the card. Decide
+  whether creation needs a setting.
+- OQ-TGT-5 (target-core TGT-99): the VMS quirk serves an INQUIRY allocation
+  length of 255 as 254. The firmware returns min(data, allocation length)
+  bytes (OQ-TGT-1), so the cut applies only to responses of 255 bytes or
+  more; the 254 suggests that VMS or the InfoServer mishandles odd transfer
+  lengths. The TDC 3820 INQUIRY is 51 bytes. Check with a VMS host whether
+  odd-length data phases (INQUIRY, REQUEST SENSE of 29 or 51 bytes) work.
+
 ## Product decisions
 
 Decided 2026-12-01: each recommendation below is adopted. Questions whose

@@ -212,6 +212,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `SectorSDEnd` | int | 0 | Raw SD end sector for the same mapping. |
 | `VendorExtensions` | int bitmask | 0 | Bit 0: Plextor 0xD8 CD-DA read command (CDR-). |
 | `TapeCapacityMB` | int | 0 | Tape capacity limit in MB. 0 = unlimited (TAP-). |
+| `TapeEarlyWarningKB` | int | OQ-TAP-7 | Early-warning zone before the capacity limit, in KiB (TAP-96). |
 | `MaxSyncSpeed` | int MB/s | system `MaxSyncSpeed` | The highest synchronous rate this ID offers, with the system key's steps. Below 5 the ID answers SDTR with offset 0 (asynchronous). For hosts whose synchronous transfers fail with one device: VMS 7.3 through an InfoServer 1000 negotiates SDTR (200 ns, offset 15) with tapes only and its synchronous DATA IN to them stalls. |
 | `TapeDensity` | int | 0x13 | Density code reported until the host selects one (TAP-). |
 | `InitiatorStartSector` | int (decimal) | 0 | Initiator mode only: start imaging ID n at this LBA (INI-055). |
@@ -2477,7 +2478,11 @@ Both are candidate features (see the introduction).
   - The probe shall skip READ CAPACITY and send READ BLOCK LIMITS (0x05)
     instead. Maximum = bytes 1–3, minimum = bytes 4–5. Equal values mean
     fixed-block mode.
-  - Output name `TP<i>0_imaged.dat`. No space check; no preallocation.
+  - Output name `TP<i>0_imaged.tap`, a SIMH TAP image (TAP-40): each
+    record as a 4-byte little-endian length, the data padded to an even
+    length, and the length again; each filemark as a zero length word; an
+    end-of-medium marker (`FFFFFFFF`) after end of data. No space check; no
+    preallocation.
   - Before reading, MODE SELECT(6) shall select variable-block mode and the
     density. The parameter list is 12 bytes: header `00 00 10 08`, block
     descriptor `<density> 00 00 00 00 00 00 00` (block length 0 selects
@@ -2487,7 +2492,8 @@ Both are candidate features (see the introduction).
     length in bytes. On a drive reporting min = max (fixed-block only),
     reads shall be fixed-block READ(6) commands (FIXED = 1) of whole blocks
     of that length.
-  - Each read shall append the bytes transferred to the file.
+  - Each read shall append one record (the bytes transferred) to the
+    image; a read ending with FILEMARK appends its data, then a filemark.
   - BLANK CHECK after data has been read marks the end of data and ends
     imaging. BLANK CHECK before any data logs `Reload Tape!` and fails.
   - A read ending with FILEMARK set is not an error: the filemark is

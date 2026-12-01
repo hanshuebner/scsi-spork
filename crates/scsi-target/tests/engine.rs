@@ -98,7 +98,11 @@ impl LogicalUnit for Disk {
             vendor: b"SPORK",
             product: b"TESTDISK",
             revision: b"0.1",
-            vendor_specific: &[],
+            vendor_specific: if LONG_INQUIRY.with(|l| l.get()) {
+                &[0x55; 230]
+            } else {
+                &[]
+            },
         }
     }
 
@@ -177,6 +181,36 @@ fn select(t: &mut Target<Disk>, ini: Initiator) -> Initiator {
 }
 
 const INQUIRY_36: [u8; 6] = [0x12, 0, 0, 0, 36, 0];
+
+thread_local! {
+    /// The test unit's INQUIRY data runs to 266 bytes (vendor-specific
+    /// bytes 36 to 265).
+    static LONG_INQUIRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[test]
+fn tgt_99_tgt_123_vms_quirk_serves_allocation_255_as_254() {
+    LONG_INQUIRY.with(|l| l.set(true));
+    let inquiry_255 = [0x12, 0, 0, 0, 255, 0];
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &inquiry_255),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0].len(), 255);
+    let mut t = target();
+    t.set_vms_quirk(true);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &inquiry_255),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0].len(), 254);
+    // Other allocation lengths stay as they are.
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x12, 0, 0, 0, 200, 0]),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0].len(), 200);
+}
 const TUR: [u8; 6] = [0, 0, 0, 0, 0, 0];
 const REQUEST_SENSE_18: [u8; 6] = [0x03, 0, 0, 0, 18, 0];
 

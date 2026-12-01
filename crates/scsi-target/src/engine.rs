@@ -80,6 +80,9 @@ pub struct Target<L> {
     /// The last MESSAGE IN was an SDTR reply not yet accepted (TGT-40).
     sdtr_reply_pending: bool,
     mode: HostMode,
+    /// VMS quirk (`Quirks = 8`): INQUIRY allocation length 255 is served
+    /// as 254 (TGT-99, TGT-123).
+    vms: bool,
 }
 
 impl<L: LogicalUnit> Target<L> {
@@ -96,7 +99,13 @@ impl<L: LogicalUnit> Target<L> {
             width: 0,
             sdtr_reply_pending: false,
             mode: HostMode::Scsi1,
+            vms: false,
         }
+    }
+
+    /// Turns the VMS quirk on or off (TGT-99, TGT-123).
+    pub fn set_vms_quirk(&mut self, on: bool) {
+        self.vms = on;
     }
 
     pub fn id(&self) -> u8 {
@@ -554,6 +563,7 @@ impl<L: LogicalUnit> Target<L> {
         }
         let alloc = match (cdb.field(4, 1) as usize, self.mode) {
             (0, HostMode::Scsi1) => 256,
+            (255, _) if self.vms => 254,
             (n, _) => n,
         };
         let mut buf = [0u8; 256];
