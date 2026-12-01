@@ -4,6 +4,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod discovery;
 pub mod identity;
 pub mod image_name;
 pub mod ini;

@@ -1,0 +1,442 @@
+//! Image discovery against an in-memory card
+//! (docs/requirements/platform-config-initiator.md, sections 1.8 to 1.10).
+
+use std::collections::BTreeMap;
+
+use spork_config::discovery::{
+    Discovery, EntryInfo, Event, Fs, Hardware, Name, NotFound, Slot, Source, discover, next_image,
+    parse_raw,
+};
+use spork_config::image_name::CreateCommand;
+use spork_config::{Board, DeviceType, Ini, Settings};
+
+/// Directories with their entries in on-card order.
+#[derive(Default)]
+struct Card {
+    dirs: BTreeMap<String, Vec<(String, EntryInfo)>>,
+    created: Vec<(String, u64)>,
+    cleared: Vec<String>,
+    /// Model a card where deleting `CLEAR_ROM` fails.
+    keep_clear_rom: bool,
+}
+
+fn file(size: u64) -> EntryInfo {
+    EntryInfo {
+        is_dir: false,
+        hidden: false,
+        size,
+    }
+}
+
+const DIR: EntryInfo = EntryInfo {
+    is_dir: true,
+    hidden: false,
+    size: 0,
+};
+
+impl Card {
+    /// Paths ending in `/` are directories; files have size 1 MiB unless
+    /// `size` says otherwise.
+    fn new(paths: &[&str]) -> Self {
+        let mut card = Card::default();
+        card.dirs.insert("/".into(), Vec::new());
+        for p in paths {
+            card.add(p, if p.ends_with('/') { DIR } else { file(1 << 20) });
+        }
+        card
+    }
+
+    fn add(&mut self, path: &str, info: EntryInfo) {
+        let path = path.trim_end_matches('/');
+        let (parent, name) = path.rsplit_once('/').unwrap();
+        let parent = if parent.is_empty() { "/" } else { parent };
+        if info.is_dir {
+            self.dirs.entry(path.into()).or_default();
+        }
+        self.dirs
+            .entry(parent.into())
+            .or_default()
+            .push((name.into(), info));
+    }
+
+    fn with(mut self, path: &str, info: EntryInfo) -> Self {
+        self.add(path, info);
+        self
+    }
+}
+
+impl Fs for Card {
+    fn entry(
+        &mut self,
+        dir: &[u8],
+        index: usize,
+        name: &mut Name,
+    ) -> Result<Option<EntryInfo>, NotFound> {
+        let dir = std::str::from_utf8(dir).unwrap();
+        let entries = self.dirs.get(dir).ok_or(NotFound)?;
+        Ok(entries.get(index).map(|(n, info)| {
+            name.clear();
+            name.extend_from_slice(n.as_bytes()).unwrap();
+            *info
+        }))
+    }
+
+    fn create_image(&mut self, dir: &[u8], command: &[u8], cmd: &CreateCommand<'_>) -> bool {
+        let mut target = String::from_utf8(cmd.name.to_vec()).unwrap();
+        if cmd.add_bin {
+            target.push_str(".bin");
+        }
+        let dir = std::str::from_utf8(dir).unwrap().to_string();
+        let command = std::str::from_utf8(command).unwrap().to_string();
+        let entries = self.dirs.get_mut(&dir).unwrap();
+        entries.retain(|(n, _)| *n != command);
+        entries.push((target.clone(), file(cmd.size)));
+        self.created.push((target, cmd.size));
+        true
+    }
+
+    fn clear_rom(&mut self, path: &[u8]) {
+        let path = String::from_utf8(path.to_vec()).unwrap();
+        if !self.keep_clear_rom {
+            let (dir, name) = path.rsplit_once('/').unwrap();
+            let dir = if dir.is_empty() { "/" } else { dir };
+            self.dirs.get_mut(dir).unwrap().retain(|(n, _)| n != name);
+        }
+        self.cleared.push(path);
+    }
+}
+
+const NARROW: Hardware = Hardware {
+    wide: false,
+    ids: 8,
+    wifi: false,
+};
+
+fn settings(text: &'static str) -> Settings<'static> {
+    let board = Board {
+        ids: 8,
+        max_width: 0,
+        cd_audio_default: false,
+    };
+    Settings::from_ini(&Ini::new(text.as_bytes()), board, |_| {})
+}
+
+/// Events rendered as strings, for comparisons.
+fn run(card: &mut Card, ini: &'static str) -> (Discovery, Vec<String>) {
+    let s = settings(ini);
+    let mut events = Vec::new();
+    let d = discover(card, &s, NARROW, false, |e| events.push(render(e)));
+    (d, events)
+}
+
+fn render(e: Event<'_>) -> String {
+    let s = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+    match e {
+        Event::CouldNotOpenDir(d) => format!("no dir {}", s(d)),
+        Event::IdInUse { path, id } => format!("in use {} {id}", s(path)),
+        Event::LunNotSupported { name, lun } => format!("lun {} {lun}", s(name)),
+        Event::Compressed(n) => format!("compressed {}", s(n)),
+        Event::Empty(n) => format!("empty {}", s(n)),
+        Event::NetworkUnsupported(p) => format!("no network {}", s(p)),
+        Event::VhdRejected(p) => format!("vhd {}", s(p)),
+        Event::IdAssigned { path, id } => format!("assigned {} {id}", s(path)),
+        Event::CreateFailed { name, error } => format!("create failed {} {error:?}", s(name)),
+        Event::ImageDirectory { id, dir } => format!("imgdir {id} {}", s(dir)),
+        Event::ImageDirectoryAlreadyFound(d) => format!("imgdir again {}", s(d)),
+        Event::ImageDirectoryEmpty(d) => format!("imgdir empty {}", s(d)),
+        Event::HiddenSkipped(n) => format!("hidden {}", s(n)),
+        Event::RawFallback => "raw fallback".into(),
+        Event::PathTooLong(n) => format!("too long {}", s(n)),
+    }
+}
+
+fn slot(d: &Discovery, id: usize) -> &Slot {
+    d.slots[id]
+        .as_ref()
+        .unwrap_or_else(|| panic!("no image on ID {id}"))
+}
+
+fn path(d: &Discovery, id: usize) -> &str {
+    std::str::from_utf8(&slot(d, id).path).unwrap()
+}
+
+#[test]
+fn cfg_072_cfg_012_types_and_block_sizes_from_names() {
+    let mut card = Card::new(&["/HD0.img", "/CD3.iso", "/HD5_1024.hda", "/MO6.img"]);
+    let (d, events) = run(&mut card, "");
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(
+        (slot(&d, 0).device_type, slot(&d, 0).block_size),
+        (DeviceType::Fixed, 512)
+    );
+    assert_eq!(
+        (slot(&d, 3).device_type, slot(&d, 3).block_size),
+        (DeviceType::Optical, 2048)
+    );
+    assert_eq!(slot(&d, 5).block_size, 1024);
+    assert_eq!(slot(&d, 6).device_type, DeviceType::MagnetoOptical);
+    assert_eq!(slot(&d, 0).source, Source::Scan);
+    assert_eq!(path(&d, 3), "/CD3.iso");
+}
+
+#[test]
+fn cfg_011_cfg_012_type_key_and_block_size_key() {
+    let mut card = Card::new(&["/HD2.img", "/HD4.img"]);
+    let (d, _) = run(
+        &mut card,
+        "[SCSI]\nBlockSize=4096\n[SCSI2]\nType=1\nBlockSize=256\n",
+    );
+    assert_eq!(slot(&d, 2).device_type, DeviceType::Removable);
+    assert_eq!(slot(&d, 2).block_size, 256);
+    assert_eq!(slot(&d, 4).block_size, 4096);
+}
+
+#[test]
+fn cfg_063_first_claim_wins() {
+    let mut card = Card::new(&["/HD1-a.img", "/hd1-b.img"]);
+    let (d, events) = run(&mut card, "");
+    assert_eq!(path(&d, 1), "/HD1-a.img");
+    assert_eq!(events, ["in use /hd1-b.img 1"]);
+}
+
+#[test]
+fn oq_plt_1_unnamed_images_take_the_lowest_free_id_after_named_ones() {
+    let mut card = Card::new(&["/HDfoo.img", "/HD.img", "/HD0.img", "/HD2.img"]);
+    let (d, events) = run(&mut card, "");
+    assert_eq!(path(&d, 0), "/HD0.img");
+    assert_eq!(path(&d, 1), "/HDfoo.img");
+    assert_eq!(path(&d, 2), "/HD2.img");
+    assert_eq!(path(&d, 3), "/HD.img");
+    assert_eq!(events, ["assigned /HDfoo.img 1", "assigned /HD.img 3"]);
+}
+
+#[test]
+fn cfg_076_ignored_and_compressed_files() {
+    let mut card = Card::new(&["/HD1.zip", "/HD2.txt", "/_HD3.img", "/notes.img"]).with(
+        "/HD4.img",
+        EntryInfo {
+            hidden: true,
+            ..file(10)
+        },
+    );
+    let (d, events) = run(&mut card, "");
+    assert_eq!(events, ["compressed HD1.zip", "raw fallback"]);
+    assert_eq!(slot(&d, 1).source, Source::RawFallback);
+}
+
+#[test]
+fn cfg_079_empty_images_are_rejected_except_tape() {
+    let mut card = Card::default();
+    card.dirs.insert("/".into(), Vec::new());
+    let mut card = card.with("/HD1.img", file(0)).with("/TP2.tap", file(0));
+    let (d, events) = run(&mut card, "");
+    assert!(d.slots[1].is_none());
+    assert_eq!(slot(&d, 2).device_type, DeviceType::Tape);
+    assert_eq!(events, ["empty HD1.img"]);
+}
+
+#[test]
+fn cfg_078_vhd_only_as_fixed_disk_with_512_byte_blocks() {
+    let mut card = Card::new(&["/HD1.vhd", "/HD2_1024.vhd", "/CD3.vhd"]);
+    let (d, events) = run(&mut card, "");
+    assert!(d.slots[1].is_some());
+    assert_eq!(events, ["vhd /HD2_1024.vhd", "vhd /CD3.vhd"]);
+}
+
+#[test]
+fn cfg_072_network_images_need_wifi() {
+    let mut card = Card::new(&["/NE4.hda", "/HD1.img"]);
+    let (d, events) = run(&mut card, "");
+    assert!(d.slots[4].is_none());
+    assert_eq!(events, ["no network /NE4.hda"]);
+}
+
+#[test]
+fn cfg_074_lun_digit_is_reported() {
+    let mut card = Card::new(&["/HD13.img"]);
+    let (d, events) = run(&mut card, "");
+    assert!(d.slots[1].is_some());
+    assert_eq!(events, ["lun HD13.img 3"]);
+}
+
+#[test]
+fn cfg_077_rom_files() {
+    let mut card = Card::new(&["/HD6.rom"]);
+    let (d, _) = run(&mut card, "");
+    assert!(slot(&d, 6).rom);
+}
+
+#[test]
+fn cfg_070_directories_in_a_scan() {
+    let mut card = Card::new(&[
+        "/CD3 Game/",
+        "/CD3 Game/track.cue",
+        "/CD3 Game/track.bin",
+        "/HD4 stuff/",
+        "/TP5 - tape 01/",
+        "/PR6/",
+    ]);
+    let (d, events) = run(&mut card, "");
+    assert!(events.is_empty(), "{events:?}");
+    assert_eq!(path(&d, 3), "/CD3 Game");
+    assert!(d.slots[4].is_none(), "directory without a cue sheet");
+    assert_eq!(slot(&d, 5).device_type, DeviceType::Tape);
+    assert_eq!(slot(&d, 6).device_type, DeviceType::Printer);
+}
+
+#[test]
+fn cfg_060_cfg_061_extra_scan_directories() {
+    let mut card = Card::new(&["/images/", "/images/HD2.img", "/HD1.img"]);
+    let (d, events) = run(&mut card, "[SCSI]\nDir1=/images\nDir2=/missing\n");
+    assert_eq!(path(&d, 1), "/HD1.img");
+    assert_eq!(path(&d, 2), "/images/HD2.img");
+    assert_eq!(events, ["no dir /missing"]);
+}
+
+#[test]
+fn cfg_090_default_image_directory_sets_type_and_first_image() {
+    let mut card = Card::new(&["/CD3/", "/CD3/zeta.iso", "/CD3/Alpha.iso", "/CD3/beta.iso"]);
+    let (d, events) = run(&mut card, "");
+    let s = slot(&d, 3);
+    assert_eq!(s.device_type, DeviceType::Optical);
+    assert_eq!(path(&d, 3), "/CD3/Alpha.iso");
+    assert_eq!(
+        s.source,
+        Source::Directory(heapless::Vec::from_slice(b"/CD3").unwrap())
+    );
+    assert_eq!(events, ["imgdir 3 /CD3"]);
+}
+
+#[test]
+fn cfg_090_only_the_first_default_directory_counts() {
+    let mut card = Card::new(&["/CD2/", "/CD2/a.iso", "/HD2/", "/HD2/a.img"]);
+    let (d, events) = run(&mut card, "");
+    assert_eq!(
+        slot(&d, 2).device_type,
+        DeviceType::Fixed,
+        "HD comes before CD"
+    );
+    assert_eq!(events, ["imgdir again /CD2", "imgdir 2 /HD2"]);
+}
+
+#[test]
+fn cfg_090_imgdir_key_and_img0() {
+    let mut card = Card::new(&["/disks/", "/disks/a.img", "/disks/b.img"]);
+    let (d, _) = run(&mut card, "[SCSI4]\nImgDir=/disks\nIMG0=b.img\n");
+    assert_eq!(path(&d, 4), "/disks/b.img");
+    let (d, _) = run(&mut card, "[SCSI4]\nImgDir=/disks\n");
+    assert_eq!(path(&d, 4), "/disks/a.img");
+}
+
+#[test]
+fn cfg_091_cue_sheets_replace_bin_files_in_optical_directories() {
+    let mut card = Card::new(&["/CD1/", "/CD1/a.bin", "/CD1/b.cue", "/CD1/c.iso"]);
+    let (d, _) = run(&mut card, "");
+    assert_eq!(path(&d, 1), "/CD1/b.cue");
+}
+
+#[test]
+fn cfg_092_empty_image_directory() {
+    let mut card = Card::new(&["/HD1/", "/HD1/readme.txt"]);
+    let (d, events) = run(&mut card, "");
+    assert!(d.slots[1].is_none() || slot(&d, 1).source == Source::RawFallback);
+    assert_eq!(events[..2], ["imgdir 1 /HD1", "imgdir empty /HD1"]);
+}
+
+#[test]
+fn cfg_092_eject_cycles_through_an_image_directory() {
+    let mut card = Card::new(&["/CD3/", "/CD3/b.iso", "/CD3/A.iso", "/CD3/c.iso"]);
+    let s = settings("");
+    let (d, _) = run(&mut card, "");
+    let mut slot = slot(&d, 3).clone();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        slot.path = next_image(&mut card, &s, 3, &slot, false).unwrap();
+        seen.push(String::from_utf8(slot.path.to_vec()).unwrap());
+    }
+    assert_eq!(
+        seen,
+        ["/CD3/b.iso", "/CD3/c.iso", "/CD3/A.iso", "/CD3/b.iso"]
+    );
+}
+
+#[test]
+fn cfg_095_image_lists() {
+    let mut card = Card::new(&[]);
+    let ini = "[SCSI2]\nType=2\nIMG1=/a.iso\nIMG3=/c_2048.iso\n";
+    let s = settings(ini);
+    let (d, _) = run(&mut card, ini);
+    let first = slot(&d, 2).clone();
+    assert_eq!(path(&d, 2), "/a.iso");
+    assert_eq!(first.device_type, DeviceType::Optical);
+    assert_eq!(first.source, Source::List(1));
+    let next = next_image(&mut card, &s, 2, &first, false).unwrap();
+    assert_eq!(&next[..], b"/c_2048.iso");
+    let wrapped = Slot {
+        source: Source::List(3),
+        ..first
+    };
+    assert_eq!(
+        &next_image(&mut card, &s, 2, &wrapped, false).unwrap()[..],
+        b"/a.iso"
+    );
+}
+
+#[test]
+fn cfg_096_eject_cycles_through_names_with_the_same_three_characters() {
+    let mut card = Card::new(&["/CD3-a.iso", "/cd3-b.bin", "/CD4.iso", "/CD3-c.zip"]);
+    let s = settings("");
+    let (d, _) = run(&mut card, "");
+    let first = slot(&d, 3).clone();
+    assert_eq!(path(&d, 3), "/CD3-a.iso");
+    let next = next_image(&mut card, &s, 3, &first, false).unwrap();
+    assert_eq!(&next[..], b"/cd3-b.bin");
+    let again = Slot {
+        path: next,
+        ..first
+    };
+    assert_eq!(
+        &next_image(&mut card, &s, 3, &again, false).unwrap()[..],
+        b"/CD3-a.iso"
+    );
+}
+
+#[test]
+fn cfg_110_raw_fallback_unless_initiator() {
+    let mut card = Card::new(&[]);
+    let (d, events) = run(&mut card, "");
+    assert_eq!(path(&d, 1), "RAW:0:0xFFFFFFFF");
+    assert_eq!(events, ["raw fallback"]);
+    let s = settings("");
+    let d = discover(&mut card, &s, NARROW, true, |_| {});
+    assert!(d.slots.iter().all(Option::is_none));
+}
+
+#[test]
+fn cfg_085_raw_paths() {
+    assert_eq!(parse_raw(b"RAW:0:0xFFFFFFFF"), Some((0, 0xFFFF_FFFF)));
+    assert_eq!(parse_raw(b"RAW:2048:4095"), Some((2048, 4095)));
+    assert_eq!(parse_raw(b"RAW:5:4"), None);
+    assert_eq!(parse_raw(b"RAW:1"), None);
+    assert_eq!(parse_raw(b"HD1.img"), None);
+}
+
+#[test]
+fn cfg_100_cfg_071_create_and_clear_rom() {
+    let mut card = Card::new(&["/create 2M HD1.img", "/CLEAR_ROM", "/create x"]);
+    let (d, events) = run(&mut card, "");
+    assert_eq!(card.created, [("HD1.img".to_string(), 2 << 20)]);
+    assert_eq!(card.cleared, ["/CLEAR_ROM"]);
+    // The created image is used in the same scan.
+    assert_eq!(path(&d, 1), "/HD1.img");
+    assert!(events.contains(&"create failed create x Some(Size)".to_string()));
+}
+
+#[test]
+fn cfg_071_scan_moves_on_when_a_handled_file_stays() {
+    let mut card = Card::new(&["/CLEAR_ROM", "/HD2.img"]);
+    card.keep_clear_rom = true;
+    let (d, _) = run(&mut card, "");
+    assert_eq!(card.cleared, ["/CLEAR_ROM"]);
+    assert_eq!(path(&d, 2), "/HD2.img");
+}

@@ -1,0 +1,595 @@
+//! Image discovery (CFG-060 to CFG-096, CFG-110, DSK-12 to DSK-33): which
+//! image each SCSI ID uses, from image directories, image lists and the
+//! scanned directories.
+//!
+//! Discovery decides names and types; opening the files is the caller's.
+//! It reads directories through [`Fs`], so it runs against the SD card in
+//! the firmware and against an in-memory card in the tests.
+
+use heapless::Vec;
+
+use crate::image_name::{self, CreateCommand, CreateError, DeviceType, NameKind};
+use crate::settings::Settings;
+
+/// Longest image path kept (CFG-064 requires 64).
+pub const PATH_MAX: usize = 128;
+/// Longest directory entry name read.
+pub const NAME_MAX: usize = 255;
+
+pub type Path = Vec<u8, PATH_MAX>;
+pub type Name = Vec<u8, NAME_MAX>;
+
+/// A directory entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EntryInfo {
+    pub is_dir: bool,
+    pub hidden: bool,
+    pub size: u64,
+}
+
+/// The directory could not be opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotFound;
+
+/// File system access needed by discovery.
+pub trait Fs {
+    /// Entry `index` of `dir` in on-card order, its name in `name`;
+    /// `Ok(None)` past the last entry.
+    fn entry(
+        &mut self,
+        dir: &[u8],
+        index: usize,
+        name: &mut Name,
+    ) -> Result<Option<EntryInfo>, NotFound>;
+
+    /// Creates the zero-filled image `cmd` in `dir` and deletes the command
+    /// file `command` (CFG-101). `false` when the target exists or creation
+    /// failed; the command file then stays.
+    ///
+    /// Deleting an entry moves the later entries of the directory down by
+    /// one index; the new image is listed like any other entry.
+    fn create_image(&mut self, dir: &[u8], command: &[u8], cmd: &CreateCommand<'_>) -> bool;
+
+    /// Erases the ROM drive header and deletes the `CLEAR_ROM` file
+    /// (CFG-071), with the same effect on entry indices as
+    /// [`Fs::create_image`].
+    fn clear_rom(&mut self, path: &[u8]);
+}
+
+/// How the image of an ID was found; decides how ejecting moves to the
+/// next image (CFG-092, CFG-095, CFG-096).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// An image directory (CFG-090).
+    Directory(Path),
+    /// `IMG0` to `IMG9`; the index of the current entry (CFG-095).
+    List(usize),
+    /// A file found by prefix in a scanned directory (CFG-096).
+    Scan,
+    /// The RAW fallback (CFG-110).
+    RawFallback,
+}
+
+/// The image chosen for one SCSI ID.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Slot {
+    pub path: Path,
+    pub device_type: DeviceType,
+    pub block_size: u32,
+    pub source: Source,
+    /// The file is a `.rom` to program into the ROM drive (CFG-077).
+    pub rom: bool,
+}
+
+/// Log events of discovery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event<'a> {
+    /// CFG-061: `Could not open directory: <dir>`.
+    CouldNotOpenDir(&'a [u8]),
+    /// CFG-063: `-- Ignoring <path>, SCSI ID <n> is already in use!`.
+    IdInUse { path: &'a [u8], id: u8 },
+    /// CFG-074: `-- LUN <d> in <name> is not supported, using LUN 0`.
+    LunNotSupported { name: &'a [u8], lun: u8 },
+    /// CFG-076: `-- Ignoring compressed file <name>`.
+    Compressed(&'a [u8]),
+    /// CFG-079: `---- Error: image file <name> is empty`.
+    Empty(&'a [u8]),
+    /// CFG-072: networking is not supported on this hardware.
+    NetworkUnsupported(&'a [u8]),
+    /// CFG-078: a `.vhd` that is not a fixed disk with 512-byte blocks.
+    VhdRejected(&'a [u8]),
+    /// OQ-PLT-1: an image without ID character got this ID.
+    IdAssigned { path: &'a [u8], id: u8 },
+    /// CFG-100: a create command that was refused or failed.
+    CreateFailed {
+        name: &'a [u8],
+        error: Option<CreateError>,
+    },
+    /// CFG-090: `SCSI<n> using image directory '<dir>'`.
+    ImageDirectory { id: u8, dir: &'a [u8] },
+    /// CFG-090: `-- Already found an image directory, skipping '<dir>'`.
+    ImageDirectoryAlreadyFound(&'a [u8]),
+    /// CFG-092: `Image directory '<dir>' was empty`.
+    ImageDirectoryEmpty(&'a [u8]),
+    /// CFG-091: a hidden entry in an image directory.
+    HiddenSkipped(&'a [u8]),
+    /// CFG-110: `No images found, enabling RAW fallback partition`.
+    RawFallback,
+    /// A path longer than [`PATH_MAX`].
+    PathTooLong(&'a [u8]),
+}
+
+/// Board facts discovery depends on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Hardware {
+    /// Ultra Wide: IDs 0–15.
+    pub wide: bool,
+    pub ids: u8,
+    pub wifi: bool,
+}
+
+/// The image of every ID.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Discovery {
+    pub slots: [Option<Slot>; 16],
+}
+
+impl Discovery {
+    fn taken(&self, id: u8) -> bool {
+        self.slots[usize::from(id)].is_some()
+    }
+}
+
+fn join(dir: &[u8], name: &[u8]) -> Option<Path> {
+    let mut p = Path::new();
+    p.extend_from_slice(dir).ok()?;
+    if !dir.ends_with(b"/") {
+        p.push(b'/').ok()?;
+    }
+    p.extend_from_slice(name).ok()?;
+    Some(p)
+}
+
+fn path_of(s: &[u8]) -> Option<Path> {
+    Path::from_slice(s).ok()
+}
+
+/// Case-insensitive ordering of names (CFG-091, CFG-092).
+pub fn name_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
+    a.iter()
+        .map(u8::to_ascii_lowercase)
+        .cmp(b.iter().map(u8::to_ascii_lowercase))
+}
+
+fn has_cue<F: Fs>(fs: &mut F, dir: &[u8]) -> bool {
+    let mut name = Name::new();
+    let mut i = 0;
+    while let Ok(Some(e)) = fs.entry(dir, i, &mut name) {
+        i += 1;
+        if !e.is_dir && image_name::extension(&name).is_some_and(|x| x.eq_ignore_ascii_case(b"cue"))
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Tape and printer folder names (CFG-070): `TP`/`PR` plus an ID
+/// character; tape folders are longer than 3 characters.
+fn device_folder(name: &[u8], wide: bool) -> bool {
+    let Some(img) = image_name::image_name(name, wide) else {
+        return false;
+    };
+    match img.device_type {
+        DeviceType::Tape => img.id.is_some() && name.len() > 3,
+        DeviceType::Printer => img.id.is_some(),
+        _ => false,
+    }
+}
+
+/// `RAW:<first>:<last>` (CFG-085): the SD sector range.
+pub fn parse_raw(path: &[u8]) -> Option<(u64, u64)> {
+    let rest = path.strip_prefix(b"RAW:")?;
+    let mut parts = rest.split(|&b| b == b':');
+    let first = crate::ini::parse_int(parts.next()?)?;
+    let last = crate::ini::parse_int(parts.next()?)?;
+    (parts.next().is_none() && first >= 0 && last >= first).then_some((first as u64, last as u64))
+}
+
+/// Runs discovery (CFG-060). `initiator` suppresses the RAW fallback.
+pub fn discover<F: Fs>(
+    fs: &mut F,
+    settings: &Settings<'_>,
+    hw: Hardware,
+    initiator: bool,
+    mut event: impl FnMut(Event<'_>),
+) -> Discovery {
+    let mut found = Discovery::default();
+
+    // Step 1: image directories and lists per ID.
+    for id in 0..hw.ids {
+        if let Some(slot) = image_directory(fs, settings, hw, id, &mut event) {
+            found.slots[usize::from(id)] = Some(slot);
+        } else if let Some(slot) = image_list(settings, id) {
+            found.slots[usize::from(id)] = Some(slot);
+        }
+    }
+
+    // Step 2: scanned directories. IDs from names are claimed first; names
+    // without an ID then take the lowest free ID (OQ-PLT-1).
+    let dirs = settings.system.dirs;
+    for pass in [Pass::Named, Pass::Unnamed] {
+        for dir in dirs.iter().flatten() {
+            scan(fs, settings, hw, dir, pass, &mut found, &mut event);
+        }
+    }
+
+    // Step 4: RAW fallback (the ROM drive, step 3, is the caller's).
+    if !initiator && found.slots.iter().all(Option::is_none) {
+        event(Event::RawFallback);
+        found.slots[1] = Some(Slot {
+            path: path_of(b"RAW:0:0xFFFFFFFF").expect("fits"),
+            device_type: DeviceType::Fixed,
+            block_size: 512,
+            source: Source::RawFallback,
+            rom: false,
+        });
+    }
+    found
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Named,
+    Unnamed,
+}
+
+fn block_size(settings: &Settings<'_>, id: u8, t: DeviceType, from_name: Option<u32>) -> u32 {
+    from_name
+        .or(settings.devices[usize::from(id)].block_size)
+        .unwrap_or_else(|| t.default_block_size())
+}
+
+fn scan<F: Fs>(
+    fs: &mut F,
+    settings: &Settings<'_>,
+    hw: Hardware,
+    dir: &[u8],
+    pass: Pass,
+    found: &mut Discovery,
+    event: &mut impl FnMut(Event<'_>),
+) {
+    let mut name = Name::new();
+    let mut index = 0;
+    // A command file that was handled and should be gone; when it still
+    // sits at its index, the scan moves past it.
+    let mut handled: Option<Name> = None;
+    loop {
+        let info = match fs.entry(dir, index, &mut name) {
+            Ok(Some(i)) => i,
+            Ok(None) => return,
+            Err(NotFound) => {
+                if pass == Pass::Named {
+                    event(Event::CouldNotOpenDir(dir));
+                }
+                return;
+            }
+        };
+        index += 1;
+        if handled.take().is_some_and(|h| h == name) {
+            continue;
+        }
+        if info.hidden {
+            continue;
+        }
+        let Some(path) = join(dir, &name) else {
+            event(Event::PathTooLong(&name));
+            continue;
+        };
+        if info.is_dir && !device_folder(&name, hw.wide) && !has_cue(fs, &path) {
+            continue;
+        }
+        match image_name::classify(&name, hw.wide) {
+            NameKind::ClearRom if pass == Pass::Named && !info.is_dir => {
+                fs.clear_rom(&path);
+                index -= 1;
+                handled = Some(name.clone());
+            }
+            NameKind::Create(result) if pass == Pass::Named && !info.is_dir => match result {
+                Ok(cmd) => {
+                    if fs.create_image(dir, &name, &cmd) {
+                        index -= 1;
+                        handled = Some(name.clone());
+                    } else {
+                        event(Event::CreateFailed {
+                            name: &name,
+                            error: None,
+                        });
+                    }
+                }
+                Err(e) => event(Event::CreateFailed {
+                    name: &name,
+                    error: Some(e),
+                }),
+            },
+            NameKind::Compressed if pass == Pass::Named => event(Event::Compressed(&name)),
+            NameKind::Image(img) => {
+                if (pass == Pass::Named) != img.id.is_some() {
+                    continue;
+                }
+                claim(settings, hw, &path, &name, img, info, found, event);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one call site, all inputs are distinct"
+)]
+fn claim(
+    settings: &Settings<'_>,
+    hw: Hardware,
+    path: &[u8],
+    name: &[u8],
+    img: image_name::ImageName,
+    info: EntryInfo,
+    found: &mut Discovery,
+    event: &mut impl FnMut(Event<'_>),
+) {
+    let id = match img.id {
+        Some(id) => {
+            if found.taken(id) {
+                event(Event::IdInUse { path, id });
+                return;
+            }
+            id
+        }
+        None => match (0..hw.ids).find(|&i| !found.taken(i)) {
+            Some(id) => {
+                event(Event::IdAssigned { path, id });
+                id
+            }
+            None => return,
+        },
+    };
+    let device = &settings.devices[usize::from(id)];
+    let device_type = device.device_type.unwrap_or(img.device_type);
+    if matches!(device_type, DeviceType::Network | DeviceType::AmigaNetwork) && !hw.wifi {
+        event(Event::NetworkUnsupported(path));
+        return;
+    }
+    if let Some(lun) = img.lun.filter(|&l| l != 0) {
+        event(Event::LunNotSupported { name, lun });
+    }
+    let block_size = block_size(settings, id, device_type, img.block_size);
+    if img.vhd && (device_type != DeviceType::Fixed || block_size != 512) {
+        event(Event::VhdRejected(path));
+        return;
+    }
+    if info.size == 0 && !info.is_dir && !device_type.allows_empty_image() && !img.rom {
+        event(Event::Empty(name));
+        return;
+    }
+    found.slots[usize::from(id)] = Some(Slot {
+        path: path_of(path).expect("joined path fits"),
+        device_type,
+        block_size,
+        source: Source::Scan,
+        rom: img.rom,
+    });
+}
+
+/// The image directory of `id`, from `ImgDir` or a root directory named
+/// after the ID (CFG-090), with its first image (CFG-091).
+fn image_directory<F: Fs>(
+    fs: &mut F,
+    settings: &Settings<'_>,
+    hw: Hardware,
+    id: u8,
+    event: &mut impl FnMut(Event<'_>),
+) -> Option<Slot> {
+    let device = &settings.devices[usize::from(id)];
+    let (dir, dir_type) = match device.img_dir {
+        Some(dir) => (path_of(dir)?, None),
+        None => default_image_directory(fs, id, event)?,
+    };
+    event(Event::ImageDirectory { id, dir: &dir });
+    let device_type = device.device_type.or(dir_type).unwrap_or(DeviceType::Fixed);
+    // With IMG0 set, that entry of the directory comes first (DSK-30).
+    let first = match device.images[0] {
+        Some(img0) => Name::from_slice(img0).ok(),
+        None => directory_image(fs, &dir, device_type, None, event),
+    };
+    let Some(first) = first else {
+        event(Event::ImageDirectoryEmpty(&dir));
+        return None;
+    };
+    let from_name = image_name::image_name(&first, hw.wide).and_then(|n| n.block_size);
+    let path = join(&dir, &first)?;
+    Some(Slot {
+        path,
+        device_type,
+        block_size: block_size(settings, id, device_type, from_name),
+        source: Source::Directory(dir),
+        rom: false,
+    })
+}
+
+/// `HDn`, `CDn`, `REn`, `MOn`, `TPn`, `FDn`, `ZPn` in the root, first
+/// found in that order (CFG-090).
+fn default_image_directory<F: Fs>(
+    fs: &mut F,
+    id: u8,
+    event: &mut impl FnMut(Event<'_>),
+) -> Option<(Path, Option<DeviceType>)> {
+    let id_char = if id < 10 { b'0' + id } else { b'A' + id - 10 };
+    let mut chosen: Option<(Path, Option<DeviceType>)> = None;
+    for prefix in [b"HD", b"CD", b"RE", b"MO", b"TP", b"FD", b"ZP"] {
+        let want = [prefix[0], prefix[1], id_char];
+        let mut name = Name::new();
+        let mut i = 0;
+        while let Ok(Some(e)) = fs.entry(b"/", i, &mut name) {
+            i += 1;
+            if e.is_dir && name.eq_ignore_ascii_case(&want) {
+                let dir = join(b"/", &name)?;
+                if chosen.is_some() {
+                    event(Event::ImageDirectoryAlreadyFound(&dir));
+                } else {
+                    chosen = Some((dir, DeviceType::from_prefix(*prefix)));
+                }
+            }
+        }
+    }
+    chosen
+}
+
+/// Whether `name` is an image candidate in an image directory (CFG-091,
+/// DSK-29): files passing DSK-17, only `.cue` files in an optical directory
+/// with cue sheets, subdirectories with a cue sheet, and every
+/// subdirectory of a tape directory other than `/`.
+fn directory_candidate<F: Fs>(
+    fs: &mut F,
+    dir: &[u8],
+    name: &[u8],
+    e: EntryInfo,
+    device_type: DeviceType,
+    cue_mode: bool,
+) -> bool {
+    if e.is_dir {
+        if device_type == DeviceType::Tape && dir != b"/" {
+            return true;
+        }
+        return join(dir, name).is_some_and(|p| has_cue(fs, &p));
+    }
+    if cue_mode {
+        return image_name::extension(name).is_some_and(|x| x.eq_ignore_ascii_case(b"cue"));
+    }
+    !image_name::excluded(name)
+}
+
+/// The entry of `dir` that sorts first after `after` (or first at all),
+/// case-insensitively, among the candidates (CFG-091, CFG-092).
+fn directory_image<F: Fs>(
+    fs: &mut F,
+    dir: &[u8],
+    device_type: DeviceType,
+    after: Option<&[u8]>,
+    event: &mut impl FnMut(Event<'_>),
+) -> Option<Name> {
+    let cue_mode = device_type == DeviceType::Optical && {
+        let mut name = Name::new();
+        let mut i = 0;
+        let mut any = false;
+        while let Ok(Some(e)) = fs.entry(dir, i, &mut name) {
+            i += 1;
+            any |= !e.is_dir
+                && image_name::extension(&name).is_some_and(|x| x.eq_ignore_ascii_case(b"cue"));
+        }
+        any
+    };
+    let mut best: Option<Name> = None;
+    let mut name = Name::new();
+    let mut i = 0;
+    while let Ok(Some(e)) = fs.entry(dir, i, &mut name) {
+        i += 1;
+        if e.hidden {
+            if after.is_none() {
+                event(Event::HiddenSkipped(&name));
+            }
+            continue;
+        }
+        let candidate = name.clone();
+        if !directory_candidate(fs, dir, &candidate, e, device_type, cue_mode) {
+            continue;
+        }
+        if after.is_some_and(|a| name_cmp(&candidate, a).is_le()) {
+            continue;
+        }
+        if best
+            .as_ref()
+            .is_none_or(|b| name_cmp(&candidate, b).is_lt())
+        {
+            best = Some(candidate);
+        }
+    }
+    best
+}
+
+/// The first non-empty `IMGn` entry (CFG-095, DSK-27).
+fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
+    let device = &settings.devices[usize::from(id)];
+    let (index, img) = device
+        .images
+        .iter()
+        .enumerate()
+        .find_map(|(i, p)| p.map(|p| (i, p)))?;
+    let device_type = device.device_type.unwrap_or(DeviceType::Fixed);
+    let name = img.rsplit(|&b| b == b'/').next().unwrap_or(img);
+    let from_name = image_name::image_name(name, false).and_then(|n| n.block_size);
+    Some(Slot {
+        path: path_of(img)?,
+        device_type,
+        block_size: block_size(settings, id, device_type, from_name),
+        source: Source::List(index),
+        rom: false,
+    })
+}
+
+/// The image after `slot` when the medium is ejected (CFG-092, CFG-095,
+/// CFG-096). `None` keeps the current image.
+pub fn next_image<F: Fs>(
+    fs: &mut F,
+    settings: &Settings<'_>,
+    id: u8,
+    slot: &Slot,
+    wide: bool,
+) -> Option<Path> {
+    let mut ignore = |_: Event<'_>| {};
+    match &slot.source {
+        Source::Directory(dir) => {
+            let current = slot.path.rsplit(|&b| b == b'/').next()?;
+            let next = directory_image(fs, dir, slot.device_type, Some(current), &mut ignore)
+                .or_else(|| directory_image(fs, dir, slot.device_type, None, &mut ignore))?;
+            join(dir, &next)
+        }
+        Source::List(index) => {
+            let images = &settings.devices[usize::from(id)].images;
+            let after = images[index + 1..].iter().flatten().next();
+            path_of(after.or_else(|| images.iter().flatten().next())?)
+        }
+        Source::Scan => {
+            let (dir, current) = match slot.path.iter().rposition(|&b| b == b'/') {
+                Some(0) => (&b"/"[..], &slot.path[1..]),
+                Some(i) => (&slot.path[..i], &slot.path[i + 1..]),
+                None => (&b"/"[..], &slot.path[..]),
+            };
+            let prefix = current.get(..3)?;
+            let mut first: Option<Name> = None;
+            let mut next: Option<Name> = None;
+            let mut name = Name::new();
+            let mut i = 0;
+            while let Ok(Some(e)) = fs.entry(dir, i, &mut name) {
+                i += 1;
+                if e.hidden || e.is_dir || name.len() < 3 || !name[..3].eq_ignore_ascii_case(prefix)
+                {
+                    continue;
+                }
+                if !matches!(image_name::classify(&name, wide), NameKind::Image(_)) {
+                    continue;
+                }
+                if first.as_ref().is_none_or(|f| name_cmp(&name, f).is_lt()) {
+                    first = Some(name.clone());
+                }
+                if name_cmp(&name, current).is_gt()
+                    && next.as_ref().is_none_or(|n| name_cmp(&name, n).is_lt())
+                {
+                    next = Some(name.clone());
+                }
+            }
+            join(dir, &next.or(first)?)
+        }
+        Source::RawFallback => None,
+    }
+}

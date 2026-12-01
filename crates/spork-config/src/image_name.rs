@@ -144,6 +144,14 @@ fn has_extension(name: &[u8], list: &[&[u8]]) -> bool {
     extension(name).is_some_and(|e| list.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
+/// Names that are never images (CFG-076, DSK-17): not starting with a
+/// letter or digit, or with an ignored or archive extension.
+pub fn excluded(name: &[u8]) -> bool {
+    !name.first().is_some_and(u8::is_ascii_alphanumeric)
+        || has_extension(name, SILENT)
+        || has_extension(name, ARCHIVES)
+}
+
 /// Classifies `name`. `wide` selects the Ultra Wide ID range 0–15.
 pub fn classify(name: &[u8], wide: bool) -> NameKind<'_> {
     if name.eq_ignore_ascii_case(b"CLEAR_ROM") {
