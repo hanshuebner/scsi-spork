@@ -495,12 +495,13 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> Tape<F, P, T, N> {
         matches!(self.medium, Some(Medium::Record { .. }))
     }
 
-    /// Variable block mode is in effect (TAP-15).
+    /// Variable block mode is in effect (TAP-15). The TDC 3820 always works
+    /// in fixed 512-byte blocks (TAP-103).
     fn variable(&self) -> bool {
         match self.live.mode {
             BlockMode::Variable => true,
             BlockMode::Fixed => false,
-            BlockMode::Default => self.is_record(),
+            BlockMode::Default => self.is_record() && !self.config.tdc(),
         }
     }
 
@@ -1307,7 +1308,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, const N: usize> LogicalUnit for Tape
         if code != 0x10 {
             return 0;
         }
-        out[..16].copy_from_slice(&[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0x10, 0, 0, 0, 0, 0, 0]);
+        // SCSI-2 table 200: write delay time 1 (bytes 6-7), byte 8 flags
+        // (DBR..REW) 0, gap size 0 (byte 9), EEG (byte 10 bit 4).
+        out[..16].copy_from_slice(&[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x10, 0, 0, 0, 0, 0]);
         16
     }
 

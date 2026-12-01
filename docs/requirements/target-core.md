@@ -818,7 +818,7 @@ The quirk mode is a single value for all targets, set by `[SCSI] Quirks`
   | 0Ch | SCSI-2 mode, not optical, not tape | `0C 16` + 22 zero bytes (not notched) |
   | 0Dh, 0Eh | optical | CD device and CD audio control pages (block/optical document) |
   | 2Fh | Zip 100 | `2F 04 5C 0F FF 0F` |
-  | 10h | tape | `10 0E 00 00 00 00 00 01 00 10 00 00 00 00 00 00` |
+  | 10h | tape | `10 0E 00 00 00 00 00 01 00 00 10 00 00 00 00 00` (device configuration, TAP-16) |
   | 2Ah | optical | CD capabilities page (block/optical document) |
   | 30h | Apple quirk | `30 16` + `APPLE COMPUTER, INC   ` (22 chars, space padded) |
   | 31h | Toolbox enabled | `31 2A` + ASCII `BlueSCSI is the BEST STOLEN FROM BLUESCSI` + `00` |
@@ -856,12 +856,30 @@ The quirk mode is a single value for all targets, set by `[SCSI] Quirks`
 - TGT-143: Pages after the descriptors: a page code (bits 5-0) of 00h ends
   parsing successfully (vendor page 0 may not follow the page format). A page
   header or body extending beyond the received data: `5/1A/00`. Page 03h:
-  page length must be 16h, else `5/26/00`; bytes 12-13 (bytes per sector)
-  outside 64..8192: `5/26/00`; otherwise set the live block size. Page 0Eh:
+  page length must be 16h, else `5/26/00`; on a tape in variable-block
+  mode, bytes 12-13 (bytes per sector) = 0 select nothing (TGT-134); other
+  values outside 64..8192: `5/26/00`; otherwise set the live block size. Page 0Eh:
   CD audio control (block/optical document), invalid → `5/26/00`. All other
   pages are accepted and ignored.
 - TGT-144: Block size changes are not persisted across power cycles (the SP
   bit has no effect). The live block size persists across bus reset.
+
+### Page framing and MODE SENSE data in MODE SELECT
+
+- TGT-171: Every mode page shall carry exactly the number of bytes its page
+  length byte declares: page length + 2 bytes in total, laid out field by
+  field as the SCSI-2 table of that page defines. This holds for every
+  device type and personality, MODE SENSE(6) and (10), with and without
+  DBD, every page control value and every page code including 3Fh. The
+  header's mode data length equals the bytes that follow it, a page
+  requested on its own is the only page of the response, and each page of a
+  3Fh response equals the same page requested on its own.
+- TGT-172: The current values a MODE SENSE returns, sent back unchanged in
+  MODE SELECT of the same form ((6) or (10)) with PF set and the mode data
+  length zeroed (reserved in MODE SELECT, SCSI-2 8.3.3), shall end GOOD and
+  leave every reported parameter unchanged, for every device type and
+  personality, for single pages and for 3Fh. VAX/VMS 7.3 tape mounts
+  through a DEC InfoServer 1000 do exactly this (TAP-94).
 
 ## 15. Configuration keys affecting the target core
 

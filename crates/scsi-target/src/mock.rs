@@ -2,6 +2,7 @@
 //! engine and of device personalities (feature `mock`).
 
 use std::collections::VecDeque;
+use std::vec;
 use std::vec::Vec;
 
 use crate::{BusDelays, BusError, LogicalUnit, Phase, Selection, Target, TargetPhy};
@@ -123,4 +124,120 @@ pub fn select_from<L: LogicalUnit>(
     let _ = embassy_futures::block_on(target.run(&mut ini, sel));
     assert!(ini.released, "target must go bus free");
     ini
+}
+
+/// A MODE SENSE(6) or (10) CDB with allocation length 255 or 4095.
+pub fn mode_sense_cdb(ten: bool, dbd: bool, pc: u8, page: u8) -> Vec<u8> {
+    let b1 = if dbd { 0x08 } else { 0 };
+    let b2 = pc << 6 | page;
+    if ten {
+        vec![0x5A, b1, b2, 0, 0, 0, 0, 0x0F, 0xFF, 0]
+    } else {
+        vec![0x1A, b1, b2, 0, 255, 0]
+    }
+}
+
+/// The pages of a MODE SENSE response, each including its 2-byte header.
+/// Panics unless the header's mode data length matches the bytes received
+/// and the pages after the block descriptors fill the rest exactly, each
+/// `page[1] + 2` bytes long (TGT-171).
+pub fn mode_pages(ten: bool, data: &[u8]) -> Vec<Vec<u8>> {
+    let (header, total, bd) = if ten {
+        (
+            8,
+            usize::from(u16::from_be_bytes([data[0], data[1]])) + 2,
+            usize::from(u16::from_be_bytes([data[6], data[7]])),
+        )
+    } else {
+        (4, usize::from(data[0]) + 1, usize::from(data[3]))
+    };
+    assert_eq!(total, data.len(), "mode data length vs bytes sent");
+    let mut pages = Vec::new();
+    let mut i = header + bd;
+    while i < data.len() {
+        assert!(i + 2 <= data.len(), "page header cut off at byte {i}");
+        let end = i + 2 + usize::from(data[i + 1]);
+        assert!(
+            end <= data.len(),
+            "page {:02X}h declares {} bytes, {} follow",
+            data[i] & 0x3F,
+            data[i + 1],
+            data.len() - i - 2
+        );
+        pages.push(data[i..end].to_vec());
+        i = end;
+    }
+    pages
+}
+
+/// Runs MODE SENSE(6) and (10), with and without DBD, for every page
+/// control and every page code, on a fresh initiator from `host` each.
+/// Every response that ends GOOD must frame its pages exactly
+/// ([`mode_pages`]); a single page is answered with that page alone, and
+/// each page of an all-pages (3Fh) response equals the page requested on
+/// its own. Returns the number of pages checked.
+pub fn check_mode_page_lengths<L: LogicalUnit>(
+    target: &mut Target<L>,
+    host: impl Fn() -> Initiator,
+) -> usize {
+    let mut checked = 0;
+    for ten in [false, true] {
+        for dbd in [false, true] {
+            for pc in 0..4 {
+                let mut single = std::collections::BTreeMap::new();
+                for page in 0..0x3F {
+                    let ini = select(target, host().command(&mode_sense_cdb(ten, dbd, pc, page)));
+                    if ini.status() != [0x00] {
+                        continue;
+                    }
+                    let pages = mode_pages(ten, &ini.data_in());
+                    assert_eq!(pages.len(), 1, "page {page:02X}h pc {pc} ten {ten}");
+                    assert_eq!(pages[0][0] & 0x3F, page);
+                    single.insert(page, pages.into_iter().next().unwrap());
+                    checked += 1;
+                }
+                let ini = select(target, host().command(&mode_sense_cdb(ten, dbd, pc, 0x3F)));
+                assert_eq!(ini.status(), [0x00], "page 3Fh pc {pc} ten {ten}");
+                for p in mode_pages(ten, &ini.data_in()) {
+                    let code = p[0] & 0x3F;
+                    assert_eq!(single.get(&code), Some(&p), "page {code:02X}h in 3Fh");
+                    checked += 1;
+                }
+            }
+        }
+    }
+    checked
+}
+
+/// Sends the current values of `page` from MODE SENSE back with MODE
+/// SELECT of the same size, PF set and the mode data length zeroed
+/// (SCSI-2 8.3.3), and returns the MODE SELECT status with the sense key
+/// and ASC of a failure.
+pub fn mode_round_trip<L: LogicalUnit>(
+    target: &mut Target<L>,
+    host: impl Fn() -> Initiator,
+    ten: bool,
+    dbd: bool,
+    page: u8,
+) -> (u8, u8, u8) {
+    let ini = select(target, host().command(&mode_sense_cdb(ten, dbd, 0, page)));
+    assert_eq!(ini.status(), [0x00], "MODE SENSE page {page:02X}h");
+    let mut list = ini.data_in();
+    let len = list.len();
+    let cdb = if ten {
+        list[0..2].fill(0);
+        let l = (len as u16).to_be_bytes();
+        vec![0x55, 0x10, 0, 0, 0, 0, 0, l[0], l[1], 0]
+    } else {
+        list[0] = 0;
+        vec![0x15, 0x10, 0, 0, len as u8, 0]
+    };
+    let ini = select(target, host().command(&cdb).data(&list));
+    let status = ini.status()[0];
+    if status == 0x00 {
+        return (status, 0, 0);
+    }
+    let ini = select(target, host().command(&[0x03, 0, 0, 0, 18, 0]));
+    let s = ini.data_in();
+    (status, s[2] & 0x0F, s[12])
 }

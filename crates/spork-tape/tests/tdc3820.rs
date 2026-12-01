@@ -265,3 +265,17 @@ fn tap_90_labeling_and_backup_restore_round_trip() {
     assert_eq!(copy(&mut t, RESTORE, &[seg]), [0x00]);
     assert_eq!(disk_mem.bytes(), disk);
 }
+
+#[test]
+fn tgt_171_tgt_172_tap_103_mode_pages() {
+    let (mut t, _) = tdc(&[0; 2048]);
+    check_mode_pages(&mut t);
+    // A record image works in fixed 512-byte blocks as well.
+    let mut c = config().tdc3820(TDC3820_DENSITY, *b"120126");
+    c.identity = TDC3820_IDENTITY;
+    let mut t = target_with(c, Folder::single(&[]), Extension::Tap);
+    assert!(t.unit().framing().is_some());
+    let d = good(&mut t, &[0x1A, 0, 0x00, 0, 255, 0]);
+    assert_eq!(&d[9..12], &[0, 0x02, 0x00]);
+    check_mode_pages(&mut t);
+}

@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use scsi_core::message;
-use scsi_target::mock::{Initiator, select};
+use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select};
 use scsi_target::{BusDelays, Phase, Target, TargetConfig};
 use spork_config::identity::Identity;
 use spork_config::settings::Quirks;
@@ -291,11 +291,36 @@ pub fn record(data: &[u8], ext: Extension) -> (Target<TestTape>, Folder) {
     (target_with(config(), f.clone(), ext), f)
 }
 
+/// A SCSI-2 host: selection with ATN and IDENTIFY.
+pub fn scsi2() -> Initiator {
+    Initiator::default().send(Phase::MessageOut, &[message::identify(0, false)])
+}
+
 /// A SCSI-2 command: selection with ATN and IDENTIFY.
 pub fn cmd(cdb: &[u8]) -> Initiator {
-    Initiator::default()
-        .send(Phase::MessageOut, &[message::identify(0, false)])
-        .command(cdb)
+    scsi2().command(cdb)
+}
+
+/// Every page MODE SENSE returns, for SCSI-2 and SCSI-1 hosts, matches its
+/// page length (TGT-171), and the current values of pages 03h, 10h and
+/// 3Fh go back through MODE SELECT unchanged (TGT-172).
+pub fn check_mode_pages(t: &mut Target<TestTape>) {
+    for host in [scsi2 as fn() -> Initiator, Initiator::default] {
+        assert!(check_mode_page_lengths(t, host) > 0);
+        for ten in [false, true] {
+            for dbd in [false, true] {
+                for page in [0x03, 0x10, 0x3F] {
+                    let before = good(t, &[0x1A, 0, 0x3F, 0, 255, 0]);
+                    assert_eq!(
+                        mode_round_trip(t, host, ten, dbd, page),
+                        (0x00, 0, 0),
+                        "page {page:02X}h ten {ten} dbd {dbd}"
+                    );
+                    assert_eq!(good(t, &[0x1A, 0, 0x3F, 0, 255, 0]), before);
+                }
+            }
+        }
+    }
 }
 
 pub fn run(t: &mut Target<TestTape>, cdb: &[u8]) -> Initiator {

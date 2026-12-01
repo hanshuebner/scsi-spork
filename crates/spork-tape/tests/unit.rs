@@ -89,10 +89,16 @@ fn tap_12_bus_reset_resets_live_parameters() {
 fn tap_16_tap_17_device_configuration_page() {
     let (mut t, _) = raw(&[0; 4096]);
     let d = mode_sense(&mut t, 0x10, 0);
+    let p = &d[12..];
     assert_eq!(
-        &d[12..],
-        &[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0x10, 0, 0, 0, 0, 0, 0]
+        p,
+        &[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x10, 0, 0, 0, 0, 0]
     );
+    // SCSI-2 table 200: write delay time 1, DBR..REW byte 0, gap size 0,
+    // EOD defined 0 with EEG set, no compression.
+    assert_eq!(u16::from_be_bytes([p[6], p[7]]), 1);
+    assert_eq!((p[8], p[9], p[10]), (0, 0, 0x10));
+    assert_eq!(p.len(), usize::from(p[1]) + 2);
     let d = mode_sense(&mut t, 0x10, 1);
     assert_eq!(&d[12..14], &[0x10, 0x0E]);
     assert!(d[14..].iter().all(|&b| b == 0));
@@ -138,4 +144,56 @@ fn tap_18_tap_20_flags_cleared_by_next_command() {
     good(&mut t, &[0, 0, 0, 0, 0, 0]);
     let s = sense(&mut t);
     assert_eq!((s.byte2, s.asc, s.ascq, s.info), (0, 0, 0, 0));
+}
+
+/// Raw, folder and record tapes, with the Apple quirk and the Toolbox page.
+fn tapes() -> Vec<scsi_target::Target<TestTape>> {
+    let mut v = vec![
+        raw(&[0; 4096]).0,
+        folder(&[("1.img", &[0; 1024]), ("2.img", &[])]).0,
+        record(&[], Extension::Tap).0,
+        record(&[], Extension::Tpc).0,
+    ];
+    let mut c = config();
+    c.quirks = spork_config::settings::Quirks::Apple;
+    c.toolbox = true;
+    v.push(target_with(c, Folder::single(&[0; 512]), Extension::Other));
+    v.push(target_with(c, Folder::single(&[]), Extension::Tap));
+    v
+}
+
+#[test]
+fn tgt_171_tgt_172_tap_16_tape_mode_pages() {
+    for mut t in tapes() {
+        check_mode_pages(&mut t);
+        // Again in the other block mode.
+        let variable = mode_sense(&mut t, 0x10, 0)[9..12] == [0, 0, 0];
+        let list: &[u8] = if variable {
+            &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x02, 0x00]
+        } else {
+            &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]
+        };
+        assert_eq!(mode_select(&mut t, list), [0x00]);
+        assert_ne!(mode_sense(&mut t, 0x10, 0)[9..12] == [0, 0, 0], variable);
+        check_mode_pages(&mut t);
+    }
+}
+
+#[test]
+fn tap_94_tap_13_tap_14_vms_mount_selects_variable_mode() {
+    for mut t in [raw(&[0; 1024]).0, record(&[], Extension::Tap).0] {
+        // Fixed 1024-byte blocks first, then the VMS mount.
+        assert_eq!(
+            mode_select(&mut t, &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]),
+            [0x00]
+        );
+        assert_eq!(
+            mode_select(&mut t, &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0]),
+            [0x00]
+        );
+        let d = mode_sense(&mut t, 0x10, 0);
+        assert_eq!(&d[9..12], &[0, 0, 0]);
+        let d = good(&mut t, &[0x5A, 0, 0x10, 0, 0, 0, 0, 0, 255, 0]);
+        assert_eq!(&d[13..16], &[0, 0, 0]);
+    }
 }

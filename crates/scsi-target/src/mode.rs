@@ -413,6 +413,12 @@ pub fn mode_select<'a>(
                 return Err(illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST));
             }
             let size = u32::from(u16::from_be_bytes([page[12], page[13]]));
+            // A tape in variable-block mode reports 0 bytes per sector
+            // (TGT-134); the page comes back unchanged and selects nothing.
+            if variable_blocks && size == 0 {
+                i = end;
+                continue;
+            }
             if !block_size_ok(size) {
                 return Err(illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST));
             }

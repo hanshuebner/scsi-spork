@@ -4,7 +4,7 @@
 use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Cdb, Sense, SenseKey, message};
-use scsi_target::mock::{Initiator, select};
+use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select};
 use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters, ModeSelect};
 use scsi_target::{
     BusDelays, CommandError, Context, DataPhase, LogicalUnit, Phase, Target, TargetConfig,
@@ -17,6 +17,8 @@ struct Unit {
     reject_page_0e: bool,
     /// The unit refuses this density code as a whole-list check.
     reject_density: Option<u8>,
+    /// Block length 0 selects variable-block mode, as on a tape.
+    variable_blocks: bool,
     applied: u32,
 }
 
@@ -56,13 +58,13 @@ impl LogicalUnit for Unit {
             device_specific: 0x80,
             density: 0,
             block_size: self.block_size,
-            blocks: 0x0123_4567 * 512 / u64::from(self.block_size),
+            blocks: 0x0123_4567 * 512 / u64::from(self.block_size.max(1)),
             geometry: Some(ModeGeometry {
                 heads: 16,
                 sectors_per_track: 63,
             }),
             notch_page: true,
-            variable_blocks: false,
+            variable_blocks: self.variable_blocks,
             options: self.options,
         })
     }
@@ -112,6 +114,7 @@ fn unit() -> Unit {
         device_page: false,
         reject_page_0e: false,
         reject_density: None,
+        variable_blocks: false,
         applied: 0,
     }
 }
@@ -568,4 +571,71 @@ fn tgt_147_parity_error_in_mode_select_data() {
     assert_eq!(ini.status(), [0x02]);
     assert_eq!(t.unit().block_size, 512);
     assert_eq!(sense_of(&mut t), (0x0B, 0x47, 0x00));
+}
+
+/// Every option combination of the test unit: quirk pages, a device page
+/// and a variable-block (tape-like) unit.
+fn variants() -> Vec<Unit> {
+    let mut v = Vec::new();
+    for bits in 0..32u8 {
+        let mut u = unit();
+        u.options = ModeOptions {
+            apple: bits & 1 != 0,
+            toolbox: bits & 2 != 0,
+            pc98: bits & 4 != 0,
+        };
+        u.device_page = bits & 8 != 0;
+        if bits & 16 != 0 {
+            u.variable_blocks = true;
+            u.block_size = 0;
+        }
+        v.push(u);
+    }
+    v
+}
+
+#[test]
+fn tgt_171_every_page_matches_its_length() {
+    for u in variants() {
+        let mut t = target(u);
+        assert!(check_mode_page_lengths(&mut t, scsi2) > 0);
+        assert!(check_mode_page_lengths(&mut t, Initiator::default) > 0);
+    }
+}
+
+#[test]
+fn tgt_172_mode_sense_data_round_trips_through_mode_select() {
+    for u in variants() {
+        let pc98 = u.options.pc98;
+        let mut t = target(u);
+        for host in [scsi2 as fn() -> Initiator, Initiator::default] {
+            for ten in [false, true] {
+                for dbd in [false, true] {
+                    for page in [0x01, 0x03, 0x04, 0x3F] {
+                        assert_eq!(
+                            mode_round_trip(&mut t, host, ten, dbd, page),
+                            (0x00, 0, 0),
+                            "page {page:02X}h ten {ten} dbd {dbd} pc98 {pc98}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tgt_142_tgt_172_variable_block_page_03_round_trip_keeps_variable_mode() {
+    let mut u = unit();
+    u.variable_blocks = true;
+    u.block_size = 0;
+    let mut t = target(u);
+    assert_eq!(
+        mode_round_trip(&mut t, scsi2, false, false, 0x03),
+        (0, 0, 0)
+    );
+    assert_eq!(t.unit().block_size, 0);
+    // Page 03h alone with 0 bytes per sector selects nothing.
+    assert_eq!(mode_round_trip(&mut t, scsi2, false, true, 0x03), (0, 0, 0));
+    assert_eq!(t.unit().block_size, 0);
 }

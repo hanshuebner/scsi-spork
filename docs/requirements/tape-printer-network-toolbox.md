@@ -97,7 +97,7 @@ Conventions:
     mode keep their previous values (TGT-139).
   - A parameter list shorter than its header, or a block descriptor length
     exceeding the received data, shall fail with `ILLEGAL REQUEST` / `1A 00`.
-  - VMS mounts a tape by sending block length 0; this must succeed.
+  - VMS mounts a tape by sending block length 0; this must succeed (TAP-94).
 - TAP-14: MODE SENSE(6)/(10) on a tape shall return a mode parameter header
   with medium type 0, device-specific parameter = WP bit (80h, set when the
   image is not writable) ORed with the stored buffered mode bits, and (unless
@@ -110,9 +110,12 @@ Conventions:
   image (TAP-40). Fixed mode is in effect when the host selected a non-zero
   block length, or when nothing was selected and the image is raw.
 - TAP-16: MODE SENSE page 10h (device configuration) shall be returned for
-  page code 10h or 3Fh, 16 bytes: `10 0E 00 00 00 00 00 01 00 10 00 00 00 00
-  00 00` (active format 0, active partition 0, write delay 1 × 100 ms,
-  default gap 0, EOD generation byte 10h, no compression). With PC=01b
+  page code 10h or 3Fh, 16 bytes in the field layout of SCSI-2 table 200:
+  `10 0E 00 00 00 00 00 01 00 00 10 00 00 00 00 00` (byte 2 active format 0,
+  byte 3 active partition 0, bytes 4–5 buffer ratios 0, bytes 6–7 write
+  delay 1 × 100 ms, byte 8 DBR/BIS/RSmk/AVC/SOCF/RBO/REW 0, byte 9 gap size
+  0, byte 10 EOD defined 0 with EEG (10h) set, bytes 11–13 buffer size at
+  early warning 0, byte 14 no compression, byte 15 reserved). With PC=01b
   (changeable) all bytes after the header shall be zero.
 - TAP-17: The notch page (0Ch) shall not be returned for tapes. The other
   generic pages (01h, 02h, 03h, 04h, 07h, 08h, 0Ah, 00h, and the Toolbox page
@@ -509,6 +512,19 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
   255 → 254 workaround of the VMS quirk applies.
 - TAP-93: Hosts probe a fresh tape by reading at beginning of tape and expect
   BLANK CHECK on a blank tape (TAP-32, TAP-60).
+- TAP-94 (VAX/VMS 7.3, tapes served by a DEC InfoServer 1000 as MAD devices
+  over LASTport):
+  - Every mount sends MODE SELECT(6) with the mode parameter header and one
+    8-byte block descriptor with block length 0. It shall end GOOD and
+    select variable block mode (TAP-13); MODE SENSE reports block length 0
+    from then on (TAP-14).
+  - The InfoServer sends MODE SENSE data back unchanged in MODE SELECT with
+    PF set; it shall be accepted (TGT-171, TGT-172), page 10h included
+    (TAP-16).
+  - Labels are read with READ(6), FIXED=0, transfer length 65535. An 80-byte
+    label record shall transfer its 80 bytes and end CHECK CONDITION
+    `NO SENSE` / `00 00` with VALID and ILI set and information = 65455
+    (requested − record length, TAP-60).
 
 ### 1.9 Initiator-side tape imaging
 
@@ -559,7 +575,10 @@ follows the generic tape requirements of this section.
   → `ILLEGAL REQUEST` / `26 00`.
 - TAP-103: The block length is fixed at 512 bytes. MODE SELECT with a block
   descriptor block length other than 512 (including 0, variable mode) →
-  `ILLEGAL REQUEST` / `26 00`. READ BLOCK LIMITS reports 512 / 512.
+  `ILLEGAL REQUEST` / `26 00`. READ BLOCK LIMITS reports 512 / 512. Fixed
+  block mode is in effect on raw and record images alike, so MODE SENSE
+  reports block length 512 and its data is accepted back by MODE SELECT
+  (TGT-172).
 - TAP-104: REQUEST SENSE (chapter 24): 30 bytes of sense data, additional
   length (byte 7) 16h. Byte 0 70h, or F0h when the information field is
   valid; byte 1 segment number after a COPY error, else 0; byte 2 FILEMARK,

@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use scsi_core::message;
-use scsi_target::mock::{Initiator, select, select_from};
+use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select, select_from};
 use scsi_target::{BusDelays, LogicalUnit, Phase, Target, TargetConfig};
 use spork_config::DeviceType;
 use spork_config::identity::Identity;
@@ -1116,4 +1116,63 @@ fn dsk_78_dsk_52_translate_address_uses_disk_geometry() {
     assert_eq!(&ini.data_in()[6..], &[0, 0, 1, 0, 0, 0, 0x06, 0x00]);
     // 64 blocks are not a whole number of 10-block cylinders.
     assert!(t.unit_mut().take_events().geometry_mismatch);
+}
+
+/// Every disk device type with each quirk that changes the pages, with the
+/// Toolbox on and off and with SCSI-2 enabled and disabled.
+fn mode_variants() -> Vec<Target<TestDisk>> {
+    let mut v = Vec::new();
+    for device_type in [
+        DeviceType::Fixed,
+        DeviceType::Removable,
+        DeviceType::Floppy,
+        DeviceType::MagnetoOptical,
+        DeviceType::Zip100,
+    ] {
+        for quirks in [Quirks::None, Quirks::Apple, Quirks::Pc9801] {
+            for (toolbox, scsi2) in [(false, true), (true, true), (true, false)] {
+                let mut c = config(device_type);
+                c.quirks = quirks;
+                c.toolbox = toolbox;
+                c.scsi2 = scsi2;
+                let blocks = if device_type == DeviceType::Floppy {
+                    1440
+                } else {
+                    BLOCKS
+                };
+                v.push(target_with(c, Mem::new(blocks * 512), false));
+            }
+        }
+    }
+    v
+}
+
+#[test]
+fn tgt_171_disk_pages_match_their_lengths() {
+    for mut t in mode_variants() {
+        assert!(check_mode_page_lengths(&mut t, scsi2) > 0);
+        assert!(check_mode_page_lengths(&mut t, Initiator::default) > 0);
+    }
+}
+
+#[test]
+fn tgt_172_disk_mode_sense_data_round_trips_through_mode_select() {
+    for mut t in mode_variants() {
+        for host in [scsi2 as fn() -> Initiator, Initiator::default] {
+            let before = select(&mut t, host().command(&[0x1A, 0, 0x3F, 0, 255, 0])).data_in();
+            for ten in [false, true] {
+                for dbd in [false, true] {
+                    for page in [0x01, 0x03, 0x04, 0x3F] {
+                        assert_eq!(
+                            mode_round_trip(&mut t, host, ten, dbd, page),
+                            (0x00, 0, 0),
+                            "page {page:02X}h ten {ten} dbd {dbd}"
+                        );
+                    }
+                }
+            }
+            let after = select(&mut t, host().command(&[0x1A, 0, 0x3F, 0, 255, 0])).data_in();
+            assert_eq!(after, before);
+        }
+    }
 }

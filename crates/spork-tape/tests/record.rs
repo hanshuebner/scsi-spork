@@ -387,3 +387,35 @@ fn tap_92_vms_selects_variable_mode() {
     assert_eq!(ini.status(), [0x00]);
     assert_eq!(good(&mut t, &read6(false, false, 80)), block(1, 80));
 }
+
+#[test]
+fn tap_94_tap_60_vms_label_read_reports_ili_and_residue() {
+    let label = |tag: &[u8]| {
+        let mut l = tag.to_vec();
+        l.resize(80, b' ');
+        tap_record(&l, 0, true)
+    };
+    let image = tap(&[label(b"VOL1"), label(b"HDR1"), fm(), rec(7, 2048), fm()]);
+    let (mut t, _) = record(&image, Extension::Tap);
+    let ini = run_out(
+        &mut t,
+        &[0x15, 0x10, 0, 0, 12, 0],
+        &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(ini.status(), [0x00]);
+    for tag in [b"VOL1", b"HDR1"] {
+        let ini = run(&mut t, &read6(false, false, 65535));
+        assert_eq!(ini.status(), [0x02]);
+        let d = ini.data_in();
+        assert_eq!(d.len(), 80);
+        assert_eq!(&d[..4], tag);
+        let s = sense(&mut t);
+        assert_eq!((s.byte0, s.byte2, s.asc, s.ascq), (0xF0, ILI, 0, 0));
+        assert_eq!(s.info, 65535 - 80);
+    }
+    let s = check(&mut t, &read6(false, false, 65535));
+    assert_eq!((s.byte2, s.ascq, s.info), (FILEMARK, 1, 65535));
+    let ini = run(&mut t, &read6(false, false, 65535));
+    assert_eq!(ini.data_in(), block(7, 2048));
+    assert_eq!(sense(&mut t).info, 65535 - 2048);
+}
