@@ -165,7 +165,7 @@ fn scf_30_key_names_are_kebab_case_without_table_prefixes() {
          \n[defaults]\nvendor = \"V\"\nimages = [\"a\", \"c\"]\ntype = \"cdrom\"\n\
          \n[wifi]\nssid = \"net\"\n\
          \n[initiator]\nmax-retry = 2\n\
-         \n[device.3]\nimages = [\"\", \"x\"]\ntape-capacity = \"90M\"\n"
+         \n[device.3]\nimages = [\"a\", \"x\", \"c\"]\ntape-capacity = \"90M\"\n"
     );
 }
 
@@ -265,6 +265,23 @@ fn scf_31_device_keys_in_scsi_are_defaults() {
     assert_same(
         "[SCSI]\nVendor=ALL\nDevice=TZ30\nMaxSyncSpeed=5\n[SCSI2]\nVendor=TWO\nDevice=bogus\n",
     );
+}
+
+#[test]
+fn scf_31_device_images_keep_the_global_slots_they_do_not_set() {
+    assert_same("[SCSI]\nIMG1=one.img\nIMG3=three.img\n[SCSI2]\nIMG0=zero.img\nIMG3=own.img\n");
+    assert_same("[SCSI]\nIMG0=zero.img\n[SCSI4]\nIMG2=\n");
+}
+
+#[test]
+fn scf_30_control_characters_in_original_lines_stay_out_of_comments() {
+    let ini = "[SCSI]\nBogus\u{1}Key=1\nVendor=A\u{7f}B\r\n[Other\u{0}]\nX=\u{1b}[0m\n";
+    let (text, _) = converted(ini, true);
+    let mut buf = text.clone().into_bytes();
+    let mut errors = Vec::new();
+    let _ = Document::parse(&mut buf, |e| errors.push(e));
+    assert_eq!(errors, [], "{text}");
+    assert!(text.contains("# Bogus?Key=1"), "{text}");
 }
 
 #[test]

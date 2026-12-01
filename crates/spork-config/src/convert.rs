@@ -321,9 +321,12 @@ impl Out<'_> {
     }
 
     /// `# <line>` for an original line.
+    /// Control characters, which a TOML comment cannot hold, become `?`.
     fn comment(&mut self, line: &[u8], why: Option<&str>) {
         self.bytes(b"# ");
-        self.bytes(line);
+        for &b in line {
+            self.bytes(&[if is_control(b) { b'?' } else { b }]);
+        }
         if let Some(why) = why {
             self.bytes(b"  (");
             self.bytes(why.as_bytes());
@@ -338,6 +341,11 @@ impl Write for Out<'_> {
         self.bytes(s.as_bytes());
         Ok(())
     }
+}
+
+/// A byte a TOML comment cannot hold: control characters other than tab.
+fn is_control(b: u8) -> bool {
+    (b < 0x20 && b != b'\t') || b == 0x7F
 }
 
 /// The line number and the text of the line that `part` (a slice of
@@ -546,7 +554,7 @@ fn section(
         let _ = write!(o, "{} = ", key.toml);
         let ok = match key.kind {
             Kind::Dirs => dirs(ini, section, o),
-            Kind::Images => images(ini, section, o),
+            Kind::Images => images(ini, section, device_section.then_some(&b"SCSI"[..]), o),
             _ => value(key.kind, e.value, o),
         };
         if ok {
@@ -592,14 +600,18 @@ fn dirs(ini: &Ini<'_>, section: &[u8], o: &mut Out<'_>) -> bool {
 
 /// `images`: `IMG0` to `IMG9` in order; an empty first entry when `IMG0`
 /// is missing, so an image directory keeps its own first image (CFG-090,
-/// DSK-30).
-fn images(ini: &Ini<'_>, section: &[u8], o: &mut Out<'_>) -> bool {
+/// DSK-30). A slot missing in `section` comes from `fallback`: the list of
+/// a `[device.<id>]` table replaces the one of `[defaults]`, while in
+/// `bluescsi.ini` each `[SCSIn] IMGn` key overrides only its `[SCSI]`
+/// counterpart.
+fn images(ini: &Ini<'_>, section: &[u8], fallback: Option<&[u8]>, o: &mut Out<'_>) -> bool {
     o.bytes(b"[");
     let mut first = true;
     for n in 0..10 {
         let mut buf = [0; 12];
         let key = numbered(&mut buf, b"IMG", n);
-        let v = match (ini_get(ini, section, key), n) {
+        let v = ini_get(ini, section, key).or_else(|| ini_get(ini, fallback?, key));
+        let v = match (v, n) {
             (Some(v), _) => v,
             (None, 0) => b"",
             (None, _) => continue,
