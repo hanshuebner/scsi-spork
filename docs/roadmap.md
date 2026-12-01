@@ -38,6 +38,15 @@ lands.
      the quirk configuration.
 2. **SD card and configuration.** SDIO driver, FAT access, `bluescsi.ini`
    parsing (CFG-), image discovery and naming (DSK-12 to DSK-47), logging.
+   - In place (`crates/spork-config`, host-tested): ini syntax, typed
+     settings with system and device presets and the CFG-010 precedence,
+     INQUIRY identity defaults and formatting, image name rules, create
+     commands, image discovery with image directories, image lists, scan
+     directories, RAW fallback and eject order.
+   - Open: SDIO driver and FAT/exFAT access in the firmware, an `Fs`
+     implementation on top of them, the CFG-008 settings log, kiosk
+     restore (CFG-105), image creation (CFG-101), the custom timing file
+     (CFG-140).
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.
