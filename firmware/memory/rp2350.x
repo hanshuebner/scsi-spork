@@ -49,6 +49,35 @@ PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
  * (--wrap=__pre_init) to __wrap___pre_init, which stays in flash in .text
  * (section .HardFault.*), copies .ram_text from its flash load address and
  * then calls embassy-rp's __pre_init, already in RAM. */
+/* Code that runs only at start-up stays in flash (uncached, since the
+ * XIP cache is pinned as FAST_RAM): the boot module, configuration
+ * parsing and discovery, card initialization and mounting. Its sections
+ * are named after the functions' paths (v0 mangling: length-prefixed
+ * module names). It runs where it is loaded, 1 MB into the flash, ahead
+ * of the load images of .ram_text and .fast_text. */
+SECTIONS {
+    .flash_text : ALIGN(4)
+    {
+        *(.text._R*4boot*)
+        *(.text._R*12spork_config*)
+        *(.text._R*7sd_card5probe*)
+        *(.text._R*7sd_card8log_card*)
+        *(.text._R*7sd_card10write_test*)
+        *(.text._R*7sd_card13measure_reads*)
+        *(.text._R*4card4init*)
+        *(.text._R*8spork_fs6volume*)
+        *(.text._R*8spork_fs3dir*)
+        *(.text._R*8spork_fs9partition*)
+        *(.text._R*10embassy_rp4init*)
+        *(.text._R*10embassy_rp6clocks*)
+        *(.text._R*8spork_fs5alloc*)
+        *(.text._R*8spork_fs6create*)
+        *(.text._R*4core3fmt*)
+        *(.text._R*4core7unicode*)
+        *(.text._R*5defmt*)
+    } > RAM_TEXT_LOAD
+} INSERT BEFORE .ram_text;
+
 SECTIONS {
     .ram_text : ALIGN(4)
     {

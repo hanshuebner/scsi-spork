@@ -37,5 +37,6 @@ defmt.workspace = true
 defmt-rtt = "1.0"
 panic-probe = { version = "1.0", features = ["print-defmt"] }
 fixed = "1.28"
+heapless.workspace = true
 static_cell = "2"
 portable-atomic = { version = "1", features = ["critical-section"] }

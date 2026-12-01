@@ -71,9 +71,13 @@ lands.
      the pads) and the firmware driver on PIO1 with CLK from PWM: on the
      v2 board a SanDisk 4 GB class-4 card initializes, switches to high
      speed at 25 MHz and mounts as exFAT; reads of 32 KiB run at 9.8 MB/s.
-   - Open: high speed above 25 MHz (needs the CMD/DAT launch moved
-     relative to the clock); writes on hardware; the `BlockDevice` behind
-     the disk images and mounting at start-up in place of the RAM disk;
+     At start-up the firmware reads `bluescsi.ini`, runs discovery and
+     serves each disk image (file, `RAW:` range or the RAW fallback) as a
+     target; all disks share one transfer buffer. The RAM disk keeps ID 3
+     for the test rig. Through SCSI the card reads at 5.3 MB/s (SD and bus
+     in turn); SD writes verify on the board.
+   - Open: overlapping SD and bus transfers (PLT-060); high speed above
+     25 MHz (needs the CMD/DAT launch moved relative to the clock);
      PLT-057/058 (no card, hot-plug); the firmware's `CardHooks` for
      image creation (LED, watchdog, speed log) and the ROM drive header;
      kiosk restore (CFG-105) on top of `spork-fs`; the CFG-008 settings

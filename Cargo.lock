@@ -1387,6 +1387,7 @@ dependencies = [
  "embassy-sync",
  "embassy-time",
  "fixed",
+ "heapless",
  "panic-probe",
  "portable-atomic",
  "scsi-core",

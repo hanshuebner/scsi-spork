@@ -130,10 +130,21 @@ pub struct Events {
     pub geometry_mismatch: bool,
 }
 
-/// A direct-access device on an image. `N` is the size of the transfer
-/// buffer; data phases pause only at block boundaries while a block fits
-/// into it (DSK-60).
-pub struct Disk<S, T, const N: usize = 8192> {
+/// The transfer buffer of a [`Disk`]. Data phases pause only at block
+/// boundaries while a block fits into it (DSK-60). Disks that never run
+/// commands at the same time may share one buffer through a handle.
+pub trait Buffer {
+    fn bytes(&mut self) -> &mut [u8];
+}
+
+impl<const N: usize> Buffer for [u8; N] {
+    fn bytes(&mut self) -> &mut [u8] {
+        self
+    }
+}
+
+/// A direct-access device on an image, with transfer buffer `B`.
+pub struct Disk<S, T, B = [u8; 8192]> {
     config: DiskConfig,
     image: Option<S>,
     delay: T,
@@ -148,7 +159,7 @@ pub struct Disk<S, T, const N: usize = 8192> {
     geometry_checked: bool,
     firmware_tail: [u8; FIRMWARE_ID_MAX + 1],
     firmware_tail_len: usize,
-    buf: [u8; N],
+    buf: B,
 }
 
 fn sense(key: SenseKey, a: Asc) -> CommandError {
@@ -225,8 +236,14 @@ async fn compare<S: ImageStore>(
     Ok(None)
 }
 
-impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
+impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, [u8; N]> {
     pub fn new(config: DiskConfig, image: Option<S>, delay: T) -> Self {
+        Self::with_buffer(config, image, delay, [0u8; N])
+    }
+}
+
+impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
+    pub fn with_buffer(config: DiskConfig, image: Option<S>, delay: T, buf: B) -> Self {
         let mut firmware_tail = [0u8; FIRMWARE_ID_MAX + 1];
         let len = config.firmware_id.len().min(FIRMWARE_ID_MAX);
         firmware_tail[..len].copy_from_slice(&config.firmware_id[..len]);
@@ -245,7 +262,7 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
             firmware_tail,
             // The Toolbox API version byte (0) follows the string.
             firmware_tail_len: len + 1,
-            buf: [0u8; N],
+            buf,
         }
     }
 
@@ -374,10 +391,10 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         }
     }
 
-    fn image_and_buf(&mut self) -> (&mut S, &mut [u8; N]) {
+    fn image_and_buf(&mut self) -> (&mut S, &mut [u8]) {
         (
             self.image.as_mut().expect("readiness checked"),
-            &mut self.buf,
+            self.buf.bytes(),
         )
     }
 
@@ -398,7 +415,7 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         let mut pos = r.lba * bs;
         let end = pos + u64::from(r.blocks) * bs;
         while pos < end {
-            let len = piece_len(bs, N, end - pos);
+            let len = piece_len(bs, buf.len(), end - pos);
             image
                 .read(pos, &mut buf[..len])
                 .await
@@ -431,7 +448,7 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         let end = pos + u64::from(r.blocks) * bs;
         data.expect_data_out(usize::try_from(end - pos).unwrap_or(usize::MAX));
         while pos < end {
-            let len = piece_len(bs, N, end - pos);
+            let len = piece_len(bs, buf.len(), end - pos);
             data.data_out(&mut buf[..len])
                 .await
                 .map_err(|e| data_out_error(e, pos / bs))?;
@@ -475,7 +492,7 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         let mut pos = r.lba * bs;
         let end = pos + u64::from(r.blocks) * bs;
         while pos < end {
-            let len = piece_len(bs, N, end - pos);
+            let len = piece_len(bs, buf.len(), end - pos);
             if byte_check {
                 data.data_out(&mut buf[..len])
                     .await
@@ -554,8 +571,8 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
         data: &mut D,
     ) -> Result<(), BusError> {
         while len > 0 {
-            let n = len.min(N);
-            data.data_out(&mut self.buf[..n]).await?;
+            let n = len.min(self.buf.bytes().len());
+            data.data_out(&mut self.buf.bytes()[..n]).await?;
             len -= n;
         }
         Ok(())
@@ -713,7 +730,7 @@ impl<S: ImageStore, T: Delay, const N: usize> Disk<S, T, N> {
     }
 }
 
-impl<S: ImageStore, T: Delay, const N: usize> LogicalUnit for Disk<S, T, N> {
+impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
     fn inquiry(&self) -> StandardInquiry<'_> {
         self.inquiry_for(HostMode::Scsi2)
     }

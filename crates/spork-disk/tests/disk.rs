@@ -115,7 +115,7 @@ fn target_with<const N: usize>(
     config: DiskConfig,
     image: Mem,
     unit_attention: bool,
-) -> Target<Disk<Mem, Delays, N>> {
+) -> Target<Disk<Mem, Delays, [u8; N]>> {
     Target::new(
         TargetConfig {
             id: 1,
@@ -136,7 +136,7 @@ fn fixed() -> Target<TestDisk> {
     disk(DeviceType::Fixed)
 }
 
-fn image<const N: usize>(t: &Target<Disk<Mem, Delays, N>>) -> &[u8] {
+fn image<const N: usize>(t: &Target<Disk<Mem, Delays, [u8; N]>>) -> &[u8] {
     &t.unit().image().unwrap().data
 }
 

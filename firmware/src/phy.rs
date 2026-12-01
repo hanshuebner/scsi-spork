@@ -73,9 +73,9 @@ const SEL_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
 /// size transfer without a pause (DSK-60).
 const CHUNK: usize = 4096;
 
-/// Chunk buffers: DATA IN alternates between two; DATA OUT receives into
-/// one while it decodes another.
-const BUFFERS: usize = 3;
+/// Chunk buffers: DATA IN alternates between them; DATA OUT receives into
+/// one while it decodes the other.
+const BUFFERS: usize = 2;
 
 /// Bytes decoded between two looks at the running DATA OUT burst.
 const SLICE: usize = 512;
@@ -641,7 +641,7 @@ impl<'d> V2TargetPhy<'d> {
         let mut index = 0;
         while index * CHUNK < data.len() {
             let n = chunk(data, index).len();
-            let [w0, w1, _] = &mut self.words;
+            let [w0, w1] = &mut self.words;
             let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
             let xfer = self.send.tx().dma_push(&mut self.dma, &now[..n], false);
             encode(other, chunk(data, index + 1));
@@ -741,7 +741,7 @@ impl<'d> V2TargetPhy<'d> {
             for piece in buf.chunks_mut(CHUNK) {
                 let n = piece.len();
                 let done = prev.take();
-                let [w0, w1, _] = &mut self.words;
+                let [w0, w1] = &mut self.words;
                 let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
                 let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
                 if let Some(bytes) = done {
