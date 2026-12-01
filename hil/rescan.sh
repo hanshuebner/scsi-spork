@@ -25,5 +25,14 @@ vendor=$(tr -d ' ' < "$SDEV/vendor")
 sectors=$(cat "/sys/block/$dev/size")
 [ "$vendor" = "$EXPECT_VENDOR" ] || test_fail "ID 3 reports vendor '$vendor', expected $EXPECT_VENDOR"
 [ "$sectors" = "$EXPECT_SECTORS" ] || test_fail "ID 3 has $sectors sectors, expected $EXPECT_SECTORS"
+
+# The node appears before udev gives it to group spork; wait until it can be
+# opened, so the first command after the scan does not race udev.
+udevadm settle --timeout=10 2>/dev/null || true
+for _ in $(seq 1 20); do
+    [ -r "/dev/$dev" ] && [ -w "/dev/$dev" ] && break
+    sleep 0.5
+done
+[ -r "/dev/$dev" ] && [ -w "/dev/$dev" ] || rig_fail "/dev/$dev is not accessible to $(id -un)"
 log "ID 3 is /dev/$dev: $vendor, $sectors sectors, period $(cat $SPI/period) offset $(cat $SPI/offset)"
 echo "$dev"

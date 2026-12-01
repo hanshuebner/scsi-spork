@@ -54,6 +54,18 @@ pub const PARITY_OK: [bool; 512] = {
     t
 };
 
+/// 1 for every bus word (bits 0–8) that fails the parity check, 0 for one
+/// that passes: parity errors of many words collect with a bitwise OR.
+pub const PARITY_BAD: [u8; 512] = {
+    let mut t = [0u8; 512];
+    let mut i = 0;
+    while i < 512 {
+        t[i] = !parity_ok(i as u16) as u8;
+        i += 1;
+    }
+    t
+};
+
 /// The byte on DB0–DB7, or `None` when the parity check fails.
 pub const fn from_levels(levels: u16) -> Option<u8> {
     if parity_ok(levels) {
@@ -81,9 +93,10 @@ mod tests {
     }
 
     #[test]
-    fn tgt_26_parity_table_matches_parity_ok() {
+    fn tgt_26_parity_tables_match_parity_ok() {
         for levels in 0..512u16 {
             assert_eq!(PARITY_OK[usize::from(levels)], parity_ok(levels));
+            assert_eq!(PARITY_BAD[usize::from(levels)] == 0, parity_ok(levels));
         }
     }
 

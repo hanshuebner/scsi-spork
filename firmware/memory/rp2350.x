@@ -1,6 +1,10 @@
 MEMORY {
     FLASH : ORIGIN = 0x10000000, LENGTH = 1024K
     RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 3072K
+    /* The XIP cache pinned as SRAM at the top of the XIP address space,
+     * outside the QMI windows; code here is fetched over the core's code
+     * bus, separate from data on the system bus. */
+    FAST_RAM : ORIGIN = 0x13FFC000, LENGTH = 16K
     RAM   : ORIGIN = 0x20000000, LENGTH = 512K
     SRAM8 : ORIGIN = 0x20080000, LENGTH = 4K
     SRAM9 : ORIGIN = 0x20081000, LENGTH = 4K
@@ -60,3 +64,17 @@ SECTIONS {
 /* The flash image of .ram_text sits 1 MB into the flash, clear of the
  * sections cortex-m-rt places from the start of the flash. */
 ASSERT(__end_block_addr <= ORIGIN(RAM_TEXT_LOAD), "flash image runs into the .ram_text load area")
+
+/* Hot loops of the PHY (sections .fast_text.*) run from the pinned XIP
+ * cache; main pins it and copies this section from its load address
+ * (fast_ram_init in src/main.rs). */
+SECTIONS {
+    .fast_text : ALIGN(8)
+    {
+        __sfast = .;
+        *(.fast_text .fast_text.*);
+        . = ALIGN(8);
+        __efast = .;
+    } > FAST_RAM AT > RAM_TEXT_LOAD
+    __sifast = LOADADDR(.fast_text);
+} INSERT AFTER .ram_text;

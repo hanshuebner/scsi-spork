@@ -46,6 +46,13 @@ const RAMDISK_BYTES: usize = 256 * 1024;
 /// Zero-initialized in place, so the image never passes through the stack.
 static IMAGE: ConstStaticCell<[u8; RAMDISK_BYTES]> = ConstStaticCell::new([0; RAMDISK_BYTES]);
 
+/// Bytes the disk moves per data phase call: large pieces keep the bus
+/// streaming across the calls.
+#[cfg(feature = "rp2040")]
+const DISK_PIECE: usize = 8192;
+#[cfg(feature = "rp2350")]
+const DISK_PIECE: usize = 32768;
+
 /// The v2 board: 8 IDs, narrow bus (PLT-).
 const BOARD: Board = Board {
     ids: 8,
@@ -60,8 +67,47 @@ const PLATFORM: Platform<'static> = Platform {
 };
 const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION")).as_bytes();
 
+/// Pins all lines of the XIP cache as SRAM at `FAST_RAM` (memory/rp2350.x)
+/// and copies the `.fast_text` section there. Runs from RAM: nothing runs
+/// from the flash after this, since no cache line is left for it.
+#[cfg(feature = "rp2350")]
+fn fast_ram_init() {
+    const FAST_RAM: usize = 0x13FF_C000;
+    const FAST_RAM_SIZE: usize = 16 * 1024;
+    const MAINTENANCE: usize = 0x1800_0000;
+    const PIN: usize = 7;
+    const XIP_UNCACHED: usize = 0x1400_0000;
+    unsafe extern "C" {
+        static mut __sfast: u32;
+        static __efast: u32;
+        static __sifast: u32;
+    }
+    // SAFETY: maintenance writes only change the cache's state; the pinned
+    // lines at FAST_RAM back the .fast_text section, which nothing uses
+    // before this copy. The load image is read through the uncached XIP
+    // window, since no cache line is free for it.
+    unsafe {
+        for offset in (0..FAST_RAM_SIZE).step_by(8) {
+            let line = (FAST_RAM + offset) & 0x03FF_FFFF;
+            core::ptr::write_volatile((MAINTENANCE + line + PIN) as *mut u8, 0);
+        }
+        let mut dst = &raw mut __sfast;
+        let end = (&raw const __efast).cast_mut();
+        let mut src = ((&raw const __sifast as usize & 0x03FF_FFFF) + XIP_UNCACHED) as *const u32;
+        while dst < end {
+            dst.write_volatile(src.read_volatile());
+            dst = dst.add(1);
+            src = src.add(1);
+        }
+    }
+    cortex_m::asm::dsb();
+    cortex_m::asm::isb();
+}
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
+    #[cfg(feature = "rp2350")]
+    fast_ram_init();
     let p = embassy_rp::init(Default::default());
 
     let mut phy = V2TargetPhy::new(
@@ -116,11 +162,12 @@ async fn main(_spawner: Spawner) {
         FIRMWARE_ID,
     );
     let image = RamImage::new(IMAGE.take());
-    let disk: Disk<_, _> = Disk::new(disk_config, Some(image), TimerDelay);
+    let disk: Disk<_, _, DISK_PIECE> = Disk::new(disk_config, Some(image), TimerDelay);
     let mut target = Target::new(config, disk);
     let ids = [RAMDISK_ID];
     let id_mask = ids.iter().fold(0u8, |m, &id| m | 1 << id);
 
+    phy.self_test();
     info!(
         "scsi-spork {} on BlueSCSI v2 Desktop, RAM disk on ID {}",
         env!("CARGO_PKG_VERSION"),

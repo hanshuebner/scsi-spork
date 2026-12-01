@@ -39,7 +39,7 @@
 use core::future::Future;
 
 use cortex_m::asm;
-use defmt::{debug, trace, warn};
+use defmt::{debug, info, trace, warn};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
 use embassy_rp::Peri;
@@ -72,6 +72,13 @@ const SEL_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
 /// buffers. A synchronous burst covers one chunk, so blocks up to this
 /// size transfer without a pause (DSK-60).
 const CHUNK: usize = 4096;
+
+/// Chunk buffers: DATA IN alternates between two; DATA OUT receives into
+/// one while it decodes another.
+const BUFFERS: usize = 3;
+
+/// Bytes decoded between two looks at the running DATA OUT burst.
+const SLICE: usize = 512;
 
 /// Transfers up to this many bytes (messages, status, CDBs) move through
 /// the FIFOs by the CPU.
@@ -182,7 +189,7 @@ pub struct V2TargetPhy<'d> {
     check_parity: bool,
     cycles_100ns: u32,
     /// FIFO words of two chunks; the PIO FIFOs take whole 32-bit accesses.
-    words: [[u32; CHUNK]; 2],
+    words: [[u32; CHUNK]; BUFFERS],
     /// The REQ timing currently patched into `sync_req`.
     patched: Option<SyncTiming>,
     /// Buffer of the synchronous DATA IN burst still running after `send`
@@ -195,8 +202,10 @@ pub struct V2TargetPhy<'d> {
     /// DATA OUT bytes announced by the logical unit and not yet requested
     /// from the initiator.
     out_expected: usize,
-    /// A received DATA OUT chunk: buffer, bytes taken, bytes received.
-    rx_ready: Option<(usize, usize, usize)>,
+    /// Received DATA OUT chunks in arrival order: buffer, bytes taken,
+    /// bytes received.
+    rx_ready: [(usize, usize, usize); BUFFERS],
+    rx_count: usize,
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -340,14 +349,40 @@ impl<'d> V2TargetPhy<'d> {
             delays: BusDelays::default(),
             check_parity: true,
             cycles_100ns: (sys_hz / 10_000_000).max(1),
-            words: [[0; CHUNK]; 2],
+            words: [[0; CHUNK]; BUFFERS],
             patched: None,
             burst: None,
             burst_start: (Instant::from_ticks(0), 0),
             burst_in: false,
             out_expected: 0,
-            rx_ready: None,
+            rx_ready: [(0, 0, 0); BUFFERS],
+            rx_count: 0,
         }
+    }
+
+    /// Checks `decode` against the reference for all bytes, every alignment
+    /// of the 4-byte groups and a parity error, and logs the result.
+    pub fn self_test(&mut self) {
+        let mut good = true;
+        for start in 0..4 {
+            for (i, w) in self.words[0].iter_mut().enumerate() {
+                *w = u32::from(bus::LEVELS[(i * 7 + start) & 0xFF]) | 0xFFFF_FE00;
+            }
+            for len in [0, 1, 3, 4, 5, 255, 256, 257] {
+                let mut out = [0u8; 300];
+                let ok = decode(&self.words[0][start..start + len], &mut out[..len]);
+                good &= ok
+                    && out[..len].iter().enumerate().all(|(i, &b)| {
+                        b == ((i + start) * 7 + start) as u8 || {
+                            b == bus::byte_of(self.words[0][start + i] as u16)
+                        }
+                    });
+            }
+            self.words[0][start + 2] ^= 1 << 8;
+            let mut out = [0u8; 16];
+            good &= !decode(&self.words[0][..16], &mut out);
+        }
+        info!("decode self-test: {}", if good { "pass" } else { "FAIL" });
     }
 
     /// Checks parity of received bytes (`EnableParity`).
@@ -493,7 +528,7 @@ impl<'d> V2TargetPhy<'d> {
             return Ok(());
         }
         self.out_expected = 0;
-        self.rx_ready = None;
+        self.rx_count = 0;
         let was_in = self.phase.is_some_and(to_initiator);
         let is_in = to_initiator(phase);
         if was_in && !is_in {
@@ -606,7 +641,7 @@ impl<'d> V2TargetPhy<'d> {
         let mut index = 0;
         while index * CHUNK < data.len() {
             let n = chunk(data, index).len();
-            let [w0, w1] = &mut self.words;
+            let [w0, w1, _] = &mut self.words;
             let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
             let xfer = self.send.tx().dma_push(&mut self.dma, &now[..n], false);
             encode(other, chunk(data, index + 1));
@@ -706,7 +741,7 @@ impl<'d> V2TargetPhy<'d> {
             for piece in buf.chunks_mut(CHUNK) {
                 let n = piece.len();
                 let done = prev.take();
-                let [w0, w1] = &mut self.words;
+                let [w0, w1, _] = &mut self.words;
                 let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
                 let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
                 if let Some(bytes) = done {
@@ -732,10 +767,10 @@ impl<'d> V2TargetPhy<'d> {
     /// Synchronous DATA OUT as a stream across calls: bursts of up to one
     /// chunk receive the bytes the logical unit announced
     /// ([`TargetPhy::expect_data_out`]), and each call takes its bytes from
-    /// the received chunks. When a burst completes, the next one starts at
-    /// once into the other buffer, and the completed chunk is decoded while
-    /// it runs; so the bus keeps going while the logical unit stores a
-    /// piece and asks for the next. A call beyond the announced bytes
+    /// the received chunks. Three buffers let a burst run into one while
+    /// another is decoded; decoding goes in slices, and between slices a
+    /// completed burst is taken over and the next one started, so the bus
+    /// idles only for a burst's set-up. A call beyond the announced bytes
     /// receives its own length. Returns whether all bytes had odd parity.
     async fn stream_data_out(
         &mut self,
@@ -743,7 +778,10 @@ impl<'d> V2TargetPhy<'d> {
         timing: SyncTiming,
         offset: usize,
     ) -> Result<bool, BusError> {
-        let ready = self.rx_ready.map_or(0, |(_, pos, len)| len - pos);
+        let ready: usize = self.rx_ready[..self.rx_count]
+            .iter()
+            .map(|&(_, pos, len)| len - pos)
+            .sum();
         let running = if self.burst.is_some() {
             self.burst_start.1
         } else {
@@ -755,26 +793,69 @@ impl<'d> V2TargetPhy<'d> {
         let mut filled = 0;
         let mut parity_ok = true;
         while filled < buf.len() {
-            if let Some((b, pos, len)) = self.rx_ready {
-                let take = (len - pos).min(buf.len() - filled);
+            // Keep the bus busy.
+            if self.burst.is_some() && !dma_busy(DRAIN) && !dma_busy(FEED) {
+                self.take_out_burst();
+            }
+            if self.burst.is_none() && self.out_expected > 0 {
+                if let Some(free) = self.free_buffer() {
+                    self.start_ahead(free, timing, offset);
+                }
+            }
+            if self.rx_count > 0 {
+                let (b, pos, len) = self.rx_ready[0];
+                let take = (len - pos).min(buf.len() - filled).min(SLICE);
+                let t = Instant::now();
                 parity_ok &= decode(
                     &self.words[b][pos..pos + take],
                     &mut buf[filled..filled + take],
                 );
+                self.prof.add_untimed(Stage::Decode, t, take);
                 filled += take;
-                self.rx_ready = (pos + take < len).then_some((b, pos + take, len));
+                if pos + take < len {
+                    self.rx_ready[0].1 = pos + take;
+                } else {
+                    self.rx_ready.copy_within(1..self.rx_count, 0);
+                    self.rx_count -= 1;
+                }
                 continue;
             }
-            if let Some(b) = self.burst {
-                let n = self.burst_start.1;
-                self.finish_burst().await?;
-                self.rx_ready = Some((b, 0, n));
-                self.start_ahead(b ^ 1, timing, offset);
-                continue;
+            // Nothing received yet: wait for the running burst.
+            let filter = self.cycles_100ns * 5;
+            let done = guarded(
+                until(|| !dma_busy(DRAIN) && !dma_busy(FEED)),
+                &mut self.rst,
+                filter,
+            )
+            .await;
+            if let Err(e) = done {
+                self.stop_burst();
+                return Err(e);
             }
-            self.start_ahead(0, timing, offset);
+            self.take_out_burst();
         }
         Ok(parity_ok)
+    }
+
+    /// Takes over a completed DATA OUT burst: its chunk joins the received
+    /// ones.
+    fn take_out_burst(&mut self) {
+        if let Some(b) = self.burst.take() {
+            let (t, n) = self.burst_start;
+            self.prof.add_untimed(Stage::Burst, t, n);
+            self.send.set_enable(false);
+            self.recv.set_enable(false);
+            self.rx_ready[self.rx_count] = (b, 0, n);
+            self.rx_count += 1;
+            self.phase_end = Instant::now();
+        }
+    }
+
+    /// A buffer neither running a burst nor holding received bytes.
+    fn free_buffer(&self) -> Option<usize> {
+        (0..BUFFERS).find(|&b| {
+            self.burst != Some(b) && !self.rx_ready[..self.rx_count].iter().any(|r| r.0 == b)
+        })
     }
 
     /// Starts the next DATA OUT burst into buffer `cur`, if announced bytes
@@ -1124,20 +1205,91 @@ fn chunk(data: &[u8], index: usize) -> &[u8] {
 }
 
 /// FIFO words with the bus levels of `bytes`.
+#[cfg_attr(feature = "rp2350", unsafe(link_section = ".fast_text.encode"))]
+#[inline(never)]
 fn encode(words: &mut [u32; CHUNK], bytes: &[u8]) {
     for (w, &b) in words.iter_mut().zip(bytes) {
         *w = u32::from(bus::LEVELS[usize::from(b)]);
     }
 }
 
-/// The bytes in sampled FIFO words; whether all had odd parity.
+/// The bytes in sampled FIFO words; whether all had odd parity. On the
+/// RP2350 the bulk goes through [`decode_quads`].
+#[cfg_attr(feature = "rp2350", unsafe(link_section = ".fast_text.decode"))]
+#[inline(never)]
 fn decode(words: &[u32], bytes: &mut [u8]) -> bool {
-    let mut ok = true;
-    for (b, &w) in bytes.iter_mut().zip(words.iter()) {
-        *b = bus::byte_of(w as u16);
-        ok &= bus::PARITY_OK[(w & u32::from(bus::WORD_MASK)) as usize];
+    let n = words.len().min(bytes.len());
+    let mut errors: u32 = 0;
+    #[cfg(feature = "rp2350")]
+    let done = decode_quads(&words[..n], &mut bytes[..n], &mut errors);
+    #[cfg(feature = "rp2040")]
+    let done = 0;
+    for (b, &w) in bytes[done..n].iter_mut().zip(&words[done..n]) {
+        *b = !w as u8;
+        errors |= u32::from(bus::PARITY_BAD[(w & u32::from(bus::WORD_MASK)) as usize]);
     }
-    ok
+    errors == 0
+}
+
+/// Decodes whole groups of four words: their parity failures collect from
+/// a 0/1 table with a bitwise OR and their low bytes go out as one word,
+/// about 21 instructions for four bytes, so decoding keeps pace with the
+/// bus. Returns the number of bytes decoded.
+#[cfg(feature = "rp2350")]
+#[unsafe(link_section = ".fast_text.decode_quads")]
+#[inline(never)]
+fn decode_quads(words: &[u32], bytes: &mut [u8], errors: &mut u32) -> usize {
+    let quads = words.len().min(bytes.len()) / 4;
+    if quads == 0 {
+        return 0;
+    }
+    let mut src = words.as_ptr();
+    let mut dst = bytes.as_mut_ptr().cast::<u32>();
+    let mut count = quads;
+    let mut err = *errors;
+    // SAFETY: reads 4 * quads words from `words` and writes 4 * quads bytes
+    // to `bytes`, both within their lengths; the output is written as
+    // words, which Armv8-M allows unaligned.
+    unsafe {
+        core::arch::asm!(
+            "2:",
+            "ldmia {src}!, {{r2, r3, r4, r5}}",
+            "ubfx {t}, r2, #0, #9",
+            "ldrb {t}, [{tab}, {t}]",
+            "orr {err}, {err}, {t}",
+            "ubfx {t}, r3, #0, #9",
+            "ldrb {t}, [{tab}, {t}]",
+            "orr {err}, {err}, {t}",
+            "ubfx {t}, r4, #0, #9",
+            "ldrb {t}, [{tab}, {t}]",
+            "orr {err}, {err}, {t}",
+            "ubfx {t}, r5, #0, #9",
+            "ldrb {t}, [{tab}, {t}]",
+            "orr {err}, {err}, {t}",
+            "uxtb r2, r2",
+            "bfi r2, r3, #8, #8",
+            "bfi r2, r4, #16, #8",
+            "orr r2, r2, r5, lsl #24",
+            "mvn r2, r2",
+            "str r2, [{dst}], #4",
+            "subs {count}, {count}, #1",
+            "bne 2b",
+            src = inout(reg) src,
+            dst = inout(reg) dst,
+            count = inout(reg) count,
+            err = inout(reg) err,
+            tab = in(reg) bus::PARITY_BAD.as_ptr(),
+            t = out(reg) _,
+            out("r2") _,
+            out("r3") _,
+            out("r4") _,
+            out("r5") _,
+            options(nostack),
+        );
+    }
+    let _ = (src, dst, count);
+    *errors = err;
+    quads * 4
 }
 
 fn to_initiator(phase: Phase) -> bool {

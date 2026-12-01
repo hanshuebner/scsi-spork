@@ -26,9 +26,11 @@ pub enum Stage {
     Burst,
     /// Encoding bytes into FIFO words.
     Encode,
+    /// Decoding received FIFO words into bytes.
+    Decode,
 }
 
-const STAGES: usize = 13;
+const STAGES: usize = 14;
 
 impl Stage {
     fn index(self) -> usize {
@@ -46,13 +48,14 @@ impl Stage {
             Stage::Release => 10,
             Stage::Burst => 11,
             Stage::Encode => 12,
+            Stage::Decode => 13,
         }
     }
 }
 
 const NAMES: [&str; STAGES] = [
     "idle", "respond", "enter", "msg-out", "command", "data-in", "data-out", "status", "msg-in",
-    "engine", "release", "burst", "encode",
+    "engine", "release", "burst", "encode", "decode",
 ];
 
 /// Accumulated microseconds and bytes per stage.
