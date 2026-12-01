@@ -14,6 +14,8 @@ struct Unit {
     block_size: u32,
     options: ModeOptions,
     device_page: bool,
+    /// Page 05h reports its own changeable and default values.
+    page_controls: bool,
     reject_page_0e: bool,
     /// The unit refuses this density code as a whole-list check.
     reject_density: Option<u8>,
@@ -78,6 +80,20 @@ impl LogicalUnit for Unit {
         }
     }
 
+    fn mode_page_for(&self, ctx: &Context, code: u8, pc: u8, out: &mut [u8]) -> usize {
+        let len = self.mode_page(ctx, code, out);
+        if self.page_controls && len > 0 {
+            match pc {
+                1 => out[2..4].copy_from_slice(&[0xFF, 0x00]),
+                2 | 3 => out[2..4].copy_from_slice(&[0x11, 0x22]),
+                _ => {}
+            }
+        } else if pc == 1 && len > 2 {
+            out[2..len].fill(0);
+        }
+        len
+    }
+
     fn check_mode_page(&self, page: &[u8]) -> Result<(), Sense> {
         if self.reject_page_0e && page[0] & 0x3F == 0x0E {
             Err(Sense::new(
@@ -112,6 +128,7 @@ fn unit() -> Unit {
         block_size: 512,
         options: ModeOptions::default(),
         device_page: false,
+        page_controls: false,
         reject_page_0e: false,
         reject_density: None,
         variable_blocks: false,
@@ -638,4 +655,23 @@ fn tgt_142_tgt_172_variable_block_page_03_round_trip_keeps_variable_mode() {
     // Page 03h alone with 0 bytes per sector selects nothing.
     assert_eq!(mode_round_trip(&mut t, scsi2, false, true, 0x03), (0, 0, 0));
     assert_eq!(t.unit().block_size, 0);
+}
+
+#[test]
+fn tgt_135_device_page_reports_its_own_page_controls() {
+    let mut u = unit();
+    u.device_page = true;
+    let mut t = target(u);
+    let page = |t: &mut Target<Unit>, pc: u8| {
+        let ini = select(t, scsi2().command(&[0x1A, 0x08, pc << 6 | 0x05, 0, 255, 0]));
+        ini.data_in()[4..].to_vec()
+    };
+    // The default hook zeroes the changeable values.
+    assert_eq!(page(&mut t, 1), [0x05, 0x02, 0x00, 0x00]);
+    assert_eq!(page(&mut t, 2), [0x05, 0x02, 0xAB, 0xCD]);
+    t.unit_mut().page_controls = true;
+    assert_eq!(page(&mut t, 0), [0x05, 0x02, 0xAB, 0xCD]);
+    assert_eq!(page(&mut t, 1), [0x05, 0x02, 0xFF, 0x00]);
+    assert_eq!(page(&mut t, 2), [0x05, 0x02, 0x11, 0x22]);
+    assert_eq!(page(&mut t, 3), [0x05, 0x02, 0x11, 0x22]);
 }

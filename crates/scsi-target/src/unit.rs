@@ -121,6 +121,22 @@ pub trait LogicalUnit {
         0
     }
 
+    /// Writes the device-specific page `code` for page control `pc` (0
+    /// current, 1 changeable, 2 default, 3 saved) into `out` and returns
+    /// its length, 0 when the unit has no such page. The default reports
+    /// [`mode_page`] for every page control, with all bytes after the page
+    /// header zero for the changeable values (TGT-135); units with
+    /// changeable fields or distinct default values override it (CDR-70).
+    ///
+    /// [`mode_page`]: LogicalUnit::mode_page
+    fn mode_page_for(&self, ctx: &Context, code: u8, pc: u8, out: &mut [u8]) -> usize {
+        let len = self.mode_page(ctx, code, out);
+        if pc == 1 && len > 2 {
+            out[2..len].fill(0);
+        }
+        len
+    }
+
     /// Validates a MODE SELECT page the framework does not own; the
     /// default accepts and ignores it (TGT-143).
     fn check_mode_page(&self, _page: &[u8]) -> Result<(), Sense> {

@@ -164,8 +164,9 @@ impl SenseRequest {
 /// Builds a MODE SENSE response into `out` and returns its full length
 /// before allocation-length truncation (TGT-132 to TGT-137).
 ///
-/// `device_page` writes a device-specific page (current values) into its
-/// buffer and returns the length, 0 when the unit has no such page.
+/// `device_page` writes a device-specific page into its buffer, with the
+/// values of the requested page control, and returns the length, 0 when
+/// the unit has no such page.
 /// `unit_attention` is `EnableUnitAttention` for page 00h.
 pub fn mode_sense(
     req: &SenseRequest,
@@ -191,14 +192,14 @@ pub fn mode_sense(
     let changeable = req.pc == 1;
     let mut emit = |code: u8, out: &mut [u8; SENSE_BUFFER], n: &mut usize| -> bool {
         let room = &mut out[*n..];
-        let len = match common_page(code, p, mode, unit_attention, room) {
-            Some(len) => len,
-            None => device_page(code, room),
+        let (len, common) = match common_page(code, p, mode, unit_attention, room) {
+            Some(len) => (len, true),
+            None => (device_page(code, room), false),
         };
         if len == 0 {
             return false;
         }
-        if changeable {
+        if changeable && common {
             room[2..len].fill(0);
             if code == 0x03 {
                 room[12] = 0xFF;

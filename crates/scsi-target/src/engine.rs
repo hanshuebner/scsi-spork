@@ -583,7 +583,7 @@ impl<L: LogicalUnit> Target<L> {
             self.mode,
             self.config.report_unit_attention,
             &mut buf,
-            |code, out| unit.mode_page(ctx, code, out),
+            |code, out| unit.mode_page_for(ctx, code, req.pc, out),
         )?;
         let n = n.min(req.allocation);
         if n > 0 {
