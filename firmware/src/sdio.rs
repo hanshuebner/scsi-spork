@@ -443,9 +443,16 @@ impl<'d> Sdio<'d> {
         while pio().fstat().read().rxempty() & 1 << CMD_SM == 0 {
             pio().rxf(CMD_SM).read();
         }
-        for w in sd::cmd_words(frame, bits) {
-            self.push(CMD_SM, w, deadline)?;
-        }
+        // Both words go into the FIFO while the state machine is stopped at
+        // the start of the program, so the frame goes out without a pause
+        // between them, whatever delays the CPU (on the RP2040, code
+        // fetches through the XIP cache).
+        self.cmd.set_enable(false);
+        let pushed = sd::cmd_words(frame, bits)
+            .into_iter()
+            .try_for_each(|w| self.push(CMD_SM, w, deadline));
+        self.cmd.set_enable(true);
+        pushed?;
         if bits == 0 {
             // Done when the machine stalls on the next command.
             while pio().fstat().read().txempty() & 1 << CMD_SM == 0 {
