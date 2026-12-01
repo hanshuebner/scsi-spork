@@ -11,8 +11,8 @@
 set -u
 . "$(dirname "$0")/lib.sh"
 
-elf=${1:?usage: smoke.sh ELF OUTDIR}
-out=${2:?usage: smoke.sh ELF OUTDIR}
+fw=${1:?usage: smoke.sh ELF|FWDIR OUTDIR}
+out=${2:?usage: smoke.sh ELF|FWDIR OUTDIR}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 summary=$out/summary.md
@@ -87,6 +87,22 @@ sudo -n -l /usr/local/libexec/spork-hil-priv > /dev/null 2>&1 || rig_fail "no su
 hil_lock
 log "board lock held"
 
+# FWDIR holds the builds of both chips (thumbv6m-none-eabi/…/spork for the
+# RP2040, thumbv8m.main-none-eabihf/…/spork for the RP2350); the one for
+# the controller on the board is flashed. An ELF is flashed as given.
+probe_free
+detect_chip
+if [ -d "$fw" ]; then
+    case $CHIP in
+        RP2040) elf=$(find "$fw" -path '*thumbv6m-none-eabi*' -name spork -type f | head -1) ;;
+        *) elf=$(find "$fw" -path '*thumbv8m.main-none-eabihf*' -name spork -type f | head -1) ;;
+    esac
+else
+    elf=$fw
+fi
+[ -n "$elf" ] && [ -r "$elf" ] || rig_fail "no $CHIP firmware in $fw"
+log "board controller: $CHIP, RAM disk $EXPECT_SECTORS sectors"
+
 "$HIL_DIR/flash.sh" "$elf" || exit 2
 "$HIL_DIR/rtt.sh" start "$elf" "$work/rtt.log" "$rttpid" || exit 2
 sleep 2
@@ -127,21 +143,22 @@ integrity() {
     local mp=$1 f=0 i
     set_rate "$mp" || return 1
     for i in 1 2 3 4 5; do
-        head -c 262144 /dev/urandom > "$work/p.bin"
+        head -c $((EXPECT_SECTORS * 512)) /dev/urandom > "$work/p.bin"
         timeout 60 dd if="$work/p.bin" of="$bdev" bs=65536 oflag=direct status=none || { f=$((f + 1)); continue; }
         timeout 60 dd if="$bdev" of="$work/b.bin" bs=65536 iflag=direct status=none || { f=$((f + 1)); continue; }
         cmp -s "$work/p.bin" "$work/b.bin" || f=$((f + 1))
     done
-    echo "period $(cat $SPI/period) ns, offset $(cat $SPI/offset): $f of 5 rounds failed"
+    echo "period $(cat $SPI/period) ns, offset $(cat $SPI/offset): $f of 5 rounds of $((EXPECT_SECTORS / 2)) KiB failed"
     [ "$f" = 0 ]
 }
 
 fs_roundtrip() {
     local mnt=/run/spork-hil/mnt
     set_rate 50 || return 1
-    timeout 120 mkfs.ext2 -q -F -b 1024 -E root_owner="$(id -u):$(id -g)" "$bdev" || return 1
+    # Few, small inodes, so the 64 KiB RAM disk of the RP2040 takes ext2.
+    timeout 120 mkfs.ext2 -q -F -b 1024 -N 16 -I 128 -m 0 -E root_owner="$(id -u):$(id -g)" "$bdev" 2>/dev/null || return 1
     $PRIV mount || return 1
-    head -c 131072 /dev/urandom > "$mnt/data.bin" && mkdir "$mnt/dir" && echo spork > "$mnt/dir/name" \
+    head -c $((EXPECT_SECTORS * 512 / 4)) /dev/urandom > "$mnt/data.bin" && mkdir "$mnt/dir" && echo spork > "$mnt/dir/name" \
         && sha256sum "$mnt/data.bin" | cut -d' ' -f1 > "$work/data.sum" || { $PRIV umount; return 1; }
     $PRIV umount || return 1
     $PRIV flush || return 1
@@ -160,7 +177,10 @@ throughput() {
     $PRIV flush
     { timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" && timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" -w; } \
         | tee "$out/bench.txt" || return 1
-    echo "$(grep 'read  bs=262144' "$out/bench.txt" | sed 's/.*: *//') read, $(grep 'write bs=262144' "$out/bench.txt" | sed 's/.*: *//') write at 256 KiB"
+    local r w
+    r=$(grep 'read  bs=' "$out/bench.txt" | tail -1)
+    w=$(grep 'write bs=' "$out/bench.txt" | tail -1)
+    echo "$(echo "$r" | sed 's/.*: *//') read, $(echo "$w" | sed 's/.*: *//') write at $(( $(echo "$r" | sed 's/.*bs= *\([0-9]*\).*/\1/') / 1024 )) KiB"
 }
 
 # The SD card holds HD40_512.hda, 64 MB, served as ID 4 (docs/testing).

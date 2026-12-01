@@ -20,7 +20,14 @@ The concurrency group `hil-rig` queues runs; a running job always finishes.
 
 ## Smoke suite
 
-`hil/smoke.sh ELF OUTDIR` holds the board lock for the whole run and:
+`hil/smoke.sh FWDIR OUTDIR` holds the board lock for the whole run and:
+it reads the controller's chip ID over SWD and flashes the matching build
+from FWDIR (the RP2040 or the RP2350 firmware; the workflow builds both),
+so the suite runs whether a Pico or a Pico 2 sits on the board. The RAM
+disk at ID 3 has 512 sectors on the RP2350 and 128 on the RP2040; the
+data checks and the ext2 round trip scale with it, and throughput is
+reported at the largest request size that fits. `smoke.sh ELF OUTDIR`
+flashes the given ELF. The suite then:
 
 | Step | Script | Checks |
 |---|---|---|

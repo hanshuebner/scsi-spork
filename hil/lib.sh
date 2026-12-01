@@ -22,7 +22,21 @@ SCSI_ADDR=0:0:3:0
 SDEV=/sys/bus/scsi/devices/$SCSI_ADDR
 SPI=/sys/class/spi_transport/target0:0:3
 EXPECT_VENDOR=QUANTUM
-EXPECT_SECTORS=512
+EXPECT_SECTORS=${EXPECT_SECTORS:-512}
+
+# detect_chip: sets CHIP (probe-rs chip name) and EXPECT_SECTORS (the RAM
+# disk at ID 3) from the SYSINFO CHIP_ID register of the board's
+# controller, and exports both for the scripts smoke.sh runs. Needs the
+# board lock and a free probe.
+detect_chip() {
+    local id
+    id=$(timeout 30 "$PROBE_RS" read --chip RP2040 b32 0x40000000 1 2>/dev/null | awk '{print $2}')
+    case "$id" in
+        ?0002927) CHIP=RP2040; EXPECT_SECTORS=128 ;;
+        *) CHIP=RP235x; EXPECT_SECTORS=512 ;;
+    esac
+    export CHIP EXPECT_SECTORS
+}
 
 log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
 rig_fail() { log "RIG FAILURE: $*"; exit 2; }

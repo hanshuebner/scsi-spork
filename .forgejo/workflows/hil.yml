@@ -29,15 +29,20 @@ jobs:
           . "$HOME/.cargo/env" 2>/dev/null || true
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal
-          rustup target add thumbv8m.main-none-eabihf
+          rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf
 
+      # Both chips: the smoke suite flashes the one on the board.
       - name: Firmware
-        run: cargo fw-rp2350 --locked
+        run: |
+          cargo fw-rp2040 --locked
+          cargo fw-rp2350 --locked
 
       - uses: actions/upload-artifact@v3
         with:
           name: hil-firmware
-          path: target/thumbv8m.main-none-eabihf/release/spork
+          path: |
+            target/thumbv6m-none-eabi/release/spork
+            target/thumbv8m.main-none-eabihf/release/spork
 
   smoke:
     needs: build
@@ -55,7 +60,7 @@ jobs:
           path: fw
 
       - name: Smoke suite
-        run: HIL_LOCK_WAIT=2700 hil/smoke.sh fw/spork hil-out
+        run: HIL_LOCK_WAIT=2700 hil/smoke.sh fw hil-out
 
       - uses: actions/upload-artifact@v3
         if: always()
