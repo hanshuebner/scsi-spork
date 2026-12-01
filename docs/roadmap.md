@@ -74,14 +74,21 @@ lands.
      At start-up the firmware reads `bluescsi.ini`, runs discovery and
      serves each disk image (file, `RAW:` range or the RAW fallback) as a
      target; all disks share one transfer buffer. The RAM disk keeps ID 3
-     for the test rig. Through SCSI the card reads at 5.3 MB/s (SD and bus
-     in turn); SD writes verify on the board.
-   - Open: overlapping SD and bus transfers (PLT-060); high speed above
-     25 MHz (needs the CMD/DAT launch moved relative to the clock);
-     PLT-057/058 (no card, hot-plug); the firmware's `CardHooks` for
-     image creation (LED, watchdog, speed log) and the ROM drive header;
-     kiosk restore (CFG-105) on top of `spork-fs`; the CFG-008 settings
-     log, the custom timing file (CFG-140).
+     for the test rig. The image reads the next piece while the bus sends
+     the current one, the bus receives the next while the image writes,
+     and SD writes stay one open multi-block write per SCSI command. On a
+     Kioxia 64 GB card a file image reads at 9.6 MB/s and writes at
+     6.4 MB/s through SCSI (256 KiB requests); the HIL suite checks it as
+     ID 4. While the bus is free the slot is checked every 5 s: removal
+     drops the card's targets, insertion loads settings and images again
+     (PLT-057/058; removal and insertion not yet tried on the board).
+   - Open: high speed above 25 MHz (needs the CMD/DAT launch moved
+     relative to the clock); reads that stay open across pieces (needs
+     the clock stopped between them); blink code 5 without a card; the
+     firmware's `CardHooks` for image creation (LED, watchdog, speed log)
+     and the ROM drive header; kiosk restore (CFG-105) on top of
+     `spork-fs`; the CFG-008 settings log, the custom timing file
+     (CFG-140).
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.
