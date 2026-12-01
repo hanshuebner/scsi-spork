@@ -27,13 +27,15 @@ lands.
      is a 32 KiB RAM disk on ID 3 for bring-up. The PIO programs live in
      `crates/spork-pio` and are tested in the PIO simulator (`crates/pio-sim`)
      for byte and parity transfer, data setup before REQ, sampling after
-     ACK, handshake order, FIFO starvation and selection latching.
+     ACK, handshake order, FIFO starvation and selection latching. The
+     host delays of TGT-8, TGT-23 and TGT-24 are applied, and a transfer
+     timeout (TGT-30) ends in the bus reset procedure.
    - Open: first run on the board and logic-analyzer measurements of
      selection response, data setup before REQ and sampling after ACK;
      synchronous DATA IN/OUT and the TGT-38 floors (targets stay
-     asynchronous until then); the SCSI-1 host delays (bus free TGT-8,
-     phase change TGT-23, data phase TGT-24); the bus reset procedure after
-     a TGT-30 timeout; the Xebec selection timings (TGT-13, TGT-14).
+     asynchronous until then); the TGT-30 log line (CDB, phase, byte
+     count); the Xebec selection timings (TGT-13, TGT-14), which come with
+     the quirk configuration.
 2. **SD card and configuration.** SDIO driver, FAT access, `bluescsi.ini`
    parsing (CFG-), image discovery and naming (DSK-12 to DSK-47), logging.
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,

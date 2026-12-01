@@ -8,8 +8,8 @@ use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Cdb, Sense, SenseKey, message, opcode};
 use scsi_target::{
-    BusError, CommandError, DataPhase, LogicalUnit, Phase, Selection, SyncLimits, Target,
-    TargetConfig, TargetPhy,
+    BusDelays, BusError, CommandError, DataPhase, LogicalUnit, Phase, Selection, SyncLimits,
+    Target, TargetConfig, TargetPhy,
 };
 
 /// Initiator side: bytes it will send, tagged with their phase, and a log
@@ -19,6 +19,7 @@ struct Initiator {
     to_target: VecDeque<(Phase, u8)>,
     from_target: Vec<(Phase, Vec<u8>)>,
     mode: (u8, u8, u8),
+    delays: Option<BusDelays>,
     released: bool,
 }
 
@@ -64,6 +65,10 @@ impl TargetPhy for Initiator {
 
     fn set_transfer_mode(&mut self, period: u8, offset: u8, width: u8) {
         self.mode = (period, offset, width);
+    }
+
+    fn set_delays(&mut self, delays: BusDelays) {
+        self.delays = Some(delays);
     }
 
     async fn release(&mut self) {
@@ -145,6 +150,7 @@ fn config() -> TargetConfig {
         }),
         scsi2: true,
         report_unit_attention: false,
+        delays: BusDelays::default(),
     }
 }
 
@@ -526,6 +532,9 @@ fn bus_reset_during_command_leaves_unit_attention() {
         fn set_transfer_mode(&mut self, p: u8, o: u8, w: u8) {
             self.0.set_transfer_mode(p, o, w)
         }
+        fn set_delays(&mut self, d: BusDelays) {
+            self.0.set_delays(d)
+        }
         async fn release(&mut self) {
             self.0.release().await
         }
@@ -558,4 +567,66 @@ fn bus_reset_during_command_leaves_unit_attention() {
         Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
     );
     assert_eq!(ini.sent(Phase::DataIn)[0][13], 0x02);
+}
+
+#[test]
+fn tgt_23_tgt_24_tgt_8_scsi1_host_gets_automatic_delays() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &TUR),
+    );
+    assert_eq!(
+        ini.delays,
+        Some(BusDelays {
+            bus_free: 2,
+            phase_change: 100,
+            data_phase: 400,
+        })
+    );
+}
+
+#[test]
+fn tgt_23_tgt_24_tgt_8_scsi2_host_gets_no_delays() {
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, false)])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.delays, Some(BusDelays::default()));
+}
+
+#[test]
+fn tgt_23_tgt_24_tgt_8_configured_delays_apply_to_every_host() {
+    let configured = BusDelays {
+        bus_free: 7,
+        phase_change: 0,
+        data_phase: 900,
+    };
+    let mut t = Target::new(
+        TargetConfig {
+            delays: configured,
+            ..config()
+        },
+        Disk {
+            ready: true,
+            resets: 0,
+        },
+    );
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, false)])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.delays, Some(configured));
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(
+        ini.delays,
+        Some(BusDelays {
+            bus_free: 7,
+            phase_change: 100,
+            data_phase: 900,
+        })
+    );
 }

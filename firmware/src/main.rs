@@ -14,7 +14,8 @@ use embassy_rp::peripherals::{DMA_CH0, PIO0};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::Timer;
 use scsi_target::{
-    BusError, HostMode, SELECTION_DELAY_AUTO, Selection, Target, TargetConfig, selection_delay_us,
+    BusDelays, BusError, HostMode, SELECTION_DELAY_AUTO, Selection, Target, TargetConfig,
+    selection_delay_us,
 };
 use static_cell::StaticCell;
 use {defmt_rtt as _, panic_probe as _};
@@ -61,6 +62,7 @@ async fn main(_spawner: Spawner) {
         sync: None,
         scsi2: true,
         report_unit_attention: true,
+        delays: BusDelays::default(),
     };
     let mut target = Target::new(config, RamDisk::new(DISK.init([[0; BLOCK]; BLOCKS])));
     let ids = [RAMDISK_ID];
@@ -109,7 +111,9 @@ async fn main(_spawner: Spawner) {
         });
         if let Err(e) = target.run(&mut phy, sel).await {
             warn!("selection by {} ended with {}", sel.initiator, e);
-            if e == BusError::Reset {
+            // TGT-30: a transfer without progress ends in the bus reset
+            // procedure, like RST.
+            if matches!(e, BusError::Reset | BusError::Timeout) {
                 last_mode = None;
                 reset = true;
             }

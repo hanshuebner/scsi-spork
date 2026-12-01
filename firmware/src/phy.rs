@@ -51,10 +51,10 @@ use embassy_rp::peripherals::{
 use embassy_rp::pio::{
     Common, Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
 };
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use fixed::FixedU32;
 use scsi_core::bus;
-use scsi_target::{BusError, Phase, TargetPhy};
+use scsi_target::{BusDelays, BusError, Phase, TargetPhy};
 use spork_pio::{PIO_MAX_HZ, Shift, SmProgram};
 
 use crate::board::v2_desktop as pins;
@@ -135,6 +135,9 @@ pub struct V2TargetPhy<'d> {
     /// A bus reset was reported and RST has not been seen released since.
     rst_held: bool,
     phase: Option<Phase>,
+    /// End of the last handshake of the previous phase or of selection.
+    phase_end: Instant,
+    delays: BusDelays,
     check_parity: bool,
     cycles_100ns: u32,
     words: [u16; CHUNK],
@@ -250,6 +253,8 @@ impl<'d> V2TargetPhy<'d> {
             _sel_negated: sel_negated,
             rst_held: false,
             phase: None,
+            phase_end: Instant::from_ticks(0),
+            delays: BusDelays::default(),
             check_parity: true,
             cycles_100ns: (sys_hz / 10_000_000).max(1),
             words: [0; CHUNK],
@@ -344,6 +349,7 @@ impl<'d> V2TargetPhy<'d> {
         self.cd.set_high();
         self.cd.set_as_output();
         self.phase = None;
+        self.phase_end = Instant::now();
         Ok(atn)
     }
 
@@ -391,6 +397,16 @@ impl<'d> V2TargetPhy<'d> {
             self.send.set_pin_dirs(Direction::Out, &data_refs);
             self.dir.set_high();
         }
+        // TGT-23, TGT-24: host delays before the first REQ, counted from
+        // the end of the previous phase.
+        let mut delay = self.delays.phase_change;
+        if matches!(phase, Phase::DataIn | Phase::DataOut) {
+            delay += self.delays.data_phase;
+        }
+        let ready = self.phase_end + Duration::from_micros(u64::from(delay));
+        if Instant::now() < ready {
+            guarded(Timer::at(ready), &mut self.rst, filter).await?;
+        }
         Ok(())
     }
 
@@ -410,7 +426,9 @@ impl<'d> V2TargetPhy<'d> {
         // the ACK of that byte has been released.
         let tx = &*self.send.tx();
         let _ = tx.stalled();
-        guarded(until(|| tx.empty() && tx.stalled()), &mut self.rst, filter).await
+        guarded(until(|| tx.empty() && tx.stalled()), &mut self.rst, filter).await?;
+        self.phase_end = Instant::now();
+        Ok(())
     }
 
     async fn receive_phase(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
@@ -431,6 +449,7 @@ impl<'d> V2TargetPhy<'d> {
                 parity_ok &= bus::parity_ok(w);
             }
         }
+        self.phase_end = Instant::now();
         if parity_ok || !self.check_parity {
             Ok(())
         } else {
@@ -495,7 +514,18 @@ impl TargetPhy for V2TargetPhy<'_> {
         }
     }
 
+    fn set_delays(&mut self, delays: BusDelays) {
+        self.delays = delays;
+    }
+
     async fn release(&mut self) {
+        // TGT-8: bus free delay from the end of the last phase. A bus reset
+        // during the wait releases the bus at once all the same.
+        let free = self.phase_end + Duration::from_micros(u64::from(self.delays.bus_free));
+        if Instant::now() < free {
+            let filter = self.cycles_100ns * 5;
+            let _ = guarded(Timer::at(free), &mut self.rst, filter).await;
+        }
         self.release_signals();
         // TGT-8: 800 ns before selections count again.
         asm::delay(8 * self.cycles_100ns);

@@ -53,6 +53,41 @@ impl Selection {
     }
 }
 
+/// Host-dependent bus delays, in microseconds. As configuration values
+/// (`BusFreeDelay`, `PhaseChangeDelay`, `DataPhaseDelay`) 0 selects the
+/// automatic value.
+///
+/// The PHY measures each delay from the end of the previous phase, so
+/// processing between phases counts towards it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct BusDelays {
+    /// Before releasing the bus at the end of a connection (TGT-8).
+    pub bus_free: u32,
+    /// Before the first REQ of every new phase (TGT-23).
+    pub phase_change: u32,
+    /// Additionally before the first REQ of DATA IN and DATA OUT (TGT-24).
+    pub data_phase: u32,
+}
+
+impl BusDelays {
+    /// The delays for a connection with a host in `mode`: configured
+    /// values where non-zero, otherwise the SCSI-1 defaults in SCSI-1 mode
+    /// and none in SCSI-2 mode.
+    pub fn for_host(configured: BusDelays, mode: crate::HostMode) -> BusDelays {
+        let scsi1 = mode == crate::HostMode::Scsi1;
+        let pick = |value: u32, scsi1_default: u32| match value {
+            0 if scsi1 => scsi1_default,
+            v => v,
+        };
+        BusDelays {
+            bus_free: pick(configured.bus_free, 2),
+            phase_change: pick(configured.phase_change, 100),
+            data_phase: pick(configured.data_phase, 400),
+        }
+    }
+}
+
 /// `SelectionDelay` value that selects the automatic delay (TGT-13).
 pub const SELECTION_DELAY_AUTO: u8 = 255;
 
@@ -85,6 +120,9 @@ pub trait TargetPhy {
     /// asynchronous. `width_exponent` 1 selects 16-bit transfers.
     fn set_transfer_mode(&mut self, period: u8, offset: u8, width_exponent: u8);
 
-    /// Releases all signals and goes to BUS FREE.
+    /// Sets the host-dependent delays for the current connection.
+    fn set_delays(&mut self, delays: BusDelays);
+
+    /// Waits the bus free delay, releases all signals and goes to BUS FREE.
     async fn release(&mut self);
 }

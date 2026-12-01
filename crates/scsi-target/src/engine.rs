@@ -6,7 +6,7 @@ use scsi_core::message::{self, Length, Message, code};
 use scsi_core::sense::asc;
 use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 
-use crate::phy::{BusError, Phase, Selection, TargetPhy};
+use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
 use crate::unit::{CommandError, DataPhase, LogicalUnit};
 
 /// Initiator slots: IDs 0–15 plus one for selections without an initiator ID.
@@ -42,6 +42,8 @@ pub struct TargetConfig {
     pub scsi2: bool,
     /// Report pending unit attentions (`EnableUnitAttention`, TGT-87).
     pub report_unit_attention: bool,
+    /// Configured bus delays; 0 selects the automatic value.
+    pub delays: BusDelays,
 }
 
 /// How a MESSAGE OUT phase ended.
@@ -147,6 +149,7 @@ impl<L: LogicalUnit> Target<L> {
         } else {
             HostMode::Scsi1
         };
+        phy.set_delays(BusDelays::for_host(self.config.delays, self.mode));
         let mut lun = None;
         if sel.atn {
             if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
