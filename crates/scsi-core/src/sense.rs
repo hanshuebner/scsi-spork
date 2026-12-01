@@ -46,10 +46,13 @@ pub mod asc {
     pub const SETMARK_DETECTED: Asc = Asc::new(0x00, 0x03);
     pub const BEGINNING_OF_PARTITION_MEDIUM_DETECTED: Asc = Asc::new(0x00, 0x04);
     pub const END_OF_DATA_DETECTED: Asc = Asc::new(0x00, 0x05);
+    pub const NO_SEEK_COMPLETE: Asc = Asc::new(0x02, 0x00);
     pub const LUN_NOT_READY_CAUSE_NOT_REPORTABLE: Asc = Asc::new(0x04, 0x00);
     pub const LUN_NOT_READY_INITIALIZING_COMMAND_REQUIRED: Asc = Asc::new(0x04, 0x02);
     pub const WRITE_ERROR: Asc = Asc::new(0x0C, 0x00);
+    pub const WRITE_ERROR_AUTO_REALLOCATION_FAILED: Asc = Asc::new(0x0C, 0x02);
     pub const UNRECOVERED_READ_ERROR: Asc = Asc::new(0x11, 0x00);
+    pub const PARAMETER_LIST_LENGTH_ERROR: Asc = Asc::new(0x1A, 0x00);
     pub const MISCOMPARE_DURING_VERIFY: Asc = Asc::new(0x1D, 0x00);
     pub const INVALID_COMMAND_OPERATION_CODE: Asc = Asc::new(0x20, 0x00);
     pub const LBA_OUT_OF_RANGE: Asc = Asc::new(0x21, 0x00);
@@ -62,6 +65,7 @@ pub mod asc {
     pub const POWER_ON_OCCURRED: Asc = Asc::new(0x29, 0x01);
     pub const SCSI_BUS_RESET_OCCURRED: Asc = Asc::new(0x29, 0x02);
     pub const BUS_DEVICE_RESET_FUNCTION_OCCURRED: Asc = Asc::new(0x29, 0x03);
+    pub const PARAMETERS_CHANGED: Asc = Asc::new(0x2A, 0x00);
     pub const MODE_PARAMETERS_CHANGED: Asc = Asc::new(0x2A, 0x01);
     pub const INCOMPATIBLE_MEDIUM_INSTALLED: Asc = Asc::new(0x30, 0x00);
     pub const SAVING_PARAMETERS_NOT_SUPPORTED: Asc = Asc::new(0x39, 0x00);

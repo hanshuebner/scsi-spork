@@ -1233,6 +1233,7 @@ dependencies = [
  "defmt",
  "embassy-futures",
  "scsi-core",
+ "scsi-target",
 ]
 
 [[package]]

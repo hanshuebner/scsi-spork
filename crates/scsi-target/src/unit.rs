@@ -1,8 +1,10 @@
 //! Logical units: the device personalities behind a target.
 
 use scsi_core::inquiry::StandardInquiry;
-use scsi_core::{Cdb, Sense, Status};
+use scsi_core::{Asc, Cdb, Sense, Status};
 
+use crate::HostMode;
+use crate::mode::{ModeParameters, ModeSelect};
 use crate::phy::BusError;
 
 /// How a command failed.
@@ -54,6 +56,23 @@ pub trait LogicalUnit {
     /// Standard INQUIRY data.
     fn inquiry(&self) -> StandardInquiry<'_>;
 
+    /// Standard INQUIRY data for a host in `mode`; units whose INQUIRY
+    /// data depends on the host mode (TGT-97 byte 3) override this.
+    fn inquiry_for(&self, _mode: HostMode) -> StandardInquiry<'_> {
+        self.inquiry()
+    }
+
+    /// Called after a successful INQUIRY (TGT-103), e.g. to close the tray
+    /// of an ejected medium (DSK-83).
+    fn after_inquiry(&mut self) {}
+
+    /// A unit attention the unit raised since the last call, e.g. a medium
+    /// change (DSK-81). The engine queues it for every initiator before
+    /// dispatching the next command.
+    fn take_unit_attention(&mut self) -> Option<Asc> {
+        None
+    }
+
     /// Readiness for TEST UNIT READY and media access (TGT-75).
     fn ready(&mut self) -> Result<(), Sense>;
 
@@ -74,4 +93,34 @@ pub trait LogicalUnit {
 
     /// Abandons transfer state after ABORT, BUS DEVICE RESET or bus reset.
     fn reset(&mut self) {}
+
+    /// Clears device state that a bus reset or BUS DEVICE RESET clears,
+    /// such as medium removal locks (DSK-73a). Called after [`reset`].
+    ///
+    /// [`reset`]: LogicalUnit::reset
+    fn device_reset(&mut self) {}
+
+    /// Device-specific mode parameters (TGT-133, TGT-134); `None` leaves
+    /// MODE SENSE and MODE SELECT to the unsupported-command rule.
+    fn mode_parameters(&self) -> Option<ModeParameters> {
+        None
+    }
+
+    /// Writes the current values of the device-specific page `code`
+    /// (05h floppy, 2Fh Zip, 0Dh/0Eh/2Ah optical, 10h tape) into `out`
+    /// and returns its length including the 2-byte header, or 0 when the
+    /// unit has no such page.
+    fn mode_page(&self, _ctx: &Context, _code: u8, _out: &mut [u8]) -> usize {
+        0
+    }
+
+    /// Validates a MODE SELECT page the framework does not own; the
+    /// default accepts and ignores it (TGT-143).
+    fn check_mode_page(&self, _page: &[u8]) -> Result<(), Sense> {
+        Ok(())
+    }
+
+    /// Applies a validated MODE SELECT parameter list (TGT-139): a new
+    /// block size, tape buffered mode and density, device pages.
+    fn apply_mode_select(&mut self, _select: &ModeSelect<'_>) {}
 }

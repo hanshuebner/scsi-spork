@@ -6,6 +6,7 @@ use scsi_core::message::{self, Length, Message, code};
 use scsi_core::sense::asc;
 use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 
+use crate::mode::{self, ModeParameters, SelectRequest, SenseRequest};
 use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
 use crate::unit::{CommandError, Context, DataPhase, LogicalUnit};
 
@@ -120,6 +121,7 @@ impl<L: LogicalUnit> Target<L> {
         self.width = 0;
         self.sdtr_reply_pending = false;
         self.unit.reset();
+        self.unit.device_reset();
     }
 
     /// Runs one selection from the end of the selection phase to bus free.
@@ -191,6 +193,12 @@ impl<L: LogicalUnit> Target<L> {
                     Status::CheckCondition
                 }
                 Err(CommandError::Status(s)) => s,
+                // TGT-147: a DATA OUT parity error ends the command.
+                Err(CommandError::Bus(BusError::Parity)) => {
+                    self.sense[slot] =
+                        Some(Sense::new(SenseKey::AbortedCommand, asc::SCSI_PARITY_ERROR));
+                    Status::CheckCondition
+                }
                 Err(CommandError::Bus(e)) => return Err(e),
             };
             if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
@@ -328,6 +336,9 @@ impl<L: LogicalUnit> Target<L> {
         cdb: &Cdb<'_>,
     ) -> Result<(), CommandError> {
         let op = cdb.opcode();
+        if let Some(a) = self.unit.take_unit_attention() {
+            self.post_unit_attention(a);
+        }
         if op != opcode::REQUEST_SENSE {
             self.sense[slot] = None;
         }
@@ -356,6 +367,18 @@ impl<L: LogicalUnit> Target<L> {
             Err(CommandError::Unsupported) => {}
             done => return done,
         }
+        // TGT-73 step 16.
+        if let Some(params) = self.unit.mode_parameters() {
+            match op {
+                opcode::MODE_SENSE_6 | opcode::MODE_SENSE_10 => {
+                    return self.mode_sense(phy, &ctx, &params, cdb).await;
+                }
+                opcode::MODE_SELECT_6 | opcode::MODE_SELECT_10 => {
+                    return self.mode_select(phy, &params, cdb).await;
+                }
+                _ => {}
+            }
+        }
         // TGT-73 steps 18 and 19, TGT-75.
         self.unit.ready()?;
         if op == opcode::TEST_UNIT_READY {
@@ -382,11 +405,63 @@ impl<L: LogicalUnit> Target<L> {
             (n, _) => n,
         };
         let mut buf = [0u8; 256];
-        let n = self.unit.inquiry().encode(&mut buf[..alloc]);
+        let n = self.unit.inquiry_for(self.mode).encode(&mut buf[..alloc]);
         if lun != 0 {
             buf[0] = UNSUPPORTED_LUN;
         }
         phy.send(Phase::DataIn, &buf[..n]).await?;
+        self.unit.after_inquiry();
+        Ok(())
+    }
+
+    /// MODE SENSE(6)/(10) (TGT-131 to TGT-138).
+    async fn mode_sense<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        ctx: &Context,
+        params: &ModeParameters,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        let req = SenseRequest::parse(cdb)?;
+        let mut buf = [0u8; mode::SENSE_BUFFER];
+        let unit = &self.unit;
+        let n = mode::mode_sense(
+            &req,
+            params,
+            self.mode,
+            self.config.report_unit_attention,
+            &mut buf,
+            |code, out| unit.mode_page(ctx, code, out),
+        )?;
+        let n = n.min(req.allocation);
+        if n > 0 {
+            phy.send(Phase::DataIn, &buf[..n]).await?;
+        }
+        Ok(())
+    }
+
+    /// MODE SELECT(6)/(10) (TGT-139 to TGT-144).
+    async fn mode_select<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        params: &ModeParameters,
+        cdb: &Cdb<'_>,
+    ) -> Result<(), CommandError> {
+        let req = SelectRequest::parse(cdb);
+        if req.length == 0 {
+            return Ok(());
+        }
+        if req.length > mode::SELECT_BUFFER {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
+        let mut buf = [0u8; mode::SELECT_BUFFER];
+        let list = &mut buf[..req.length];
+        phy.receive(Phase::DataOut, list).await?;
+        let unit = &self.unit;
+        let select = mode::mode_select(req.ten, list, params.variable_blocks, |page| {
+            unit.check_mode_page(page)
+        })?;
+        self.unit.apply_mode_select(&select);
         Ok(())
     }
 

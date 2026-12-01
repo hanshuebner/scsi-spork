@@ -15,6 +15,19 @@ Questions raised while implementing, with the source that resolved them.
   RP2040 meets a shorter period than TGT-38 lists, or the PLT-160 target
   for the RP2040 becomes the measured value. The integration rig reports
   throughput against both until then.
+- OQ-TGT-2 (target-core TGT-139): MODE SELECT(10) allows parameter lists
+  up to 65535 bytes, and TGT-139 sets no upper bound. Resolved from SCSI-2
+  8.2.8 and 8.3.3: the longest list a direct-access device accepts is the
+  header, one block descriptor and its mode pages, well below 512 bytes.
+  A parameter list length above 512 bytes ends the command before the data
+  phase with CHECK CONDITION `5/24/00` (INVALID FIELD IN CDB, the parameter
+  list length field).
+- OQ-TGT-3 (target-core TGT-128): page 3Fh under the PC-9801-55 quirk
+  "returns only pages 01h, 03h, 04h plus device pages"; the preset turns
+  SCSI-2 off, but `EnableSCSI2=Yes` can turn it back on. Resolved: the
+  all-pages response under the quirk leaves out 07h, 08h, 0Ah and 0Ch as
+  well, matching the page list TGT-128 states; requested individually they
+  follow the SCSI-2 mode rule of TGT-136.
 
 ## Product decisions
 

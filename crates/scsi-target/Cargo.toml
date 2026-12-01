@@ -10,9 +10,13 @@ rust-version.workspace = true
 [dependencies]
 scsi-core.workspace = true
 defmt = { workspace = true, optional = true }
+embassy-futures = { workspace = true, optional = true }
 
 [dev-dependencies]
 embassy-futures.workspace = true
+scsi-target = { path = ".", features = ["mock"] }
 
 [features]
 defmt = ["dep:defmt", "scsi-core/defmt"]
+# Scripted initiator for host tests (needs std).
+mock = ["dep:embassy-futures"]

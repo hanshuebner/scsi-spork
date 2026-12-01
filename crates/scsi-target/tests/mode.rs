@@ -1,0 +1,537 @@
+//! MODE SENSE and MODE SELECT framework through the engine
+//! (docs/requirements/target-core.md section 14).
+
+use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
+use scsi_core::sense::asc;
+use scsi_core::{Cdb, Sense, SenseKey, message};
+use scsi_target::mock::{Initiator, select};
+use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters, ModeSelect};
+use scsi_target::{
+    BusDelays, CommandError, Context, DataPhase, LogicalUnit, Phase, Target, TargetConfig,
+};
+
+struct Unit {
+    block_size: u32,
+    options: ModeOptions,
+    device_page: bool,
+    reject_page_0e: bool,
+    applied: u32,
+}
+
+impl LogicalUnit for Unit {
+    fn inquiry(&self) -> StandardInquiry<'_> {
+        StandardInquiry {
+            device_type: device_type::DIRECT_ACCESS,
+            removable: false,
+            device_type_modifier: 0,
+            version: 2,
+            response_format: 2,
+            capabilities: Capabilities::default(),
+            vendor: b"SPORK",
+            product: b"MODE",
+            revision: b"0.1",
+            vendor_specific: &[],
+        }
+    }
+
+    fn ready(&mut self) -> Result<(), Sense> {
+        Ok(())
+    }
+
+    async fn execute<D: DataPhase>(
+        &mut self,
+        _ctx: &Context,
+        _cdb: &Cdb<'_>,
+        _data: &mut D,
+    ) -> Result<(), CommandError> {
+        Err(CommandError::Unsupported)
+    }
+
+    fn mode_parameters(&self) -> Option<ModeParameters> {
+        Some(ModeParameters {
+            peripheral_type: 0,
+            medium_type: 0x1E,
+            device_specific: 0x80,
+            density: 0,
+            block_size: self.block_size,
+            blocks: 0x0123_4567 * 512 / u64::from(self.block_size),
+            geometry: Some(ModeGeometry {
+                heads: 16,
+                sectors_per_track: 63,
+            }),
+            notch_page: true,
+            variable_blocks: false,
+            options: self.options,
+        })
+    }
+
+    fn mode_page(&self, _ctx: &Context, code: u8, out: &mut [u8]) -> usize {
+        if self.device_page && code == 0x05 {
+            out[..4].copy_from_slice(&[0x05, 0x02, 0xAB, 0xCD]);
+            4
+        } else {
+            0
+        }
+    }
+
+    fn check_mode_page(&self, page: &[u8]) -> Result<(), Sense> {
+        if self.reject_page_0e && page[0] & 0x3F == 0x0E {
+            Err(Sense::new(
+                SenseKey::IllegalRequest,
+                asc::INVALID_FIELD_IN_PARAMETER_LIST,
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn apply_mode_select(&mut self, select: &ModeSelect<'_>) {
+        self.applied += 1;
+        if let Some(size) = select.block_size {
+            self.block_size = size;
+        }
+    }
+}
+
+fn unit() -> Unit {
+    Unit {
+        block_size: 512,
+        options: ModeOptions::default(),
+        device_page: false,
+        reject_page_0e: false,
+        applied: 0,
+    }
+}
+
+fn target_with(u: Unit, unit_attention: bool) -> Target<Unit> {
+    Target::new(
+        TargetConfig {
+            id: 2,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: unit_attention,
+            delays: BusDelays::default(),
+        },
+        u,
+    )
+}
+
+fn target(u: Unit) -> Target<Unit> {
+    target_with(u, false)
+}
+
+/// A SCSI-2 host: selection with ATN and IDENTIFY.
+fn scsi2() -> Initiator {
+    Initiator::default().send(Phase::MessageOut, &[message::identify(0, false)])
+}
+
+fn sense_of(t: &mut Target<Unit>) -> (u8, u8, u8) {
+    let ini = select(t, Initiator::default().command(&[0x03, 0, 0, 0, 18, 0]));
+    let s = ini.data_in();
+    (s[2] & 0x0F, s[12], s[13])
+}
+
+/// Page codes of a MODE SENSE(6) response without block descriptor.
+fn page_codes(d: &[u8], start: usize) -> Vec<u8> {
+    let mut codes = Vec::new();
+    let mut i = start;
+    while i < d.len() {
+        codes.push(d[i] & 0x3F);
+        i += 2 + usize::from(d[i + 1]);
+    }
+    codes
+}
+
+#[test]
+fn tgt_132_tgt_134_header_and_block_descriptor() {
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0, 0x01, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    assert_eq!(d.len(), 4 + 8 + 12);
+    assert_eq!(&d[..4], &[23, 0x1E, 0x80, 8]);
+    assert_eq!(&d[4..12], &[0, 0, 0, 0, 0, 0, 0x02, 0x00]);
+    assert_eq!(&d[12..15], &[0x01, 0x0A, 0x26]);
+    assert_eq!(ini.status(), [0x00]);
+}
+
+#[test]
+fn tgt_132_mode_sense_10_header() {
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x5A, 0x08, 0x01, 0, 0, 0, 0, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    assert_eq!(d.len(), 8 + 12);
+    assert_eq!(&d[..8], &[0, 18, 0x1E, 0x80, 0, 0, 0, 0]);
+}
+
+#[test]
+fn tgt_136_dsk_91_all_pages_order_scsi2() {
+    let mut u = unit();
+    u.device_page = true;
+    u.options = ModeOptions {
+        apple: true,
+        toolbox: true,
+        pc98: false,
+    };
+    let ini = select(
+        &mut target(u),
+        scsi2().command(&[0x1A, 0x08, 0x3F, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    assert_eq!(
+        page_codes(&d, 4),
+        vec![
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x30, 0x31, 0x00
+        ]
+    );
+    assert_eq!(usize::from(d[0]) + 1, d.len());
+}
+
+#[test]
+fn tgt_136_scsi1_host_gets_short_pages_and_no_scsi2_pages() {
+    let ini = select(
+        &mut target(unit()),
+        Initiator::default().command(&[0x1A, 0x08, 0x3F, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    assert_eq!(page_codes(&d, 4), vec![0x01, 0x02, 0x03, 0x04, 0x00]);
+    assert_eq!(&d[4..12], &[0x01, 0x06, 0x26, 0, 0, 0, 0, 0xFF]);
+    assert_eq!(&d[12..14], &[0x02, 0x0A]);
+    // Page 04h in its 20-byte SCSI-1 form.
+    assert_eq!(&d[48..50], &[0x04, 0x12]);
+    // Page 08h requested directly from a SCSI-1 host is unavailable.
+    let mut t = target(unit());
+    let ini = select(
+        &mut t,
+        Initiator::default().command(&[0x1A, 0x08, 0x08, 0, 255, 0]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
+}
+
+#[test]
+fn tgt_136_dsk_92_page_03_and_04_content() {
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0x08, 0x03, 0, 255, 0]),
+    );
+    let p = &ini.data_in()[4..];
+    assert_eq!(p.len(), 24);
+    assert_eq!(&p[..2], &[0x83, 0x16]);
+    assert_eq!(&p[10..16], &[0, 63, 0x02, 0x00, 0x00, 0x01]);
+    assert_eq!(p[20], 0xC0);
+
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0x08, 0x04, 0, 255, 0]),
+    );
+    let p = &ini.data_in()[4..];
+    // 0x01234567 blocks / (16 × 63) = 18 937 = 0x49F9 cylinders.
+    let cyl = [0x00, 0x49, 0xF9];
+    assert_eq!(&p[..2], &[0x04, 0x16]);
+    assert_eq!(&p[2..5], &cyl);
+    assert_eq!(p[5], 16);
+    assert_eq!(&p[6..9], &cyl);
+    assert_eq!(&p[9..12], &cyl);
+    assert_eq!(&p[12..14], &[0x00, 0x01]);
+    assert_eq!(&p[20..22], &[0x15, 0x18]);
+}
+
+#[test]
+fn tgt_135_dsk_90_changeable_values() {
+    let mut u = unit();
+    u.options.apple = true;
+    let ini = select(
+        &mut target(u),
+        scsi2().command(&[0x1A, 0x08, 0x7F, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    let mut i = 4;
+    while i < d.len() {
+        let len = 2 + usize::from(d[i + 1]);
+        let body = &d[i + 2..i + len];
+        if d[i] & 0x3F == 0x03 {
+            assert_eq!(&body[10..12], &[0xFF, 0xFF]);
+            assert!(body[..10].iter().chain(&body[12..]).all(|&b| b == 0));
+        } else {
+            assert!(body.iter().all(|&b| b == 0), "page {:02X}", d[i]);
+        }
+        i += len;
+    }
+    // Page 00h is among them.
+    assert_eq!(*page_codes(&d, 4).last().unwrap(), 0x00);
+}
+
+#[test]
+fn tgt_135_default_and_saved_values_are_current() {
+    for pc in [0x80, 0xC0] {
+        let ini = select(
+            &mut target(unit()),
+            scsi2().command(&[0x1A, 0x08, pc | 0x01, 0, 255, 0]),
+        );
+        assert_eq!(&ini.data_in()[4..7], &[0x01, 0x0A, 0x26]);
+    }
+}
+
+#[test]
+fn tgt_136_page_00_reports_unit_attention_setting() {
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0x08, 0x00, 0, 255, 0]),
+    );
+    assert_eq!(&ini.data_in()[4..], &[0x00, 0x02, 0x90, 0x00]);
+    let mut t = target_with(unit(), true);
+    // Consume the power-on unit attention.
+    select(&mut t, scsi2().command(&[0, 0, 0, 0, 0, 0]));
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x00, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[4..], &[0x00, 0x02, 0x80, 0x00]);
+}
+
+#[test]
+fn tgt_136_page_38_only_when_requested() {
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0x08, 0x38, 0, 255, 0]),
+    );
+    let p = &ini.data_in()[4..];
+    assert_eq!(p.len(), 16);
+    assert_eq!(&p[..2], &[0x38, 0x0E]);
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0x08, 0x3F, 0, 255, 0]),
+    );
+    assert!(!page_codes(&ini.data_in(), 4).contains(&0x38));
+}
+
+#[test]
+fn tgt_136_apple_and_toolbox_pages() {
+    let mut u = unit();
+    u.options.apple = true;
+    u.options.toolbox = true;
+    let mut t = target(u);
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x30, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[4..], b"\x30\x16APPLE COMPUTER, INC   ");
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x31, 0, 255, 0]));
+    let p = &ini.data_in()[4..];
+    assert_eq!(p.len(), 44);
+    assert_eq!(&p[2..10], b"BlueSCSI");
+    assert_eq!(p[43], 0);
+    // Without the quirk and the Toolbox, both pages are unavailable.
+    let mut t = target(unit());
+    select(&mut t, scsi2().command(&[0x1A, 0x08, 0x30, 0, 255, 0]));
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
+}
+
+#[test]
+fn tgt_128_tgt_129_tgt_130_pc9801_55() {
+    let mut u = unit();
+    u.device_page = true;
+    u.options = ModeOptions {
+        apple: false,
+        toolbox: true,
+        pc98: true,
+    };
+    let mut t = target(u);
+    let ini = select(
+        &mut t,
+        Initiator::default().command(&[0x1A, 0, 0x3F, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    // Block count = capacity, clamped to FFFFFFh.
+    assert_eq!(&d[4..12], &[0, 0xFF, 0xFF, 0xFF, 0, 0, 0x02, 0x00]);
+    assert_eq!(page_codes(&d, 12), vec![0x01, 0x03, 0x04, 0x05]);
+    // Page 03h: tracks per zone = heads, interleave 0.
+    let p3 = &d[20..44];
+    assert_eq!(&p3[2..4], &[0, 16]);
+    assert_eq!(&p3[14..16], &[0, 0]);
+    // Pages 00h and 02h are unavailable, 31h is returned on request.
+    for page in [0x00, 0x02] {
+        let ini = select(
+            &mut t,
+            Initiator::default().command(&[0x1A, 0x08, page, 0, 255, 0]),
+        );
+        assert_eq!(ini.status(), [0x02]);
+    }
+    let ini = select(
+        &mut t,
+        Initiator::default().command(&[0x1A, 0x08, 0x31, 0, 255, 0]),
+    );
+    assert_eq!(ini.data_in()[4], 0x31);
+}
+
+#[test]
+fn tgt_131_subpage_and_unknown_page_rejected() {
+    let mut t = target(unit());
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0, 0x01, 0x01, 255, 0]));
+    assert_eq!(ini.status(), [0x02]);
+    assert!(ini.data_in().is_empty());
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0, 0x1B, 0, 255, 0]));
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
+}
+
+#[test]
+fn tgt_138_allocation_length_truncates() {
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0, 0x3F, 0, 7, 0]),
+    );
+    let d = ini.data_in();
+    assert_eq!(d.len(), 7);
+    assert!(d[0] > 7);
+    let ini = select(
+        &mut target(unit()),
+        scsi2().command(&[0x1A, 0, 0x3F, 0, 0, 0]),
+    );
+    assert!(ini.data_in().is_empty());
+    assert_eq!(ini.status(), [0x00]);
+}
+
+fn mode_select6(list: &[u8]) -> Initiator {
+    scsi2()
+        .command(&[0x15, 0x10, 0, 0, list.len() as u8, 0])
+        .data(list)
+}
+
+fn page3(bytes_per_sector: u16, len: u8) -> Vec<u8> {
+    let mut p = vec![0u8; 2 + usize::from(len)];
+    p[0] = 0x03;
+    p[1] = len;
+    if p.len() >= 14 {
+        p[12..14].copy_from_slice(&bytes_per_sector.to_be_bytes());
+    }
+    p
+}
+
+#[test]
+fn tgt_139_zero_length_has_no_data_phase() {
+    let mut t = target(unit());
+    let ini = select(&mut t, scsi2().command(&[0x15, 0x10, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(t.unit().applied, 0);
+}
+
+#[test]
+fn tgt_142_dsk_94_block_descriptor_sets_block_size() {
+    let mut t = target(unit());
+    let ini = select(
+        &mut t,
+        mode_select6(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(t.unit().block_size, 1024);
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0, 0x01, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[9..12], &[0, 0x04, 0x00]);
+}
+
+#[test]
+fn tgt_142_dsk_94_block_size_out_of_range() {
+    for size in [32u32, 9000] {
+        let mut t = target(unit());
+        let b = size.to_be_bytes();
+        let ini = select(
+            &mut t,
+            mode_select6(&[0, 0, 0, 8, 0, 0, 0, 0, 0, b[1], b[2], b[3]]),
+        );
+        assert_eq!(ini.status(), [0x02]);
+        assert_eq!(t.unit().block_size, 512);
+        assert_eq!(sense_of(&mut t), (0x05, 0x26, 0x00));
+    }
+}
+
+#[test]
+fn tgt_140_dsk_93_length_errors() {
+    for list in [
+        vec![0u8, 0, 0],
+        vec![0, 0, 0, 8, 0, 0, 0, 0],
+        vec![0, 0, 0, 0, 0x01, 0x0A, 0, 0],
+        vec![0, 0, 0, 0, 0x08],
+    ] {
+        let mut t = target(unit());
+        let ini = select(&mut t, mode_select6(&list));
+        assert_eq!(ini.status(), [0x02], "{list:?}");
+        assert_eq!(sense_of(&mut t), (0x05, 0x1A, 0x00));
+    }
+}
+
+#[test]
+fn tgt_143_dsk_95_page_03_sets_block_size() {
+    let mut t = target(unit());
+    let mut list = vec![0u8, 0, 0, 0];
+    list.extend(page3(256, 0x16));
+    let ini = select(&mut t, mode_select6(&list));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(t.unit().block_size, 256);
+}
+
+#[test]
+fn tgt_143_dsk_95_page_03_invalid() {
+    for page in [page3(512, 0x14), page3(16384, 0x16)] {
+        let mut t = target(unit());
+        let mut list = vec![0u8, 0, 0, 0];
+        list.extend(page);
+        select(&mut t, mode_select6(&list));
+        assert_eq!(sense_of(&mut t), (0x05, 0x26, 0x00));
+    }
+}
+
+#[test]
+fn tgt_139_failed_select_changes_nothing() {
+    // A valid block descriptor followed by an invalid page 03h.
+    let mut t = target(unit());
+    let mut list = vec![0u8, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00];
+    list.extend(page3(1, 0x16));
+    let ini = select(&mut t, mode_select6(&list));
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(t.unit().block_size, 512);
+    assert_eq!(t.unit().applied, 0);
+    // A page the unit rejects after a valid page 03h.
+    let mut u = unit();
+    u.reject_page_0e = true;
+    let mut t = target(u);
+    let mut list = vec![0u8, 0, 0, 0];
+    list.extend(page3(1024, 0x16));
+    list.extend([0x0E, 0x02, 0, 0]);
+    select(&mut t, mode_select6(&list));
+    assert_eq!(t.unit().block_size, 512);
+    assert_eq!(sense_of(&mut t), (0x05, 0x26, 0x00));
+}
+
+#[test]
+fn tgt_143_page_00_ends_parsing_and_others_are_ignored() {
+    let mut t = target(unit());
+    let mut list = vec![0u8, 0, 0, 0, 0x08, 0x02, 0x01, 0x00];
+    list.extend([0x00, 0xFF, 0x12]);
+    let ini = select(&mut t, mode_select6(&list));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(t.unit().applied, 1);
+}
+
+#[test]
+fn tgt_139_mode_select_10() {
+    let mut t = target(unit());
+    let list = [0u8, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x08, 0x00];
+    let ini = select(
+        &mut t,
+        scsi2()
+            .command(&[0x55, 0x10, 0, 0, 0, 0, 0, 0, list.len() as u8, 0])
+            .data(&list),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(t.unit().block_size, 2048);
+}
+
+#[test]
+fn tgt_147_parity_error_in_mode_select_data() {
+    let mut t = target(unit());
+    let mut ini = mode_select6(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]);
+    ini.data_out_parity_error_at = Some(3);
+    let ini = select(&mut t, ini);
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(t.unit().block_size, 512);
+    assert_eq!(sense_of(&mut t), (0x0B, 0x47, 0x00));
+}
