@@ -143,11 +143,12 @@ lands.
      FORMAT UNIT, SEEK, PREVENT ALLOW, READ DEFECT DATA, START STOP UNIT,
      eject and reinsert with medium-change unit attention, mode pages 05h
      and 2Fh, INQUIRY data, Zip, OMTI and Xebec vendor commands (DSK-1 to
-     DSK-11, DSK-48 to DSK-98). Geometry, VHD footer validation and the
-     Mac image check are functions over bytes.
+     DSK-11, DSK-48 to DSK-98), read-ahead after a READ into the transfer
+     buffer (DSK-99). Geometry, VHD footer validation and the Mac image
+     check are functions over bytes.
    - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges) and
      the firmware wiring of the disk (eject buttons, LED blink, next image
-     on eject, log lines for the `Events`); read prefetch (DSK-99); READ
+     on eject, log lines for the `Events`); READ
      BUFFER/WRITE BUFFER (TGT-107 to TGT-110, with the firmware's shared
      data buffer); the AS/400 and EWSD target-core quirks; first boot of a
      real host.

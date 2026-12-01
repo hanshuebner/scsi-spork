@@ -250,6 +250,11 @@ async fn main(_spawner: Spawner) {
             textlog::flush();
             continue;
         }
+        // DSK-99: the disk of the last READ reads ahead, a piece at a time
+        // while no selection or reset is on the bus.
+        if !phy.bus_wanted() && unit::read_ahead(targets.targets) {
+            continue;
+        }
         #[cfg(feature = "rp2350")]
         let web_request = web::wait();
         #[cfg(feature = "rp2040")]

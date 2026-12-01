@@ -367,6 +367,9 @@ async fn run_load(
         );
         match config {
             UnitConfig::Disk(config) => {
+                if config.prefetch_bytes == 0 {
+                    log_info!("---- Read prefetch disabled");
+                }
                 if let Some(img) = open(&vol, handle, &slot).await {
                     targets.push_disk(target, config, img);
                 }

@@ -36,6 +36,12 @@ const SLOW_DELAY_US: u32 = 10_000;
 /// Seek delay otherwise (DSK-72).
 const SEEK_DELAY_US: u32 = 10;
 
+/// Most bytes read ahead after a READ (DSK-99, `PrefetchBytes`).
+pub const PREFETCH_MAX: u32 = 8192;
+/// Bytes read ahead per [`Disk::read_ahead`] call, so the caller can
+/// answer a selection between the pieces.
+const PREFETCH_PIECE: usize = 4096;
+
 /// Room for `<platform name>v<firmware version>` and the Toolbox API
 /// version byte (DSK-10).
 const FIRMWARE_ID_MAX: usize = 63;
@@ -87,6 +93,9 @@ pub struct DiskConfig {
     pub reinsert_on_inquiry: bool,
     /// `StartEjected`: a removable medium starts ejected.
     pub start_ejected: bool,
+    /// `PrefetchBytes`: bytes read ahead after a READ, up to
+    /// [`PREFETCH_MAX`]; 0 turns read-ahead off (DSK-99).
+    pub prefetch_bytes: u32,
 }
 
 impl DiskConfig {
@@ -114,6 +123,7 @@ impl DiskConfig {
             reinsert_after_eject: device.reinsert_after_eject,
             reinsert_on_inquiry: device.reinsert_cd_on_inquiry,
             start_ejected: device.start_ejected,
+            prefetch_bytes: device.prefetch_bytes,
         }
     }
 }
@@ -136,12 +146,32 @@ pub struct Events {
 /// commands at the same time may share one buffer through a handle.
 pub trait Buffer {
     fn bytes(&mut self) -> &mut [u8];
+
+    /// Changes whenever the buffer may have been written through another
+    /// handle since the last [`bytes`](Buffer::bytes) of this one. A disk
+    /// keeps read-ahead data in the buffer only while it stays the same
+    /// (DSK-99). A buffer that only its disk uses keeps it constant.
+    fn generation(&self) -> u32 {
+        0
+    }
 }
 
 impl<const N: usize> Buffer for [u8; N] {
     fn bytes(&mut self) -> &mut [u8] {
         self
     }
+}
+
+/// Image bytes `start..start + len` read ahead into the start of the
+/// transfer buffer, which [`Disk::read_ahead`] fills up to `want` bytes
+/// (DSK-99). `generation` is the buffer's generation after the last use by
+/// this disk.
+#[derive(Clone, Copy, Debug)]
+struct ReadAhead {
+    start: u64,
+    len: usize,
+    want: usize,
+    generation: u32,
 }
 
 /// A direct-access device on an image, with transfer buffer `B`.
@@ -160,6 +190,7 @@ pub struct Disk<S, T, B = [u8; 8192]> {
     geometry_checked: bool,
     firmware_tail: [u8; FIRMWARE_ID_MAX + 1],
     firmware_tail_len: usize,
+    ahead: Option<ReadAhead>,
     buf: B,
 }
 
@@ -199,6 +230,66 @@ async fn write_overlapped<S: ImageStore, D: DataPhase>(
         written.map_err(|e| write_error(e, pos / bs))?;
         received.map_err(|e| data_out_error(e, at / bs))?;
         core::mem::swap(&mut cur, &mut next);
+        pos = at;
+        len = next_len;
+    }
+}
+
+/// READ data phases from `pos` to `end`, pieces in the halves of `buf` in
+/// turn: the image reads the next piece while the bus sends the current
+/// one (PLT-060). A block larger than half the buffer goes alone through
+/// the whole buffer. `hit` is the range of `buf` that already holds the
+/// data from `pos` on, read ahead into the first half (DSK-99).
+async fn read_pieces<S: ImageStore, D: DataPhase>(
+    image: &mut S,
+    buf: &mut [u8],
+    data: &mut D,
+    mut pos: u64,
+    end: u64,
+    bs: u64,
+    hit: Option<(usize, usize)>,
+) -> Result<(), CommandError> {
+    let half = buf.len() / 2;
+    let (size, (mut cur, mut next)) = if bs as usize <= half {
+        (half, buf.split_at_mut(half))
+    } else {
+        (buf.len(), (buf, &mut [][..]))
+    };
+    let (mut from, mut len) = match hit {
+        Some((from, to)) if to <= half => (from, (to - from).min((end - pos) as usize)),
+        _ => {
+            let len = piece_len(bs, size, end - pos);
+            image
+                .read(pos, &mut cur[..len])
+                .await
+                .map_err(|e| read_error(e, pos / bs))?;
+            (0, len)
+        }
+    };
+    loop {
+        let at = pos + len as u64;
+        let piece = &cur[from..from + len];
+        if at >= end {
+            data.data_in(piece).await?;
+            return Ok(());
+        }
+        let next_len = piece_len(bs, size, end - at);
+        if next.is_empty() {
+            data.data_in(piece).await?;
+            image
+                .read(at, &mut cur[..next_len])
+                .await
+                .map_err(|e| read_error(e, at / bs))?;
+        } else {
+            // The image read goes first: it starts its transfer before the
+            // bus send takes over.
+            let (read, sent) =
+                join(image.read(at, &mut next[..next_len]), data.data_in(piece)).await;
+            sent?;
+            read.map_err(|e| read_error(e, at / bs))?;
+            core::mem::swap(&mut cur, &mut next);
+        }
+        from = 0;
         pos = at;
         len = next_len;
     }
@@ -304,6 +395,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             firmware_tail,
             // The Toolbox API version byte (0) follows the string.
             firmware_tail_len: len + 1,
+            ahead: None,
             buf,
         }
     }
@@ -329,13 +421,17 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         self.image.as_ref()
     }
 
+    /// The image, for access around the disk (tape COPY); drops the
+    /// read-ahead data (DSK-99).
     pub fn image_mut(&mut self) -> Option<&mut S> {
+        self.drop_read_ahead();
         self.image.as_mut()
     }
 
     /// Mounts another image, e.g. the next one of the image set after an
     /// eject (DSK-80), and returns the previous one.
     pub fn replace_image(&mut self, image: Option<S>) -> Option<S> {
+        self.drop_read_ahead();
         core::mem::replace(&mut self.image, image)
     }
 
@@ -361,6 +457,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     /// (eject button, Toolbox image selection; DSK-73a, DSK-80).
     pub fn eject(&mut self) {
         if self.is_removable() && !self.ejected {
+            self.drop_read_ahead();
             self.ejected = true;
             self.events.ejected = true;
         }
@@ -441,6 +538,9 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     }
 
     /// READ(6/10/12/16) (DSK-53, DSK-55 to DSK-58, DSK-60 to DSK-62).
+    /// A read that starts in the read-ahead data sends that part from the
+    /// buffer, and the next read ahead follows the last block read
+    /// (DSK-99).
     async fn read<D: DataPhase>(
         &mut self,
         r: BlockRange,
@@ -453,51 +553,88 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         self.check_range(r)?;
         self.floppy_delay().await;
         let bs = u64::from(self.block_size);
-        let (image, buf) = self.image_and_buf();
-        let mut pos = r.lba * bs;
+        let pos = r.lba * bs;
         let end = pos + u64::from(r.blocks) * bs;
-        // Pieces fill the halves of the buffer in turn; the image reads the
-        // next piece while the bus sends the current one (PLT-060). A block
-        // larger than half the buffer goes alone through the whole buffer.
+        let window = self.ahead.take();
+        let hit = window.and_then(|a| self.ahead_at(&a, pos));
+        let capacity = self.capacity() * bs;
+        let (image, buf) = self.image_and_buf();
         let half = buf.len() / 2;
-        let (size, (mut cur, mut next)) = if bs as usize <= half {
-            (half, buf.split_at_mut(half))
-        } else {
-            (buf.len(), (buf, &mut [][..]))
+        read_pieces(image, buf, data, pos, end, bs, hit).await?;
+        let generation = self.buf.generation();
+        self.ahead = match (window, hit) {
+            // The read ended inside the read-ahead data, which stays.
+            (Some(a), Some((offset, len))) if ((end - pos) as usize) < len - offset => {
+                Some(ReadAhead { generation, ..a })
+            }
+            _ => {
+                let want = (self.config.prefetch_bytes.min(PREFETCH_MAX) as u64)
+                    .min(half as u64)
+                    .min(capacity - end);
+                let want = (want / bs * bs) as usize;
+                (want > 0).then_some(ReadAhead {
+                    start: end,
+                    len: 0,
+                    want,
+                    generation,
+                })
+            }
         };
-        let mut len = piece_len(bs, size, end - pos);
-        image
-            .read(pos, &mut cur[..len])
-            .await
-            .map_err(|e| read_error(e, pos / bs))?;
-        loop {
-            let at = pos + len as u64;
-            if at >= end {
-                data.data_in(&cur[..len]).await?;
-                return Ok(());
-            }
-            let next_len = piece_len(bs, size, end - at);
-            if next.is_empty() {
-                data.data_in(&cur[..len]).await?;
-                image
-                    .read(at, &mut cur[..next_len])
-                    .await
-                    .map_err(|e| read_error(e, at / bs))?;
-            } else {
-                // The image read goes first: it starts its transfer before
-                // the bus send takes over.
-                let (read, sent) = join(
-                    image.read(at, &mut next[..next_len]),
-                    data.data_in(&cur[..len]),
-                )
-                .await;
-                sent?;
-                read.map_err(|e| read_error(e, at / bs))?;
-                core::mem::swap(&mut cur, &mut next);
-            }
-            pos = at;
-            len = next_len;
+        Ok(())
+    }
+
+    /// Where the read-ahead data `a` holds the image byte `pos`: the
+    /// range of the buffer from there to the end of the data, while the
+    /// buffer still holds it.
+    fn ahead_at(&self, a: &ReadAhead, pos: u64) -> Option<(usize, usize)> {
+        let valid =
+            a.generation == self.buf.generation() && pos >= a.start && pos < a.start + a.len as u64;
+        valid.then(|| ((pos - a.start) as usize, a.len))
+    }
+
+    /// Read-ahead is pending: the last READ left room for more data, and
+    /// the buffer still holds what was read ahead so far (DSK-99).
+    pub fn wants_read_ahead(&self) -> bool {
+        self.ahead.is_some_and(|a| {
+            a.len < a.want
+                && a.generation == self.buf.generation()
+                && self.started
+                && !self.ejected
+                && self.image.is_some()
+        })
+    }
+
+    /// Reads the next piece of the pending read-ahead, at most 4 KiB, into
+    /// the transfer buffer (DSK-99). Returns whether more remains; the
+    /// caller runs it while the bus is free and stops between pieces for a
+    /// selection. A failed read drops the read-ahead.
+    pub async fn read_ahead(&mut self) -> bool {
+        if !self.wants_read_ahead() {
+            return false;
         }
+        let Some(mut a) = self.ahead.take() else {
+            return false;
+        };
+        let bs = self.block_size as usize;
+        let n = (PREFETCH_PIECE / bs * bs).max(bs).min(a.want - a.len);
+        let (image, buf) = self.image_and_buf();
+        if image
+            .read(a.start + a.len as u64, &mut buf[a.len..a.len + n])
+            .await
+            .is_err()
+        {
+            return false;
+        }
+        a.len += n;
+        a.generation = self.buf.generation();
+        self.ahead = Some(a);
+        a.len < a.want
+    }
+
+    /// Drops the read-ahead data: the image or its block size changed, or
+    /// the buffer is needed for something else (DSK-99).
+    fn drop_read_ahead(&mut self) {
+        self.ahead = None;
     }
 
     /// WRITE(6/10/12/16) and WRITE AND VERIFY(10/12/16) (DSK-54 to DSK-59,
@@ -509,6 +646,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         verify: bool,
         data: &mut D,
     ) -> Result<(), CommandError> {
+        self.drop_read_ahead();
         self.readiness()?;
         self.check_writable()?;
         if r.blocks == 0 {
@@ -566,6 +704,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         byte_check: bool,
         data: &mut D,
     ) -> Result<(), CommandError> {
+        self.drop_read_ahead();
         self.readiness()?;
         if r.blocks == 0 {
             return Ok(());
@@ -655,6 +794,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         mut len: usize,
         data: &mut D,
     ) -> Result<(), BusError> {
+        self.drop_read_ahead();
         while len > 0 {
             let n = len.min(self.buf.bytes().len());
             data.data_out(&mut self.buf.bytes()[..n]).await?;
@@ -701,6 +841,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
 
     /// START STOP UNIT (DSK-79).
     fn start_stop(&mut self, cdb: &Cdb<'_>) -> Result<(), CommandError> {
+        self.drop_read_ahead();
         let b4 = cdb.field(4, 1);
         let start = b4 & 0x01 != 0;
         let load_eject = b4 & 0x02 != 0;
@@ -939,8 +1080,10 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
         }
     }
 
-    /// Bus reset and BUS DEVICE RESET release all removal locks (DSK-73a).
+    /// Bus reset and BUS DEVICE RESET release all removal locks (DSK-73a)
+    /// and drop the read-ahead data (DSK-99).
     fn device_reset(&mut self) {
+        self.drop_read_ahead();
         self.prevent = 0;
     }
 
@@ -1006,9 +1149,11 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
         }
     }
 
-    /// MODE SELECT sets the live block size (DSK-94, DSK-95, TGT-144).
+    /// MODE SELECT sets the live block size (DSK-94, DSK-95, TGT-144) and
+    /// drops the read-ahead data (DSK-99).
     fn apply_mode_select(&mut self, select: &ModeSelect<'_>) {
         if let Some(size) = select.block_size.filter(|&s| s != 0) {
+            self.drop_read_ahead();
             self.block_size = size;
         }
     }

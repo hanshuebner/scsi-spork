@@ -11,7 +11,7 @@ use scsi_target::{BusDelays, LogicalUnit, Phase, Target, TargetConfig};
 use spork_config::DeviceType;
 use spork_config::identity::Identity;
 use spork_config::settings::Quirks;
-use spork_disk::{Delay, Disk, DiskConfig, Events, ImageStore, StoreError, mac};
+use spork_disk::{Buffer, Delay, Disk, DiskConfig, Events, ImageStore, StoreError, mac};
 
 /// An image in memory with injectable failures.
 #[derive(Clone)]
@@ -22,6 +22,8 @@ struct Mem {
     fail_at: Option<(u64, StoreError)>,
     /// Writes store every byte inverted, so read-back comparison fails.
     corrupt_writes: bool,
+    /// Offset and length of every read.
+    reads: Rc<RefCell<Vec<(u64, usize)>>>,
 }
 
 impl Mem {
@@ -31,6 +33,7 @@ impl Mem {
             read_only: false,
             fail_at: None,
             corrupt_writes: false,
+            reads: Rc::default(),
         }
     }
 
@@ -58,6 +61,7 @@ impl ImageStore for Mem {
     }
 
     async fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError> {
+        self.reads.borrow_mut().push((offset, buf.len()));
         self.check(offset, buf.len())?;
         let o = offset as usize;
         buf.copy_from_slice(&self.data[o..o + buf.len()]);
@@ -106,6 +110,7 @@ fn config(device_type: DeviceType) -> DiskConfig {
         reinsert_after_eject: true,
         reinsert_on_inquiry: true,
         start_ejected: false,
+        prefetch_bytes: 8192,
     }
 }
 
@@ -1082,6 +1087,269 @@ fn dsk_98_xebec_commands_only_with_quirk() {
     let mut t = fixed();
     select(&mut t, cmd(&[0xE0, 0, 0, 0, 0, 0]));
     assert_eq!(sense_of(&mut t), (0x05, 0x20, 0x00, None));
+}
+
+// Read prefetch (DSK-99).
+
+/// Runs the pending read-ahead to its end, as the firmware does while the
+/// bus is free; returns the number of pieces.
+fn read_ahead<S: ImageStore, B: Buffer>(t: &mut Target<Disk<S, Delays, B>>) -> usize {
+    let mut pieces = 0;
+    while t.unit().wants_read_ahead() {
+        embassy_futures::block_on(t.unit_mut().read_ahead());
+        pieces += 1;
+    }
+    pieces
+}
+
+/// Image reads since the last call.
+fn reads<const N: usize>(t: &Target<Disk<Mem, Delays, [u8; N]>>) -> Vec<(u64, usize)> {
+    core::mem::take(&mut *t.unit().image().unwrap().reads.borrow_mut())
+}
+
+#[test]
+fn dsk_99_sequential_read_starts_from_read_ahead() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&read10(0, 4)));
+    assert_eq!(ini.data_in(), expected(0, 2048));
+    reads(&t);
+    // 8192 bytes of buffer: the read-ahead takes its first half.
+    assert_eq!(read_ahead(&mut t), 1);
+    assert_eq!(reads(&t), [(2048, 4096)]);
+    let ini = select(&mut t, cmd(&read10(4, 4)));
+    assert_eq!(ini.data_in(), expected(2048, 2048));
+    assert_eq!(reads(&t), []);
+}
+
+#[test]
+fn dsk_99_read_beyond_read_ahead_reads_only_the_rest() {
+    let mut t = fixed();
+    select(&mut t, cmd(&read10(0, 1)));
+    read_ahead(&mut t);
+    reads(&t);
+    let ini = select(&mut t, cmd(&read10(1, 20)));
+    assert_eq!(ini.status(), GOOD);
+    assert_eq!(ini.data_in(), expected(512, 20 * 512));
+    // Blocks 1-8 come from the read-ahead.
+    assert_eq!(reads(&t), [(9 * 512, 4096), (17 * 512, 2048)]);
+}
+
+#[test]
+fn dsk_99_single_block_reads_use_the_rest_of_the_read_ahead() {
+    let mut t = fixed();
+    select(&mut t, cmd(&read10(0, 1)));
+    read_ahead(&mut t);
+    reads(&t);
+    for lba in 1..9 {
+        let ini = select(&mut t, cmd(&read10(lba, 1)));
+        assert_eq!(ini.data_in(), expected(lba as usize * 512, 512));
+        if lba < 8 {
+            assert!(!t.unit().wants_read_ahead(), "block {lba}");
+        }
+    }
+    assert_eq!(reads(&t), []);
+    // The last block of the read-ahead was read: the next one follows.
+    assert_eq!(read_ahead(&mut t), 1);
+    assert_eq!(reads(&t), [(9 * 512, 4096)]);
+}
+
+#[test]
+fn dsk_99_read_elsewhere_reads_the_image() {
+    let mut t = fixed();
+    select(&mut t, cmd(&read10(0, 4)));
+    read_ahead(&mut t);
+    reads(&t);
+    let ini = select(&mut t, cmd(&read10(20, 4)));
+    assert_eq!(ini.data_in(), expected(20 * 512, 2048));
+    assert_eq!(reads(&t), [(20 * 512, 2048)]);
+    // A read before the read-ahead data misses too.
+    read_ahead(&mut t);
+    reads(&t);
+    let ini = select(&mut t, cmd(&read10(23, 2)));
+    assert_eq!(ini.data_in(), expected(23 * 512, 1024));
+    assert_eq!(reads(&t), [(23 * 512, 1024)]);
+}
+
+#[test]
+fn dsk_99_write_drops_read_ahead() {
+    let mut t = fixed();
+    select(&mut t, cmd(&read10(0, 4)));
+    read_ahead(&mut t);
+    let block = vec![0xA5u8; 512];
+    let ini = select(&mut t, cmd(&write10(5, 1)).data(&block));
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&read10(4, 2)));
+    let mut want = expected(2048, 512);
+    want.extend(&block);
+    assert_eq!(ini.data_in(), want);
+}
+
+#[test]
+fn dsk_99_write_elsewhere_drops_read_ahead() {
+    let mut t = fixed();
+    select(&mut t, cmd(&read10(0, 4)));
+    read_ahead(&mut t);
+    let ini = select(&mut t, cmd(&write10(40, 1)).data(&[0u8; 512]));
+    assert_eq!(ini.status(), GOOD);
+    reads(&t);
+    select(&mut t, cmd(&read10(4, 1)));
+    assert_eq!(reads(&t), [(2048, 512)]);
+}
+
+#[test]
+fn dsk_99_other_buffer_uses_drop_read_ahead() {
+    // VERIFY with byte check receives into the buffer; bus reset, MODE
+    // SELECT of the block size, a new image and access to the image
+    // around the disk drop the data as well.
+    type Step = fn(&mut Target<TestDisk>);
+    let steps: [(&str, Step); 5] = [
+        ("verify", |t| {
+            let mut c = read10(30, 1);
+            c[0] = 0x2F;
+            c[1] = 0x02;
+            select(t, cmd(&c).data(&expected(30 * 512, 512)));
+        }),
+        ("bus reset", |t| t.bus_reset()),
+        ("mode select", |t| {
+            let list = [0u8, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00];
+            select(t, cmd(&[0x15, 0x10, 0, 0, 12, 0]).data(&list));
+            assert_eq!(t.unit().block_size(), 1024);
+        }),
+        ("replace image", |t| {
+            let img = t.unit_mut().replace_image(None);
+            t.unit_mut().replace_image(img);
+        }),
+        ("image access", |t| {
+            t.unit_mut().image_mut();
+        }),
+    ];
+    for (what, step) in steps {
+        let mut t = fixed();
+        select(&mut t, cmd(&read10(0, 4)));
+        read_ahead(&mut t);
+        step(&mut t);
+        reads(&t);
+        let bs = t.unit().block_size() as u64;
+        let ini = select(&mut t, cmd(&read10((2048 / bs) as u32, 1)));
+        assert_eq!(ini.data_in(), expected(2048, bs as usize), "{what}");
+        assert_eq!(reads(&t), [(2048, bs as usize)], "{what}");
+    }
+}
+
+/// A transfer buffer shared by several disks, with the generation count
+/// of the firmware's shared buffer.
+#[derive(Clone)]
+struct SharedBuf {
+    data: Rc<RefCell<Vec<u8>>>,
+    generation: Rc<core::cell::Cell<u32>>,
+}
+
+impl Buffer for SharedBuf {
+    fn bytes(&mut self) -> &mut [u8] {
+        self.generation.set(self.generation.get() + 1);
+        let mut data = self.data.borrow_mut();
+        // SAFETY: the disks sharing the buffer run one command at a time,
+        // and the vector never reallocates.
+        unsafe { core::slice::from_raw_parts_mut(data.as_mut_ptr(), data.len()) }
+    }
+
+    fn generation(&self) -> u32 {
+        self.generation.get()
+    }
+}
+
+fn shared_disk(id: u8, image: Mem, buf: SharedBuf) -> Target<Disk<Mem, Delays, SharedBuf>> {
+    Target::new(
+        TargetConfig {
+            id,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: false,
+            delays: BusDelays::default(),
+        },
+        Disk::with_buffer(
+            config(DeviceType::Fixed),
+            Some(image),
+            Delays::default(),
+            buf,
+        ),
+    )
+}
+
+#[test]
+fn dsk_99_buffer_use_by_another_unit_drops_read_ahead() {
+    let buf = SharedBuf {
+        data: Rc::new(RefCell::new(vec![0; 8192])),
+        generation: Rc::default(),
+    };
+    let mut a = shared_disk(1, Mem::new(BLOCKS * 512), buf.clone());
+    let mut other = Mem::new(BLOCKS * 512);
+    other.data.iter_mut().for_each(|b| *b = !*b);
+    let mut b = shared_disk(2, other, buf.clone());
+    select(&mut a, cmd(&read10(0, 4)));
+    assert_eq!(read_ahead(&mut a), 1);
+    let ini = select(&mut b, cmd(&read10(0, 8)));
+    assert_eq!(ini.status(), GOOD);
+    assert!(!a.unit().wants_read_ahead());
+    let reads_a = a.unit().image().unwrap().reads.clone();
+    reads_a.borrow_mut().clear();
+    let ini = select(&mut a, cmd(&read10(4, 4)));
+    assert_eq!(ini.data_in(), expected(2048, 2048));
+    assert_eq!(*reads_a.borrow(), [(2048, 2048)]);
+    // Another user of the buffer between pieces stops the read-ahead.
+    select(&mut a, cmd(&read10(0, 1)));
+    let mut user = buf.clone();
+    user.bytes();
+    assert!(!a.unit().wants_read_ahead());
+    assert!(!embassy_futures::block_on(a.unit_mut().read_ahead()));
+}
+
+#[test]
+fn dsk_99_read_ahead_runs_in_pieces_and_stops_at_the_end() {
+    let mut t = target_with::<32768>(config(DeviceType::Fixed), Mem::new(BLOCKS * 512), false);
+    select(&mut t, cmd(&read10(0, 4)));
+    reads(&t);
+    assert_eq!(read_ahead(&mut t), 2);
+    assert_eq!(reads(&t), [(2048, 4096), (6144, 4096)]);
+    let ini = select(&mut t, cmd(&read10(4, 16)));
+    assert_eq!(ini.data_in(), expected(2048, 8192));
+    assert_eq!(reads(&t), []);
+    // Two blocks before the end, the read-ahead takes those two.
+    select(&mut t, cmd(&read10(BLOCKS as u32 - 4, 2)));
+    reads(&t);
+    assert_eq!(read_ahead(&mut t), 1);
+    assert_eq!(reads(&t), [(((BLOCKS - 2) * 512) as u64, 1024)]);
+    select(&mut t, cmd(&read10(BLOCKS as u32 - 2, 2)));
+    assert!(!t.unit().wants_read_ahead());
+}
+
+#[test]
+fn dsk_99_prefetch_bytes_bounds_and_disables_read_ahead() {
+    let mut c = config(DeviceType::Fixed);
+    c.prefetch_bytes = 1024;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    select(&mut t, cmd(&read10(0, 1)));
+    reads(&t);
+    read_ahead(&mut t);
+    assert_eq!(reads(&t), [(512, 1024)]);
+    c.prefetch_bytes = 0;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    select(&mut t, cmd(&read10(0, 1)));
+    assert!(!t.unit().wants_read_ahead());
+}
+
+#[test]
+fn dsk_99_failed_read_ahead_is_dropped() {
+    let mut img = Mem::new(BLOCKS * 512);
+    img.fail_at = Some((3 * 512, StoreError::Read));
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), img, false);
+    select(&mut t, cmd(&read10(0, 1)));
+    assert_eq!(read_ahead(&mut t), 1);
+    assert!(!t.unit().wants_read_ahead());
+    // The read itself reports the error, at the first block of the piece.
+    let ini = select(&mut t, cmd(&read10(1, 4)));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x03, 0x11, 0x00, Some(1)));
 }
 
 // Mac image check (DSK-47).

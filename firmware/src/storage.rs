@@ -3,6 +3,7 @@
 //! images at start-up (CFG-002, CFG-060).
 
 use core::cell::RefCell;
+use core::sync::atomic::{AtomicU32, Ordering};
 
 use spork_disk::{Buffer, ImageStore, StoreError};
 use spork_fs::{BlockDevice, FileStore, RawStore};
@@ -132,7 +133,20 @@ pub unsafe fn phy_words() -> crate::phy::Words {
     }
 }
 
-/// The transfer buffer of all disks.
+/// Counts the borrows of the transfer buffer: a disk keeps read-ahead data
+/// in it while the count stays at the value of its own last borrow
+/// (DSK-99). Only the targets task borrows the buffer.
+static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// Counts one more borrow of the transfer buffer.
+fn borrowed() {
+    GENERATION.store(
+        GENERATION.load(Ordering::Relaxed).wrapping_add(1),
+        Ordering::Relaxed,
+    );
+}
+
+/// The transfer buffer of all disks and tapes.
 pub struct SharedBuffer(());
 
 impl SharedBuffer {
@@ -153,6 +167,7 @@ impl SharedBuffer {
     /// No disk runs a command and the PHY runs no bus phase while the
     /// returned slice is in use.
     pub unsafe fn scratch() -> &'static mut [u8] {
+        borrowed();
         // SAFETY: the caller keeps the disks idle (see above).
         unsafe { core::slice::from_raw_parts_mut(idle(), SCRATCH) }
     }
@@ -174,9 +189,14 @@ impl SharedBuffer {
 
 impl Buffer for SharedBuffer {
     fn bytes(&mut self) -> &mut [u8] {
+        borrowed();
         // SAFETY: commands run one at a time (see `new`), so only the disk
         // running a command holds this reference.
         unsafe { core::slice::from_raw_parts_mut(idle().add(CHUNK_BYTES), TRANSFER) }
+    }
+
+    fn generation(&self) -> u32 {
+        GENERATION.load(Ordering::Relaxed)
     }
 }
 

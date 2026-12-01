@@ -507,6 +507,12 @@ impl<'d> V2TargetPhy<'d> {
         result
     }
 
+    /// SEL or RST is asserted on the free bus: a selection, arbitration or
+    /// bus reset is under way. Work between connections stops at this.
+    pub fn bus_wanted(&self) -> bool {
+        self.cd.is_low() || self.rst.as_ref().is_some_and(|r| r.is_low())
+    }
+
     /// Answers a selection: waits `delay_us` (TGT-13), asserts BSY, samples
     /// ATN (TGT-15) and waits for SEL to be released (TGT-14). Returns ATN.
     /// [`BusError::Reset`] asks for the bus reset procedure: RST was

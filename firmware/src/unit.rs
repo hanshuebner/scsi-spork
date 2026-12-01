@@ -6,7 +6,9 @@
 use scsi_core::inquiry::StandardInquiry;
 use scsi_core::{Asc, Cdb, Sense};
 use scsi_target::mode::{ModeParameters, ModeSelect};
-use scsi_target::{CommandError, Context, DataPhase, HostMode, LogicalUnit, SENSE_DATA_MAX};
+use scsi_target::{
+    CommandError, Context, DataPhase, HostMode, LogicalUnit, SENSE_DATA_MAX, Target,
+};
 use spork_disk::Disk;
 use spork_fs::CardTape;
 use spork_tape::Tape;
@@ -94,6 +96,24 @@ impl Unit {
             tapes::after_command(t, id);
         }
     }
+}
+
+/// Reads the next piece of the pending read-ahead of a disk (DSK-99);
+/// `false` when no disk has one pending. The caller runs it while the bus
+/// is free, one piece at a time. A piece takes about a millisecond of SD
+/// transfer and completes in place, so its code runs from the flash on the
+/// RP2350 (`memory/rp2350.x`) and its state stays out of the main task.
+#[inline(never)]
+pub fn read_ahead(targets: &mut [Target<Unit>]) -> bool {
+    for t in targets {
+        if let Unit::Disk(d) = t.unit_mut()
+            && d.wants_read_ahead()
+        {
+            embassy_futures::block_on(d.read_ahead());
+            return true;
+        }
+    }
+    false
 }
 
 macro_rules! each {

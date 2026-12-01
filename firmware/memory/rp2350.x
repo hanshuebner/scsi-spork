@@ -93,6 +93,10 @@ SECTIONS {
         *(.text._R*8spork_fs4file*Kj8_E*)
         *(.text._R*3fmt5Debug3fmt*)
         *(.text._R*10spork_disk8geometry*)
+        /* Read-ahead between commands (DSK-99); the image read it calls
+         * stays in RAM. */
+        *(.text._R*5spork4unit10read_ahead*)
+        *(.text._R*10spork_disk4disk*10read_ahead*)
         *(.text._R*4core3fmt*)
         *(.text._R*4core7unicode*)
         *(.rodata._R*4core7unicode*)
