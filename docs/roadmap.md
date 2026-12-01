@@ -40,9 +40,18 @@ lands.
      12.3–12.6 MB/s with 256 KiB requests (PLT-160: 10.8 MB/s) and writes
      10.7 MB/s; DATA OUT streams through three buffers with the decoder in
      the pinned XIP cache.
-   - Deferred: RP2040 runs and logic-analyzer measurements (selection
-     response, data setup before REQ, sampling after ACK, the RP2040 floors
-     of TGT-38).
+   - RP2040 (Pico on the v2 board, 125 MHz, code from flash): ACK keeps
+     its input synchronizer, so DATA OUT samples up to 24 ns after the
+     ACK edge. On the 2940UW, 20 rounds of 64 KiB write/read compare equal
+     at 72, 100 and 200 ns on the RAM disk and on the card image, and short
+     synchronous MODE SENSE (12 and 80 bytes) is clean at 72 and 200 ns.
+     RAM disk (64 KiB) with 32 KiB requests at 72 ns: reads 5.9 MB/s,
+     writes 3.5 MB/s; card image reads 3.3 MB/s, writes 2.4 MB/s with
+     256 KiB requests. The CPU limits it: encoding runs at 10 MB/s and
+     decoding at 7 MB/s from the XIP cache (PLT-160: 10.2 MB/s). SD high
+     speed runs at 20.8 MHz (6 cycles per clock), raw reads 8.1 MB/s.
+   - Deferred: logic-analyzer measurements (selection response, data
+     setup before REQ, sampling after ACK, the RP2040 floors of TGT-38).
    - Open: the TGT-30 log line (CDB, phase, byte count); the Xebec
      selection timings (TGT-13, TGT-14), which come with the quirk
      configuration; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
