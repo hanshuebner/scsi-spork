@@ -289,7 +289,7 @@ fn parse_create(rest: &[u8]) -> Result<CreateCommand<'_>, CreateError> {
         20
     } else {
         rest = &rest[1..];
-        for suffix in [b'i', b'b'] {
+        for suffix in *b"ib" {
             if rest
                 .first()
                 .is_some_and(|b| b.to_ascii_lowercase() == suffix)

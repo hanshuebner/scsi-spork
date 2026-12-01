@@ -5,7 +5,7 @@ fw-rp2350 = "build -p spork-firmware --release --target thumbv8m.main-none-eabih
 [target.thumbv6m-none-eabi]
 runner = "probe-rs run --chip RP2040"
 
-[target.thumbv8m.main-none-eabihf]
+[target."thumbv8m.main-none-eabihf"]
 runner = "probe-rs run --chip RP235x"
 
 [env]
