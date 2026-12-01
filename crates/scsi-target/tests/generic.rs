@@ -6,7 +6,8 @@ use scsi_core::{Cdb, Sense, message};
 use scsi_target::mock::{Initiator, select, select_from};
 use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters};
 use scsi_target::{
-    BusDelays, CommandError, Context, DataPhase, LogicalUnit, Phase, Target, TargetConfig,
+    BusDelays, CommandError, Context, DataPhase, LogicalUnit, Phase, SENSE_DATA_MAX, Target,
+    TargetConfig,
 };
 
 /// A unit with 4 heads, 10 sectors per track, 256-byte blocks and 1000
@@ -286,4 +287,63 @@ fn tgt_105_long_parameter_list_is_received() {
     assert!(ini.to_target.is_empty());
     let ini = select(&mut t, cmd(&RECEIVE));
     assert_eq!(&ini.data_in()[6..], &[0, 0, 0, 0, 0, 0, 0, 2]);
+}
+
+/// A unit with its own sense data layout: 24 bytes, byte 0 F0h, the
+/// initiator ID in byte 20.
+struct LongSense;
+
+impl LogicalUnit for LongSense {
+    fn inquiry(&self) -> StandardInquiry<'_> {
+        Unit.inquiry()
+    }
+
+    fn ready(&mut self) -> Result<(), Sense> {
+        Ok(())
+    }
+
+    async fn execute<D: DataPhase>(
+        &mut self,
+        _ctx: &Context,
+        _cdb: &Cdb<'_>,
+        _data: &mut D,
+    ) -> Result<(), CommandError> {
+        Err(CommandError::Unsupported)
+    }
+
+    fn sense_data(
+        &mut self,
+        ctx: &Context,
+        sense: &Sense,
+        out: &mut [u8; SENSE_DATA_MAX],
+    ) -> Option<usize> {
+        out[..18].copy_from_slice(&sense.to_fixed());
+        out[0] = 0xF0;
+        out[7] = 16;
+        out[20] = ctx.initiator.unwrap_or(0xFF);
+        Some(24)
+    }
+}
+
+#[test]
+fn tgt_81_unit_encodes_its_sense_data() {
+    let mut t = Target::new(
+        TargetConfig {
+            id: 4,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: false,
+            delays: BusDelays::default(),
+        },
+        LongSense,
+    );
+    let ini = select_from(&mut t, 6, cmd(&[0x5F, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select_from(&mut t, 6, cmd(&[0x03, 0, 0, 0, 255, 0]));
+    let s = ini.data_in();
+    assert_eq!(s.len(), 24);
+    assert_eq!((s[0], s[2], s[7], s[12], s[20]), (0xF0, 0x05, 16, 0x20, 6));
+    // The allocation length truncates the unit's data.
+    let ini = select_from(&mut t, 6, cmd(&[0x03, 0, 0, 0, 10, 0]));
+    assert_eq!(ini.data_in().len(), 10);
 }

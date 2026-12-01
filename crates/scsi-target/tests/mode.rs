@@ -15,6 +15,8 @@ struct Unit {
     options: ModeOptions,
     device_page: bool,
     reject_page_0e: bool,
+    /// The unit refuses this density code as a whole-list check.
+    reject_density: Option<u8>,
     applied: u32,
 }
 
@@ -85,6 +87,16 @@ impl LogicalUnit for Unit {
         }
     }
 
+    fn check_mode_select(&self, select: &ModeSelect<'_>) -> Result<(), Sense> {
+        match (select.density, self.reject_density) {
+            (Some(d), Some(r)) if d == r => Err(Sense::new(
+                SenseKey::IllegalRequest,
+                asc::INVALID_FIELD_IN_PARAMETER_LIST,
+            )),
+            _ => Ok(()),
+        }
+    }
+
     fn apply_mode_select(&mut self, select: &ModeSelect<'_>) {
         self.applied += 1;
         if let Some(size) = select.block_size {
@@ -99,6 +111,7 @@ fn unit() -> Unit {
         options: ModeOptions::default(),
         device_page: false,
         reject_page_0e: false,
+        reject_density: None,
         applied: 0,
     }
 }
@@ -499,6 +512,27 @@ fn tgt_139_failed_select_changes_nothing() {
     select(&mut t, mode_select6(&list));
     assert_eq!(t.unit().block_size, 512);
     assert_eq!(sense_of(&mut t), (0x05, 0x26, 0x00));
+}
+
+#[test]
+fn tgt_139_unit_check_rejects_whole_list() {
+    let mut u = unit();
+    u.reject_density = Some(0x42);
+    let mut t = target(u);
+    let ini = select(
+        &mut t,
+        mode_select6(&[0, 0, 0, 8, 0x42, 0, 0, 0, 0, 0, 0x04, 0x00]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(t.unit().block_size, 512);
+    assert_eq!(t.unit().applied, 0);
+    assert_eq!(sense_of(&mut t), (0x05, 0x26, 0x00));
+    let ini = select(
+        &mut t,
+        mode_select6(&[0, 0, 0, 8, 0x41, 0, 0, 0, 0, 0, 0x04, 0x00]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(t.unit().block_size, 1024);
 }
 
 #[test]

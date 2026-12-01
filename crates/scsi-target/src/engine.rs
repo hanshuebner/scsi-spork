@@ -9,7 +9,7 @@ use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 use crate::diag::{self, TRANSLATE_LEN};
 use crate::mode::{self, ModeParameters, SelectRequest, SenseRequest};
 use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
-use crate::unit::{CommandError, Context, DataPhase, LogicalUnit};
+use crate::unit::{CommandError, Context, DataPhase, LogicalUnit, SENSE_DATA_MAX};
 
 /// Initiator slots: IDs 0–15 plus one for selections without an initiator ID.
 const SLOTS: usize = 17;
@@ -589,6 +589,7 @@ impl<L: LogicalUnit> Target<L> {
         let select = mode::mode_select(req.ten, list, params.variable_blocks, |page| {
             unit.check_mode_page(page)
         })?;
+        self.unit.check_mode_select(&select)?;
         self.unit.apply_mode_select(&select);
         Ok(())
     }
@@ -612,8 +613,19 @@ impl<L: LogicalUnit> Target<L> {
             (0, HostMode::Scsi1) => 4,
             (n, _) => n,
         };
-        let data = sense.to_fixed();
-        let n = alloc.min(data.len());
+        let mut data = [0u8; SENSE_DATA_MAX];
+        let ctx = Context {
+            initiator: (slot != UNIDENTIFIED).then_some(slot as u8),
+            mode: self.mode,
+        };
+        let len = match self.unit.sense_data(&ctx, &sense, &mut data) {
+            Some(len) => len.min(SENSE_DATA_MAX),
+            None => {
+                data[..Sense::FIXED_LEN].copy_from_slice(&sense.to_fixed());
+                Sense::FIXED_LEN
+            }
+        };
+        let n = alloc.min(len);
         if n > 0 {
             phy.send(Phase::DataIn, &data[..n]).await?;
         }

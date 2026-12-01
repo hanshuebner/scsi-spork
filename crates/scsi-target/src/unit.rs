@@ -7,6 +7,9 @@ use crate::HostMode;
 use crate::mode::{ModeParameters, ModeSelect};
 use crate::phy::BusError;
 
+/// Largest sense data a unit encodes in [`LogicalUnit::sense_data`].
+pub const SENSE_DATA_MAX: usize = 64;
+
 /// How a command failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -122,6 +125,26 @@ pub trait LogicalUnit {
     /// default accepts and ignores it (TGT-143).
     fn check_mode_page(&self, _page: &[u8]) -> Result<(), Sense> {
         Ok(())
+    }
+
+    /// Validates a whole MODE SELECT parameter list after the framework's
+    /// checks and before anything is applied (TGT-139), e.g. the density
+    /// codes and the block length a device accepts (TAP-102, TAP-103).
+    fn check_mode_select(&self, _select: &ModeSelect<'_>) -> Result<(), Sense> {
+        Ok(())
+    }
+
+    /// Encodes the sense data REQUEST SENSE reports for `sense` into `out`
+    /// and returns its full length, or `None` for the standard
+    /// fixed format of TGT-80. Sequential devices report their own
+    /// layouts (TGT-81, TAP-18, TAP-104).
+    fn sense_data(
+        &mut self,
+        _ctx: &Context,
+        _sense: &Sense,
+        _out: &mut [u8; SENSE_DATA_MAX],
+    ) -> Option<usize> {
+        None
     }
 
     /// Applies a validated MODE SELECT parameter list (TGT-139): a new
