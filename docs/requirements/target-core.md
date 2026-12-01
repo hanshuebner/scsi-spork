@@ -1009,6 +1009,12 @@ types under the AS/400 preset behave as standard (except where noted).
   replaces VPD page XX including its header. Byte 0/1 rules of TGT-100
   still apply. All target IDs of the board (0-7, or 0-15 on the Ultra Wide
   board) are supported.
+- TGT-173: Custom standard INQUIRY data (TGT-158) shall have CmdQue (byte
+  7 bit 1) cleared unless the AS/400 quirk is active. Rationale: outside the
+  AS/400 quirk the target answers queue tags with MESSAGE REJECT (TGT-55);
+  data copied from a real drive carries that drive's CmdQue bit, hosts that
+  see it tag their commands, and Linux `esp_scsi` resets the bus on the
+  rejection (`docs/research/tagged-queuing-hosts.md`).
 - TGT-159: Under the AS400 preset, every fixed-disk ID without `spd`
   shall get the default standard INQUIRY of Appendix A, and every VPD page of
   Appendix A not configured by `vpdXX` shall be added.

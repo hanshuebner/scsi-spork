@@ -99,6 +99,23 @@ impl StandardInquiry<'_> {
     }
 }
 
+/// CmdQue bit of byte 7 of the standard INQUIRY data.
+pub const CMDQUE: u8 = 0x02;
+
+/// Prepares custom standard INQUIRY data (TGT-158) for the host: CmdQue
+/// stays set only when the target accepts queue tags, which it does under
+/// the AS/400 quirk (TGT-55). Without it the target answers every tag with
+/// MESSAGE REJECT, and hosts that saw CmdQue = 1 tag their commands
+/// (TGT-173).
+pub fn custom_standard(data: &mut [u8], accepts_tags: bool) {
+    if accepts_tags {
+        return;
+    }
+    if let Some(b) = data.get_mut(7) {
+        *b &= !CMDQUE;
+    }
+}
+
 fn text(field: &mut [u8], value: &[u8]) {
     field.fill(b' ');
     let n = value.len().min(field.len());
@@ -158,6 +175,27 @@ mod tests {
         assert_eq!(&out[0..2], &[0x01, 0x80]);
         assert_eq!(out[4], 34);
         assert_eq!(&out[36..39], &[1, 2, 3]);
+    }
+
+    #[test]
+    fn tgt_173_custom_inquiry_clears_cmdque_outside_as400() {
+        // Byte 7 of a drive that queues commands: WBus16, Sync, Linked,
+        // CmdQue.
+        let drive = [
+            0x00, 0x00, 0x02, 0x02, 0x1F, 0x00, 0x00, 0x3A, b'I', b'B', b'M',
+        ];
+        let mut d = drive;
+        custom_standard(&mut d, false);
+        assert_eq!(d[7], 0x38);
+        assert_eq!(d[..7], drive[..7]);
+        assert_eq!(d[8..], drive[8..]);
+        let mut d = drive;
+        custom_standard(&mut d, true);
+        assert_eq!(d, drive);
+        // Data that ends before byte 7 stays as it is.
+        let mut short = [0x00, 0x80, 0x02];
+        custom_standard(&mut short, false);
+        assert_eq!(short, [0x00, 0x80, 0x02]);
     }
 
     #[test]

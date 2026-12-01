@@ -40,12 +40,11 @@ have no source behind them.
 | AS/400 quirk | Tags accepted silently and discarded | TGT-55 |
 | AS/400 default INQUIRY | byte 7 = `3Ah`: CmdQue = 1 (with WBus16, Sync, Linked) | target-core Appendix A |
 | Disconnect | Never; DiscPriv recorded and ignored | TGT-7, TGT-53 |
-| Custom INQUIRY | Any bytes, including byte 7 | TGT-158 |
+| Custom INQUIRY | Any bytes; CmdQue cleared outside the AS/400 quirk | TGT-158, TGT-173 |
 
 CmdQue = 0 is the lever: every host driver examined below gates tagging on
-it. The two places where a host can still see CmdQue = 1 are the AS/400
-default INQUIRY (covered by the quirk) and user-supplied custom INQUIRY data
-copied from a real drive (not covered; see section 5).
+it. A host sees CmdQue = 1 only in the AS/400 default INQUIRY and in custom
+INQUIRY data under the AS/400 quirk, which accepts tags (see section 5).
 
 ## 3. Host survey
 
@@ -185,11 +184,11 @@ Cost of a conforming implementation:
 Hosts that behave worse without TCQ: AS/400 only, and the existing quirk
 covers it by accepting and discarding tags.
 
-Remaining exposure: TGT-158 custom INQUIRY data copied from a real drive
-carries that drive's CmdQue bit. Outside the AS/400 quirk the target then
-rejects every tag, and a Linux `esp_scsi` host (Sun SPARCstation, 68k/PPC Mac
-with ESP/53C96) resets the bus. Masking CmdQue in custom INQUIRY data, or
-warning about it at configuration time, closes this gap.
+Custom INQUIRY data (TGT-158) copied from a real drive carries that drive's
+CmdQue bit. Outside the AS/400 quirk the target would reject every tag such
+a host sends, and a Linux `esp_scsi` host (Sun SPARCstation, 68k/PPC Mac
+with ESP/53C96) resets the bus on the rejection; TGT-173 therefore clears
+CmdQue in custom INQUIRY data unless the AS/400 quirk is active.
 
 ## 6. Recommendation
 
@@ -197,8 +196,8 @@ warning about it at configuration time, closes this gap.
 every examined host works untagged when CmdQue = 0, the medium has no seek
 to optimize, and the bus is the throughput limit. Keep CmdQue = 0 and
 DQue = 1, keep MESSAGE REJECT for tags (SCSI-2 6.6.17 behavior), keep the
-AS/400 silent-accept quirk, and handle the custom-INQUIRY CmdQue bit as
-described in section 5. Read-ahead and write-behind deliver the latency
+AS/400 silent-accept quirk, and clear the custom-INQUIRY CmdQue bit as
+described in section 5 (TGT-173). Read-ahead and write-behind deliver the latency
 hiding TCQ would offer, on every host and on the v2 board.
 
 **Disconnect/reselect (MIX-3) is the feature that pays on the new board**,
