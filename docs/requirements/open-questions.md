@@ -6,6 +6,14 @@ Questions raised while implementing, with the source that resolved them.
   and the SH204/Megafile and SLM804 technical documentation are not on
   bitsavers. Sources needed for ACSI timing (CS/ACK pulse widths, IRQ
   response time) and the SLM printer protocol.
+- OQ-TGT-4 (target-core TGT-38): the RP2350 Fast-20 floor. The reference
+  value in TGT-38 is period 21 (84 ns) at 155.25 MHz. An AHA-2940UW (AIC-7880)
+  cannot run at 84 ns and falls back to its next slower step, 100 ns, which
+  capped reads at 9.6 MB/s. The v2 PHY at 150 MHz offers period 18 (72 ns):
+  on the 2940UW, 25 rounds of 256 KiB write/read compare equal and reads run
+  at 12.6 MB/s; period 15 (60 ns) also passed 20 rounds (14.1 MB/s). Resolve
+  with logic-analyzer measurements of data setup and hold at 72 and 60 ns,
+  then set the floor to the shortest period with margin.
 - OQ-PLT-8 (platform-config-initiator PLT-160, target-core TGT-38): PLT-160
   asks for at least 10.2 MB/s on an RP2040 v2 board at 125 MHz, but the
   TGT-38 Fast-20 floor for that board is period 30 (120 ns), and one SDTR

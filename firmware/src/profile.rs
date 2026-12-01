@@ -22,9 +22,13 @@ pub enum Stage {
     Engine,
     /// Bus free delay and release.
     Release,
+    /// A synchronous burst, from its start to its last ACK.
+    Burst,
+    /// Encoding bytes into FIFO words.
+    Encode,
 }
 
-const STAGES: usize = 11;
+const STAGES: usize = 13;
 
 impl Stage {
     fn index(self) -> usize {
@@ -40,13 +44,15 @@ impl Stage {
             Stage::Transfer(Phase::MessageIn) => 8,
             Stage::Engine => 9,
             Stage::Release => 10,
+            Stage::Burst => 11,
+            Stage::Encode => 12,
         }
     }
 }
 
 const NAMES: [&str; STAGES] = [
     "idle", "respond", "enter", "msg-out", "command", "data-in", "data-out", "status", "msg-in",
-    "engine", "release",
+    "engine", "release", "burst", "encode",
 ];
 
 /// Accumulated microseconds and bytes per stage.
@@ -87,6 +93,13 @@ impl Profile {
         self.last_end = Some(Instant::now());
     }
 
+    /// Adds the time since `since` to `stage` without counting it as PHY
+    /// time of the connection (it overlaps other stages).
+    pub fn add_untimed(&mut self, stage: Stage, since: Instant, bytes: usize) {
+        self.us[stage.index()] += (Instant::now() - since).as_micros();
+        self.bytes[stage.index()] += bytes as u64;
+    }
+
     /// Adds the time since `since` to `stage`.
     pub fn add(&mut self, stage: Stage, since: Instant, bytes: usize) -> Instant {
         let now = Instant::now();
@@ -118,7 +131,7 @@ impl Profile {
 
     fn log(&self) {
         let n = u64::from(self.connections.max(1));
-        let total: u64 = self.us.iter().sum();
+        let total: u64 = self.us[..Stage::Burst.index()].iter().sum();
         info!("profile over {} connections, {} us each:", n, total / n);
         for ((name, &us), &bytes) in NAMES.iter().zip(&self.us).zip(&self.bytes) {
             if us > 0 {

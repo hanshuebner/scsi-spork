@@ -121,8 +121,8 @@ mod tests {
     }
 
     #[test]
-    fn tgt_28_every_period_from_the_fast20_floor_to_fast5() {
-        for period in 21..=80 {
+    fn tgt_28_tgt_38_every_period_from_60_ns_to_fast5() {
+        for period in 15..=80 {
             check(period);
         }
     }

@@ -31,9 +31,11 @@ lands.
      ACK, handshake order, FIFO starvation and selection latching. The
      host delays of TGT-8, TGT-23 and TGT-24 are applied, and a transfer
      timeout (TGT-30) ends in the bus reset procedure. Synchronous DATA
-     IN/OUT runs from the Fast-20 floor of 84 ns to Fast-5 with offset 8,
-     DMA-paced so the offset holds, and passes data checks on the 2940UW at
-     84, 100 and 200 ns.
+     IN/OUT runs from the Fast-20 floor of 72 ns (OQ-TGT-4) to Fast-5 with
+     offset 8, DMA-paced so the offset holds, and passes data checks on the
+     2940UW at 72, 100 and 200 ns. On the RP2350 the code runs from RAM;
+     DATA IN streams across calls. From the RAM image, O_DIRECT reads reach
+     12.6 MB/s with 256 KiB requests (PLT-160: 10.8 MB/s); writes 6.9 MB/s.
    - Deferred: RP2040 runs and logic-analyzer measurements (selection
      response, data setup before REQ, sampling after ACK, the RP2040 floors
      of TGT-38).

@@ -78,10 +78,13 @@ const CHUNK: usize = 4096;
 const SHORT: usize = 16;
 
 /// What the synchronous PHY offers in SDTR (TGT-37, TGT-38): the Fast-20
-/// floor at 150 MHz, and an offset the joined 8-entry TX FIFO of the REQ
-/// state machine holds, so the DMA never overruns it.
+/// floor of period 18 (72 ns, 11 PIO cycles of 6.67 ns at 150 MHz), and an
+/// offset the joined 8-entry TX FIFO of the REQ state machine holds, so
+/// the DMA never overruns it. Period 18 is a step of the usual host rate
+/// tables (50, 62.5/60, 72/75, 100 ns), so hosts run at it instead of the
+/// next slower step (OQ-TGT-4).
 pub const SYNC_LIMITS: scsi_target::SyncLimits = scsi_target::SyncLimits {
-    min_period: 21,
+    min_period: 18,
     max_offset: 8,
     max_width_exponent: 0,
 };
@@ -185,6 +188,8 @@ pub struct V2TargetPhy<'d> {
     /// Buffer of the synchronous DATA IN burst still running after `send`
     /// returned.
     burst: Option<usize>,
+    /// Start and size of the running burst, for the profile.
+    burst_start: (Instant, usize),
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -331,6 +336,7 @@ impl<'d> V2TargetPhy<'d> {
             words: [[0; CHUNK]; 2],
             patched: None,
             burst: None,
+            burst_start: (Instant::from_ticks(0), 0),
         }
     }
 
@@ -622,7 +628,10 @@ impl<'d> V2TargetPhy<'d> {
         offset: usize,
     ) -> Result<(), BusError> {
         let mut cur = self.burst.map_or(0, |b| b ^ 1);
+        let t = Instant::now();
         encode(&mut self.words[cur], chunk(data, 0));
+        self.prof
+            .add_untimed(Stage::Encode, t, chunk(data, 0).len());
         self.finish_burst().await?;
         let t = Instant::now();
         self.enter_phase(Phase::DataIn).await?;
@@ -639,7 +648,10 @@ impl<'d> V2TargetPhy<'d> {
                 return Ok(());
             }
             cur ^= 1;
+            let t = Instant::now();
             encode(&mut self.words[cur], chunk(data, index));
+            self.prof
+                .add_untimed(Stage::Encode, t, chunk(data, index).len());
             self.finish_burst().await?;
         }
     }
@@ -796,6 +808,7 @@ impl<'d> V2TargetPhy<'d> {
         }
         self.send.set_enable(true);
         self.burst = Some(cur);
+        self.burst_start = (Instant::now(), n);
     }
 
     /// Waits for the running burst, if any, to count its last ACK.
@@ -810,6 +823,10 @@ impl<'d> V2TargetPhy<'d> {
             filter,
         )
         .await;
+        if done.is_ok() {
+            let (t, n) = self.burst_start;
+            self.prof.add_untimed(Stage::Burst, t, n);
+        }
         self.stop_burst();
         done?;
         self.phase_end = Instant::now();

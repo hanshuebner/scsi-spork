@@ -262,7 +262,7 @@ fn tgt_27_sync_data_in_delivers_every_byte() {
 
 #[test]
 fn tgt_28_sync_data_in_req_timing() {
-    for period in [21, 25, 30, 50, 80] {
+    for period in [18, 21, 25, 30, 50, 80] {
         let bytes = pattern(64);
         let o = run(Dir::In, &bytes, period, 8, FAST_INI, 2);
         assert!(o.done, "period {period}");
