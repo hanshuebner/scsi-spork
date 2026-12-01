@@ -195,7 +195,10 @@ fn walk(vol: &Volume, card: &mut Overlay<'_>, rng: &mut Rng, write: bool) {
                 Err(_) => break,
             };
             count += 1;
-            assert!(count <= 600_000, "directory {path:?} does not end");
+            // A looping chain ends after as many clusters as the volume
+            // has.
+            let most = (u64::from(vol.clusters()) + 1) * vol.cluster_bytes() / 32 + 65_536;
+            assert!(u64::from(count) <= most, "directory {path:?} does not end");
             assert!(e.name_len <= NAME_BUF_LEN);
             let n = name[..e.name_len].to_vec();
             if n == b"." || n == b".." {

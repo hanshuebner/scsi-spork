@@ -134,6 +134,7 @@ impl Dir {
             sector: 0,
             slot: 0,
             hops: 0,
+            mark: cluster,
             pos: 0,
             end,
             pushback: None,
@@ -153,6 +154,10 @@ pub struct DirIter {
     slot: u8,
     /// Clusters left behind; bounds the walk on a looping chain.
     hops: u32,
+    /// The cluster reached after the last power-of-two number of hops:
+    /// meeting it again means the chain loops (Brent's cycle detection),
+    /// found within about twice the clusters up to and around the loop.
+    mark: u32,
     /// Slot index of the raw entry returned next.
     pos: u32,
     end: bool,
@@ -260,6 +265,14 @@ impl DirIter {
                 match next {
                     Next::End => self.end = true,
                     Next::Cluster(c) => {
+                        if count.is_none() {
+                            if c == self.mark {
+                                return Err(Error::Corrupt);
+                            }
+                            if self.hops.is_power_of_two() {
+                                self.mark = c;
+                            }
+                        }
                         self.cluster = c;
                         self.sector = 0;
                         self.slot = 0;

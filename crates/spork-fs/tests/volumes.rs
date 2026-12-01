@@ -467,3 +467,28 @@ fn name_longer_than_the_buffer_is_skipped() {
         assert_eq!(fitting + long, all.len());
     }
 }
+
+#[test]
+fn plt_055_directory_with_looping_chain_ends_corrupt_at_the_loop() {
+    let mut card = Card::fixture("fat32-mbr");
+    let vol = block_on(Volume::mount(&mut card)).unwrap();
+    // The root directory's first cluster points back to itself.
+    let start = vol.partition().start as usize * 512;
+    let bpb = &card.data[start..start + 512];
+    let reserved = u16::from_le_bytes([bpb[14], bpb[15]]) as usize;
+    let root = u32::from_le_bytes([bpb[44], bpb[45], bpb[46], bpb[47]]);
+    let entry = start + reserved * 512 + root as usize * 4;
+    card.data[entry..entry + 4].copy_from_slice(&root.to_le_bytes());
+    card.reads.clear();
+    let mut it = vol.root().iter();
+    let mut name = [0u8; NAME_BUF_LEN];
+    let end = loop {
+        match block_on(it.next(&vol, &mut card, &mut name)) {
+            Ok(Some(_)) | Err(Error::NameTooLong) => {}
+            other => break other,
+        }
+    };
+    assert_eq!(end, Err(Error::Corrupt));
+    let sectors: usize = card.reads.iter().map(|&(_, n)| n).sum();
+    assert!(sectors < 64, "{sectors} sectors read");
+}
