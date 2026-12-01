@@ -90,6 +90,27 @@ lands.
    adding work to core 1.
 5. **Tape**, including the Tandberg TDC 3820 personality and COPY (TAP-),
    verified with TAMOS on the Nixdorf 8870.
+   - In place (host-tested, `crates/spork-tape`): the sequential-access
+     unit over `TapeImage` (an `ImageStore` that grows and truncates) and
+     `TapeFolder`; raw single-file and folder tapes with blank tapes, cut
+     at the head, new tape files and their names (TAP-30 to TAP-37); SIMH
+     TAP and TPC detection, padding variants, erase gaps, bad records and
+     reverse motion over TPC through a position cache (TAP-40 to TAP-47);
+     READ, WRITE, WRITE FILEMARKS, SPACE, VERIFY, LOCATE, READ POSITION,
+     READ BLOCK LIMITS, ERASE, REWIND, LOAD UNLOAD with filemark, end of
+     data, beginning of tape, ILI and capacity sense (TAP-50 to TAP-75);
+     MODE SENSE/SELECT density, buffered mode, block mode and page 10h
+     (TAP-12 to TAP-17); COPY and COPY AND VERIFY in both directions with
+     PAD (TAP-80 to TAP-87); the TDC 3820 INQUIRY, density and block
+     length rules, 30-byte sense data, catenated segments and COPY error
+     sense (TAP-100 to TAP-107). The engine gained unit-encoded REQUEST
+     SENSE data and a whole-list MODE SELECT check.
+   - Open: the firmware wiring (a `TapeFolder` on the SD card, `CopyPeers`
+     over the disk targets, eject and image cycling, log lines for the
+     `Events`); `Device = TDC3820` in `spork-config` with its density
+     default; the OMTI REQUEST SENSE layout (TAP-22) with the engine's OMTI
+     quirk; verification with TAMOS on the Nixdorf 8870 (OQ-TAP-1,
+     OQ-TAP-3), SunOS and VMS (TAP-91, TAP-92).
 6. **CD-ROM** (CDR-), removable and MO, floppy, SASI personalities (SAS-).
 7. **USB** mass storage and console; firmware update from SD.
 8. **WiFi**: DaynaPORT emulation (NET-), web interface (WEB-) on core 1.

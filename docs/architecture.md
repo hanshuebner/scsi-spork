@@ -9,12 +9,13 @@
 | `crates/spork-config` | `no_std`, host and MCU | `bluescsi.ini` parsing, settings with presets, INQUIRY identity strings, image naming and discovery |
 | `crates/spork-disk` | `no_std`, host and MCU | Direct-access personality (fixed, removable, floppy, MO, Zip) over the `ImageStore` trait; geometry, VHD footer validation, Mac image check |
 | `crates/spork-fs` | `no_std`, host and MCU | FAT12/16/32 and exFAT on a `BlockDevice`: MBR/GPT partitions, directories in on-disk order with long names, files mapped to extents; the discovery `Fs` and the `ImageStore`s for files and raw sector ranges |
+| `crates/spork-tape` | `no_std`, host and MCU | Sequential-access personality: raw tapes (single file or folder of tape files), SIMH TAP and TPC record images, the Tandberg TDC 3820 personality, COPY between the tape and a disk of the same device |
 | `crates/spork-pio` | `no_std`, host and MCU | PIO programs of the bus PHYs with their state machine settings, and the board pin tables |
 | `crates/pio-sim` | host | Cycle-level PIO simulator; the tests of `spork-pio` run the programs in it against a simulated initiator |
 | `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
 
 Planned crates, added when their first code lands: further device
-personalities (CD-ROM, tape, …), image formats (CUE/BIN, SIMH TAP/TPC),
+personalities (CD-ROM, …), image formats (CUE/BIN),
 initiator engine, trace format and decoder, a
 signal-level bus simulator, and a host CLI for traces and images.
 
