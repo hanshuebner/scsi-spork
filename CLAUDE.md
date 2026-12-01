@@ -1,8 +1,9 @@
 # scsi-spork
 
 SCSI device emulator, initiator and bus analyzer firmware in Rust for RP2040
-(Pico-based BlueSCSI v2 boards) and RP2350 (Pico 2 and BlueSCSI Ultra boards).
-The firmware is MIT licensed.
+and RP2350. First target: the BlueSCSI v2 Desktop 50-pin board (October 2023
+design) with Pico, Pico W, Pico 2 or Pico 2 W. Next: the project's own board
+(`docs/hardware/new-board-requirements.md`). The firmware is MIT licensed.
 
 ## Clean-room rule
 
@@ -25,5 +26,5 @@ hardware facts, and no source code.
 
 ## Hardware
 
-Board designs come from the BlueSCSI hardware (CERN-OHL-S v2); changes to
-them stay under that license, in `hardware/`.
+Board designs in `hardware/` are CERN-OHL-S v2; the v2 Desktop design comes
+from the BlueSCSI hardware (see `hardware/README.md`).

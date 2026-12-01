@@ -6,11 +6,17 @@ allocation in `docs/research/core-allocation.md`.
 
 ## Boards (BRD-)
 
-- BRD-1: The firmware shall support BlueSCSI v2 boards with Pico, Pico W,
-  Pico 2 and Pico 2 W modules, BlueSCSI Ultra (narrow), BlueSCSI Ultra Wide/SCA,
-  and the Ultra MT revision.
+- BRD-1: The first supported board is the BlueSCSI v2 Desktop 50-pin board
+  (October 2023 design, `hardware/bluescsi-v2-desktop-50/`) with a Pico,
+  Pico W, Pico 2 or Pico 2 W module. The new scsi-spork board
+  (`docs/hardware/new-board-requirements.md`) follows. Other BlueSCSI v2
+  variants and the BlueSCSI Ultra are later additions.
+- BRD-1a: On the v2 Desktop board the firmware shall offer the bus reset
+  sensing modes described in `docs/hardware/mixed-initiator-target.md`
+  ("Bus reset sensing on the v2 2023 board").
 - BRD-2: One firmware image per MCU family (RP2040, RP2350) shall detect the
-  board variant at startup and refuse to drive the bus on an unknown board.
+  module (Pico or Pico W variant) and board at startup and refuse to drive the
+  bus on an unknown board.
 - BRD-3: Each feature shall declare the board capabilities it needs
   (arbitration, ATN output, RST output, passive receivers, PSRAM, WiFi). A
   feature the board cannot support shall be reported in the log and the web

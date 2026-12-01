@@ -1,8 +1,8 @@
 # Hardware for mixed initiator/target operation and bus tracing
 
-Status: draft. Sections marked **(inferred)** are deduced from published pin
-maps without the Ultra schematic; they need confirmation against the Ultra
-netlist before a board change is made.
+Status: draft. The Ultra hardware is not open; this project builds its own
+board. Sections marked **(inferred)** are deduced from published pin
+maps without the Ultra schematic.
 
 ## What the firmware needs from the bus interface
 
@@ -107,7 +107,10 @@ The Ultra gives the SEL driver (GPIO 24) and the RST receiver (GPIO 20) pins
 of their own, which is what the FAQ entry means by "additional GPIO pins on
 the RP2350B".
 
-## Proposed changes: "Ultra MT" (mixed/trace) revision
+## Bus interface for the new board
+
+The new board (requirements in `new-board-requirements.md`) uses the
+following bus interface.
 
 ### 1. Role-independent receivers
 
@@ -177,30 +180,11 @@ exceeds the PSRAM write bandwidth.
 
 ### Pin budget
 
-Narrow (RP2350B, 48 GPIO):
-
-| Group | Pins |
-|---|---|
-| DB0–7, DBP, DIR | 10 |
-| IO, CD, MSG, REQ, ACK, ATN (shared driver input / receiver) | 6 |
-| BSY, SEL, RST: driver + receiver | 6 |
-| TGT_EN, INI_EN, ARB_EN | 3 |
-| SD (6 + 2 direction) | 8 |
-| I²C | 2 |
-| PSRAM CS1 (GPIO 47) | 1 |
-| UART | 1 |
-| Subtotal | 37 |
-| Left for LED, audio (3), RM2 WiFi (4), front panel | 11 |
-
-Wide: the same groups need 46 pins (18 data + DIR, 12 control, 3 enables,
-8 SD, 2 I²C, PSRAM, UART), which leaves one pin. The LED moves to the
-expander; audio and WiFi share the remaining pin budget with the expansion
-header and need a second expander or an expansion-board MCU. This has to be
-checked against the Ultra Wide netlist.
+See `new-board-requirements.md`.
 
 ## Capability matrix
 
-| Capability | v2 (RP2040/RP2350 Pico) | Ultra (current) | Ultra MT |
+| Capability | v2 (RP2040/RP2350 Pico) | Ultra | New board |
 |---|---|---|---|
 | Target emulation | yes | yes | yes |
 | Initiator, single initiator on bus | yes, no messages | yes | yes |
@@ -211,10 +195,18 @@ checked against the Ultra Wide netlist.
 | Passive trace of all lines | no | partial **(inferred)** | yes |
 | Long trace buffer | no | no | 8 MB PSRAM |
 
-## Open questions
+## Bus reset sensing on the v2 2023 board
 
-- Ultra narrow and Wide schematics: needed to confirm the receiver gating on
-  GPIO 23 and 25, the TERMPWR path, the EXP0–14 GPIO mapping and free pins.
-- Whether the Ultra's arbitration-free selection is in practice tolerated by
-  the hosts we target for mixed mode, which would let the current Ultra do a
-  restricted mixed mode (time-shared roles, no other initiator active).
+The first firmware target is the v2 Desktop board (October 2023 design), where
+sensing RST asserts SEL (see the FAQ section above). The firmware offers two
+modes per configuration:
+
+- RST sensing on (default): GPIO 21 is an input while the board is idle, and
+  bus resets are detected. Hosts that treat SEL during RST as a bus fault
+  (VAXstation 2000, AS/400, CISC 9404-F10) fail in this mode.
+- RST sensing off: GPIO 21 is an output holding SEL negated except during
+  selection; the board does not see bus resets and recovers from them through
+  timeouts and the next selection. For the hosts listed above.
+
+Boards with the RST receiver moved to GPIO 17 by a bodge wire (I²C then
+unavailable) are a third configuration, selected in the configuration file.
