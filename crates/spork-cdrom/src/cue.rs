@@ -482,7 +482,8 @@ impl CueParser {
                         return Err(CueErrorKind::Order);
                     }
                     let p = &mut self.sheet.tracks[k - 1];
-                    p.stored_end = p.stored + (start - p_start);
+                    p.stored_end = u32::try_from(u64::from(p.stored) + u64::from(start - p_start))
+                        .map_err(|_| CueErrorKind::TooLarge)?;
                     acc += u64::from(self.times[k - 1].postgap);
                     p_offset + u64::from(start - p_start) * u64::from(p_size)
                 }

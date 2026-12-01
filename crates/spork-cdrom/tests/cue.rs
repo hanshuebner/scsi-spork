@@ -212,3 +212,18 @@ fn cdr_6_first_file_names_the_image() {
     assert!(names_image(b"C:\\rips\\CASTLES.BIN", b"cd3-castles.bin"));
     assert!(!names_image(b"castles.bin", b"CD3castles.bin"));
 }
+
+#[test]
+fn cdr_8_stored_end_beyond_32_bits_is_too_large() {
+    // 95 tracks of pregap fill the LBA range; track 96 ends 290 frames
+    // before 2^32 and track 97 starts 750 frames into the file.
+    let mut sheet = String::from("FILE \"big.bin\" BINARY\n");
+    for n in 1..=95 {
+        sheet += &format!("TRACK {n:02} MODE1/2048\nPREGAP 9999:59:74\nINDEX 01 00:00:00\n");
+    }
+    sheet += "TRACK 96 MODE1/2048\nPREGAP 4437:08:00\nINDEX 01 00:00:00\n";
+    sheet += "TRACK 97 MODE1/2048\nINDEX 01 00:10:00\n";
+    let files = [("big.bin", 1_000_000 * 2048)];
+    let e = cue::parse(sheet.as_bytes(), sizes(&files)).unwrap_err();
+    assert_eq!(e.kind, CueErrorKind::TooLarge);
+}
