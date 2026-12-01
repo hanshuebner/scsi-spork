@@ -53,11 +53,16 @@ lands.
      settings with system and device presets and the CFG-010 precedence,
      INQUIRY identity defaults and formatting, image name rules, create
      commands, image discovery with image directories, image lists, scan
-     directories, RAW fallback and eject order.
-   - Open: SDIO driver and FAT/exFAT access in the firmware, an `Fs`
-     implementation on top of them, the CFG-008 settings log, kiosk
-     restore (CFG-105), image creation (CFG-101), the custom timing file
-     (CFG-140).
+     directories, RAW fallback and eject order. `crates/spork-fs`
+     (host-tested on card images from the macOS drivers): MBR and GPT
+     partitions, FAT12/16/32 and exFAT mounting, directories in on-disk
+     order with long names and attributes, files mapped to extents with
+     byte-offset reads and writes, discovery's `Fs` and the `ImageStore`s
+     for files (read-only attribute, VHD data area) and `RAW:` ranges.
+   - Open: SDIO driver and its `BlockDevice` in the firmware; file
+     creation and deletion in `spork-fs` (image creation CFG-101, kiosk
+     restore CFG-105, removing `CLEAR_ROM` and create command files); the
+     CFG-008 settings log, the custom timing file (CFG-140).
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.

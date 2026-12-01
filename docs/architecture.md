@@ -8,6 +8,7 @@
 | `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, diagnostics, the MODE SENSE/SELECT framework, dispatch to logical units; a scripted initiator for host tests (feature `mock`) |
 | `crates/spork-config` | `no_std`, host and MCU | `bluescsi.ini` parsing, settings with presets, INQUIRY identity strings, image naming and discovery |
 | `crates/spork-disk` | `no_std`, host and MCU | Direct-access personality (fixed, removable, floppy, MO, Zip) over the `ImageStore` trait; geometry, VHD footer validation, Mac image check |
+| `crates/spork-fs` | `no_std`, host and MCU | FAT12/16/32 and exFAT on a `BlockDevice`: MBR/GPT partitions, directories in on-disk order with long names, files mapped to extents; the discovery `Fs` and the `ImageStore`s for files and raw sector ranges |
 | `crates/spork-pio` | `no_std`, host and MCU | PIO programs of the bus PHYs with their state machine settings, and the board pin tables |
 | `crates/pio-sim` | host | Cycle-level PIO simulator; the tests of `spork-pio` run the programs in it against a simulated initiator |
 | `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
