@@ -239,6 +239,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                 return Err(invalid);
             }
             let count = (len - HEADER_LEN) / SEGMENT_LEN;
+            if count == 0 {
+                return Ok((function == 0, 0));
+            }
             let last = Segment::parse(&buf[len - SEGMENT_LEN..len]);
             if tdc && last.catenate {
                 return Err((count - 1, invalid.1));

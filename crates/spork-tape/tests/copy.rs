@@ -227,3 +227,20 @@ fn tap_83_folder_backup_creates_tape_file() {
     assert_eq!(f.names(), ["tape.000", "tape.001"]);
     assert_eq!(f.file(1), disk_data(2, 512));
 }
+
+#[test]
+fn tap_82_header_without_segments_copies_nothing() {
+    for tdc in [false, true] {
+        let mut c = config();
+        if tdc {
+            c = c.tdc3820(spork_tape::TDC3820_DENSITY, *b"120126");
+        }
+        let f = Folder::single(&[7; 1024]);
+        let mut t = target_with(c, f.clone(), Extension::Other);
+        t.unit().peers().add(DISK_ID, 512, &disk_data(4, 512));
+        for function in [0, 1] {
+            assert_eq!(copy(&mut t, false, &list(function, &[])), [0x00]);
+        }
+        assert_eq!(f.file(0), [7; 1024]);
+    }
+}
