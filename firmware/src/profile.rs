@@ -56,6 +56,10 @@ pub struct Profile {
     connections: u32,
     /// Microseconds the PHY spent inside the current `run`.
     run_phy_us: u64,
+    /// Engine time before each phase, indexed like the transfer stages.
+    gap_us: [u64; STAGES],
+    /// End of the last bus operation of the current connection.
+    last_end: Option<Instant>,
 }
 
 impl Profile {
@@ -65,7 +69,22 @@ impl Profile {
             bytes: [0; STAGES],
             connections: 0,
             run_phy_us: 0,
+            gap_us: [0; STAGES],
+            last_end: None,
         }
+    }
+
+    /// A bus operation of `phase` starts: the time since the previous one
+    /// ended was spent in the engine before it.
+    pub fn op_start(&mut self, phase: Phase) {
+        if let Some(end) = self.last_end {
+            self.gap_us[Stage::Transfer(phase).index()] += (Instant::now() - end).as_micros();
+        }
+    }
+
+    /// A bus operation ended.
+    pub fn op_end(&mut self) {
+        self.last_end = Some(Instant::now());
     }
 
     /// Adds the time since `since` to `stage`.
@@ -88,6 +107,7 @@ impl Profile {
         let run_us = (now - run_start).as_micros();
         self.us[Stage::Engine.index()] += run_us.saturating_sub(self.run_phy_us);
         self.run_phy_us = 0;
+        self.last_end = None;
         self.connections += 1;
         if self.connections >= every {
             self.log();
@@ -110,6 +130,11 @@ impl Profile {
                     bytes / n,
                     kbs
                 );
+            }
+        }
+        for (name, &gap) in NAMES.iter().zip(&self.gap_us) {
+            if gap > 0 {
+                info!("  engine before {=str}: {} us/conn", name, gap / n);
             }
         }
     }

@@ -803,7 +803,9 @@ impl<'d> V2TargetPhy<'d> {
 
 impl TargetPhy for V2TargetPhy<'_> {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
+        self.prof.op_start(phase);
         let r = self.receive_phase(phase, buf).await;
+        self.prof.op_end();
         if r.is_ok() {
             self.prof
                 .add(Stage::Transfer(phase), self.xfer_start, buf.len());
@@ -816,7 +818,9 @@ impl TargetPhy for V2TargetPhy<'_> {
     }
 
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
+        self.prof.op_start(phase);
         let r = self.send_phase(phase, data).await;
+        self.prof.op_end();
         if r.is_ok() {
             self.prof
                 .add(Stage::Transfer(phase), self.xfer_start, data.len());

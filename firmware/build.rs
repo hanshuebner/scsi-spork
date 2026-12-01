@@ -19,6 +19,9 @@ fn main() {
     println!("cargo:rustc-link-arg-bins=-Tlink.x");
     if chip == "rp2040" {
         println!("cargo:rustc-link-arg-bins=-Tlink-rp.x");
+    } else {
+        // The code is copied to RAM before __pre_init (memory/rp2350.x).
+        println!("cargo:rustc-link-arg-bins=--wrap=__pre_init");
     }
     println!("cargo:rustc-link-arg-bins=-Tdefmt.x");
 }

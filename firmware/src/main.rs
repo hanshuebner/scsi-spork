@@ -183,6 +183,40 @@ async fn main(_spawner: Spawner) {
     }
 }
 
+/// Runs first after reset, in place of `__pre_init`: copies code and
+/// read-only data to RAM (see `memory/rp2350.x`), then runs embassy-rp's
+/// `__pre_init` from there. It stays in flash; volatile word copies keep
+/// the compiler from calling `memcpy`, which is not in RAM yet.
+///
+/// # Safety
+///
+/// Called once by the reset handler, before RAM is initialized.
+#[cfg(feature = "rp2350")]
+#[unsafe(no_mangle)]
+#[unsafe(link_section = ".HardFault.ram_text_copy")]
+pub unsafe extern "C" fn __wrap___pre_init() {
+    unsafe extern "C" {
+        static mut __sram_text: u32;
+        static __eram_text: u32;
+        static __siram_text: u32;
+        fn __real___pre_init();
+    }
+    // SAFETY: the linker script places .ram_text at these addresses in RAM
+    // and its load image at `__siram_text` in flash; nothing uses that RAM
+    // before this copy.
+    unsafe {
+        let mut dst = &raw mut __sram_text;
+        let end = (&raw const __eram_text).cast_mut();
+        let mut src = &raw const __siram_text;
+        while dst < end {
+            dst.write_volatile(src.read_volatile());
+            dst = dst.add(1);
+            src = src.add(1);
+        }
+        __real___pre_init();
+    }
+}
+
 #[cfg(feature = "rp2350")]
 #[unsafe(link_section = ".start_block")]
 #[used]

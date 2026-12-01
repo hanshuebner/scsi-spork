@@ -1,5 +1,6 @@
 MEMORY {
-    FLASH : ORIGIN = 0x10000000, LENGTH = 4096K
+    FLASH : ORIGIN = 0x10000000, LENGTH = 1024K
+    RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 3072K
     RAM   : ORIGIN = 0x20000000, LENGTH = 512K
     SRAM8 : ORIGIN = 0x20080000, LENGTH = 4K
     SRAM9 : ORIGIN = 0x20081000, LENGTH = 4K
@@ -37,3 +38,25 @@ SECTIONS {
 
 PROVIDE(start_to_end = __end_block_addr - __start_block_addr);
 PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
+
+/* Code and read-only data run from RAM: the 16 KB XIP cache cannot hold
+ * the code of one SCSI command, and each miss stalls on the flash. The
+ * reset handler calls __pre_init first; the link redirects that call
+ * (--wrap=__pre_init) to __wrap___pre_init, which stays in flash in .text
+ * (section .HardFault.*), copies .ram_text from its flash load address and
+ * then calls embassy-rp's __pre_init, already in RAM. */
+SECTIONS {
+    .ram_text : ALIGN(4)
+    {
+        __sram_text = .;
+        *(.text .text.*);
+        *(.rodata .rodata.*);
+        . = ALIGN(4);
+        __eram_text = .;
+    } > RAM AT > RAM_TEXT_LOAD
+    __siram_text = LOADADDR(.ram_text);
+} INSERT BEFORE .text;
+
+/* The flash image of .ram_text sits 1 MB into the flash, clear of the
+ * sections cortex-m-rt places from the start of the flash. */
+ASSERT(__end_block_addr <= ORIGIN(RAM_TEXT_LOAD), "flash image runs into the .ram_text load area")
