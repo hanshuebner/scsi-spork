@@ -1,0 +1,2 @@
+# The Raspberry Pi Debug Probe (CMSIS-DAP) is usable by group plugdev.
+SUBSYSTEM=="usb", ATTR{idVendor}=="2e8a", ATTR{idProduct}=="000c", MODE="0660", GROUP="plugdev", TAG+="uaccess"

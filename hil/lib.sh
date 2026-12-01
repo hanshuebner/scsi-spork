@@ -1,0 +1,57 @@
+# Common settings and helpers of the HIL scripts; sourced, not run.
+#
+# Exit codes of all HIL scripts: 0 pass, 1 test failure (firmware),
+# 2 rig failure (lock, probe, adapter, missing tools).
+
+HIL_DIR=$(cd "$(dirname "$0")" && pwd)
+
+# Exclusive use of the board, the debug probe, RTT, the SCSI rescan and the
+# emulated disk. Everyone working on the rig takes this lock, by hand with
+# `flock -o /run/lock/spork-board.lock <command>` (-o keeps background
+# children of the command from inheriting the lock). The file is root-owned
+# and world-writable (tmpfiles.d), so every user can open and lock it.
+HIL_LOCK=${HIL_LOCK:-/run/lock/spork-board.lock}
+HIL_LOCK_WAIT=${HIL_LOCK_WAIT:-3600}
+
+PROBE_RS=${PROBE_RS:-$(command -v probe-rs || echo /usr/local/bin/probe-rs)}
+CHIP=${CHIP:-RP235x}
+export NO_COLOR=1
+PRIV="sudo -n /usr/local/libexec/spork-hil-priv"
+
+SCSI_ADDR=0:0:3:0
+SDEV=/sys/bus/scsi/devices/$SCSI_ADDR
+SPI=/sys/class/spi_transport/target0:0:3
+EXPECT_VENDOR=QUANTUM
+EXPECT_SECTORS=512
+
+log() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" >&2; }
+rig_fail() { log "RIG FAILURE: $*"; exit 2; }
+test_fail() { log "TEST FAILURE: $*"; exit 1; }
+
+# Takes the board lock on fd 9 unless the calling script already holds it.
+# Background processes started afterwards must close fd 9 (`9>&-`), or they
+# keep the lock after the script ends.
+hil_lock() {
+    if [ -n "${HIL_LOCK_HELD:-}" ]; then return 0; fi
+    exec 9<>"$HIL_LOCK" || rig_fail "cannot open $HIL_LOCK"
+    if ! flock -n 9; then
+        log "waiting for $HIL_LOCK (up to ${HIL_LOCK_WAIT}s)"
+        flock -w "$HIL_LOCK_WAIT" 9 || rig_fail "board lock $HIL_LOCK not free after ${HIL_LOCK_WAIT}s"
+    fi
+    export HIL_LOCK_HELD=1
+}
+
+# The probe is a single-user USB device: any probe-rs still attached keeps
+# flashing and RTT from working.
+probe_free() {
+    pids=$(pgrep -x probe-rs || true)
+    if [ -n "$pids" ]; then
+        ps -o pid,user,args -p "$(echo "$pids" | tr '\n' ',' | sed 's/,$//')" >&2
+        rig_fail "debug probe in use by the processes above"
+    fi
+}
+
+# Block device name (sdX) of the emulated disk, empty when absent.
+disk_dev() {
+    ls "$SDEV/block" 2>/dev/null || true
+}

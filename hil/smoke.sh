@@ -1,0 +1,180 @@
+#!/bin/bash
+# smoke.sh ELF OUTDIR: the smoke suite against the emulated disk on ID 3.
+#
+# Holds the board lock for the whole run: flashes ELF, captures RTT, rescans
+# ID 3, then checks INQUIRY and READ CAPACITY, data integrity at min_period
+# 50, 100 and 200 ns, an ext2 round trip and throughput, and scans the
+# kernel log for SCSI errors. Writes summary.md, rtt.log, kernel.log,
+# bench.txt and state.txt into OUTDIR.
+#
+# Exit code: 0 all checks pass, 1 a check failed, 2 rig failure.
+set -u
+. "$(dirname "$0")/lib.sh"
+
+elf=${1:?usage: smoke.sh ELF OUTDIR}
+out=${2:?usage: smoke.sh ELF OUTDIR}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+summary=$out/summary.md
+work=$(mktemp -d)
+rttpid=$work/rtt.pid
+failures=0
+start=$(date +%s)
+
+check() {
+    # check NAME COMMAND...: runs one check and records its verdict.
+    local name=$1; shift
+    log "check: $name"
+    if "$@" > "$work/check.out" 2>&1; then
+        echo "| $name | PASS | $(tail -1 "$work/check.out") |" >> "$summary"
+    else
+        failures=$((failures + 1))
+        echo "| $name | **FAIL** | $(tail -1 "$work/check.out") |" >> "$summary"
+    fi
+    sed 's/^/    /' "$work/check.out" >&2
+}
+
+kernel_log() {
+    if id -nG | grep -qwE 'adm|systemd-journal'; then
+        journalctl -k -q --no-pager -o short-monotonic --since "@$start"
+    else
+        sudo -n journalctl -k -q --no-pager -o short-monotonic --since "@$start"
+    fi
+}
+
+finish() {
+    local rc=$?
+    $PRIV umount 2>/dev/null
+    "$HIL_DIR/rtt.sh" stop "$rttpid"
+    cp "$work/rtt.log" "$out/rtt.log" 2>/dev/null
+    kernel_log > "$out/kernel.log" 2>&1
+    {
+        echo "commit: ${GITHUB_SHA:-$(git -C "$HIL_DIR" rev-parse HEAD 2>/dev/null || echo unknown)}"
+        echo "firmware sha256: $(sha256sum < "$elf" | cut -d' ' -f1)"
+        echo "kernel: $(uname -r)"
+        echo "probe-rs: $("$PROBE_RS" --version 2>/dev/null | head -1)"
+        for a in period offset min_period; do echo "spi $a: $(cat "$SPI/$a" 2>/dev/null)"; done
+    } > "$out/state.txt"
+    rm -rf "$work"
+    if [ "$rc" = 0 ] && [ "$failures" != 0 ]; then rc=1; fi
+    case $rc in
+        0) verdict="PASS" ;;
+        1) verdict="FAIL ($failures checks failed)" ;;
+        *) verdict="RIG FAILURE (exit $rc)" ;;
+    esac
+    { echo; echo "**Result: $verdict**"; } >> "$summary"
+    cat "$summary"
+    exit "$rc"
+}
+
+{
+    echo "# HIL smoke: $(date -u +%Y-%m-%dT%H:%MZ) on $(hostname)"
+    echo
+    echo "| Check | Result | Detail |"
+    echo "|---|---|---|"
+} > "$summary"
+trap finish EXIT
+
+# Rig health before the board is touched.
+export PATH=$PATH:/sbin:/usr/sbin
+for t in sg_inq sg_readcap mkfs.ext2 e2fsck python3 flock lsusb; do
+    command -v "$t" > /dev/null || rig_fail "missing tool $t"
+done
+[ -x "$PROBE_RS" ] || rig_fail "probe-rs not found"
+lsusb -d 2e8a:000c > /dev/null || rig_fail "debug probe not on USB"
+sudo -n -l /usr/local/libexec/spork-hil-priv > /dev/null 2>&1 || rig_fail "no sudo for spork-hil-priv"
+
+hil_lock
+log "board lock held"
+
+"$HIL_DIR/flash.sh" "$elf" || exit 2
+"$HIL_DIR/rtt.sh" start "$elf" "$work/rtt.log" "$rttpid" || exit 2
+sleep 2
+
+dev=$("$HIL_DIR/rescan.sh")
+rc=$?
+if [ "$rc" != 0 ]; then
+    failures=1
+    echo "| attach ID 3 | **FAIL** | see job log |" >> "$summary"
+    exit "$rc"
+fi
+echo "| attach ID 3 | PASS | /dev/$dev, $EXPECT_VENDOR, $EXPECT_SECTORS sectors |" >> "$summary"
+bdev=/dev/$dev
+
+inquiry() {
+    local r
+    r=$(timeout 60 sg_inq "$bdev") || return 1
+    echo "$r" >&2
+    echo "$r" | grep -q "Vendor identification: $EXPECT_VENDOR" || return 1
+    echo "vendor $EXPECT_VENDOR, $(echo "$r" | grep -o 'version=0x[0-9a-f]*')"
+}
+
+readcap() {
+    local r
+    r=$(timeout 60 sg_readcap "$bdev") || return 1
+    echo "$r" >&2
+    echo "$r" | grep -q "Last LBA=$((EXPECT_SECTORS - 1)) " || return 1
+    echo "$r" | grep -q "Logical block length=512 bytes" || return 1
+    echo "last LBA $((EXPECT_SECTORS - 1)), 512-byte blocks"
+}
+
+set_rate() {
+    $PRIV min-period "$1" && $PRIV revalidate && sleep 1
+}
+
+integrity() {
+    # integrity MIN_PERIOD: 5 rounds of 256 KiB random write and read back.
+    local mp=$1 f=0 i
+    set_rate "$mp" || return 1
+    for i in 1 2 3 4 5; do
+        head -c 262144 /dev/urandom > "$work/p.bin"
+        timeout 60 dd if="$work/p.bin" of="$bdev" bs=65536 oflag=direct status=none || { f=$((f + 1)); continue; }
+        timeout 60 dd if="$bdev" of="$work/b.bin" bs=65536 iflag=direct status=none || { f=$((f + 1)); continue; }
+        cmp -s "$work/p.bin" "$work/b.bin" || f=$((f + 1))
+    done
+    echo "period $(cat $SPI/period) ns, offset $(cat $SPI/offset): $f of 5 rounds failed"
+    [ "$f" = 0 ]
+}
+
+fs_roundtrip() {
+    local mnt=/run/spork-hil/mnt
+    set_rate 50 || return 1
+    timeout 120 mkfs.ext2 -q -F -b 1024 -E root_owner="$(id -u):$(id -g)" "$bdev" || return 1
+    $PRIV mount || return 1
+    head -c 131072 /dev/urandom > "$mnt/data.bin" && mkdir "$mnt/dir" && echo spork > "$mnt/dir/name" \
+        && sha256sum "$mnt/data.bin" | cut -d' ' -f1 > "$work/data.sum" || { $PRIV umount; return 1; }
+    $PRIV umount || return 1
+    $PRIV flush || return 1
+    timeout 120 e2fsck -f -n "$bdev" || return 1
+    $PRIV mount || return 1
+    local sum name
+    sum=$(sha256sum "$mnt/data.bin" | cut -d' ' -f1)
+    name=$(cat "$mnt/dir/name")
+    $PRIV umount || return 1
+    [ "$sum" = "$(cat "$work/data.sum")" ] && [ "$name" = spork ] || { echo "file contents differ after remount"; return 1; }
+    echo "mkfs, write, e2fsck clean, remount, contents verified"
+}
+
+throughput() {
+    set_rate 50 || return 1
+    $PRIV flush
+    { timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" && timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" -w; } \
+        | tee "$out/bench.txt" || return 1
+    echo "$(grep 'read  bs=262144' "$out/bench.txt" | sed 's/.*: *//') read, $(grep 'write bs=262144' "$out/bench.txt" | sed 's/.*: *//') write at 256 KiB"
+}
+
+host_errors() {
+    local e
+    e=$(kernel_log | grep -iE 'parity|busfree|offline|dropping|timed out|timeout|error' | grep -v usb)
+    if [ -n "$e" ]; then echo "$e"; echo "$(echo "$e" | wc -l) SCSI error lines in the kernel log"; return 1; fi
+    echo "none"
+}
+
+check "INQUIRY" inquiry
+check "READ CAPACITY" readcap
+for mp in 50 100 200; do check "data integrity, min_period $mp" integrity "$mp"; done
+check "ext2 round trip" fs_roundtrip
+check "throughput" throughput
+set_rate 50
+check "host errors" host_errors
+sleep 1

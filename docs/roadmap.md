@@ -10,6 +10,8 @@ lands.
 - Workspace: `scsi-core` (protocol vocabulary), `scsi-target` (target engine
   with messages, generic commands, sense, unit attention, linked commands),
   firmware skeleton for RP2040 and RP2350, CI.
+- Hardware-in-the-loop smoke suite on the lab PC on every push to `main`
+  (`docs/testing/hil-runner.md`).
 
 ## Milestones
 

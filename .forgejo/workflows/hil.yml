@@ -1,0 +1,64 @@
+# Hardware-in-the-loop smoke suite: every push to main builds the RP2350
+# firmware, flashes it into the v2 board on the lab PC and runs hil/smoke.sh
+# against the emulated disk on SCSI ID 3 (docs/testing/hil-runner.md).
+name: hil
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One rig: runs queue up, and a running job always finishes.
+concurrency:
+  group: hil-rig
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: [self-hosted, netzhansa, amd64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          set -eu
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal
+          rustup target add thumbv8m.main-none-eabihf
+
+      - name: Firmware
+        run: cargo fw-rp2350 --locked
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: hil-firmware
+          path: target/thumbv8m.main-none-eabihf/release/spork
+
+  smoke:
+    needs: build
+    runs-on: hil-scsi
+    # The smoke suite takes about two minutes; the rest is waiting for the
+    # board lock while someone works on the rig by hand.
+    timeout-minutes: 60
+    steps:
+      # Node 18 on the lab PC runs the v3 actions.
+      - uses: actions/checkout@v3
+
+      - uses: actions/download-artifact@v3
+        with:
+          name: hil-firmware
+          path: fw
+
+      - name: Smoke suite
+        run: HIL_LOCK_WAIT=2700 hil/smoke.sh fw/spork hil-out
+
+      - uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: hil-results
+          path: hil-out

@@ -1,7 +1,9 @@
 # Hardware-in-the-loop integration testing
 
 Status: plan. Covers the test rig, its automation, the test groups with
-their requirement mapping, and the rollout along `docs/roadmap.md`.
+their requirement mapping, and the rollout along `docs/roadmap.md`. The
+first stage runs: a smoke suite on every push to `main`
+(`docs/testing/hil-runner.md`).
 
 Host tests (`cargo test`, PIO simulator, later the bus simulator of TST-2)
 check protocol logic. The integration tests in this document check what only
