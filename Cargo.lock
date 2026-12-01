@@ -1349,6 +1349,8 @@ dependencies = [
  "portable-atomic",
  "scsi-core",
  "scsi-target",
+ "spork-config",
+ "spork-disk",
  "spork-pio",
  "static_cell",
 ]

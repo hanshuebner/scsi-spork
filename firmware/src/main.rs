@@ -6,7 +6,7 @@
 #[allow(dead_code, reason = "pin table used as drivers land")]
 mod board;
 mod phy;
-mod ramdisk;
+mod ram_image;
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
@@ -17,21 +17,46 @@ use scsi_target::{
     BusDelays, BusError, HostMode, SELECTION_DELAY_AUTO, Selection, Target, TargetConfig,
     selection_delay_us,
 };
-use static_cell::StaticCell;
+use static_cell::ConstStaticCell;
 use {defmt_rtt as _, panic_probe as _};
 
 use phy::{Pins, ResetSense, V2TargetPhy};
-use ramdisk::{BLOCK, BLOCKS, RamDisk};
+use ram_image::{RamImage, TimerDelay};
+use spork_config::identity::{Platform, identity};
+use spork_config::{Board, DeviceType, Settings};
+use spork_disk::{Disk, DiskConfig};
 
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
 });
 
-/// Target ID of the bring-up RAM disk, until configuration is read from SD.
+/// Target ID of the RAM disk, until images come from the SD card.
 const RAMDISK_ID: u8 = 3;
 
-static DISK: StaticCell<[[u8; BLOCK]; BLOCKS]> = StaticCell::new();
+/// Size of the RAM disk image: what the chip's RAM holds next to the
+/// firmware's own buffers.
+#[cfg(feature = "rp2040")]
+const RAMDISK_BYTES: usize = 64 * 1024;
+#[cfg(feature = "rp2350")]
+const RAMDISK_BYTES: usize = 256 * 1024;
+
+/// Zero-initialized in place, so the image never passes through the stack.
+static IMAGE: ConstStaticCell<[u8; RAMDISK_BYTES]> = ConstStaticCell::new([0; RAMDISK_BYTES]);
+
+/// The v2 board: 8 IDs, narrow bus (PLT-).
+const BOARD: Board = Board {
+    ids: 8,
+    max_width: 0,
+    cd_audio_default: true,
+};
+
+/// Identity parts that depend on the platform (CFG-050, DSK-10).
+const PLATFORM: Platform<'static> = Platform {
+    apple_disk_product: b"BlueSCSI Pico",
+    revision: b"2026",
+};
+const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION")).as_bytes();
 
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
@@ -58,14 +83,39 @@ async fn main(_spawner: Spawner) {
         ResetSense::Shared,
     );
 
+    // Built-in defaults until bluescsi.ini is read from the SD card (CFG-002).
+    let settings = Settings::defaults(BOARD);
+    let system = &settings.system;
+    let device = &settings.devices[usize::from(RAMDISK_ID)];
     let config = TargetConfig {
         id: RAMDISK_ID,
-        sync: Some(phy::SYNC_LIMITS),
-        scsi2: true,
-        report_unit_attention: true,
-        delays: BusDelays::default(),
+        // MaxSyncSpeed below 5 keeps transfers asynchronous (TGT-36).
+        sync: (system.max_sync_speed >= 5).then_some(phy::SYNC_LIMITS),
+        scsi2: system.enable_scsi2,
+        report_unit_attention: system.enable_unit_attention,
+        delays: BusDelays {
+            bus_free: system.bus_free_delay_us,
+            phase_change: system.phase_change_delay_us,
+            data_phase: system.data_phase_delay_us,
+        },
     };
-    let mut target = Target::new(config, RamDisk::new(DISK.init([[0; BLOCK]; BLOCKS])));
+    let disk_config = DiskConfig::from_settings(
+        system,
+        device,
+        DeviceType::Fixed,
+        512,
+        identity(
+            device,
+            DeviceType::Fixed,
+            system.quirks,
+            PLATFORM,
+            b"RAMDISK",
+        ),
+        FIRMWARE_ID,
+    );
+    let image = RamImage::new(IMAGE.take());
+    let disk: Disk<_, _> = Disk::new(disk_config, Some(image), TimerDelay);
+    let mut target = Target::new(config, disk);
     let ids = [RAMDISK_ID];
     let id_mask = ids.iter().fold(0u8, |m, &id| m | 1 << id);
 
