@@ -92,6 +92,7 @@ pub mod target {
                 right: true,
                 auto: true,
             },
+            join_tx: false,
         }
     }
 
@@ -129,6 +130,7 @@ pub mod target {
                 right: true,
                 auto: true,
             },
+            join_tx: false,
         }
     }
 
@@ -161,6 +163,75 @@ pub mod target {
                 auto: true,
             },
             shift_out: Shift::DEFAULT,
+            join_tx: false,
+        }
+    }
+
+    /// Index of the instruction whose delay sets the REQ negation of
+    /// [`sync_req`]; the next one sets the assertion.
+    pub const SYNC_REQ_NEGATE: usize = 0;
+    pub const SYNC_REQ_ASSERT: usize = 1;
+    /// Side-set bits of [`sync_req`], including the enable bit.
+    pub const SYNC_REQ_SIDE_SET_BITS: u8 = 2;
+
+    /// Synchronous REQ pulses (TGT-27, TGT-28): one per TX FIFO word, which
+    /// also carries the DATA IN byte (bits 0–8, as for [`send`]; ignored in
+    /// DATA OUT, where the data pins are inputs). REQ is negated while the
+    /// byte goes out and for the rest of the negation period, then asserted
+    /// for the assertion period. The two delays are set per agreement with
+    /// [`crate::sync::sync_timing`]. The state machine stalls with REQ
+    /// negated when the FIFO is empty, which is how the DMA keeps the REQs
+    /// within the offset.
+    pub fn sync_req() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".side_set 1 opt",
+                ".wrap_target",
+                "    out pins, 9     side 1 [7]",
+                "    nop             side 0 [7]",
+                ".wrap",
+            )
+            .program,
+            out_pins: Some((DATA_BASE, DATA_COUNT)),
+            in_base: DATA_BASE,
+            side_set_base: Some(OREQ_IREQ),
+            jmp_pin: None,
+            shift_in: Shift::DEFAULT,
+            shift_out: Shift {
+                threshold: 9,
+                right: true,
+                auto: true,
+            },
+            join_tx: true,
+        }
+    }
+
+    /// Synchronous ACK counting and sampling (TGT-27, TGT-28): copies
+    /// DB0–DB7, DBP (and the rest of the inputs) into the ISR every other
+    /// cycle until ACK (the jump pin) reads asserted, then pushes the copy
+    /// taken just before, so a byte is sampled within one cycle of the ACK
+    /// edge, inside the hold time. One RX word per ACK pulse, also in DATA
+    /// IN where the words only count the ACKs. Runs with the input
+    /// synchronizers of the data pins and ACK bypassed.
+    pub fn sync_ack() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".wrap_target",
+                "sample:",
+                "    mov isr, pins",
+                "    jmp pin sample",
+                "    push block",
+                "    wait 1 gpio 26",
+                ".wrap",
+            )
+            .program,
+            out_pins: None,
+            in_base: DATA_BASE,
+            side_set_base: None,
+            jmp_pin: Some(OACK_IACK),
+            shift_in: Shift::DEFAULT,
+            shift_out: Shift::DEFAULT,
+            join_tx: false,
         }
     }
 }

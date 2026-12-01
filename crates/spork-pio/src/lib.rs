@@ -4,6 +4,7 @@
 
 #![no_std]
 
+pub mod sync;
 pub mod v2_desktop;
 
 pub use pio::Program;
@@ -50,4 +51,15 @@ pub struct SmProgram {
     pub jmp_pin: Option<u8>,
     pub shift_in: Shift,
     pub shift_out: Shift,
+    /// The TX FIFO takes the RX FIFO's storage (8 entries).
+    pub join_tx: bool,
+}
+
+/// `instr` with its delay field set to `delay`, for a program whose
+/// side-set uses `side_set_bits` bits of the delay/side-set field
+/// (including the enable bit of an optional side-set).
+pub const fn with_delay(instr: u16, side_set_bits: u8, delay: u8) -> u16 {
+    let delay_bits = 5 - side_set_bits;
+    let mask = ((1u16 << delay_bits) - 1) << 8;
+    (instr & !mask) | (((delay as u16) << 8) & mask)
 }

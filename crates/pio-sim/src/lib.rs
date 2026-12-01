@@ -16,7 +16,7 @@
 //!   FIFO (blocking `pull`, or `out` with autopull); `RXSTALL` likewise for
 //!   a full RX FIFO.
 //!
-//! Every state machine runs at the system clock (clock divider 1). Not
+//! State machines run at the system clock divided by an integer. Not
 //! modelled: `exec` destinations, `irq wait`, `mov status`, FIFO joining and
 //! the RP2350 additions (`wait jmppin`, `mov pindirs`, FIFO random access).
 
@@ -72,6 +72,10 @@ pub struct SmConfig {
     pub jmp_pin: u8,
     pub shift_in: Shift,
     pub shift_out: Shift,
+    /// FJOIN_TX: an 8-entry TX FIFO and no RX FIFO.
+    pub join_tx: bool,
+    /// Integer clock divider; 0 and 1 run at the system clock.
+    pub clock_divider: u16,
 }
 
 /// Where a program was loaded.
@@ -171,6 +175,17 @@ impl Pio {
 
     /// Loads a program at its origin, or else at the lowest free address,
     /// relocating jump targets.
+    /// Writes instruction memory directly, as the CPU patches a loaded
+    /// program.
+    pub fn write_instr(&mut self, addr: u8, instr: u16) {
+        self.mem[usize::from(addr) % 32] = instr;
+    }
+
+    /// The instruction at `addr`.
+    pub fn instr(&self, addr: u8) -> u16 {
+        self.mem[usize::from(addr) % 32]
+    }
+
     pub fn load<const N: usize>(&mut self, program: &pio::Program<N>) -> Loaded {
         let len = program.code.len() as u8;
         let fits = |o: u8| {
@@ -280,8 +295,13 @@ impl Pio {
 
     /// Writes to the TX FIFO; `false` when it is full.
     pub fn push(&mut self, sm: usize, word: u32) -> bool {
+        let depth = if self.sms[sm].cfg.join_tx {
+            2 * FIFO_DEPTH
+        } else {
+            FIFO_DEPTH
+        };
         let tx = &mut self.sms[sm].tx;
-        if tx.len() == FIFO_DEPTH {
+        if tx.len() == depth {
             return false;
         }
         tx.push_back(word);
@@ -347,6 +367,10 @@ impl Pio {
     }
 
     fn tick(&mut self, i: usize, inp: u32) {
+        let div = u64::from(self.sms[i].cfg.clock_divider.max(1));
+        if self.cycle % div != 0 {
+            return;
+        }
         let Pio {
             mem,
             sms,

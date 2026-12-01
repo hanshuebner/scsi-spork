@@ -4,10 +4,12 @@
 //! One simulator cycle is one PIO clock at `PIO_MAX_HZ` (6.67 ns). Pad
 //! levels are active low like the bus: an asserted line reads 0.
 
-use pio_sim::{Loaded, Pio, SmConfig};
+mod common;
+
+use common::load;
+use pio_sim::{Pio, SmConfig};
 use scsi_core::bus;
 use spork_pio::v2_desktop::{OACK_IACK, OCD_ISEL, OMSG_IBSY, OREQ_IREQ, target};
-use spork_pio::{Shift, SmProgram};
 
 const REQ: u32 = 1 << OREQ_IREQ;
 const ACK: u32 = 1 << OACK_IACK;
@@ -19,31 +21,6 @@ const IDLE: u32 = u32::MAX;
 /// Cycles at 150 MHz covering `ns`, rounded up.
 const fn cycles(ns: u64) -> u64 {
     (ns * 150).div_ceil(1000)
-}
-
-fn shift(s: Shift) -> pio_sim::Shift {
-    pio_sim::Shift {
-        threshold: s.threshold,
-        right: s.right,
-        auto: s.auto,
-    }
-}
-
-/// Loads `p` and builds the state machine configuration from its settings,
-/// as the firmware does.
-fn load(pio: &mut Pio, p: &SmProgram) -> (Loaded, SmConfig) {
-    let l = pio.load(&p.program);
-    let mut c = l.config();
-    if let Some((base, count)) = p.out_pins {
-        c.out_base = base;
-        c.out_count = count;
-    }
-    c.in_base = p.in_base;
-    c.side_set_base = p.side_set_base.unwrap_or(0);
-    c.jmp_pin = p.jmp_pin.unwrap_or(0);
-    c.shift_in = shift(p.shift_in);
-    c.shift_out = shift(p.shift_out);
-    (l, c)
 }
 
 fn asserted(pads: u32, line: u32) -> bool {
