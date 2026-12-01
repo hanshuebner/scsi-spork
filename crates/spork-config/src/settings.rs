@@ -270,6 +270,9 @@ pub struct DeviceSettings<'a> {
     pub sector_sd_end: u64,
     pub vendor_extensions: u32,
     pub tape_capacity_mb: u32,
+    /// `MaxSyncSpeed` in the device section: overrides the system value
+    /// for this ID; below 5 the ID answers SDTR with offset 0.
+    pub max_sync_speed: Option<u8>,
     pub tape_density: u8,
     pub initiator_start_sector: u64,
 }
@@ -304,6 +307,7 @@ impl Default for DeviceSettings<'_> {
             sector_sd_end: 0,
             vendor_extensions: 0,
             tape_capacity_mb: 0,
+            max_sync_speed: None,
             tape_density: 0x13,
             initiator_start_sector: 0,
         }
@@ -515,6 +519,15 @@ impl<'a> Settings<'a> {
         }
 
         Settings { system: s, devices }
+    }
+
+    /// The highest synchronous rate ID `id` offers, MB/s: its device
+    /// section's `MaxSyncSpeed`, else the system's.
+    pub fn max_sync_speed(&self, id: u8) -> u8 {
+        self.devices
+            .get(usize::from(id))
+            .and_then(|d| d.max_sync_speed)
+            .unwrap_or(self.system.max_sync_speed)
     }
 
     /// Settings when `bluescsi.ini` is missing (CFG-002).
@@ -793,6 +806,9 @@ fn read_device<'a, F: FnMut(Diagnostic<'a>)>(
     r.set_int("SectorSDEnd", 0..=i64::MAX, &mut d.sector_sd_end);
     r.set_int("VendorExtensions", U32, &mut d.vendor_extensions);
     r.set_int("TapeCapacityMB", U32, &mut d.tape_capacity_mb);
+    if let Some(n) = r.int::<u8>("MaxSyncSpeed", 0..=255) {
+        d.max_sync_speed = Some(n);
+    }
     r.set_int("TapeDensity", 0..=255, &mut d.tape_density);
     r.set_int(
         "InitiatorStartSector",

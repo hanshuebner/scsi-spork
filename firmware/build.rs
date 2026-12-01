@@ -24,4 +24,24 @@ fn main() {
         println!("cargo:rustc-link-arg-bins=--wrap=__pre_init");
     }
     println!("cargo:rustc-link-arg-bins=-Tdefmt.x");
+
+    // The commit the firmware is built from, for the first log line;
+    // "-dirty" when the work tree has uncommitted changes.
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+    };
+    let commit = git(&["rev-parse", "--short=10", "HEAD"]).unwrap_or_else(|| "unknown".into());
+    let dirty =
+        git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+    println!(
+        "cargo:rustc-env=SPORK_COMMIT={commit}{}",
+        if dirty { "-dirty" } else { "" }
+    );
+    println!("cargo:rerun-if-changed=../.git/HEAD");
+    println!("cargo:rerun-if-changed=../.git/index");
 }

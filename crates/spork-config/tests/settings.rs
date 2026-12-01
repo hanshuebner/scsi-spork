@@ -279,3 +279,18 @@ fn cfg_040_pc9801_vendor_default_yields_to_keys() {
         Some(&b"NECX"[..])
     );
 }
+
+#[test]
+fn cfg_device_max_sync_speed_overrides_the_system_value() {
+    let (s, _) =
+        settings("[SCSI]\nMaxSyncSpeed=10\n[SCSI2]\nMaxSyncSpeed=0\n[SCSI4]\nMaxSyncSpeed=20\n");
+    assert_eq!(s.max_sync_speed(0), 10);
+    assert_eq!(s.max_sync_speed(2), 0);
+    assert_eq!(s.max_sync_speed(4), 20);
+    assert_eq!(s.devices[2].max_sync_speed, Some(0));
+    // A device without its own value takes the [SCSI] one, like other
+    // device keys there.
+    assert_eq!(s.devices[0].max_sync_speed, Some(10));
+    let (d, _) = settings("[SCSI3]\nMaxSyncSpeed=0\n");
+    assert_eq!((d.max_sync_speed(3), d.max_sync_speed(4)), (0, 20));
+}

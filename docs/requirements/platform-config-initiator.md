@@ -212,6 +212,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `SectorSDEnd` | int | 0 | Raw SD end sector for the same mapping. |
 | `VendorExtensions` | int bitmask | 0 | Bit 0: Plextor 0xD8 CD-DA read command (CDR-). |
 | `TapeCapacityMB` | int | 0 | Tape capacity limit in MB. 0 = unlimited (TAP-). |
+| `MaxSyncSpeed` | int MB/s | system `MaxSyncSpeed` | The highest synchronous rate this ID offers, with the system key's steps. Below 5 the ID answers SDTR with offset 0 (asynchronous). For hosts whose synchronous transfers fail with one device: VMS 7.3 through an InfoServer 1000 negotiates SDTR (200 ns, offset 15) with tapes only and its synchronous DATA IN to them stalls. |
 | `TapeDensity` | int | 0x13 | Density code reported until the host selects one (TAP-). |
 | `InitiatorStartSector` | int (decimal) | 0 | Initiator mode only: start imaging ID n at this LBA (INI-055). |
 

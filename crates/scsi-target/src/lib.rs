@@ -12,6 +12,24 @@
 #[cfg(feature = "mock")]
 extern crate std;
 
+/// A debug log line through defmt when the `defmt` feature is on: the
+/// command trace (CDBs, sense, SDTR, MODE SELECT data) hosts are diagnosed
+/// from.
+macro_rules! trace {
+    ($($arg:tt)*) => {{
+        #[cfg(feature = "defmt")]
+        defmt::debug!($($arg)*);
+    }};
+}
+
+/// A warning through defmt when the `defmt` feature is on.
+macro_rules! warning {
+    ($($arg:tt)*) => {{
+        #[cfg(feature = "defmt")]
+        defmt::warn!($($arg)*);
+    }};
+}
+
 pub mod diag;
 mod engine;
 #[cfg(feature = "mock")]

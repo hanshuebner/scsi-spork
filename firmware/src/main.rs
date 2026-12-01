@@ -114,6 +114,11 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     stack::guard();
     let p = embassy_rp::init(Default::default());
+    info!(
+        "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
+        env!("CARGO_PKG_VERSION"),
+        env!("SPORK_COMMIT")
+    );
 
     let mut phy = V2TargetPhy::new(
         pio::Pio::new(p.PIO0, Irqs),
@@ -163,11 +168,7 @@ async fn main(_spawner: Spawner) {
         "Stack: {} bytes never used during start-up",
         stack::unused()
     );
-    info!(
-        "scsi-spork {} on BlueSCSI v2 Desktop, {} targets",
-        env!("CARGO_PKG_VERSION"),
-        targets.ids.len()
-    );
+    info!("{} targets ready", targets.ids.len());
 
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;

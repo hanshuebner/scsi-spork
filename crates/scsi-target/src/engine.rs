@@ -190,6 +190,12 @@ impl<L: LogicalUnit> Target<L> {
                     return Ok(());
                 }
             }
+            trace!(
+                "ID {} from {}: CDB {=[u8]:02x}",
+                self.config.id,
+                sel.initiator,
+                &buf[..len]
+            );
             let cdb = Cdb::new(&buf[..len]).expect("length checked");
             let lun = lun.unwrap_or_else(|| cdb.cdb_lun());
             let result = self.dispatch(phy, slot, lun, &cdb).await;
@@ -217,8 +223,22 @@ impl<L: LogicalUnit> Target<L> {
                         Some(Sense::new(SenseKey::AbortedCommand, asc::SCSI_PARITY_ERROR));
                     Status::CheckCondition
                 }
-                Err(CommandError::Bus(e)) => return Err(e),
+                Err(CommandError::Bus(e)) => {
+                    warning!(
+                        "ID {}: CDB {=[u8]:02x} ended with bus error {}",
+                        self.config.id,
+                        &buf[..len],
+                        e
+                    );
+                    return Err(e);
+                }
             };
+            if status == Status::CheckCondition {
+                trace!(
+                    "ID {}: CHECK CONDITION, sense {}",
+                    self.config.id, self.sense[slot]
+                );
+            }
             if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
                 return Ok(());
             }
@@ -304,6 +324,10 @@ impl<L: LogicalUnit> Target<L> {
                 }
                 Message::SynchronousDataTransferRequest { period, offset } => {
                     let (p, o) = self.negotiate_sync(period, offset);
+                    trace!(
+                        "ID {}: SDTR period {} offset {}, answered period {} offset {}",
+                        self.config.id, period, offset, p, o
+                    );
                     self.set_sync(p, o, phy);
                     phy.send(Phase::MessageIn, &message::sdtr(p, o)).await?;
                     self.sdtr_reply_pending = true;
@@ -585,6 +609,11 @@ impl<L: LogicalUnit> Target<L> {
         let mut buf = [0u8; mode::SELECT_BUFFER];
         let list = &mut buf[..req.length];
         phy.receive(Phase::DataOut, list).await?;
+        trace!(
+            "ID {}: MODE SELECT data {=[u8]:02x}",
+            self.config.id,
+            &list[..]
+        );
         let unit = &self.unit;
         let select = mode::mode_select(req.ten, list, params.variable_blocks, |page| {
             unit.check_mode_page(page)

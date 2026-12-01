@@ -238,6 +238,11 @@ pub struct V2TargetPhy<'d> {
     /// bytes received.
     rx_ready: [(usize, usize, usize); BUFFERS],
     rx_count: usize,
+    /// Bytes of the current command: sent in DATA IN, received in DATA
+    /// OUT, and whether its status went out (the next CDB starts anew).
+    moved: (u32, u32, bool),
+    /// The SDTR agreement in force: period factor and offset.
+    agreement: (u8, u8),
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -390,6 +395,34 @@ impl<'d> V2TargetPhy<'d> {
             out_expected: 0,
             rx_ready: [(0, 0, 0); BUFFERS],
             rx_count: 0,
+            moved: (0, 0, true),
+            agreement: (0, 0),
+        }
+    }
+
+    /// Logs a data phase that failed: a synchronous timeout is a protocol
+    /// error the host may not report as such, so phase, sizes, bytes moved
+    /// and the agreement go to the log.
+    fn log_failure(&self, phase: Phase, len: usize, e: BusError) {
+        let (period, offset) = self.agreement;
+        warn!(
+            "{} of {} bytes failed: {} ({} bytes in, {} bytes out before; {})",
+            phase,
+            len,
+            e,
+            self.moved.0,
+            self.moved.1,
+            if offset == 0 {
+                "asynchronous"
+            } else {
+                "synchronous"
+            }
+        );
+        if offset != 0 {
+            warn!(
+                "SDTR agreement: period factor {}, offset {}",
+                period, offset
+            );
         }
     }
 
@@ -1043,8 +1076,16 @@ impl<'d> V2TargetPhy<'d> {
 
 impl TargetPhy for V2TargetPhy<'_> {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
+        if phase == Phase::Command && self.moved.2 {
+            self.moved = (0, 0, false);
+        }
         self.prof.op_start(phase);
         let r = self.receive_phase(phase, buf).await;
+        match r {
+            Ok(()) if phase == Phase::DataOut => self.moved.1 += buf.len() as u32,
+            Err(e) if phase == Phase::DataOut => self.log_failure(phase, buf.len(), e),
+            _ => {}
+        }
         self.prof.op_end();
         if r.is_ok() {
             self.prof
@@ -1060,6 +1101,18 @@ impl TargetPhy for V2TargetPhy<'_> {
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
         self.prof.op_start(phase);
         let r = self.send_phase(phase, data).await;
+        match r {
+            Ok(()) if phase == Phase::DataIn => self.moved.0 += data.len() as u32,
+            Ok(()) if phase == Phase::Status => {
+                debug!(
+                    "status {:02x} after {} bytes in, {} bytes out",
+                    data[0], self.moved.0, self.moved.1
+                );
+                self.moved.2 = true;
+            }
+            Err(e) if phase == Phase::DataIn => self.log_failure(phase, data.len(), e),
+            _ => {}
+        }
         self.prof.op_end();
         if r.is_ok() {
             self.prof
@@ -1082,6 +1135,7 @@ impl TargetPhy for V2TargetPhy<'_> {
     }
 
     fn set_transfer_mode(&mut self, period: u8, offset: u8, width_exponent: u8) {
+        self.agreement = (period, offset);
         self.sync = match offset {
             0 => None,
             o => match sync_timing(period, self.pio_hz) {

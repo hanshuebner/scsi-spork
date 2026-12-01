@@ -11,7 +11,6 @@ use scsi_target::{BusDelays, Target, TargetConfig};
 use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
 use spork_config::ini::Ini;
-use spork_config::settings::SystemSettings;
 use spork_config::{Board, DeviceType, Settings};
 use spork_disk::{Disk, DiskConfig};
 use spork_fs::{BlockDevice, CardFs, FileStore, RawStore, Volume};
@@ -41,11 +40,13 @@ fn is_disk(t: DeviceType) -> bool {
     )
 }
 
-pub fn target_config(id: u8, system: &SystemSettings<'_>) -> TargetConfig {
+pub fn target_config(id: u8, settings: &Settings<'_>) -> TargetConfig {
+    let system = &settings.system;
     TargetConfig {
         id,
-        // MaxSyncSpeed below 5 keeps transfers asynchronous (TGT-36).
-        sync: (system.max_sync_speed >= 5).then_some(phy::SYNC_LIMITS),
+        // MaxSyncSpeed below 5, of the device or the system, keeps the ID
+        // asynchronous: it answers SDTR with offset 0 (TGT-36).
+        sync: (settings.max_sync_speed(id) >= 5).then_some(phy::SYNC_LIMITS),
         scsi2: system.enable_scsi2,
         report_unit_attention: system.enable_unit_attention,
         delays: BusDelays {
@@ -335,7 +336,7 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
             ),
             crate::FIRMWARE_ID,
         );
-        plan.ram = Some((config, target_config(id, system)));
+        plan.ram = Some((config, target_config(id, &settings)));
     }
     let Some(vol) = vol else { return plan };
     let found = discover(vol, handle, &settings, hw);
@@ -380,7 +381,7 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
             ),
             crate::FIRMWARE_ID,
         );
-        let target = target_config(id, system);
+        let target = target_config(id, &settings);
         let _ = plan.images.push((id, slot, config, target));
     }
     plan
