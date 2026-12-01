@@ -43,10 +43,15 @@ Conventions:
 
 ## 2. Bus free, arbitration, reselection
 
-- TGT-7: The target shall never arbitrate and never disconnect or reselect.
-  Once selected it holds the bus until the command completes (or an abort,
-  bus device reset or bus reset occurs). The disconnect privilege bit of
-  IDENTIFY is recorded but has no effect.
+- TGT-7: On boards without arbitration hardware (the v2 boards: asserting
+  BSY switches the board's role and the data transceiver cannot drive one
+  bit while receiving the others, `docs/hardware/mixed-initiator-target.md`)
+  the target shall never arbitrate and never disconnect or reselect. Once
+  selected it holds the bus until the command completes (or an abort, bus
+  device reset or bus reset occurs). The disconnect privilege bit of
+  IDENTIFY is recorded but has no effect. Disconnect and reselection on
+  boards with arbitration hardware (new board, HW-15, HW-15a) are specified
+  with that board's PHY.
 - TGT-8: Entering bus free after a command, the target shall wait a bus free
   delay, then release all signals, then wait 800 ns before it considers
   selections again. The bus free delay is `BusFreeDelay` microseconds when

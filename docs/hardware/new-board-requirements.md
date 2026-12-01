@@ -32,7 +32,32 @@ in `mixed-initiator-target.md`.
 - HW-15: Arbitration ID driver: an open-drain driver per data bit, enabled
   through a decoder so exactly one bit (the arbitrating ID) can be asserted
   while the data transceiver receives. Decoder address from the I/O expander,
-  decoder enable from one GPIO (`ARB_EN`).
+  decoder enable from one GPIO (`ARB_EN`). The firmware sets the address
+  before each arbitration: the board serves several target IDs, and a
+  reselection arbitrates with the ID of the target that disconnected
+  (TGT-7). The ID driver never drives DBP; during arbitration DBP is not
+  actively driven false (SCSI-2 6.1.2, note 20).
+- HW-15a: Arbitration and reselection run from one PIO block, so the
+  board meets the SCSI-2 timing (5.1.3, 6.1.2, 6.1.4, 5.7) without the CPU
+  in the loop:
+  - detect BUS FREE (BSY and SEL false for a bus settle delay, 400 ns),
+    wait the bus free delay (800 ns) and assert BSY and the ID bit within
+    the bus set delay (1.8 µs) of BUS FREE;
+  - examine the data bus after the arbitration delay (2.4 µs); on a
+    higher ID, or on SEL from another device, release BSY and the ID bit
+    within the bus clear delay (800 ns);
+  - on winning: assert SEL, wait a bus clear plus a bus settle delay,
+    assert I/O (target-role drivers), drive the data bus with the target's
+    and the initiator's ID bits and parity through the transceiver,
+    release BSY, wait for the initiator's BSY (selection time-out 250 ms,
+    then release within the selection abort time, 200 µs), assert BSY and
+    release SEL.
+
+  BSY and SEL drivers and receivers, `ARB_EN`, `DIR`, `TGT_EN` and all
+  phase-line drivers and receivers are therefore GPIOs in the same 32-pin
+  PIO window as the data bus (25 signals on the narrow board), none of them
+  on the I/O expander. After a disconnect the target waits the
+  disconnection delay (200 µs) before arbitrating again.
 - HW-16: All drivers sink at least 48 mA at 0.5 V. REQ, ACK, data and parity
   drivers use active negation and come from the same driver family with
   matched trace lengths, to keep skew within Fast-20 limits.
