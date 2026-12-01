@@ -308,9 +308,15 @@ impl<'d> V2TargetPhy<'d> {
         let sys_hz = embassy_rp::clocks::clk_sys_freq();
         let base_divider = sys_hz.div_ceil(PIO_MAX_HZ).max(1) as u16;
         let divider = FixedU32::from_num(base_divider);
-        // The sync ACK sampler needs the data and ACK pins without the
-        // two-cycle synchronizer delay (TGT-28 hold times).
+        // The sync ACK sampler needs the data pins without the two-cycle
+        // synchronizer delay (TGT-28 hold times); on the RP2350 ACK too.
+        // On the RP2040 ACK keeps its synchronizer: the programs branch and
+        // wait on ACK, and an unsynchronized edge there sends a state
+        // machine past its wrap into the next program.
+        #[cfg(feature = "rp2350")]
         let bypass = u32::from(bus::WORD_MASK) | 1 << pins::OACK_IACK;
+        #[cfg(feature = "rp2040")]
+        let bypass = u32::from(bus::WORD_MASK);
         common.set_input_sync_bypass(bypass, bypass);
 
         let (send_cfg, _) = configure(
@@ -895,6 +901,7 @@ impl<'d> V2TargetPhy<'d> {
             )
             .await;
             if let Err(e) = done {
+                dump_engines();
                 self.stop_burst();
                 return Err(e);
             }
@@ -1025,6 +1032,8 @@ impl<'d> V2TargetPhy<'d> {
         if done.is_ok() {
             let (t, n) = self.burst_start;
             self.prof.add_untimed(Stage::Burst, t, n);
+        } else {
+            dump_engines();
         }
         self.stop_burst();
         done?;
@@ -1063,6 +1072,11 @@ impl<'d> V2TargetPhy<'d> {
     /// releases the bus at once (TGT-32).
     fn fail<T>(&mut self, e: BusError) -> Result<T, BusError> {
         debug!("bus error {} in {}", e, self.phase);
+        let burst =
+            self.sync.is_some() && matches!(self.phase, Some(Phase::DataIn | Phase::DataOut));
+        if e == BusError::Timeout && !burst {
+            dump_engines();
+        }
         self.stop_burst();
         self.send.set_enable(false);
         self.recv.set_enable(false);
@@ -1238,9 +1252,11 @@ const FEED: usize = 0;
 const DRAIN: usize = 1;
 
 /// Where the DATA IN drain channel writes the ACK words, and the source of
-/// the DATA OUT tokens.
+/// the DATA OUT tokens. Both are in SRAM: on the RP2040 a feed channel
+/// reading its token from flash through the XIP cache left DATA OUT bursts
+/// short of their last REQs.
 static mut DMA_SINK: u32 = 0;
-static DMA_ZERO: u32 = 0;
+static mut DMA_ZERO: u32 = 0;
 
 /// Starts a word transfer of `count` words on channel `ch`, paced by `treq`.
 fn dma_start(
@@ -1272,6 +1288,62 @@ fn dma_start(
         w.set_en(true);
     });
     core::sync::atomic::compiler_fence(core::sync::atomic::Ordering::SeqCst);
+}
+
+#[cfg(feature = "rp2040")]
+fn trans_count(c: &embassy_rp::pac::dma::Channel) -> u32 {
+    c.trans_count().read()
+}
+#[cfg(feature = "rp2350")]
+fn trans_count(c: &embassy_rp::pac::dma::Channel) -> u32 {
+    c.trans_count().read().0
+}
+
+/// Logs the state of the PIO0 state machines, the burst DMA channels and
+/// the GPIO levels, for a transfer that made no progress.
+fn dump_engines() {
+    let pio = embassy_rp::pac::PIO0;
+    let dma = embassy_rp::pac::DMA;
+    debug!(
+        "PIO0 ctrl {:x} fstat {:08x} flevel {:08x} fdebug {:08x} pc {} {} {}",
+        pio.ctrl().read().0,
+        pio.fstat().read().0,
+        pio.flevel().read().0,
+        pio.fdebug().read().0,
+        pio.sm(0).addr().read().addr(),
+        pio.sm(1).addr().read().addr(),
+        pio.sm(2).addr().read().addr()
+    );
+    for sm in 0..2 {
+        debug!(
+            "SM{} instr {:04x} exec {:08x} shift {:08x} pinctrl {:08x} clkdiv {:08x}",
+            sm,
+            pio.sm(sm).instr().read().0,
+            pio.sm(sm).execctrl().read().0,
+            pio.sm(sm).shiftctrl().read().0,
+            pio.sm(sm).pinctrl().read().0,
+            pio.sm(sm).clkdiv().read().0
+        );
+    }
+    for ch in 0..2 {
+        let c = dma.ch(ch);
+        debug!(
+            "DMA{} ctrl {:08x} count {:08x} read {:08x} write {:08x}",
+            ch,
+            c.ctrl_trig().read().0,
+            trans_count(&c),
+            c.read_addr().read(),
+            c.write_addr().read()
+        );
+    }
+    debug!(
+        "DMA inte0 {:08x} intr {:08x}; GPIO in {:08x} out {:08x} oe {:08x}",
+        dma.inte(0).read(),
+        dma.intr(0).read(),
+        embassy_rp::pac::SIO.gpio_in(0).read(),
+        embassy_rp::pac::SIO.gpio_out(0).value().read(),
+        embassy_rp::pac::SIO.gpio_oe(0).value().read()
+    );
 }
 
 fn dma_busy(ch: usize) -> bool {

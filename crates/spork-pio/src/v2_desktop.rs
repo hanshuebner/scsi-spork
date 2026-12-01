@@ -233,7 +233,9 @@ pub mod target {
     /// taken just before, so a byte is sampled within one cycle of the ACK
     /// edge, inside the hold time. One RX word per ACK pulse, also in DATA
     /// IN where the words only count the ACKs. Runs with the input
-    /// synchronizers of the data pins and ACK bypassed.
+    /// synchronizers of the data pins bypassed, on the RP2350 also that of
+    /// ACK; on the RP2040 ACK is seen two cycles late and the pushed copy
+    /// is taken up to three cycles after the ACK edge.
     pub fn sync_ack() -> SmProgram {
         SmProgram {
             program: pio::pio_asm!(
