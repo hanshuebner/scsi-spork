@@ -1321,6 +1321,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "spork-disk"
+version = "0.1.0"
+dependencies = [
+ "defmt",
+ "embassy-futures",
+ "scsi-core",
+ "scsi-target",
+ "spork-config",
+]
+
+[[package]]
 name = "spork-firmware"
 version = "0.1.0"
 dependencies = [

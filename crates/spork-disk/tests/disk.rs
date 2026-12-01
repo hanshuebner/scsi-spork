@@ -1,0 +1,1101 @@
+//! The disk personality driven through the target engine by a scripted
+//! initiator. Test names carry the requirement IDs they cover
+//! (docs/requirements/block-and-optical.md, target-core.md).
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use scsi_core::message;
+use scsi_target::mock::{Initiator, select, select_from};
+use scsi_target::{BusDelays, LogicalUnit, Phase, Target, TargetConfig};
+use spork_config::DeviceType;
+use spork_config::identity::Identity;
+use spork_config::settings::Quirks;
+use spork_disk::{Delay, Disk, DiskConfig, Events, ImageStore, StoreError, mac};
+
+/// An image in memory with injectable failures.
+#[derive(Clone)]
+struct Mem {
+    data: Vec<u8>,
+    read_only: bool,
+    /// Accesses touching this byte offset fail.
+    fail_at: Option<(u64, StoreError)>,
+    /// Writes store every byte inverted, so read-back comparison fails.
+    corrupt_writes: bool,
+}
+
+impl Mem {
+    fn new(len: usize) -> Self {
+        Mem {
+            data: (0..len).map(pattern).collect(),
+            read_only: false,
+            fail_at: None,
+            corrupt_writes: false,
+        }
+    }
+
+    fn check(&self, offset: u64, len: usize) -> Result<(), StoreError> {
+        match self.fail_at {
+            Some((at, e)) if (offset..offset + len as u64).contains(&at) => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// Image content: a byte pattern that differs between neighboring blocks
+/// of any size.
+fn pattern(i: usize) -> u8 {
+    (i % 251) as u8
+}
+
+impl ImageStore for Mem {
+    fn size(&self) -> u64 {
+        self.data.len() as u64
+    }
+
+    fn read_only(&self) -> bool {
+        self.read_only
+    }
+
+    async fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError> {
+        self.check(offset, buf.len())?;
+        let o = offset as usize;
+        buf.copy_from_slice(&self.data[o..o + buf.len()]);
+        Ok(())
+    }
+
+    async fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), StoreError> {
+        self.check(offset, data.len())?;
+        let o = offset as usize;
+        for (d, &s) in self.data[o..o + data.len()].iter_mut().zip(data) {
+            *d = if self.corrupt_writes { !s } else { s };
+        }
+        Ok(())
+    }
+}
+
+/// Records every delay.
+#[derive(Clone, Default)]
+struct Delays(Rc<RefCell<Vec<u32>>>);
+
+impl Delay for Delays {
+    async fn delay_us(&mut self, us: u32) {
+        self.0.borrow_mut().push(us);
+    }
+}
+
+type TestDisk = Disk<Mem, Delays>;
+
+fn config(device_type: DeviceType) -> DiskConfig {
+    DiskConfig {
+        device_type,
+        block_size: 512,
+        type_modifier: 0,
+        identity: Identity {
+            vendor: *b"QUANTUM ",
+            product: *b"BlueSCSI Pico   ",
+            version: *b"2026",
+            serial: None,
+        },
+        firmware_id: b"BlueSCSI Pico v2026.12.01",
+        scsi2: true,
+        quirks: Quirks::Apple,
+        toolbox: true,
+        unit_attention: false,
+        geometry: None,
+        reinsert_after_eject: true,
+        reinsert_on_inquiry: true,
+        start_ejected: false,
+    }
+}
+
+const BLOCKS: usize = 64;
+
+fn target_with<const N: usize>(
+    config: DiskConfig,
+    image: Mem,
+    unit_attention: bool,
+) -> Target<Disk<Mem, Delays, N>> {
+    Target::new(
+        TargetConfig {
+            id: 1,
+            sync: None,
+            scsi2: config.scsi2,
+            report_unit_attention: unit_attention,
+            delays: BusDelays::default(),
+        },
+        Disk::new(config, Some(image), Delays::default()),
+    )
+}
+
+fn disk(device_type: DeviceType) -> Target<TestDisk> {
+    target_with(config(device_type), Mem::new(BLOCKS * 512), false)
+}
+
+fn fixed() -> Target<TestDisk> {
+    disk(DeviceType::Fixed)
+}
+
+fn image<const N: usize>(t: &Target<Disk<Mem, Delays, N>>) -> &[u8] {
+    &t.unit().image().unwrap().data
+}
+
+/// A SCSI-2 host: selection with ATN and IDENTIFY.
+fn scsi2() -> Initiator {
+    Initiator::default().send(Phase::MessageOut, &[message::identify(0, false)])
+}
+
+fn cmd(cdb: &[u8]) -> Initiator {
+    scsi2().command(cdb)
+}
+
+fn sense_of<L: LogicalUnit>(t: &mut Target<L>) -> (u8, u8, u8, Option<u32>) {
+    let ini = select(t, cmd(&[0x03, 0, 0, 0, 18, 0]));
+    let s = ini.data_in();
+    let info = (s[0] & 0x80 != 0).then(|| u32::from_be_bytes([s[3], s[4], s[5], s[6]]));
+    (s[2] & 0x0F, s[12], s[13], info)
+}
+
+fn read10(lba: u32, blocks: u16) -> [u8; 10] {
+    let l = lba.to_be_bytes();
+    let n = blocks.to_be_bytes();
+    [0x28, 0, l[0], l[1], l[2], l[3], 0, n[0], n[1], 0]
+}
+
+fn write10(lba: u32, blocks: u16) -> [u8; 10] {
+    let mut c = read10(lba, blocks);
+    c[0] = 0x2A;
+    c
+}
+
+fn cdb16(op: u8, lba: u64, blocks: u32) -> [u8; 16] {
+    let mut c = [0u8; 16];
+    c[0] = op;
+    c[2..10].copy_from_slice(&lba.to_be_bytes());
+    c[10..14].copy_from_slice(&blocks.to_be_bytes());
+    c
+}
+
+fn cdb12(op: u8, lba: u32, blocks: u32) -> [u8; 12] {
+    let mut c = [0u8; 12];
+    c[0] = op;
+    c[2..6].copy_from_slice(&lba.to_be_bytes());
+    c[6..10].copy_from_slice(&blocks.to_be_bytes());
+    c
+}
+
+fn expected(offset: usize, len: usize) -> Vec<u8> {
+    (offset..offset + len).map(pattern).collect()
+}
+
+const TUR: [u8; 6] = [0; 6];
+const GOOD: [u8; 1] = [0x00];
+const CHECK: [u8; 1] = [0x02];
+
+// INQUIRY (DSK-2, DSK-10, DSK-11, TGT-97).
+
+#[test]
+fn dsk_2_dsk_10_tgt_97_inquiry_of_a_fixed_disk() {
+    let ini = select(&mut fixed(), cmd(&[0x12, 0, 0, 0, 255, 0]));
+    let d = ini.data_in();
+    let tail = b"BlueSCSI Pico v2026.12.01\0";
+    assert_eq!(d.len(), 36 + tail.len());
+    assert_eq!(&d[..4], &[0x00, 0x00, 0x02, 0x02]);
+    assert_eq!(usize::from(d[4]), d.len() - 5);
+    assert_eq!(d[7], 0x18);
+    assert_eq!(&d[8..36], b"QUANTUM BlueSCSI Pico   2026");
+    assert_eq!(&d[36..], tail);
+}
+
+#[test]
+fn tgt_97_inquiry_versions_follow_host_mode_and_scsi2_setting() {
+    let ini = select(
+        &mut fixed(),
+        Initiator::default().command(&[0x12, 0, 0, 0, 36, 0]),
+    );
+    assert_eq!(&ini.data_in()[2..4], &[0x02, 0x01]);
+    let mut c = config(DeviceType::Fixed);
+    c.scsi2 = false;
+    let mut t = target_with::<8192>(c, Mem::new(512), false);
+    let ini = select(&mut t, cmd(&[0x12, 0, 0, 0, 36, 0]));
+    assert_eq!(&ini.data_in()[2..4], &[0x01, 0x01]);
+}
+
+#[test]
+fn dsk_2_removable_bit_type_modifier_and_mo_type() {
+    for (ty, byte0, byte1) in [
+        (DeviceType::Removable, 0x00, 0x80),
+        (DeviceType::Floppy, 0x00, 0x80),
+        (DeviceType::Zip100, 0x00, 0x80),
+        (DeviceType::MagnetoOptical, 0x07, 0x80),
+    ] {
+        let ini = select(&mut disk(ty), cmd(&[0x12, 0, 0, 0, 36, 0]));
+        assert_eq!(&ini.data_in()[..2], &[byte0, byte1], "{ty:?}");
+    }
+    let mut c = config(DeviceType::Fixed);
+    c.type_modifier = 0x05;
+    let mut t = target_with::<8192>(c, Mem::new(512), false);
+    let ini = select(&mut t, cmd(&[0x12, 0, 0, 0, 36, 0]));
+    assert_eq!(ini.data_in()[1], 0x05);
+}
+
+#[test]
+fn dsk_11_zip_inquiry() {
+    let ini = select(&mut disk(DeviceType::Zip100), cmd(&[0x12, 0, 0, 0, 255, 0]));
+    let d = ini.data_in();
+    assert_eq!(d.len(), 122);
+    assert_eq!((d[4], d[7]), (0x75, 0x00));
+    assert_eq!(&d[36..44], b"08/20/96");
+    assert!(d[44..96].iter().all(|&b| b == 0));
+    assert_eq!(&d[96..], b"(c) Copyright IOMEGA 1995 ");
+}
+
+// Reads and writes (DSK-53 to DSK-63).
+
+#[test]
+fn dsk_53_read_6_10_12_16() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x08, 0, 0, 3, 2, 0]));
+    assert_eq!(ini.data_in(), expected(3 * 512, 1024));
+    let ini = select(&mut t, cmd(&read10(10, 3)));
+    assert_eq!(ini.data_in(), expected(10 * 512, 3 * 512));
+    let ini = select(&mut t, cmd(&cdb12(0xA8, 20, 1)));
+    assert_eq!(ini.data_in(), expected(20 * 512, 512));
+    let ini = select(&mut t, cmd(&cdb16(0x88, 63, 1)));
+    assert_eq!(ini.data_in(), expected(63 * 512, 512));
+    assert_eq!(ini.status(), GOOD);
+}
+
+#[test]
+fn dsk_53_read6_length_zero_means_256_blocks() {
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), Mem::new(300 * 512), false);
+    let ini = select(&mut t, cmd(&[0x08, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.data_in().len(), 256 * 512);
+}
+
+#[test]
+fn dsk_56_read_beyond_capacity_fails_before_data() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&read10(63, 2)));
+    assert_eq!(ini.status(), CHECK);
+    assert!(ini.data_in().is_empty());
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, None));
+}
+
+#[test]
+fn dsk_55_range_check_without_wrap_around() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&cdb16(0x88, u64::MAX - 1, 4)));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t).1, 0x21);
+    // A 64-bit LBA whose low 32 bits are in range.
+    let ini = select(&mut t, cmd(&cdb16(0x88, 1 << 32, 1)));
+    assert_eq!(ini.status(), CHECK);
+    assert!(ini.data_in().is_empty());
+}
+
+#[test]
+fn dsk_57_zero_length_transfers_are_good() {
+    let mut t = fixed();
+    for c in [
+        read10(0, 0).to_vec(),
+        write10(0, 0).to_vec(),
+        cdb16(0x88, 0, 0).to_vec(),
+    ] {
+        let ini = select(&mut t, cmd(&c));
+        assert_eq!(ini.status(), GOOD);
+        assert!(ini.data_in().is_empty());
+    }
+}
+
+#[test]
+fn dsk_54_write_6_10_12_16() {
+    let mut t = fixed();
+    let block = |b: u8| vec![b; 512];
+    select(&mut t, cmd(&[0x0A, 0, 0, 1, 1, 0]).data(&block(0xA1)));
+    select(&mut t, cmd(&write10(2, 1)).data(&block(0xA2)));
+    select(&mut t, cmd(&cdb12(0xAA, 3, 1)).data(&block(0xA3)));
+    let ini = select(&mut t, cmd(&cdb16(0x8A, 4, 1)).data(&block(0xA4)));
+    assert_eq!(ini.status(), GOOD);
+    for (lba, b) in [(1, 0xA1), (2, 0xA2), (3, 0xA3), (4, 0xA4)] {
+        assert!(
+            image(&t)[lba * 512..(lba + 1) * 512]
+                .iter()
+                .all(|&x| x == b)
+        );
+    }
+    assert_eq!(&image(&t)[5 * 512..6 * 512], &expected(5 * 512, 512)[..]);
+    let ini = select(&mut t, cmd(&read10(2, 1)));
+    assert_eq!(ini.data_in(), block(0xA2));
+}
+
+#[test]
+fn dsk_59_tgt_81_write_parity_error_leaves_image_unchanged() {
+    let mut t = fixed();
+    let before = image(&t).to_vec();
+    let mut ini = cmd(&write10(5, 2)).data(&[0x55; 1024]);
+    ini.data_out_parity_error_at = Some(700);
+    let ini = select(&mut t, ini);
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(image(&t), &before[..]);
+    assert_eq!(sense_of(&mut t), (0x0B, 0x47, 0x00, Some(5)));
+}
+
+#[test]
+fn dsk_59_parity_error_spares_the_pieces_before_it() {
+    // A 1 KiB buffer receives two blocks per data phase call; the parity
+    // error in the second piece leaves it unwritten.
+    let mut t = target_with::<1024>(config(DeviceType::Fixed), Mem::new(BLOCKS * 512), false);
+    let mut ini = cmd(&write10(0, 4)).data(&[0x66; 2048]);
+    ini.data_out_parity_error_at = Some(1500);
+    select(&mut t, ini);
+    assert!(image(&t)[..1024].iter().all(|&b| b == 0x66));
+    assert_eq!(&image(&t)[1024..2048], &expected(1024, 1024)[..]);
+    assert_eq!(sense_of(&mut t), (0x0B, 0x47, 0x00, Some(2)));
+}
+
+#[test]
+fn dsk_58_tgt_81_image_failures() {
+    let cases = [
+        (StoreError::Read, read10(4, 4), 0x11, 0x00),
+        (StoreError::Seek, read10(4, 4), 0x02, 0x00),
+        (StoreError::Write, write10(4, 4), 0x0C, 0x02),
+    ];
+    for (err, c, a, q) in cases {
+        let mut m = Mem::new(BLOCKS * 512);
+        m.fail_at = Some((6 * 512 + 10, err));
+        // One block per piece, so the failing block is reported exactly.
+        let mut t = target_with::<512>(config(DeviceType::Fixed), m, false);
+        let ini = select(&mut t, cmd(&c).data(&[0; 2048]));
+        assert_eq!(ini.status(), CHECK);
+        assert_eq!(sense_of(&mut t), (0x03, a, q, Some(6)), "{err:?}");
+    }
+}
+
+#[test]
+fn dsk_60_data_phases_break_at_block_boundaries() {
+    let mut c = config(DeviceType::Fixed);
+    c.block_size = 384;
+    let mut t = target_with::<1024>(c, Mem::new(BLOCKS * 512), false);
+    let ini = select(&mut t, cmd(&read10(0, 5)));
+    let pieces: Vec<usize> = ini.sent(Phase::DataIn).iter().map(Vec::len).collect();
+    assert_eq!(pieces, vec![768, 768, 384]);
+}
+
+#[test]
+fn dsk_62_dsk_43_odd_and_small_block_sizes() {
+    for size in [64u32, 96, 256, 520, 2352] {
+        let mut c = config(DeviceType::Fixed);
+        c.block_size = size;
+        let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+        let bs = size as usize;
+        let ini = select(&mut t, cmd(&read10(3, 2)));
+        assert_eq!(ini.data_in(), expected(3 * bs, 2 * bs), "{size}");
+        let ini = select(&mut t, cmd(&write10(1, 1)).data(&vec![0xEE; bs]));
+        assert_eq!(ini.status(), GOOD);
+        assert!(image(&t)[bs..2 * bs].iter().all(|&b| b == 0xEE));
+        assert_eq!(image(&t)[2 * bs], pattern(2 * bs));
+        assert_eq!(image(&t)[bs - 1], pattern(bs - 1));
+    }
+}
+
+#[test]
+fn dsk_63_write_protected_image() {
+    let mut m = Mem::new(BLOCKS * 512);
+    m.read_only = true;
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    for c in [write10(0, 1).to_vec(), cdb12(0xAE, 0, 1).to_vec()] {
+        let ini = select(&mut t, cmd(&c).data(&[0; 512]));
+        assert_eq!(ini.status(), CHECK);
+        assert_eq!(sense_of(&mut t), (0x07, 0x27, 0x00, None));
+    }
+    assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+    // Reads still work, MODE SENSE reports WP.
+    let ini = select(&mut t, cmd(&read10(0, 1)));
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&[0x1A, 0x08, 0x01, 0, 255, 0]));
+    assert_eq!(ini.data_in()[2], 0x80);
+}
+
+// Verify (DSK-64 to DSK-66).
+
+#[test]
+fn dsk_64_verify_without_byte_check_reads_the_range() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x2F, 0, 0, 0, 0, 2, 0, 0, 8, 0]));
+    assert_eq!(ini.status(), GOOD);
+    assert!(ini.data_in().is_empty());
+    let mut m = Mem::new(BLOCKS * 512);
+    m.fail_at = Some((5 * 512, StoreError::Read));
+    let mut t = target_with::<512>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&[0x2F, 0, 0, 0, 0, 2, 0, 0, 8, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x03, 0x11, 0x00, Some(5)));
+}
+
+#[test]
+fn dsk_64_verify_byte_check_compares_host_data() {
+    let mut t = fixed();
+    let host = expected(2 * 512, 3 * 512);
+    let ini = select(
+        &mut t,
+        cmd(&[0x2F, 0x02, 0, 0, 0, 2, 0, 0, 3, 0]).data(&host),
+    );
+    assert_eq!(ini.status(), GOOD);
+    let mut host = host;
+    host[512 + 100] ^= 0xFF;
+    let ini = select(
+        &mut t,
+        cmd(&[0x2F, 0x02, 0, 0, 0, 2, 0, 0, 3, 0]).data(&host),
+    );
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x0E, 0x1D, 0x00, Some(3)));
+    // VERIFY(12) and VERIFY(16) take the same path.
+    let mut c = cdb12(0xAF, 0, 1);
+    c[1] = 0x02;
+    let ini = select(&mut t, cmd(&c).data(&expected(0, 512)));
+    assert_eq!(ini.status(), GOOD);
+    let mut c = cdb16(0x8F, 1, 1);
+    c[1] = 0x02;
+    let ini = select(&mut t, cmd(&c).data(&expected(0, 512)));
+    assert_eq!(ini.status(), CHECK);
+}
+
+#[test]
+fn dsk_65_write_and_verify() {
+    let mut t = fixed();
+    let ini = select(
+        &mut t,
+        cmd(&[0x2E, 0, 0, 0, 0, 7, 0, 0, 1, 0]).data(&[0x77; 512]),
+    );
+    assert_eq!(ini.status(), GOOD);
+    assert!(image(&t)[7 * 512..8 * 512].iter().all(|&b| b == 0x77));
+    let mut m = Mem::new(BLOCKS * 512);
+    m.corrupt_writes = true;
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&cdb16(0x8E, 9, 2)).data(&[0x77; 1024]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x0E, 0x1D, 0x00, Some(9)));
+}
+
+#[test]
+fn dsk_66_verify_length_zero_and_range() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x2F, 0x02, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&[0x2F, 0, 0, 0, 0, 63, 0, 0, 2, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t).1, 0x21);
+}
+
+// Capacity (DSK-67 to DSK-70).
+
+#[test]
+fn dsk_67_read_capacity_10() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.data_in(), [0, 0, 0, 63, 0, 0, 2, 0]);
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 1, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00, None));
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 1, 0, 0, 1, 0]));
+    assert_eq!(ini.data_in(), [0, 0, 0, 63, 0, 0, 2, 0]);
+    // An image smaller than one block has capacity 0.
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), Mem::new(100), false);
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x3A, 0x00, None));
+}
+
+#[test]
+fn dsk_68_read_capacity_16() {
+    let mut t = fixed();
+    let mut c = [0u8; 16];
+    c[0] = 0x9E;
+    c[1] = 0x10;
+    c[13] = 32;
+    let ini = select(&mut t, cmd(&c));
+    let d = ini.data_in();
+    assert_eq!(d.len(), 32);
+    assert_eq!(&d[..12], &[0, 0, 0, 0, 0, 0, 0, 63, 0, 0, 2, 0]);
+    assert!(d[12..].iter().all(|&b| b == 0));
+    c[13] = 10;
+    assert_eq!(select(&mut t, cmd(&c)).data_in().len(), 10);
+    c[1] = 0x11;
+    let ini = select(&mut t, cmd(&c));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00, None));
+}
+
+#[test]
+fn dsk_69_ewsd_pmi_last_lba() {
+    let mut c = config(DeviceType::MagnetoOptical);
+    c.quirks = Quirks::Ewsd;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 0, 0, 0, 1, 0]));
+    assert_eq!(&ini.data_in()[..4], &[0, 0, 0x10, 0x53]);
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(&ini.data_in()[..4], &[0, 0, 0, 63]);
+}
+
+#[test]
+fn dsk_70_tgt_142_capacity_follows_mode_select_block_size() {
+    let mut t = fixed();
+    let list = [0u8, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00];
+    let ini = select(&mut t, cmd(&[0x15, 0x10, 0, 0, 12, 0]).data(&list));
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.data_in(), [0, 0, 0, 31, 0, 0, 4, 0]);
+    let ini = select(&mut t, cmd(&read10(1, 1)));
+    assert_eq!(ini.data_in(), expected(1024, 1024));
+    // TGT-144: the block size survives a bus reset.
+    t.bus_reset();
+    assert_eq!(t.unit().block_size(), 1024);
+}
+
+// Other direct-access commands (DSK-71 to DSK-78).
+
+#[test]
+fn dsk_71_format_unit() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x04, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), GOOD);
+    // FmtData with an initialization pattern: header, pattern header,
+    // 8 bytes of defect list and 4 bytes of pattern.
+    let mut list = vec![0x00, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x04];
+    list.extend([0xAB; 12]);
+    let ini = select(&mut t, cmd(&[0x04, 0x10, 0, 0, 0, 0]).data(&list));
+    assert_eq!(ini.status(), GOOD);
+    assert!(ini.to_target.is_empty());
+    assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+    // Without IP only the defect list follows the header.
+    let ini = select(
+        &mut t,
+        cmd(&[0x04, 0x10, 0, 0, 0, 0]).data(&[0, 0, 0, 2, 9, 9]),
+    );
+    assert_eq!(ini.status(), GOOD);
+    assert!(ini.to_target.is_empty());
+}
+
+#[test]
+fn dsk_72_seek() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x0B, 0, 0, 63, 0, 0]));
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&[0x2B, 0, 0, 0, 0, 64, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, None));
+}
+
+#[test]
+fn dsk_61_dsk_72_seek_and_floppy_delays() {
+    let delays = Delays::default();
+    let mut t = Target::new(
+        TargetConfig {
+            id: 1,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: false,
+            delays: BusDelays::default(),
+        },
+        TestDisk::new(
+            config(DeviceType::Fixed),
+            Some(Mem::new(BLOCKS * 512)),
+            delays.clone(),
+        ),
+    );
+    select(&mut t, cmd(&[0x0B, 0, 0, 1, 0, 0]));
+    select(&mut t, Initiator::default().command(&[0x0B, 0, 0, 1, 0, 0]));
+    select(&mut t, cmd(&read10(0, 1)));
+    assert_eq!(*delays.0.borrow(), vec![10, 10_000]);
+
+    let delays = Delays::default();
+    let mut t = Target::new(
+        TargetConfig {
+            id: 1,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: false,
+            delays: BusDelays::default(),
+        },
+        TestDisk::new(
+            config(DeviceType::Floppy),
+            Some(Mem::new(2880 * 512)),
+            delays.clone(),
+        ),
+    );
+    select(&mut t, cmd(&read10(0, 1)));
+    select(&mut t, cmd(&write10(0, 1)).data(&[0; 512]));
+    select(&mut t, cmd(&[0x2F, 0, 0, 0, 0, 0, 0, 0, 1, 0]));
+    select(&mut t, cmd(&[0x0B, 0, 0, 1, 0, 0]));
+    assert_eq!(*delays.0.borrow(), vec![10_000; 4]);
+}
+
+#[test]
+fn dsk_73_commands_without_effect() {
+    let mut t = fixed();
+    for c in [
+        vec![0x01, 0, 0, 0, 0, 0],
+        vec![0x34, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        vec![0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![0x36, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        let ini = select(&mut t, cmd(&c));
+        assert_eq!(ini.status(), GOOD, "{:02X}", c[0]);
+    }
+    assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+}
+
+const PREVENT: [u8; 6] = [0x1E, 0, 0, 0, 1, 0];
+const ALLOW: [u8; 6] = [0x1E, 0, 0, 0, 0, 0];
+const EJECT: [u8; 6] = [0x1B, 0, 0, 0, 0x02, 0];
+const LOAD: [u8; 6] = [0x1B, 0, 0, 0, 0x03, 0];
+
+#[test]
+fn dsk_73a_prevent_allow_per_initiator() {
+    let mut t = disk(DeviceType::Removable);
+    select_from(&mut t, 7, cmd(&PREVENT));
+    select_from(&mut t, 6, cmd(&PREVENT));
+    let ini = select(&mut t, cmd(&EJECT));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x05, 0x53, 0x02, None));
+    // Initiator 6 still prevents removal.
+    select_from(&mut t, 7, cmd(&ALLOW));
+    let ini = select(&mut t, cmd(&EJECT));
+    assert_eq!(ini.status(), CHECK);
+    select_from(&mut t, 6, cmd(&ALLOW));
+    let ini = select(&mut t, cmd(&EJECT));
+    assert_eq!(ini.status(), GOOD);
+    assert!(t.unit().is_ejected());
+}
+
+#[test]
+fn dsk_73a_lock_cleared_by_resets_and_overridden_by_button() {
+    let mut t = disk(DeviceType::Removable);
+    select(&mut t, cmd(&PREVENT));
+    t.bus_reset();
+    assert!(!t.unit().is_locked());
+    select(&mut t, cmd(&PREVENT));
+    select(
+        &mut t,
+        Initiator::default().send(Phase::MessageOut, &[message::code::BUS_DEVICE_RESET]),
+    );
+    assert!(!t.unit().is_locked());
+    select(&mut t, cmd(&PREVENT));
+    t.unit_mut().eject_button();
+    assert!(t.unit().is_ejected());
+    // A fixed disk accepts PREVENT without effect.
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&PREVENT));
+    assert_eq!(ini.status(), GOOD);
+    assert!(!t.unit().is_locked());
+}
+
+#[test]
+fn dsk_74_read_defect_data() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0x37, 0, 0x1D, 0, 0, 0, 0, 0, 4, 0]));
+    assert_eq!(ini.data_in(), [0x00, 0x1D, 0x00, 0x00]);
+    let ini = select(&mut t, cmd(&[0x37, 0, 0x1D, 0, 0, 0, 0, 0, 2, 0]));
+    assert_eq!(ini.data_in(), [0x00, 0x1D]);
+}
+
+#[test]
+fn dsk_75_dsk_79_test_unit_ready_after_stop_and_start() {
+    let mut t = fixed();
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), GOOD);
+    select(&mut t, cmd(&[0x1B, 0, 0, 0, 0, 0]));
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x04, 0x02, None));
+    // Media access is refused while stopped.
+    assert_eq!(select(&mut t, cmd(&read10(0, 1))).status(), CHECK);
+    // LoEj on a fixed disk acts as plain start.
+    select(&mut t, cmd(&LOAD));
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), GOOD);
+    select(&mut t, cmd(&EJECT));
+    assert!(!t.unit().is_ejected());
+    assert!(!t.unit().is_started());
+}
+
+#[test]
+fn dsk_75_no_image_is_not_ready() {
+    let mut t = fixed();
+    t.unit_mut().replace_image(None);
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x04, 0x02, None));
+}
+
+#[test]
+fn dsk_76_unsupported_opcodes() {
+    let mut t = fixed();
+    for c in [
+        vec![0x3E, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        vec![0x3F, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        vec![0x07, 0, 0, 0, 0, 0],
+        vec![0x2C, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    ] {
+        let ini = select(&mut t, cmd(&c));
+        assert_eq!(ini.status(), CHECK);
+        assert_eq!(sense_of(&mut t), (0x05, 0x20, 0x00, None), "{:02X}", c[0]);
+    }
+    select(&mut t, cmd(&[0x1B, 0, 0, 0, 0, 0]));
+    select(&mut t, cmd(&[0x3E, 0, 0, 0, 0, 0, 0, 0, 1, 0]));
+    assert_eq!(sense_of(&mut t), (0x02, 0x04, 0x02, None));
+}
+
+#[test]
+fn dsk_77_mo_erase() {
+    let mut t = disk(DeviceType::MagnetoOptical);
+    let ini = select(&mut t, cmd(&[0x2C, 0, 0, 0, 0, 0, 0, 0, 1, 0]));
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&cdb12(0xAC, 0, 1)));
+    assert_eq!(ini.status(), GOOD);
+    assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+}
+
+// Removable media (DSK-79 to DSK-86).
+
+#[test]
+fn dsk_79_dsk_80_eject_and_load() {
+    let mut c = config(DeviceType::Removable);
+    c.reinsert_after_eject = false;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    assert_eq!(select(&mut t, cmd(&EJECT)).status(), GOOD);
+    assert!(t.unit().is_ejected());
+    assert_eq!(
+        t.unit_mut().take_events(),
+        Events {
+            ejected: true,
+            geometry_mismatch: false
+        }
+    );
+    // Ejecting again is GOOD without a new event.
+    assert_eq!(select(&mut t, cmd(&EJECT)).status(), GOOD);
+    assert_eq!(t.unit_mut().take_events(), Events::default());
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x3A, 0x00, None));
+    // Without reinsert the medium stays out.
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    // The firmware mounts the next image while ejected.
+    let mut next = Mem::new(8 * 512);
+    next.data.fill(0x42);
+    t.unit_mut().replace_image(Some(next));
+    assert_eq!(select(&mut t, cmd(&LOAD)).status(), GOOD);
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), GOOD);
+    assert_eq!(
+        select(&mut t, cmd(&read10(7, 1))).data_in(),
+        vec![0x42; 512]
+    );
+}
+
+#[test]
+fn dsk_81_dsk_82_reinsert_after_eject_with_unit_attention() {
+    let mut c = config(DeviceType::Removable);
+    c.unit_attention = true;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), true);
+    // Consume the power-on unit attention.
+    select(&mut t, cmd(&TUR));
+    select(&mut t, cmd(&EJECT));
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x3A, 0x00, None));
+    // The tray closed after reporting 3A once; the next command sees the
+    // medium change.
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x06, 0x28, 0x00, None));
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), GOOD);
+}
+
+#[test]
+fn dsk_81_no_unit_attention_when_disabled() {
+    let mut t = disk(DeviceType::Removable);
+    select(&mut t, cmd(&EJECT));
+    select(&mut t, cmd(&TUR));
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), GOOD);
+}
+
+#[test]
+fn dsk_83_inquiry_closes_the_tray() {
+    let mut t = disk(DeviceType::Floppy);
+    select(&mut t, cmd(&EJECT));
+    select(&mut t, cmd(&[0x12, 0, 0, 0, 36, 0]));
+    assert!(!t.unit().is_ejected());
+    let mut c = config(DeviceType::Floppy);
+    c.reinsert_on_inquiry = false;
+    let mut t = target_with::<8192>(c, Mem::new(2880 * 512), false);
+    select(&mut t, cmd(&EJECT));
+    select(&mut t, cmd(&[0x12, 0, 0, 0, 36, 0]));
+    assert!(t.unit().is_ejected());
+}
+
+#[test]
+fn dsk_84_eject_button() {
+    let mut t = disk(DeviceType::Zip100);
+    t.unit_mut().eject_button();
+    assert!(t.unit().is_ejected());
+    t.unit_mut().eject_button();
+    assert!(!t.unit().is_ejected());
+    let mut t = fixed();
+    t.unit_mut().eject_button();
+    assert!(!t.unit().is_ejected());
+    assert_eq!(t.unit_mut().take_events(), Events::default());
+}
+
+#[test]
+fn dsk_86_medium_access_fails_while_ejected() {
+    let mut c = config(DeviceType::Removable);
+    c.reinsert_after_eject = false;
+    c.start_ejected = true;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    assert!(t.unit().is_ejected());
+    let medium_access: Vec<Vec<u8>> = vec![
+        read10(0, 1).to_vec(),
+        write10(0, 1).to_vec(),
+        vec![0x2F, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        vec![0x2E, 0, 0, 0, 0, 0, 0, 0, 1, 0],
+        vec![0x0B, 0, 0, 0, 0, 0],
+        vec![0x34, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![0x35, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![0x04, 0x10, 0, 0, 0, 0],
+        vec![0x37, 0, 0, 0, 0, 0, 0, 0, 4, 0],
+    ];
+    for c in medium_access {
+        let ini = select(&mut t, cmd(&c));
+        assert_eq!(ini.status(), CHECK, "{:02X}", c[0]);
+        assert!(ini.data_in().is_empty());
+        assert_eq!(sense_of(&mut t), (0x02, 0x3A, 0x00, None), "{:02X}", c[0]);
+    }
+    for c in [
+        vec![0x12, 0, 0, 0, 36, 0],
+        vec![0x1A, 0, 0x3F, 0, 255, 0],
+        vec![0x15, 0x10, 0, 0, 0, 0],
+        PREVENT.to_vec(),
+        ALLOW.to_vec(),
+    ] {
+        let mut c2 = config(DeviceType::Removable);
+        c2.reinsert_after_eject = false;
+        c2.reinsert_on_inquiry = false;
+        c2.start_ejected = true;
+        let mut t = target_with::<8192>(c2, Mem::new(BLOCKS * 512), false);
+        assert_eq!(select(&mut t, cmd(&c)).status(), GOOD, "{:02X}", c[0]);
+    }
+}
+
+// Mode parameters (DSK-87 to DSK-95).
+
+fn page_codes(d: &[u8], mut i: usize) -> Vec<u8> {
+    let mut codes = Vec::new();
+    while i < d.len() {
+        codes.push(d[i] & 0x3F);
+        i += 2 + usize::from(d[i + 1]);
+    }
+    codes
+}
+
+#[test]
+fn dsk_87_dsk_89_dsk_91_fixed_disk_all_pages() {
+    let ini = select(&mut fixed(), cmd(&[0x1A, 0, 0x3F, 0, 255, 0]));
+    let d = ini.data_in();
+    assert_eq!(&d[1..4], &[0x00, 0x00, 0x08]);
+    assert_eq!(&d[4..12], &[0, 0, 0, 0, 0, 0, 0x02, 0x00]);
+    assert_eq!(
+        page_codes(&d, 12),
+        vec![
+            0x01, 0x02, 0x03, 0x04, 0x07, 0x08, 0x0A, 0x0C, 0x30, 0x31, 0x00
+        ]
+    );
+}
+
+#[test]
+fn dsk_48_dsk_49_dsk_92_geometry_pages() {
+    // 64 blocks: 16 heads × 4 sectors × 1 cylinder (DSK-49).
+    let ini = select(&mut fixed(), cmd(&[0x1A, 0x08, 0x04, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[4..10], &[0x04, 0x16, 0, 0, 1, 16]);
+    let mut c = config(DeviceType::Fixed);
+    c.geometry = Some(spork_disk::Geometry {
+        heads: 4,
+        sectors_per_track: 8,
+    });
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    let ini = select(&mut t, cmd(&[0x1A, 0x08, 0x03, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[14..16], &[0, 8]);
+    let ini = select(&mut t, cmd(&[0x1A, 0x08, 0x04, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[4..10], &[0x04, 0x16, 0, 0, 2, 4]);
+}
+
+#[test]
+fn dsk_50_dsk_88_dsk_92_floppy_medium_type_and_page_05() {
+    let mut t = target_with::<8192>(config(DeviceType::Floppy), Mem::new(1440 * 512), false);
+    let ini = select(&mut t, cmd(&[0x1A, 0, 0x05, 0, 255, 0]));
+    let d = ini.data_in();
+    assert_eq!(d[1], 0x1E);
+    let p = &d[12..];
+    assert_eq!(p.len(), 32);
+    assert_eq!(
+        &p[..14],
+        &[
+            0x05, 0x1E, 0x00, 0xFA, 2, 9, 0x02, 0x00, 0, 80, 0, 80, 0, 80
+        ]
+    );
+    assert!(p[14..].iter().all(|&b| b == 0));
+    let ini = select(&mut t, cmd(&[0x1A, 0x08, 0x3F, 0, 255, 0]));
+    assert_eq!(page_codes(&ini.data_in(), 4)[4], 0x05);
+    // Changeable values of page 05h are all zero.
+    let ini = select(&mut t, cmd(&[0x1A, 0x08, 0x45, 0, 255, 0]));
+    assert!(ini.data_in()[6..].iter().all(|&b| b == 0));
+}
+
+#[test]
+fn dsk_88_mo_medium_type_and_zip_page_2f() {
+    let ini = select(
+        &mut disk(DeviceType::MagnetoOptical),
+        cmd(&[0x1A, 0x08, 0x00, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    assert_eq!(d[1], 0x03);
+    assert_eq!(&d[4..], &[0x00, 0x02, 0x90, 0x07]);
+    let ini = select(
+        &mut disk(DeviceType::Zip100),
+        cmd(&[0x1A, 0x08, 0x3F, 0, 255, 0]),
+    );
+    let d = ini.data_in();
+    let codes = page_codes(&d, 4);
+    let at = codes.iter().position(|&c| c == 0x2F).unwrap();
+    assert_eq!(&codes[at - 1..], &[0x0C, 0x2F, 0x30, 0x31, 0x00]);
+    let ini = select(
+        &mut disk(DeviceType::Zip100),
+        cmd(&[0x1A, 0x08, 0x2F, 0, 255, 0]),
+    );
+    assert_eq!(&ini.data_in()[4..], &[0x2F, 0x04, 0x5C, 0x0F, 0xFF, 0x0F]);
+    // Page 2Fh belongs to the Zip only.
+    let mut t = fixed();
+    assert_eq!(
+        select(&mut t, cmd(&[0x1A, 0x08, 0x2F, 0, 255, 0])).status(),
+        CHECK
+    );
+}
+
+#[test]
+fn dsk_52_geometry_warning_once() {
+    let mut c = config(DeviceType::Fixed);
+    c.geometry = Some(spork_disk::Geometry {
+        heads: 4,
+        sectors_per_track: 17,
+    });
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    select(&mut t, cmd(&[0x1A, 0x08, 0x01, 0, 255, 0]));
+    assert_eq!(t.unit_mut().take_events(), Events::default());
+    select(&mut t, cmd(&[0x1A, 0x08, 0x3F, 0, 255, 0]));
+    assert!(t.unit_mut().take_events().geometry_mismatch);
+    select(&mut t, cmd(&[0x5A, 0x08, 0x04, 0, 0, 0, 0, 0, 255, 0]));
+    assert!(!t.unit_mut().take_events().geometry_mismatch);
+}
+
+#[test]
+fn dsk_95_page_03_select_changes_block_size_for_reads() {
+    let mut t = fixed();
+    let mut list = vec![0u8, 0, 0, 0, 0x03, 0x16];
+    list.extend([0u8; 22]);
+    list[4 + 12] = 0x01;
+    list[4 + 13] = 0x00;
+    let ini = select(
+        &mut t,
+        cmd(&[0x15, 0x10, 0, 0, list.len() as u8, 0]).data(&list),
+    );
+    assert_eq!(ini.status(), GOOD);
+    assert_eq!(t.unit().block_size(), 256);
+    let ini = select(&mut t, cmd(&read10(3, 1)));
+    assert_eq!(ini.data_in(), expected(768, 256));
+}
+
+// Vendor commands (DSK-96 to DSK-98).
+
+#[test]
+fn dsk_96_iomega_non_sense() {
+    let mut t = disk(DeviceType::Zip100);
+    let ini = select(&mut t, cmd(&[0x06, 0, 0x01, 0, 255, 0]));
+    let d = ini.data_in();
+    assert_eq!(d.len(), 58);
+    assert_eq!(&d[..2], &[0x01, 56]);
+    assert_eq!(
+        &d[2..15],
+        &[
+            0x01, 0, 0, 0, 0x05, 0xDC, 0x06, 0x0C, 0x05, 0xDC, 0x06, 0x0C, 0x00
+        ]
+    );
+    assert!(d[15..].iter().all(|&b| b == 0xFF));
+    let ini = select(&mut t, cmd(&[0x06, 0, 0x02, 0, 255, 0]));
+    let d = ini.data_in();
+    assert_eq!(d.len(), 63);
+    assert_eq!(
+        (d[0], d[1], d[3], d[6], d[7], d[8]),
+        (2, 61, 2, 2, 0xFF, 0xFF)
+    );
+    assert_eq!((d[14], d[18], d[20], d[0x3E]), (0x7E, 0x7E, 0, 1));
+    assert_eq!(&d[25..45], b"ABCDEFGHIJKLMNOPQRST");
+    let ini = select(&mut t, cmd(&[0x06, 0, 0x02, 0, 10, 0]));
+    assert_eq!(ini.data_in().len(), 10);
+    let ini = select(&mut t, cmd(&[0x06, 0, 0x03, 0, 255, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x05, 0x25, 0x00, None));
+    // Other disks do not know the command.
+    let mut t = fixed();
+    select(&mut t, cmd(&[0x06, 0, 0x01, 0, 255, 0]));
+    assert_eq!(sense_of(&mut t), (0x05, 0x20, 0x00, None));
+}
+
+#[test]
+fn dsk_98_omti_commands() {
+    let mut t = fixed();
+    assert_eq!(select(&mut t, cmd(&[0xC0, 0, 0, 0, 0, 0])).status(), GOOD);
+    let ini = select(&mut t, cmd(&[0xC2, 0, 0, 0, 0, 0]).data(&[1; 10]));
+    assert_eq!(ini.status(), GOOD);
+    assert!(ini.to_target.is_empty());
+}
+
+#[test]
+fn dsk_98_xebec_commands_only_with_quirk() {
+    let mut c = config(DeviceType::Fixed);
+    c.quirks = Quirks::Xebec;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .command(&[0x0C, 0, 0, 0, 0, 0])
+            .data(&[0; 8]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert!(ini.to_target.is_empty());
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .command(&[0x0F, 0, 0, 0, 0, 0])
+            .data(&[0; 512]),
+    );
+    assert!(ini.to_target.is_empty());
+    assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+    for op in [0xE0, 0xE4] {
+        let ini = select(&mut t, Initiator::default().command(&[op, 0, 0, 0, 0, 0]));
+        assert_eq!(ini.status(), [0x00]);
+    }
+    let mut t = fixed();
+    select(&mut t, cmd(&[0xE0, 0, 0, 0, 0, 0]));
+    assert_eq!(sense_of(&mut t), (0x05, 0x20, 0x00, None));
+}
+
+// Mac image check (DSK-47).
+
+#[test]
+fn dsk_47_mac_check_on_an_image() {
+    let mut m = Mem::new(BLOCKS * 512);
+    m.data[1024..1026].copy_from_slice(b"BD");
+    m.data[0..2].copy_from_slice(b"ER");
+    m.data[2..4].copy_from_slice(&512u16.to_be_bytes());
+    m.data[16..18].copy_from_slice(&1u16.to_be_bytes());
+    m.data[18..22].copy_from_slice(&20u32.to_be_bytes());
+    m.data[20 * 512 + 24..20 * 512 + 28].copy_from_slice(b"CMS_");
+    let w = embassy_futures::block_on(mac::check(&mut m)).unwrap();
+    assert!(w.bare_hfs && w.lido);
+    let w = embassy_futures::block_on(mac::check(&mut Mem::new(BLOCKS * 512))).unwrap();
+    assert_eq!(w, mac::MacWarnings::default());
+}

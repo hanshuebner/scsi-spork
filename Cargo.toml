@@ -5,6 +5,7 @@ members = [
     "crates/scsi-core",
     "crates/scsi-target",
     "crates/spork-config",
+    "crates/spork-disk",
     "crates/spork-pio",
     "firmware",
 ]
@@ -13,6 +14,7 @@ default-members = [
     "crates/scsi-core",
     "crates/scsi-target",
     "crates/spork-config",
+    "crates/spork-disk",
     "crates/spork-pio",
 ]
 
@@ -27,6 +29,7 @@ rust-version = "1.85"
 scsi-core = { path = "crates/scsi-core" }
 scsi-target = { path = "crates/scsi-target" }
 spork-config = { path = "crates/spork-config" }
+spork-disk = { path = "crates/spork-disk" }
 spork-pio = { path = "crates/spork-pio" }
 defmt = "1.0"
 heapless = "0.9"
