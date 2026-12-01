@@ -92,3 +92,10 @@ curl -X POST http://10.83.0.1/api/reload
   `[web]` keys are not read yet.
 - On the lab PC the debug probe and the Pico share one USB 1.1
   controller: while probe-rs polls RTT, the Pico does not enumerate.
+- Linux is not verified yet. On the lab PC (Debian 12, UHCI controller)
+  the device enumerated as `enx<mac>` with `cdc_ncm`; bringing the link up
+  with `nmcli dev connect` made the PC stop answering on its LAN
+  interface within seconds, and it needed a power cycle. Until that is
+  understood, test Linux hosts with the device unplugged from machines
+  that must stay up, and remove a NetworkManager profile created for the
+  link (`nmcli con delete enx<mac>`) so it does not come up at boot.
