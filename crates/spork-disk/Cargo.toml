@@ -16,6 +16,7 @@ defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
 scsi-target = { workspace = true, features = ["mock"] }
+spork-fuzz.workspace = true
 
 [features]
 defmt = ["dep:defmt", "scsi-core/defmt", "scsi-target/defmt", "spork-config/defmt"]

@@ -1501,6 +1501,7 @@ dependencies = [
  "embassy-futures",
  "scsi-core",
  "scsi-target",
+ "spork-fuzz",
  "spork-log",
 ]
 
@@ -1610,6 +1611,7 @@ dependencies = [
  "scsi-target",
  "spork-config",
  "spork-disk",
+ "spork-fuzz",
 ]
 
 [[package]]
@@ -1618,6 +1620,7 @@ version = "0.1.0"
 dependencies = [
  "defmt 1.2.0",
  "heapless",
+ "spork-fuzz",
 ]
 
 [[package]]
@@ -1629,6 +1632,7 @@ dependencies = [
  "scsi-core",
  "scsi-target",
  "spork-config",
+ "spork-fuzz",
 ]
 
 [[package]]
@@ -1678,8 +1682,13 @@ dependencies = [
  "heapless",
  "spork-config",
  "spork-disk",
+ "spork-fuzz",
  "spork-tape",
 ]
+
+[[package]]
+name = "spork-fuzz"
+version = "0.1.0"
 
 [[package]]
 name = "spork-log"
@@ -1712,6 +1721,7 @@ dependencies = [
  "scsi-target",
  "spork-config",
  "spork-disk",
+ "spork-fuzz",
 ]
 
 [[package]]

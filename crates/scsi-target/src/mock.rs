@@ -1,6 +1,8 @@
 //! A scripted initiator implementing [`TargetPhy`], for host tests of the
 //! engine and of device personalities (feature `mock`).
 
+pub mod fuzz;
+
 use std::collections::VecDeque;
 use std::vec;
 use std::vec::Vec;

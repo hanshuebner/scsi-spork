@@ -16,6 +16,7 @@ spork-tape.workspace = true
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
+spork-fuzz.workspace = true
 flate2 = "1.1"
 
 [features]

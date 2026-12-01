@@ -8,6 +8,7 @@ members = [
     "crates/spork-config",
     "crates/spork-disk",
     "crates/spork-fs",
+    "crates/spork-fuzz",
     "crates/spork-log",
     "crates/spork-pio",
     "crates/spork-sd",
@@ -22,6 +23,7 @@ default-members = [
     "crates/spork-config",
     "crates/spork-disk",
     "crates/spork-fs",
+    "crates/spork-fuzz",
     "crates/spork-log",
     "crates/spork-pio",
     "crates/spork-sd",
@@ -41,6 +43,7 @@ scsi-target = { path = "crates/scsi-target" }
 spork-config = { path = "crates/spork-config" }
 spork-disk = { path = "crates/spork-disk" }
 spork-fs = { path = "crates/spork-fs" }
+spork-fuzz = { path = "crates/spork-fuzz" }
 spork-log = { path = "crates/spork-log" }
 spork-pio = { path = "crates/spork-pio" }
 spork-sd = { path = "crates/spork-sd" }

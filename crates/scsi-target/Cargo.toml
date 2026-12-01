@@ -12,6 +12,7 @@ scsi-core.workspace = true
 defmt = { workspace = true, optional = true }
 embassy-futures = { workspace = true, optional = true }
 spork-log = { workspace = true, optional = true, features = ["hook"] }
+spork-fuzz = { workspace = true, optional = true }
 
 [dev-dependencies]
 embassy-futures.workspace = true
@@ -23,4 +24,4 @@ defmt = ["dep:defmt", "scsi-core/defmt"]
 # (`spork_log::hook`).
 text-log = ["dep:spork-log"]
 # Scripted initiator for host tests (needs std).
-mock = ["dep:embassy-futures"]
+mock = ["dep:embassy-futures", "dep:spork-fuzz"]
