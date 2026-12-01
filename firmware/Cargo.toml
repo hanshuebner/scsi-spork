@@ -16,7 +16,19 @@ bench = false
 [features]
 default = []
 rp2040 = ["embassy-rp/rp2040", "embassy-rp/boot2-w25q080"]
-rp2350 = ["embassy-rp/rp235xa", "embassy-rp/imagedef-secure-exe", "embassy-rp/binary-info"]
+# The RP2350 adds the USB network link and the web interface (WEB-1).
+rp2350 = [
+    "embassy-rp/rp235xa",
+    "embassy-rp/imagedef-secure-exe",
+    "embassy-rp/binary-info",
+    "dep:embassy-usb",
+    "dep:embassy-net",
+    "dep:edge-nal",
+    "dep:edge-nal-embassy",
+    "dep:edge-dhcp",
+    "dep:edge-mdns",
+    "dep:rand_core",
+]
 
 [dependencies]
 scsi-core = { workspace = true, features = ["defmt"] }
@@ -42,3 +54,11 @@ fixed = "1.28"
 heapless.workspace = true
 static_cell = "2"
 portable-atomic = { version = "1", features = ["critical-section"] }
+critical-section = "1"
+embassy-usb = { version = "0.6", optional = true, default-features = false, features = ["defmt", "max-interface-count-8", "max-handler-count-8"] }
+embassy-net = { version = "0.9", optional = true, features = ["defmt", "proto-ipv4", "proto-ipv6", "medium-ethernet", "tcp", "udp", "multicast", "auto-icmp-echo-reply"] }
+edge-nal = { version = "0.7", optional = true }
+edge-nal-embassy = { version = "0.9", optional = true, default-features = false, features = ["proto-ipv4", "proto-ipv6", "medium-ethernet", "udp", "tcp", "multicast", "defmt"] }
+edge-dhcp = { version = "0.8", optional = true, features = ["defmt"] }
+edge-mdns = { version = "0.9", optional = true, features = ["defmt"] }
+rand_core = { version = "0.10", optional = true, default-features = false }

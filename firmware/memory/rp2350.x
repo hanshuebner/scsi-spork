@@ -1,10 +1,11 @@
 MEMORY {
     FLASH : ORIGIN = 0x10000000, LENGTH = 1024K
     RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 3072K
-    /* The XIP cache pinned as SRAM at the top of the XIP address space,
-     * outside the QMI windows; code here is fetched over the core's code
-     * bus, separate from data on the system bus. */
-    FAST_RAM : ORIGIN = 0x13FFC000, LENGTH = 16K
+    /* 2 KiB of the XIP cache pinned as SRAM at the top of the XIP
+     * address space, outside the QMI windows; code here is fetched over
+     * the core's code bus, separate from data on the system bus. The
+     * other 14 KiB cache the flash. */
+    FAST_RAM : ORIGIN = 0x13FFC000, LENGTH = 2K
     /* SRAM0-7 and the two 4K banks SRAM8/9 above them, contiguous; the
      * stack starts at the top, in SRAM9. */
     RAM   : ORIGIN = 0x20000000, LENGTH = 520K
@@ -49,8 +50,8 @@ PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
  * (--wrap=__pre_init) to __wrap___pre_init, which stays in flash in .text
  * (section .HardFault.*), copies .ram_text from its flash load address and
  * then calls embassy-rp's __pre_init, already in RAM. */
-/* Code that runs only at start-up stays in flash (uncached, since the
- * XIP cache is pinned as FAST_RAM): the boot module, configuration
+/* Code that runs only at start-up stays in flash (through the part of
+ * the XIP cache not pinned as FAST_RAM): the boot module, configuration
  * parsing and discovery, card initialization and mounting, dropping the
  * card's bus on removal, the Unicode tables of name handling. The tape
  * personality, its card adapters and the firmware's calls into it
@@ -96,6 +97,34 @@ SECTIONS {
         *(.text._R*4core7unicode*)
         *(.rodata._R*4core7unicode*)
         *(.text._R*5defmt*)
+        /* The web interface: core 1's USB device, network stack and HTTP
+         * server, and core 0's service of its requests between commands
+         * (module `web`). The application page is read from here. */
+        *(.text._R*5spork3web*)
+        *(.text._R*_3web*)
+        *(.rodata._R*5spork3web*)
+        *(.rodata._R*_3web*)
+        *(.text.USBCTRL_IRQ)
+        *(.text._R*4core3net*)
+        *(.text._R*4core3str7pattern*)
+        *(.text._R*4core3str4iter*)
+        *(.text._R*8spork_fs4file*Kj4_E*)
+        *(.flash_rodata .flash_rodata.*)
+        *(.text._R*10embassy_rp3usb*)
+        *(.text._R*11embassy_usb*)
+        *(.rodata._R*11embassy_usb*)
+        *(.text._R*11embassy_net*)
+        *(.text._R*18embassy_net_driver*)
+        *(.text._R*26embassy_net_driver_channel*)
+        *(.text._R*7smoltcp*)
+        *(.rodata._R*7smoltcp*)
+        *(.text._R*8edge_nal*)
+        *(.text._R*16edge_nal_embassy*)
+        *(.text._R*9edge_dhcp*)
+        *(.text._R*9edge_mdns*)
+        *(.text._R*8edge_raw*)
+        *(.text._R*6domain*)
+        *(.text._R*6octseq*)
     } > RAM_TEXT_LOAD
 } INSERT BEFORE .ram_text;
 
@@ -129,15 +158,3 @@ SECTIONS {
     __sifast = LOADADDR(.fast_text);
 } INSERT AFTER .ram_text;
 
-/* Static data only the CPU uses, in the rest of the pinned cache
- * (sections .fast_bss.*); main zeroes it after copying .fast_text. The
- * pinned cache has no exclusive access: no atomics in this section. */
-SECTIONS {
-    .fast_bss (NOLOAD) : ALIGN(8)
-    {
-        __sfast_bss = .;
-        *(.fast_bss .fast_bss.*);
-        . = ALIGN(4);
-        __efast_bss = .;
-    } > FAST_RAM
-} INSERT AFTER .fast_text;

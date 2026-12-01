@@ -31,11 +31,7 @@ use crate::textlog::{self, log_info, log_warn};
 use crate::unit::{TapeSlots, Unit};
 
 static CARD: StaticCell<SharedCard> = StaticCell::new();
-/// The targets, taken once by [`start`]. On the RP2350 they live in the
-/// pinned XIP cache, which leaves room in the main RAM for the log's ring
-/// buffer; that memory has no exclusive access, so the targets hold no
-/// atomics and the cell is a plain static.
-#[cfg_attr(feature = "rp2350", unsafe(link_section = ".fast_bss.targets"))]
+/// The targets, taken once by [`start`].
 static mut TARGETS: heapless::Vec<Target<Unit>, 8> = heapless::Vec::new();
 
 /// Firmware build date as `MMDDYY`, INQUIRY bytes 45-50 of the TDC 3820
@@ -200,6 +196,21 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
 }
 
 impl Card {
+    /// The card, for work of the main task between commands.
+    #[cfg(feature = "rp2350")]
+    pub fn shared(&self) -> &'static SharedCard {
+        self.shared
+    }
+
+    /// Loads the settings and the images on the card again, as after a
+    /// card insertion (PLT-057), for a changed configuration.
+    #[cfg(feature = "rp2350")]
+    pub async fn reload(&mut self, targets: &mut Targets) {
+        textlog::detach();
+        targets.drop_card_targets();
+        run_load(self.shared, targets, None).await;
+    }
+
     /// Checks the slot: two failed status queries in a row mean the card
     /// was removed, and its images go; while no card answers, tries to
     /// bring one up and loads its settings and images (PLT-057, PLT-058).
@@ -345,6 +356,8 @@ async fn run_load(
     let Some(vol) = vol else { return };
     textlog::attach(vol, handle, plan.raw);
     for (id, slot, config, target) in plan.images {
+        #[cfg(feature = "rp2350")]
+        crate::web::note_image(id, &slot.path);
         log_info!(
             "SCSI ID {}: {}, {:?}, {}-byte blocks",
             id,

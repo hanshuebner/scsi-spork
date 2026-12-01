@@ -17,6 +17,8 @@ mod storage;
 mod tapes;
 mod textlog;
 mod unit;
+#[cfg(feature = "rp2350")]
+mod web;
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
@@ -73,13 +75,13 @@ const PLATFORM: Platform<'static> = Platform {
 };
 const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION")).as_bytes();
 
-/// Pins all lines of the XIP cache as SRAM at `FAST_RAM` (memory/rp2350.x),
-/// copies the `.fast_text` section there and zeroes `.fast_bss`. Runs from RAM: nothing runs
-/// from the flash after this, since no cache line is left for it.
+/// Pins the first 2 KiB of the XIP cache's lines as SRAM at `FAST_RAM`
+/// (memory/rp2350.x) and copies the `.fast_text` section there. The other 14 KiB keep caching the flash, where start-up
+/// code and the web interface on core 1 run. Runs from RAM.
 #[cfg(feature = "rp2350")]
 fn fast_ram_init() {
     const FAST_RAM: usize = 0x13FF_C000;
-    const FAST_RAM_SIZE: usize = 16 * 1024;
+    const FAST_RAM_SIZE: usize = 2 * 1024;
     const MAINTENANCE: usize = 0x1800_0000;
     const PIN: usize = 7;
     const XIP_UNCACHED: usize = 0x1400_0000;
@@ -87,13 +89,11 @@ fn fast_ram_init() {
         static mut __sfast: u32;
         static __efast: u32;
         static __sifast: u32;
-        static mut __sfast_bss: u32;
-        static __efast_bss: u32;
     }
     // SAFETY: maintenance writes only change the cache's state; the pinned
     // lines at FAST_RAM back the .fast_text section, which nothing uses
     // before this copy. The load image is read through the uncached XIP
-    // window, since no cache line is free for it.
+    // window, so it takes no cache line.
     unsafe {
         for offset in (0..FAST_RAM_SIZE).step_by(8) {
             let line = (FAST_RAM + offset) & 0x03FF_FFFF;
@@ -106,11 +106,6 @@ fn fast_ram_init() {
             dst.write_volatile(src.read_volatile());
             dst = dst.add(1);
             src = src.add(1);
-        }
-        let mut p = &raw mut __sfast_bss;
-        while p < (&raw const __efast_bss).cast_mut() {
-            p.write_volatile(0);
-            p = p.add(1);
         }
     }
     cortex_m::asm::dsb();
@@ -209,6 +204,11 @@ async fn main(_spawner: Spawner) {
     );
     log_info!("{} targets ready", targets.ids.len());
     textlog::flush();
+    #[cfg(feature = "rp2350")]
+    {
+        web::publish(&card, &targets);
+        web::start(p.CORE1, p.USB);
+    }
 
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
@@ -229,7 +229,19 @@ async fn main(_spawner: Spawner) {
         // is free, also while commands keep arriving (PLT-058).
         if Instant::now() >= next_check {
             card.poll(&mut targets).await;
+            #[cfg(feature = "rp2350")]
+            web::publish(&card, &targets);
             next_check = Instant::now() + SLOT_CHECK;
+        }
+        // Requests of the web interface (core 1) are served while the
+        // bus is free, like the slot check (WEB-3).
+        #[cfg(feature = "rp2350")]
+        if web::service::pending() {
+            if web::serve(&mut card, &mut targets) {
+                card.reload(&mut targets).await;
+                web::reloaded(&card, &targets);
+            }
+            continue;
         }
         // Lines logged while the bus is idle reach the card after 2 s
         // (PLT-073).
@@ -238,9 +250,13 @@ async fn main(_spawner: Spawner) {
             textlog::flush();
             continue;
         }
+        #[cfg(feature = "rp2350")]
+        let web_request = web::wait();
+        #[cfg(feature = "rp2040")]
+        let web_request = core::future::pending::<()>();
         let waited = select(
             phy.wait_selection(targets.id_mask()),
-            Timer::at(next_check.min(flush_at)),
+            select(Timer::at(next_check.min(flush_at)), web_request),
         )
         .await;
         let Either::First(selected) = waited else {

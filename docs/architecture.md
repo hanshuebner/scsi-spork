@@ -59,6 +59,17 @@ Core 0 runs the SCSI target or initiator and owns the SD card. Core 1 runs the
 network stack, web server, USB and housekeeping, plus a high-priority executor
 for offload jobs from core 0. See `docs/research/core-allocation.md`.
 
+On the RP2350 the web interface (`firmware/src/web/`) follows this split.
+Core 1 runs the USB device task in an interrupt executor and the network
+stack, DHCP, mDNS, console, launch drive and HTTP workers in a thread
+executor; their code runs from the flash through the XIP cache. Core 1
+never touches the SD card or the log ring: core 0 publishes a status
+snapshot under a critical section after start-up, every slot check and
+every reload, and serves jobs from core 1 (log, `log.txt`, `spork.toml`
+read, write and remove, reload) through a channel and a 16 KiB mailbox at
+the moments the main loop checks the slot, while the bus is free. Lines
+for the text log reach core 0 through a second channel.
+
 ## Building
 
 ```

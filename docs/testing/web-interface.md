@@ -1,0 +1,94 @@
+# Web interface over USB: how to try it
+
+The RP2350 firmware (Pico 2 on the v2 Desktop board) serves a status,
+log and configuration page over a USB network link (WEB-1). RP2040
+builds have no web interface.
+
+## Setup
+
+1. Flash the RP2350 firmware: the CI artifact `firmware` holds
+   `scsi-spork-<version>-<commit>-rp2350.uf2`. Hold BOOTSEL while plugging
+   the Pico 2 in and copy the file to the `RP2350` drive, or flash the ELF
+   with a debug probe.
+2. Connect the Pico 2's own USB port to the computer. The board can be
+   powered from the SCSI bus or from USB.
+3. The computer finds a composite USB device `scsi-spork` (VID/PID
+   1209:0001, the pid.codes test ID until the product has its own,
+   OQ-WEB-5) with three functions:
+   - a network adapter (CDC-NCM): no driver installation on macOS and
+     Windows 11; Linux uses `cdc_ncm`;
+   - a serial console (CDC ACM): the text log as it is written, and the
+     key `i` prints the network status and the URLs;
+   - a small read-only drive `SPORK` with `OPEN-SPORK.html`, which opens
+     the page, and `README.TXT` with the addresses.
+4. The device's DHCP server gives the computer `10.83.0.2/24`, with no
+   router and no DNS server, so the computer's other connections are
+   untouched.
+
+## Opening the page
+
+Type the address with `http://` in front (browsers otherwise try HTTPS,
+OQ-WEB-7):
+
+- `http://10.83.0.1/`
+- `http://spork.local/`
+- `http://spork-XXXX.local/`, XXXX from the board's unique ID (shown on
+  the console, in the log and on the status page)
+
+## What the page shows
+
+- **Status**: firmware version and commit, chip and clock, uptime, the
+  SD card (name, size, speed class, clock, file system), the
+  configuration source (`spork.toml`, `bluescsi.ini` or defaults), the
+  SCSI targets (ID, type, image, size, block size, vendor and product,
+  the synchronous transfer agreement), the USB link, and the free stack
+  of both cores. Card and target data refresh every 5 s while the bus is
+  free.
+- **Log**: the RAM log, following new lines every 2 s, and the last
+  16 KiB of `log.txt` on the card.
+- **Configuration**: `spork.toml` in a text editor. *Save* writes the file
+  to the card; *Save and apply* also reloads the settings and the images
+  between SCSI commands, as a card insertion does. With only
+  `bluescsi.ini` on the card, the page shows it read-only and starts a
+  new `spork.toml`. The firmware stores the file without checking it;
+  the log shows what the settings parser reports when it is applied.
+  Files up to 16 KiB.
+
+## JSON API
+
+The page uses these endpoints; every response closes the connection.
+
+| Request | Answer |
+|---|---|
+| `GET /api/status` | `firmware`, `chip`, `clock_khz`, `uptime_ms`, `network`, `core1_stack_unused`, and core 0's snapshot: `card`, `config`, `targets`, `slot`, `main_stack_unused`, `published_ms`, `reloads` |
+| `GET /api/log?from=N` | `{"start","end","text"}`: the RAM log from position N; pass `end` as the next N |
+| `GET /api/logfile[?offset=N]` | `{"offset","size","text"}`: `log.txt` from N, by default its last 16 KiB |
+| `GET /api/config[?file=spork.toml\|bluescsi.ini]` | `{"source","file","toml","ini","max_bytes","text"}`: the active file by default |
+| `PUT /api/config` | Body: the new `spork.toml`. `{"saved","bytes","validated","diagnostics"}` |
+| `DELETE /api/config` | Removes `spork.toml` |
+| `POST /api/reload` | Reloads settings and images; `{"reloaded","targets"}` |
+
+Requests that read or write the card or the log ring run on core 0 when
+the SCSI bus is free; the HTTP server and the network stack run on
+core 1 (WEB-3).
+
+## Example session (Linux)
+
+```
+nmcli dev connect enx<mac>            # or: dhclient enx<mac>
+curl http://10.83.0.1/api/status
+curl http://10.83.0.1/api/config
+curl -X PUT --data-binary @spork.toml http://10.83.0.1/api/config
+curl -X POST http://10.83.0.1/api/reload
+```
+
+## Known limits of this version
+
+- Four HTTP workers; WEB-16 asks for eight listening sockets.
+- No validation of `spork.toml` before saving, no format-preserving
+  editing (WEB-12, WEB-13), no image management, trace control or
+  firmware update yet (WEB-2).
+- The fixed subnet `10.83.0.0/24` (OQ-WEB-2) and the host name `spork`;
+  `[web]` keys are not read yet.
+- On the lab PC the debug probe and the Pico share one USB 1.1
+  controller: while probe-rs polls RTT, the Pico does not enumerate.

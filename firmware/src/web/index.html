@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scsi-spork</title>
+<style>
+:root {
+  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66;
+  --line: #dcdad4; --accent: #b4441f; --ok: #2f7d32; --warn: #b26a00; --bad: #b3261e;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9a95;
+    --line: #34332f; --accent: #e07a52; --ok: #6cc070; --warn: #e0a040; --bad: #ef6b60; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap;
+  padding: 14px 20px; border-bottom: 1px solid var(--line); background: var(--panel); }
+header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
+header h1 span { color: var(--accent); }
+header .sub { color: var(--muted); font-size: 13px; }
+nav { display: flex; gap: 4px; margin-left: auto; }
+nav button { border: 1px solid transparent; background: none; color: var(--muted);
+  padding: 6px 12px; border-radius: 6px; font: inherit; cursor: pointer; }
+nav button.on { color: var(--ink); border-color: var(--line); background: var(--bg); }
+main { max-width: 1100px; margin: 0 auto; padding: 20px; }
+section { display: none; } section.on { display: block; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.card h2 { margin: 0 0 10px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; }
+dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; }
+.mono, pre, textarea { font-family: var(--mono); font-size: 13px; }
+pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+textarea { width: 100%; min-height: 55vh; resize: vertical; padding: 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); tab-size: 4; }
+textarea[readonly] { opacity: .8; }
+.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
+.bar .grow { flex: 1; }
+button.act { font: inherit; padding: 6px 14px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+button.act.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.act:disabled { opacity: .5; cursor: default; }
+.pill { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+#msg { min-height: 1.4em; }
+label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+@media (max-width: 640px) { nav { margin-left: 0; width: 100%; } main { padding: 12px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>scsi<span>-</span>spork</h1>
+  <div class="sub" id="hdr">connecting…</div>
+  <nav>
+    <button data-tab="status" class="on">Status</button>
+    <button data-tab="log">Log</button>
+    <button data-tab="config">Configuration</button>
+  </nav>
+</header>
+<main>
+<section id="status" class="on">
+  <div class="grid">
+    <div class="card"><h2>Device</h2><dl id="dev"></dl></div>
+    <div class="card"><h2>SD card</h2><dl id="sd"></dl></div>
+    <div class="card"><h2>USB link</h2><dl id="netw"></dl></div>
+  </div>
+  <div class="card" style="margin-top:16px">
+    <h2>SCSI targets</h2>
+    <table><thead><tr><th>ID</th><th>Type</th><th>Image</th><th>Size</th><th>Block</th><th>Vendor / product</th><th>Transfer</th></tr></thead>
+    <tbody id="tgts"></tbody></table>
+  </div>
+  <p class="note" id="snapnote"></p>
+</section>
+
+<section id="log">
+  <div class="bar">
+    <button class="act on" id="logRam">RAM log</button>
+    <button class="act" id="logFile">log.txt on the card</button>
+    <span class="grow"></span>
+    <label class="chk"><input type="checkbox" id="follow" checked> follow</label>
+    <button class="act" id="logReload">Refresh</button>
+  </div>
+  <pre class="log" id="logText"></pre>
+  <p class="note" id="logNote"></p>
+</section>
+
+<section id="config">
+  <div class="bar">
+    <span id="cfgSrc"></span>
+    <span class="grow"></span>
+    <button class="act" id="cfgShowIni" hidden>Show bluescsi.ini</button>
+    <button class="act" id="cfgRevert">Reload from card</button>
+    <button class="act" id="cfgSave">Save</button>
+    <button class="act primary" id="cfgApply">Save and apply</button>
+  </div>
+  <textarea id="cfgText" spellcheck="false" autocomplete="off"></textarea>
+  <p class="note" id="msg"></p>
+  <p class="note">The editor works on <span class="mono">spork.toml</span> in the root of the SD card.
+  Saving writes the file; applying reloads the settings and the images between SCSI
+  commands, the same way as inserting the card. Settings that act on the bus may need a
+  bus reset or a power cycle. Up to 16 KiB.</p>
+</section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const bytes = (n) => {
+  if (n == null) return "–";
+  const u = ["B","KiB","MiB","GiB","TiB"]; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i ? n.toFixed(n < 10 ? 2 : 1) : n) + " " + u[i];
+};
+const dur = (ms) => {
+  let s = Math.floor(ms / 1000); const d = Math.floor(s / 86400); s %= 86400;
+  const h = Math.floor(s / 3600); s %= 3600; const m = Math.floor(s / 60); s %= 60;
+  return (d ? d + "d " : "") + (d || h ? h + "h " : "") + m + "m " + s + "s";
+};
+const dl = (rows) => rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
+async function api(path, opts) {
+  const r = await fetch(path, Object.assign({cache: "no-store"}, opts));
+  const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
+  if (!r.ok && !j.error) j.error = "HTTP " + r.status;
+  return j;
+}
+
+// Tabs
+let tab = "status";
+document.querySelectorAll("nav button").forEach((b) => b.onclick = () => show(b.dataset.tab));
+function show(t) {
+  tab = t;
+  document.querySelectorAll("nav button").forEach((b) => b.classList.toggle("on", b.dataset.tab === t));
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === t));
+  if (t === "log") loadLog(true);
+  if (t === "config" && !cfgLoaded) loadConfig();
+  location.hash = t;
+}
+
+// Status
+function transfer(s) {
+  if (!s || !s.offset) return "async";
+  const ns = s.period * 4, mbs = 1000 / ns * (s.width ? 2 : 1);
+  return `sync ${ns} ns, offset ${s.offset} <span class="note">(${mbs.toFixed(1)} MB/s)</span>`;
+}
+async function loadStatus() {
+  let s;
+  try { s = await api("/api/status"); } catch (e) { $("hdr").textContent = "not reachable"; return; }
+  const n = s.network || {};
+  $("hdr").innerHTML = `${esc(n.unique_name)} · firmware ${esc(s.firmware.version)} (${esc(s.firmware.commit)}) · up ${dur(s.uptime_ms)}`;
+  $("dev").innerHTML = dl([
+    ["Firmware", `${esc(s.firmware.version)} <span class="mono">${esc(s.firmware.commit)}</span>`],
+    ["Chip", `${esc(s.chip)}, ${(s.clock_khz / 1000).toFixed(1)} MHz`],
+    ["Uptime", dur(s.uptime_ms)],
+    ["Configuration", s.config ? `<span class="mono">${esc(s.config.source)}</span>` : "–"],
+    ["Free stack", s.main_stack_unused != null ? `core 0 ${bytes(s.main_stack_unused)}, core 1 ${bytes(s.core1_stack_unused)}` : "–"],
+  ]);
+  const c = s.card || {};
+  $("sd").innerHTML = s.starting ? dl([["State", "starting…"]]) : c.present ? dl([
+    ["State", `<span class="ok">present</span>`],
+    ["Card", `${esc(c.name)} <span class="note">(manufacturer ${c.manufacturer})</span>`],
+    ["Size", bytes(c.bytes)],
+    ["Speed", `class ${c.speed_class}, UHS ${c.uhs_grade}, ${c.high_speed ? "high speed" : "default speed"}, ${(c.clock_khz / 1000).toFixed(1)} MHz`],
+    ["File system", c.fs ? `${esc(c.fs)}, ${bytes(c.fs_bytes)}` : `<span class="bad">none</span>`],
+    ["Slot", s.slot ? `${s.slot.checks} checks, ${s.slot.removals} removals, ${s.slot.reinits} insertions` : "–"],
+  ]) : dl([["State", `<span class="warn">no card</span>`]]);
+  $("netw").innerHTML = dl([
+    ["Names", `<a href="http://${esc(n.hostname)}.local/">${esc(n.hostname)}.local</a>, <a href="http://${esc(n.unique_name)}.local/">${esc(n.unique_name)}.local</a>`],
+    ["Device", `<span class="mono">${esc(n.ip)}</span>`],
+    ["IPv6", `<span class="mono">${esc(n.ipv6)}</span>`],
+    ["Computer", `<span class="mono">${esc(n.leased !== "0.0.0.0" ? n.leased : n.host_ip)}</span>`],
+    ["Requests", `${n.http_requests} HTTP, ${n.mdns_answers} mDNS answers`],
+  ]);
+  $("tgts").innerHTML = (s.targets || []).map((t) => `<tr>
+    <td><b>${t.id}</b></td>
+    <td>${esc(t.type)}${t.removable ? ' <span class="pill">removable</span>' : ""}</td>
+    <td class="mono">${esc(t.image)}</td>
+    <td>${t.bytes != null ? bytes(t.bytes) : "–"}</td>
+    <td>${t.block_size ?? "–"}</td>
+    <td>${esc(t.vendor)} ${esc(t.product)} <span class="note">${esc(t.revision)}</span></td>
+    <td>${transfer(t.sync)}</td></tr>`).join("") || `<tr><td colspan="7" class="note">No targets.</td></tr>`;
+  $("snapnote").textContent = s.published_ms != null
+    ? `Card and target data as of ${dur(s.published_ms)} after power-up; it is refreshed every 5 s while the SCSI bus is free.` : "";
+}
+
+// Log
+let logMode = "ram", logPos = 0, logTimer = null;
+$("logRam").onclick = () => { logMode = "ram"; loadLog(true); };
+$("logFile").onclick = () => { logMode = "file"; loadLog(true); };
+$("logReload").onclick = () => loadLog(true);
+async function loadLog(fresh) {
+  $("logRam").classList.toggle("primary", logMode === "ram");
+  $("logFile").classList.toggle("primary", logMode === "file");
+  const pre = $("logText");
+  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  if (logMode === "ram") {
+    if (fresh) { logPos = 0; pre.textContent = ""; }
+    const j = await api("/api/log?from=" + logPos);
+    if (j.error) { $("logNote").textContent = j.error; return; }
+    if (j.start > logPos && logPos) pre.textContent += `\n[… ${j.start - logPos} bytes dropped …]\n`;
+    pre.textContent += j.text;
+    logPos = j.end;
+    $("logNote").textContent = "The last 16 KiB of the log in RAM; new lines appear every 2 s.";
+  } else {
+    const j = await api("/api/logfile");
+    if (j.error) { pre.textContent = ""; $("logNote").textContent = j.error; return; }
+    pre.textContent = (j.offset ? "[… " + j.offset + " earlier bytes …]\n" : "") + j.text;
+    $("logNote").textContent = `log.txt, ${bytes(j.size)}; showing the last ${bytes(j.text.length)}.`;
+  }
+  if ((fresh || atEnd) && $("follow").checked) pre.scrollTop = pre.scrollHeight;
+}
+
+// Configuration
+let cfgLoaded = false, cfg = null, cfgDirty = false;
+const cfgText = $("cfgText");
+cfgText.oninput = () => { cfgDirty = true; setMsg(""); };
+const TEMPLATE = `# spork.toml: scsi-spork configuration (SD card root).
+# With this file present, bluescsi.ini is ignored.
+
+[system]
+
+[device.4]
+`;
+function setMsg(t, cls) { $("msg").className = "note " + (cls || ""); $("msg").textContent = t; }
+async function loadConfig(file) {
+  setMsg("Reading from the card…");
+  const j = await api("/api/config" + (file ? "?file=" + file : ""));
+  if (j.error) { setMsg(j.error, "bad"); return; }
+  cfg = j; cfgLoaded = true; cfgDirty = false;
+  const src = `Active: <span class="mono">${esc(j.source)}</span>`;
+  if (j.file === "bluescsi.ini") {
+    $("cfgSrc").innerHTML = src + ` · showing <span class="mono">bluescsi.ini</span> (read-only)`;
+    cfgText.value = j.text; cfgText.readOnly = true;
+    $("cfgShowIni").hidden = false; $("cfgShowIni").textContent = "Edit spork.toml";
+    $("cfgShowIni").onclick = () => newToml();
+    setMsg("The configuration comes from bluescsi.ini. Saving a spork.toml makes it the configuration; bluescsi.ini stays on the card unchanged.");
+  } else if (j.file === "spork.toml") {
+    $("cfgSrc").innerHTML = src + ` · editing <span class="mono">spork.toml</span>`;
+    cfgText.value = j.text; cfgText.readOnly = false;
+    $("cfgShowIni").hidden = !j.ini; $("cfgShowIni").textContent = "Show bluescsi.ini";
+    $("cfgShowIni").onclick = () => loadConfig("bluescsi.ini");
+    setMsg(`${bytes(j.text.length)} read.`);
+  } else { newToml(); }
+}
+function newToml() {
+  $("cfgSrc").innerHTML = `Active: <span class="mono">${esc(cfg.source)}</span> · new <span class="mono">spork.toml</span>`;
+  cfgText.readOnly = false; cfgText.value = TEMPLATE; cfgDirty = true;
+  $("cfgShowIni").hidden = !cfg.ini; $("cfgShowIni").textContent = "Show bluescsi.ini";
+  $("cfgShowIni").onclick = () => loadConfig("bluescsi.ini");
+  setMsg("No spork.toml on the card yet; this text is not saved.");
+}
+$("cfgRevert").onclick = () => { if (!cfgDirty || confirm("Discard your changes?")) loadConfig(); };
+async function save(apply) {
+  if (cfgText.readOnly) { setMsg("Switch to spork.toml to edit.", "warn"); return; }
+  const body = new TextEncoder().encode(cfgText.value);
+  if (body.length > 16384) { setMsg(`${bytes(body.length)} is more than 16 KiB.`, "bad"); return; }
+  ["cfgSave","cfgApply"].forEach((b) => $(b).disabled = true);
+  try {
+    setMsg("Saving…");
+    const j = await api("/api/config", {method: "PUT", body, headers: {"Content-Type": "text/plain"}});
+    if (j.error) { setMsg("Not saved: " + j.error, "bad"); return; }
+    cfgDirty = false;
+    let t = `Saved ${bytes(j.bytes)} to spork.toml.`;
+    if (!j.validated) t += " (This firmware stores the file without checking it; the log shows what the settings parser reports.)";
+    if (apply) {
+      setMsg(t + " Applying…");
+      const r = await api("/api/reload", {method: "POST"});
+      t += r.error ? " Applying failed: " + r.error : ` Applied: ${r.targets} targets.`;
+    }
+    setMsg(t, "ok");
+    const k = await api("/api/config?file=spork.toml"); if (!k.error) cfg = k;
+    $("cfgSrc").innerHTML = `Active: <span class="mono">spork.toml</span> · editing <span class="mono">spork.toml</span>`;
+    loadStatus();
+  } finally { ["cfgSave","cfgApply"].forEach((b) => $(b).disabled = false); }
+}
+$("cfgSave").onclick = () => save(false);
+$("cfgApply").onclick = () => save(true);
+window.addEventListener("beforeunload", (e) => { if (cfgDirty && !cfgText.readOnly) e.preventDefault(); });
+
+// Polling
+async function tick() {
+  try {
+    if (tab === "status") await loadStatus();
+    else if (tab === "log" && logMode === "ram") await loadLog(false);
+  } catch (e) { $("hdr").textContent = "connection lost, retrying…"; }
+  setTimeout(tick, 2000);
+}
+const start = location.hash.slice(1);
+if (["status","log","config"].includes(start)) show(start);
+loadStatus().catch(() => {});
+setTimeout(tick, 2000);
+</script>
+</body>
+</html>

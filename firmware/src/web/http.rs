@@ -1,0 +1,520 @@
+//! HTTP/1.1 server on port 80: the application and its JSON API (WEB-10,
+//! WEB-11).
+//!
+//! Routes:
+//! - `GET /` the application (`index.html`);
+//! - `GET /api/status` firmware, chip, network, card, targets;
+//! - `GET /api/log?from=N` the RAM log from position N;
+//! - `GET /api/logfile[?offset=N]` `log.txt` from N, or its last 16 KiB;
+//! - `GET /api/config[?file=spork.toml|bluescsi.ini]` a configuration file,
+//!   the active one by default;
+//! - `PUT /api/config` stores the body as `spork.toml`;
+//! - `DELETE /api/config` removes `spork.toml`;
+//! - `POST /api/reload` applies the configuration on the card.
+//!
+//! One request per connection (`Connection: close`). Each worker holds one
+//! listening socket. A connection that sends no complete header within
+//! 3 s or makes no progress for 10 s is closed (WEB-16), so the
+//! connections a browser opens ahead of time and leaves idle free their
+//! worker.
+
+use core::fmt::Write as _;
+use core::sync::atomic::Ordering;
+
+use embassy_net::Stack;
+use embassy_net::tcp::TcpSocket;
+use embassy_time::{Duration, with_timeout};
+use heapless::String;
+use static_cell::ConstStaticCell;
+
+use super::net::{
+    DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, USB_CONFIGURED_MS, core1_stack_unused, now_ms,
+};
+use super::{
+    ConfigFile, DONE, Done, Identity, JOBS, Job, MAILBOX_BYTES, MAILBOX_LOCK, SNAPSHOT, mailbox,
+};
+use crate::say;
+
+/// Listening sockets; each holds one connection.
+pub const WORKERS: usize = 4;
+const RX_BUF: usize = 1024;
+const TX_BUF: usize = 1024;
+const HEADER_MAX: usize = 1024;
+/// Longest wait for the request header; browsers open connections ahead
+/// of time and may leave them idle, and each one holds a worker.
+const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
+/// Longest wait for one read or write during a transfer.
+const IO_TIMEOUT: Duration = Duration::from_secs(10);
+/// Longest wait for the peer to acknowledge the close.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// The application, in the flash (`.flash_rodata`, `memory/rp2350.x`).
+#[unsafe(link_section = ".flash_rodata.web_index")]
+static INDEX: [u8; include_bytes!("index.html").len()] = *include_bytes!("index.html");
+
+/// Per-worker buffers: socket windows and the request header.
+pub struct Buffers {
+    rx: [u8; RX_BUF],
+    tx: [u8; TX_BUF],
+    header: [u8; HEADER_MAX],
+}
+
+impl Buffers {
+    const fn new() -> Self {
+        Self {
+            rx: [0; RX_BUF],
+            tx: [0; TX_BUF],
+            header: [0; HEADER_MAX],
+        }
+    }
+}
+
+static BUFFERS: ConstStaticCell<[Buffers; WORKERS]> =
+    ConstStaticCell::new([const { Buffers::new() }; WORKERS]);
+
+/// The buffers of all workers; call once.
+pub fn take_buffers() -> &'static mut [Buffers; WORKERS] {
+    BUFFERS.take()
+}
+
+type Result<T> = core::result::Result<T, &'static str>;
+
+struct Request<'a> {
+    method: &'a str,
+    path: &'a str,
+    query: &'a str,
+    content_length: usize,
+}
+
+fn parse(head: &str) -> Option<Request<'_>> {
+    let mut lines = head.split("\r\n");
+    let mut first = lines.next()?.split(' ');
+    let method = first.next()?;
+    let target = first.next()?;
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    let mut content_length = 0;
+    for line in lines {
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("content-length")
+        {
+            content_length = v.trim().parse().ok()?;
+        }
+    }
+    Some(Request {
+        method,
+        path,
+        query,
+        content_length,
+    })
+}
+
+fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|kv| {
+        kv.split_once('=')
+            .filter(|(k, _)| *k == key)
+            .map(|(_, v)| v)
+    })
+}
+
+async fn read(sock: &mut TcpSocket<'_>, buf: &mut [u8], limit: Duration) -> Result<usize> {
+    match with_timeout(limit, sock.read(buf)).await {
+        Ok(Ok(n)) => Ok(n),
+        Ok(Err(_)) => Err("read error"),
+        Err(_) => Err("read timeout"),
+    }
+}
+
+async fn write_all(sock: &mut TcpSocket<'_>, mut data: &[u8]) -> Result<()> {
+    while !data.is_empty() {
+        let n = match with_timeout(IO_TIMEOUT, sock.write(data)).await {
+            Ok(Ok(n)) => n,
+            Ok(Err(_)) => return Err("write error"),
+            Err(_) => return Err("write timeout"),
+        };
+        if n == 0 {
+            return Err("write closed");
+        }
+        data = &data[n..];
+    }
+    Ok(())
+}
+
+async fn head(sock: &mut TcpSocket<'_>, status: &str, ctype: &str, len: usize) -> Result<()> {
+    let mut h = String::<200>::new();
+    let _ = write!(
+        h,
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n\
+         Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+    );
+    write_all(sock, h.as_bytes()).await
+}
+
+async fn respond(sock: &mut TcpSocket<'_>, status: &str, ctype: &str, body: &[u8]) -> Result<()> {
+    head(sock, status, ctype, body.len()).await?;
+    write_all(sock, body).await
+}
+
+async fn json_error(sock: &mut TcpSocket<'_>, status: &str, msg: &str) -> Result<()> {
+    let mut b = String::<160>::new();
+    let _ = write!(b, "{{\"error\":\"{msg}\"}}");
+    respond(sock, status, "application/json", b.as_bytes()).await
+}
+
+/// Writes the JSON escape of `input` into `out` until either runs out;
+/// the bytes consumed and produced. Invalid UTF-8 becomes `?`.
+fn escape_into(input: &[u8], out: &mut [u8]) -> (usize, usize) {
+    let (mut i, mut o) = (0, 0);
+    while i < input.len() && out.len() - o >= 6 {
+        let b = input[i];
+        let simple: Option<&[u8]> = match b {
+            b'"' => Some(b"\\\""),
+            b'\\' => Some(b"\\\\"),
+            b'\n' => Some(b"\\n"),
+            b'\r' => Some(b"\\r"),
+            b'\t' => Some(b"\\t"),
+            _ => None,
+        };
+        if let Some(s) = simple {
+            out[o..o + s.len()].copy_from_slice(s);
+            o += s.len();
+            i += 1;
+            continue;
+        }
+        match b {
+            0x00..=0x1f | 0x7f => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                out[o..o + 6].copy_from_slice(&[
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[usize::from(b >> 4)],
+                    HEX[usize::from(b & 15)],
+                ]);
+                o += 6;
+                i += 1;
+            }
+            0x20..=0x7e => {
+                out[o] = b;
+                o += 1;
+                i += 1;
+            }
+            _ => {
+                let n = match b {
+                    0xc2..=0xdf => 2,
+                    0xe0..=0xef => 3,
+                    0xf0..=0xf4 => 4,
+                    _ => 0,
+                };
+                if n > 0 && i + n <= input.len() && core::str::from_utf8(&input[i..i + n]).is_ok() {
+                    out[o..o + n].copy_from_slice(&input[i..i + n]);
+                    o += n;
+                    i += n;
+                } else {
+                    out[o] = b'?';
+                    o += 1;
+                    i += 1;
+                }
+            }
+        }
+    }
+    (i, o)
+}
+
+fn escaped_len(mut input: &[u8]) -> usize {
+    let mut scratch = [0u8; 128];
+    let mut n = 0;
+    while !input.is_empty() {
+        let (i, o) = escape_into(input, &mut scratch);
+        input = &input[i..];
+        n += o;
+    }
+    n
+}
+
+async fn write_escaped(sock: &mut TcpSocket<'_>, mut input: &[u8]) -> Result<()> {
+    let mut chunk = [0u8; 256];
+    while !input.is_empty() {
+        let (i, o) = escape_into(input, &mut chunk);
+        input = &input[i..];
+        write_all(sock, &chunk[..o]).await?;
+    }
+    Ok(())
+}
+
+/// Sends `{<prefix>"text":"<text escaped>"}`.
+async fn respond_text(sock: &mut TcpSocket<'_>, prefix: &str, text: &[u8]) -> Result<()> {
+    let len = 1 + prefix.len() + 8 + escaped_len(text) + 2;
+    head(sock, "200 OK", "application/json", len).await?;
+    write_all(sock, b"{").await?;
+    write_all(sock, prefix.as_bytes()).await?;
+    write_all(sock, b"\"text\":\"").await?;
+    write_escaped(sock, text).await?;
+    write_all(sock, b"\"}").await
+}
+
+/// Runs `job` on core 0 and waits for its answer. The caller holds the
+/// mailbox lock.
+async fn run_job(job: Job) -> Done {
+    JOBS.send(job).await;
+    DONE.wait().await
+}
+
+/// `fmt::Write` into a byte slice; fails when it is full.
+struct SliceWriter<'a> {
+    buf: &'a mut [u8],
+    len: usize,
+}
+
+impl core::fmt::Write for SliceWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        if end > self.buf.len() {
+            return Err(core::fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// The status JSON into `buf`: what core 1 knows and core 0's snapshot.
+fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
+    let mut w = SliceWriter { buf, len: 0 };
+    let leased = core::net::Ipv4Addr::from(DHCP_LEASED.load(Ordering::Relaxed));
+    let _ = write!(
+        w,
+        "{{\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
+         \"chip\":\"RP2350\",\"clock_khz\":{},\"uptime_ms\":{},\
+         \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
+         \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
+         \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
+         \"core1_stack_unused\":{},",
+        env!("CARGO_PKG_VERSION"),
+        env!("SPORK_COMMIT"),
+        embassy_rp::clocks::clk_sys_freq() / 1000,
+        now_ms(),
+        id.hostname,
+        id.unique_name.as_str(),
+        id.serial.as_str(),
+        id.device_ip,
+        id.device_ip6,
+        id.host_ip,
+        leased,
+        USB_CONFIGURED_MS.load(Ordering::Relaxed) != 0,
+        HTTP_REQUESTS.load(Ordering::Relaxed),
+        MDNS_ANSWERS.load(Ordering::Relaxed),
+        core1_stack_unused(),
+    );
+    let at = w.len;
+    let n = SNAPSHOT.with(|s| {
+        let n = s.len().min(w.buf.len() - at - 1);
+        w.buf[at..at + n].copy_from_slice(&s.as_bytes()[..n]);
+        n
+    });
+    if n == 0 {
+        // Core 0 has not published yet.
+        let _ = w.write_str("\"starting\":true");
+    } else {
+        w.len += n;
+    }
+    let _ = w.write_str("}");
+    w.len
+}
+
+/// Serves one request; returns a short description for the log.
+async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Result<String<64>> {
+    let mut have = 0;
+    let head_end = loop {
+        if have == header.len() {
+            respond(
+                sock,
+                "431 Request Header Fields Too Large",
+                "text/plain",
+                b"header too large\n",
+            )
+            .await?;
+            return Err("header too large");
+        }
+        let n = read(sock, &mut header[have..], HEADER_TIMEOUT).await?;
+        if n == 0 {
+            return Err("closed before request");
+        }
+        have += n;
+        if let Some(p) = header[..have].windows(4).position(|w| w == b"\r\n\r\n") {
+            break p + 4;
+        }
+    };
+    let head_text = core::str::from_utf8(&header[..head_end]).map_err(|_| "header not UTF-8")?;
+    let req = parse(head_text).ok_or("unparsable header")?;
+    let body_have = &header[head_end..have];
+
+    let mut what = String::<64>::new();
+    let _ = write!(what, "{} {}", req.method, req.path);
+
+    match (req.method, req.path) {
+        ("GET", "/" | "/index.html") => {
+            respond(sock, "200 OK", "text/html; charset=utf-8", &INDEX).await?;
+        }
+        ("GET", "/api/status") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            // SAFETY: the lock is held and no job is in flight.
+            let mb = unsafe { mailbox() };
+            let n = status_json(id, mb);
+            respond(sock, "200 OK", "application/json", &mb[..n]).await?;
+        }
+        ("GET", "/api/log") => {
+            let from = query_value(req.query, "from")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::Log { from }).await;
+            // SAFETY: the job is done and the lock is held.
+            let mb = unsafe { mailbox() };
+            let mut prefix = String::<64>::new();
+            let _ = write!(prefix, "\"start\":{},\"end\":{},", done.a, done.b);
+            respond_text(sock, &prefix, &mb[..done.len]).await?;
+        }
+        ("GET", "/api/logfile") => {
+            let offset = query_value(req.query, "offset").and_then(|v| v.parse().ok());
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::LogFile { offset }).await;
+            if !done.error.is_empty() {
+                return json_error(sock, "404 Not Found", done.error)
+                    .await
+                    .map(|_| what);
+            }
+            // SAFETY: the job is done and the lock is held.
+            let mb = unsafe { mailbox() };
+            let mut prefix = String::<64>::new();
+            let _ = write!(prefix, "\"offset\":{},\"size\":{},", done.a, done.b);
+            respond_text(sock, &prefix, &mb[..done.len]).await?;
+        }
+        ("GET", "/api/config") => {
+            let file = match query_value(req.query, "file") {
+                Some("spork.toml") => ConfigFile::Toml,
+                Some("bluescsi.ini") => ConfigFile::Ini,
+                _ => ConfigFile::Active,
+            };
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::ConfigGet(file)).await;
+            if !done.error.is_empty() {
+                return json_error(sock, "503 Service Unavailable", done.error)
+                    .await
+                    .map(|_| what);
+            }
+            // SAFETY: the job is done and the lock is held.
+            let mb = unsafe { mailbox() };
+            let (toml, ini) = (done.a & 1 != 0, done.a & 2 != 0);
+            let mut prefix = String::<160>::new();
+            let _ = write!(
+                prefix,
+                "\"source\":\"{}\",\"file\":{},\"toml\":{},\"ini\":{},\"max_bytes\":{},",
+                if toml {
+                    "spork.toml"
+                } else if ini {
+                    "bluescsi.ini"
+                } else {
+                    "defaults"
+                },
+                match done.b {
+                    1 => "\"spork.toml\"",
+                    2 => "\"bluescsi.ini\"",
+                    _ => "null",
+                },
+                toml,
+                ini,
+                MAILBOX_BYTES
+            );
+            respond_text(sock, &prefix, &mb[..done.len]).await?;
+        }
+        ("PUT" | "POST", "/api/config") => {
+            let len = req.content_length;
+            if len > MAILBOX_BYTES {
+                json_error(
+                    sock,
+                    "413 Content Too Large",
+                    "spork.toml is limited to 16 KiB",
+                )
+                .await?;
+                return Ok(what);
+            }
+            let _lock = MAILBOX_LOCK.lock().await;
+            // SAFETY: the lock is held and no job is in flight until
+            // `run_job`, after the last use of `mb`.
+            let mb = unsafe { mailbox() };
+            let mut got = body_have.len().min(len);
+            mb[..got].copy_from_slice(&body_have[..got]);
+            while got < len {
+                let n = read(sock, &mut mb[got..len], IO_TIMEOUT).await?;
+                if n == 0 {
+                    return Err("body cut short");
+                }
+                got += n;
+            }
+            let done = run_job(Job::ConfigPut { len }).await;
+            if !done.error.is_empty() {
+                json_error(sock, "500 Internal Server Error", done.error).await?;
+            } else {
+                let mut b = String::<128>::new();
+                let _ = write!(
+                    b,
+                    "{{\"saved\":true,\"bytes\":{len},\"validated\":false,\"diagnostics\":[]}}"
+                );
+                respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
+            }
+            let _ = write!(what, " {len} bytes");
+        }
+        ("DELETE", "/api/config") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::ConfigDelete).await;
+            if !done.error.is_empty() {
+                json_error(sock, "500 Internal Server Error", done.error).await?;
+            } else {
+                respond(sock, "200 OK", "application/json", b"{\"removed\":true}").await?;
+            }
+        }
+        ("POST", "/api/reload") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::Reload).await;
+            let mut b = String::<64>::new();
+            let _ = write!(b, "{{\"reloaded\":true,\"targets\":{}}}", done.a);
+            respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
+        }
+        ("GET", _) => {
+            respond(sock, "404 Not Found", "text/plain", b"not found\n").await?;
+        }
+        _ => {
+            respond(
+                sock,
+                "405 Method Not Allowed",
+                "text/plain",
+                b"method not allowed\n",
+            )
+            .await?;
+        }
+    }
+    Ok(what)
+}
+
+#[embassy_executor::task(pool_size = WORKERS)]
+pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static mut Buffers) -> ! {
+    let Buffers { rx, tx, header } = b;
+    loop {
+        let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx[..]);
+        sock.set_timeout(Some(IO_TIMEOUT));
+        if sock.accept(80).await.is_err() {
+            continue;
+        }
+        let result = serve(&mut sock, header, id).await;
+        let n = HTTP_REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
+        match result {
+            Ok(what) => say!("HTTP #{} {}", n, what.as_str()),
+            Err(why) => say!("HTTP #{} failed: {}", n, why),
+        }
+        sock.close();
+        let _ = with_timeout(CLOSE_TIMEOUT, sock.flush()).await;
+        sock.abort();
+        let _ = with_timeout(CLOSE_TIMEOUT, sock.flush()).await;
+    }
+}

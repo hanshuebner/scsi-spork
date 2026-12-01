@@ -234,6 +234,21 @@ lands.
    and HTTP server first, on the design the USB network spike confirmed
    (`docs/research/usb-network-spike.md`); then WiFi with DaynaPORT
    emulation (NET-), station and access-point mode.
+   - Done (first version, `docs/testing/web-interface.md`): the USB
+     composite device (CDC-NCM, CDC ACM console with the text log and
+     `i`, launch drive), DHCP server, mDNS with IPv6 link-local, and an
+     HTTP server with four workers, all on core 1 in its own executors
+     (the USB device task in an interrupt executor) and running from the
+     flash through the XIP cache, of which 2 KiB stay pinned for the PHY's
+     hot loops. Core 0 publishes a status snapshot and serves the
+     requests that need the card or the log ring between SCSI commands.
+     The page shows status, the RAM log and `log.txt`, and edits
+     `spork.toml` with save and apply (reload as on card insertion).
+   - Open: validation with the SCF parser before saving and the
+     format-preserving editor (WEB-12, WEB-13), `[web]` keys, eight
+     listening sockets (WEB-16), image management, trace control,
+     firmware update (WEB-2), the application on the card (WEB-50), the
+     Linux link on the lab PC (`docs/testing/web-interface.md`).
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,

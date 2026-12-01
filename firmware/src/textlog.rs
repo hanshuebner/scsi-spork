@@ -100,6 +100,8 @@ pub fn log(level: Level, args: Arguments<'_>, rtt: bool) {
     }
     if ring {
         buf.push(line.bytes());
+        #[cfg(feature = "rp2350")]
+        crate::web::console_mirror(line.bytes());
     }
     BUSY.store(false, Ordering::Release);
 }
@@ -109,6 +111,14 @@ pub fn log(level: Level, args: Arguments<'_>, rtt: bool) {
 #[unsafe(no_mangle)]
 pub fn spork_log(level: Level, args: Arguments<'_>) {
     log(level, args, false);
+}
+
+/// Copies the ring from position `from` (or the oldest byte it holds)
+/// into `out`: the position of the first byte copied and the count.
+#[cfg(feature = "rp2350")]
+pub fn read_ring(from: u64, out: &mut [u8]) -> (u64, usize) {
+    let r = ring();
+    (r.since(from).start, r.read(from, out))
 }
 
 /// `log.txt` while it is open.
