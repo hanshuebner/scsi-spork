@@ -378,8 +378,9 @@ fn dsk_60_data_phases_break_at_block_boundaries() {
     c.block_size = 384;
     let mut t = target_with::<1024>(c, Mem::new(BLOCKS * 512), false);
     let ini = select(&mut t, cmd(&read10(0, 5)));
+    // Reads fill half the buffer at a time (512 bytes here): one block.
     let pieces: Vec<usize> = ini.sent(Phase::DataIn).iter().map(Vec::len).collect();
-    assert_eq!(pieces, vec![768, 768, 384]);
+    assert_eq!(pieces, vec![384; 5]);
 }
 
 #[test]

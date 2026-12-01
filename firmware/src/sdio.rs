@@ -4,7 +4,8 @@
 //! counts. Implements `spork_sd::SdBus`; the protocol is in `spork_sd`.
 //!
 //! The driver polls: every call finishes its transfer before it returns,
-//! so it also makes progress under `embassy_futures::block_on`.
+//! so it also makes progress under `embassy_futures::block_on`. Block
+//! reads yield while their DMA runs.
 
 use core::sync::atomic::{Ordering, compiler_fence};
 
@@ -448,7 +449,9 @@ impl<'d> Sdio<'d> {
         Ok(())
     }
 
-    fn read_sync(
+    /// Reads blocks; yields while DMA receives them, so other work of the
+    /// task (the bus sending the previous piece) runs meanwhile.
+    async fn read_blocks(
         &mut self,
         frame: &[u8; 6],
         out: &mut [u8; 17],
@@ -510,6 +513,7 @@ impl<'d> Sdio<'d> {
                     r = Err(BusError::Timeout);
                     break;
                 }
+                embassy_futures::yield_now().await;
             }
         }
         dma_abort(1 << DATA | 1 << CRC | 1 << COUNT);
@@ -663,7 +667,7 @@ impl SdBus for Sdio<'_> {
         block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
     ) -> Result<(), BusError> {
-        self.read_sync(frame, out, buf, block, stop)
+        self.read_blocks(frame, out, buf, block, stop).await
     }
 
     async fn write(

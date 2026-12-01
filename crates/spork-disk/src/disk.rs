@@ -1,5 +1,6 @@
 //! The direct-access logical unit (DSK-1 to DSK-99).
 
+use embassy_futures::join::join;
 use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Asc, BlockRange, Cdb, Sense, SenseKey, opcode};
@@ -414,16 +415,46 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         let (image, buf) = self.image_and_buf();
         let mut pos = r.lba * bs;
         let end = pos + u64::from(r.blocks) * bs;
-        while pos < end {
-            let len = piece_len(bs, buf.len(), end - pos);
-            image
-                .read(pos, &mut buf[..len])
-                .await
-                .map_err(|e| read_error(e, pos / bs))?;
-            data.data_in(&buf[..len]).await?;
-            pos += len as u64;
+        // Pieces fill the halves of the buffer in turn; the image reads the
+        // next piece while the bus sends the current one (PLT-060). A block
+        // larger than half the buffer goes alone through the whole buffer.
+        let half = buf.len() / 2;
+        let (size, (mut cur, mut next)) = if bs as usize <= half {
+            (half, buf.split_at_mut(half))
+        } else {
+            (buf.len(), (buf, &mut [][..]))
+        };
+        let mut len = piece_len(bs, size, end - pos);
+        image
+            .read(pos, &mut cur[..len])
+            .await
+            .map_err(|e| read_error(e, pos / bs))?;
+        loop {
+            let at = pos + len as u64;
+            if at >= end {
+                data.data_in(&cur[..len]).await?;
+                return Ok(());
+            }
+            let next_len = piece_len(bs, size, end - at);
+            if next.is_empty() {
+                data.data_in(&cur[..len]).await?;
+                image
+                    .read(at, &mut cur[..next_len])
+                    .await
+                    .map_err(|e| read_error(e, at / bs))?;
+            } else {
+                let (sent, read) = join(
+                    data.data_in(&cur[..len]),
+                    image.read(at, &mut next[..next_len]),
+                )
+                .await;
+                sent?;
+                read.map_err(|e| read_error(e, at / bs))?;
+                core::mem::swap(&mut cur, &mut next);
+            }
+            pos = at;
+            len = next_len;
         }
-        Ok(())
     }
 
     /// WRITE(6/10/12/16) and WRITE AND VERIFY(10/12/16) (DSK-54 to DSK-59,

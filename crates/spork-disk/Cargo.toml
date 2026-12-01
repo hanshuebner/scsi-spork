@@ -11,10 +11,10 @@ rust-version.workspace = true
 scsi-core.workspace = true
 scsi-target.workspace = true
 spork-config.workspace = true
+embassy-futures.workspace = true
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
-embassy-futures.workspace = true
 scsi-target = { workspace = true, features = ["mock"] }
 
 [features]
