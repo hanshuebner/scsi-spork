@@ -105,8 +105,8 @@ lands.
    - Open: high speed above 25 MHz (at 30 MHz the RP2350 still gets
      corrupted commands with the command words pushed while its state
      machine is stopped: the setup time after the launch edge is the limit,
-     so the CMD/DAT launch has to move relative to the clock); reads that stay open across pieces (needs
-     the clock stopped between them); blink code 5 without a card; the
+     so the CMD/DAT launch has to move relative to the clock); reads that
+     stay open across pieces (needs the clock stopped between them); blink code 5 without a card; the
      firmware's `CardHooks` for image creation (LED, watchdog, speed log)
      and the ROM drive header; kiosk restore (CFG-105) on top of
      `spork-fs`; the CFG-008 settings log, the custom timing file

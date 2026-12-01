@@ -210,6 +210,19 @@ Questions raised while implementing, with the source that resolved them.
   read-only "launch" drive with `OPEN-SPORK.html` (WEB-45), so users open
   the page from a file on a drive that appears by itself.
 
+- OQ-PLT-9 (platform-config-initiator PLT-073): log flushing happens once
+  the bus is free after a command, not during the STATUS phase: the target
+  engine sends STATUS and MESSAGE IN back to back, and an SD write between
+  them would stretch the command. Resolved: flush after the command, which
+  keeps SD latency out of data transfers as PLT-073 intends.
+- OQ-PLT-10 (PLT-073): with debug off, the log is also flushed after 2 s
+  without a command, so the start-up log reaches the card when no host
+  command ever arrives. Resolved: flush when idle in both modes.
+- OQ-PLT-11 (PLT-071): number formats. Values shown as hex (manufacturer
+  IDs, serial numbers, CDB and data bytes, status words) follow PLT-071;
+  SCSI IDs, counts and sizes print in decimal for readability. Resolved
+  that way.
+
 ## Product decisions
 
 Decided 2026-12-01: each recommendation below is adopted. Questions whose
