@@ -5,15 +5,16 @@
 | Crate | Target | Content |
 |---|---|---|
 | `crates/scsi-core` | `no_std`, host and MCU | Protocol vocabulary: status codes, sense data, CDB decoding, messages, INQUIRY data, mode page framing |
-| `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, dispatch to logical units |
+| `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, diagnostics, the MODE SENSE/SELECT framework, dispatch to logical units; a scripted initiator for host tests (feature `mock`) |
 | `crates/spork-config` | `no_std`, host and MCU | `bluescsi.ini` parsing, settings with presets, INQUIRY identity strings, image naming and discovery |
+| `crates/spork-disk` | `no_std`, host and MCU | Direct-access personality (fixed, removable, floppy, MO, Zip) over the `ImageStore` trait; geometry, VHD footer validation, Mac image check |
 | `crates/spork-pio` | `no_std`, host and MCU | PIO programs of the bus PHYs with their state machine settings, and the board pin tables |
 | `crates/pio-sim` | host | Cycle-level PIO simulator; the tests of `spork-pio` run the programs in it against a simulated initiator |
 | `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
 
-Planned crates, added when their first code lands: device personalities
-(disk, CD-ROM, tape, …), image formats (raw, VHD, CUE/BIN, SIMH TAP/TPC),
-configuration parsing, initiator engine, trace format and decoder, a
+Planned crates, added when their first code lands: further device
+personalities (CD-ROM, tape, …), image formats (CUE/BIN, SIMH TAP/TPC),
+initiator engine, trace format and decoder, a
 signal-level bus simulator, and a host CLI for traces and images.
 
 Everything above the PHY is `no_std` without an allocator and is tested on
@@ -27,7 +28,7 @@ board. Only `firmware` touches hardware.
   firmware: board pins, PIO programs, DMA, SD, USB, WiFi
      │ implements
      ▼
-  TargetPhy (async trait)      BlockStore / file access (async traits)
+  TargetPhy (async trait)      ImageStore / file access (async traits)
      ▲                               ▲
      │ drives                        │ used by
   scsi-target: selection → messages → command → dispatch → status

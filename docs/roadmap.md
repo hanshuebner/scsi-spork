@@ -50,6 +50,26 @@ lands.
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.
+   - In place (host-tested): the MODE SENSE/SELECT framework in
+     `scsi-target` (TGT-131 to TGT-144) with the common pages, SCSI-1 and
+     SCSI-2 page forms, changeable values and the Apple, Toolbox and
+     PC-9801-55 variations; REPORT LUNS, RESERVE/RELEASE and
+     SEND/RECEIVE DIAGNOSTIC with address translation in the engine.
+     `crates/spork-disk` holds the disk unit for fixed, removable, floppy,
+     MO and Zip 100 types over a byte-addressed `ImageStore`: all
+     READ/WRITE/VERIFY forms with 64-bit range checks, parity and image
+     failures with the failing LBA, write protection, READ CAPACITY 10/16,
+     FORMAT UNIT, SEEK, PREVENT ALLOW, READ DEFECT DATA, START STOP UNIT,
+     eject and reinsert with medium-change unit attention, mode pages 05h
+     and 2Fh, INQUIRY data, Zip, OMTI and Xebec vendor commands (DSK-1 to
+     DSK-11, DSK-48 to DSK-98). Geometry, VHD footer validation and the
+     Mac image check are functions over bytes.
+   - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges) and
+     the firmware wiring of the disk (eject buttons, LED blink, next image
+     on eject, log lines for the `Events`); read prefetch (DSK-99); READ
+     BUFFER/WRITE BUFFER (TGT-107 to TGT-110, with the firmware's shared
+     data buffer); the AS/400 and EWSD target-core quirks; first boot of a
+     real host.
 4. **Core-load measurement** (`docs/research/core-allocation.md`), before
    adding work to core 1.
 5. **Tape**, including the Tandberg TDC 3820 personality and COPY (TAP-),
