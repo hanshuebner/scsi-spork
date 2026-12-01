@@ -1355,6 +1355,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "spork-cdrom"
+version = "0.1.0"
+dependencies = [
+ "defmt",
+ "embassy-futures",
+ "scsi-core",
+ "scsi-target",
+ "spork-config",
+ "spork-disk",
+]
+
+[[package]]
 name = "spork-config"
 version = "0.1.0"
 dependencies = [
