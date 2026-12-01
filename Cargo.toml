@@ -8,6 +8,7 @@ members = [
     "crates/spork-disk",
     "crates/spork-fs",
     "crates/spork-pio",
+    "crates/spork-tape",
     "firmware",
 ]
 default-members = [
@@ -18,6 +19,7 @@ default-members = [
     "crates/spork-disk",
     "crates/spork-fs",
     "crates/spork-pio",
+    "crates/spork-tape",
 ]
 
 [workspace.package]

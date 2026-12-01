@@ -36,6 +36,32 @@ Questions raised while implementing, with the source that resolved them.
   all-pages response under the quirk leaves out 07h, 08h, 0Ah and 0Ch as
   well, matching the page list TGT-128 states; requested individually they
   follow the SCSI-2 mode rule of TGT-136.
+- OQ-TAP-2 (tape TAP-30, TAP-50): a raw tape file whose size is not a whole
+  number of blocks (a `.gz` archive in a folder tape). Resolved from SCSI-2
+  10.1 (a logical block is the unit of transfer, fixed-length in fixed
+  block mode): the file ends in one full block whose missing tail reads as
+  zero bytes. Block counts round up, data-byte counts for `TapeCapacityMB`
+  use the file size, and data written behind the short block starts at the
+  next block boundary.
+- OQ-TAP-3 (tape TAP-82, TAP-105): TAP-82 places the COPY function code in
+  header byte 0 bits 7–3 (SCSI-2 8.2.3, function code 01h = 08h), while
+  TAP-105 calls byte 0 bits 4–0 reserved for the TDC 3820, which would
+  refuse every restore. Resolved from SCSI-2 8.2.3: the function code is
+  bits 7–3 for both personalities; the TDC 3820 checks bits 2–0 (the
+  SCSI-2 priority field) and bytes 1–3 as reserved. Confirm with a bus
+  trace of a TAMOS restore (TAP-90).
+- OQ-TAP-4 (tape TAP-12, TAP-102): TAP-12 resets the selected density on
+  bus reset, TAP-102 keeps the TDC 3820's selected density until the tape
+  is reloaded. Resolved from the TDC 4000 specification (423042, load
+  sequence: the density code is updated when a cartridge is loaded): the
+  density belongs to the loaded cartridge, so the TDC 3820 keeps it across
+  bus reset and BUS DEVICE RESET; buffered mode and block mode reset as
+  TAP-12 states.
+- OQ-TAP-5 (tape TAP-104, target-core TGT-78): TAP-104 returns no data for
+  a TDC 3820 REQUEST SENSE with allocation length 0, while TGT-78 returns 4
+  bytes in SCSI-1 mode. Resolved from SCSI-2 8.2.14 and TGT-78: the host
+  mode decides, as for every other device; a SCSI-2 host (selection with
+  ATN) gets no data, a SCSI-1 host 4 bytes.
 
 ## Product decisions
 

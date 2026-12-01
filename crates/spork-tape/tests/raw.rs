@@ -1,0 +1,406 @@
+//! Raw tapes, single-file and folder, through the engine
+//! (docs/requirements/tape-printer-network-toolbox.md sections 1.4 and 1.6).
+
+mod common;
+
+use common::*;
+use spork_tape::{Extension, SingleFile, Tape};
+
+fn blocks(tags: &[u8]) -> Vec<u8> {
+    tags.iter().flat_map(|&t| block(t, 512)).collect()
+}
+
+#[test]
+fn tap_50_fixed_read_up_to_filemark_then_blank_check() {
+    let (mut t, _) = raw(&blocks(&[1, 2, 3]));
+    assert_eq!(good(&mut t, &read6(true, false, 2)), blocks(&[1, 2]));
+    // One block is left; the read passes the filemark.
+    let ini = run(&mut t, &read6(true, false, 2));
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(ini.data_in(), blocks(&[3]));
+    let s = sense(&mut t);
+    assert_eq!(
+        (s.byte0, s.byte2, s.asc, s.ascq, s.info),
+        (0xF0, FILEMARK, 0, 1, 1)
+    );
+    assert_eq!(position(&mut t).1, 4);
+    // Behind the last filemark is end of data.
+    let s = check(&mut t, &read6(true, false, 5));
+    assert_eq!((s.byte2, s.asc, s.ascq, s.info), (0x08, 0, 5, 5));
+    assert_eq!(position(&mut t).1, 4);
+}
+
+#[test]
+fn tap_50_tap_91_read_ending_at_file_end_is_good_next_read_reports_filemark() {
+    let (mut t, _) = raw(&blocks(&[1, 2]));
+    assert_eq!(good(&mut t, &read6(true, false, 2)), blocks(&[1, 2]));
+    let ini = run(&mut t, &read6(true, false, 1));
+    assert_eq!(ini.status(), [0x02]);
+    assert!(ini.data_in().is_empty());
+    let s = sense(&mut t);
+    assert_eq!((s.byte2, s.ascq, s.info), (FILEMARK, 1, 1));
+}
+
+#[test]
+fn tap_50_variable_read_reports_incorrect_length() {
+    let (mut t, _) = raw(&blocks(&[1, 2, 3]));
+    let ini = run(&mut t, &read6(false, false, 100));
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(ini.data_in(), block(1, 100));
+    let s = sense(&mut t);
+    assert_eq!((s.byte2, s.asc, s.ascq, s.info), (ILI, 0, 0, 100 - 512));
+    // With SILI the short read is GOOD; the head moved behind the block.
+    assert_eq!(good(&mut t, &read6(false, true, 10)), block(2, 10));
+    let ini = run(&mut t, &read6(false, false, 600));
+    assert_eq!(ini.data_in(), block(3, 512));
+    assert_eq!(sense(&mut t).info, 88);
+    // At the end of the tape file: filemark with the requested length.
+    let s = check(&mut t, &read6(false, false, 512));
+    assert_eq!((s.byte2, s.info), (FILEMARK, 512));
+}
+
+#[test]
+fn tap_50_fixed_bit_checks_and_zero_length() {
+    let (mut t, _) = raw(&blocks(&[1]));
+    let s = check(&mut t, &read6(true, true, 1));
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+    assert!(run(&mut t, &read6(true, false, 0)).data_in().is_empty());
+    assert_eq!(position(&mut t).1, 0);
+    // Variable mode selected by the host: FIXED=1 is invalid.
+    let ini = run_out(
+        &mut t,
+        &[0x15, 0x10, 0, 0, 12, 0],
+        &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0],
+    );
+    assert_eq!(ini.status(), [0x00]);
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+}
+
+#[test]
+fn tap_6_tap_32_tap_93_blank_tape_reports_end_of_data() {
+    let (mut t, _) = raw(&[]);
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!((s.byte2, s.asc, s.ascq, s.info), (0x08, 0, 5, 1));
+    assert_eq!(position(&mut t), (0x80, 0));
+}
+
+#[test]
+fn tap_50_no_tape_is_not_ready() {
+    let mut t = scsi_target::Target::new(
+        scsi_target::TargetConfig {
+            id: TAPE_ID,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: false,
+            delays: scsi_target::BusDelays::default(),
+        },
+        Tape::<Folder, Disks, Delays>::new(config(), Disks::default(), Delays::default()),
+    );
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+    let s = check(&mut t, &[0, 0, 0, 0, 0, 0]);
+    assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+}
+
+#[test]
+fn tap_51_write_fixed_and_variable() {
+    let (mut t, f) = raw(&[]);
+    let ini = run_out(&mut t, &write6(true, 2), &blocks(&[7, 8]));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(f.file(0), blocks(&[7, 8]));
+    // FIXED=0 writes one block of exactly the block length.
+    let ini = run_out(&mut t, &write6(false, 512), &blocks(&[9]));
+    assert_eq!(ini.status(), [0x00]);
+    let s = check(&mut t, &write6(false, 100));
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+    assert_eq!(f.file(0), blocks(&[7, 8, 9]));
+    assert_eq!(position(&mut t).1, 3);
+    // Writing in the middle cuts the tape there.
+    good(&mut t, &REWIND);
+    good(&mut t, &space(0, 1));
+    run_out(&mut t, &write6(true, 1), &blocks(&[5]));
+    assert_eq!(f.file(0), blocks(&[7, 5]));
+}
+
+#[test]
+fn tap_51_write_protected() {
+    let (t, f) = raw(&blocks(&[1]));
+    drop(t);
+    f.set_read_only();
+    let mut t = target_with(config(), f.clone(), Extension::Other);
+    let s = check(&mut t, &write6(true, 1));
+    assert_eq!((s.byte2, s.asc), (0x07, 0x27));
+    let s = check(&mut t, &write_filemarks(1));
+    assert_eq!((s.byte2, s.asc), (0x07, 0x27));
+    let s = check(&mut t, &ERASE);
+    assert_eq!((s.byte2, s.asc), (0x07, 0x27));
+    // Count 0 only flushes.
+    good(&mut t, &write_filemarks(0));
+    // MODE SENSE reports WP.
+    let d = good(&mut t, &[0x1A, 0, 0x00, 0, 255, 0]);
+    assert_eq!(d[2] & 0x80, 0x80);
+}
+
+#[test]
+fn tap_51_tap_21_capacity_limit() {
+    let mut c = config();
+    c.capacity_mb = 1;
+    let data = vec![1u8; (1 << 20) - 1024];
+    let f = Folder::single(&data);
+    let mut t = target_with(c, f.clone(), Extension::Other);
+    good(&mut t, &space(3, 0));
+    // Two blocks fit exactly; a third does not.
+    let ini = run_out(&mut t, &write6(true, 2), &blocks(&[2, 2]));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = run(&mut t, &write6(true, 3));
+    assert_eq!(ini.status(), [0x02]);
+    let s = sense(&mut t);
+    assert_eq!((s.byte2, s.asc, s.ascq, s.info), (0x0D | EOM, 0, 2, 3));
+    assert_eq!(f.file(0).len(), 1 << 20);
+    let (flags, _) = position(&mut t);
+    assert_eq!(flags & 0x40, 0x40);
+}
+
+#[test]
+fn tap_52_filemarks_on_single_file_tape() {
+    let (mut t, f) = raw(&[]);
+    // A filemark on a blank tape is not stored.
+    good(&mut t, &write_filemarks(1));
+    assert!(f.file(0).is_empty());
+    good(&mut t, &REWIND);
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!(s.byte2, 0x08);
+    run_out(&mut t, &write6(true, 1), &blocks(&[4]));
+    good(&mut t, &write_filemarks(3));
+    let events = t.unit_mut().take_events();
+    assert_eq!(events.filemarks_dropped, 2);
+    assert_eq!(position(&mut t).1, 2);
+    // Setmarks are not supported.
+    let s = check(&mut t, &[0x10, 0x02, 0, 0, 1, 0]);
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+}
+
+#[test]
+fn tap_34_data_behind_last_filemark_extends_single_file() {
+    let (mut t, f) = raw(&blocks(&[1]));
+    good(&mut t, &space(1, 1));
+    run_out(&mut t, &write6(true, 1), &blocks(&[2]));
+    assert_eq!(f.file(0), blocks(&[1, 2]));
+    assert!(t.unit_mut().take_events().single_file_extended);
+    good(&mut t, &REWIND);
+    assert_eq!(good(&mut t, &read6(true, false, 2)), blocks(&[1, 2]));
+}
+
+#[test]
+fn tap_30_tap_34_tap_36_folder_tape_files() {
+    let (mut t, f) = folder(&[("tape.000", &blocks(&[1, 2]))]);
+    good(&mut t, &space(3, 0));
+    // Data behind the last filemark goes into a new tape file.
+    run_out(&mut t, &write6(true, 1), &blocks(&[3]));
+    good(&mut t, &write_filemarks(2));
+    assert_eq!(f.names(), ["tape.000", "tape.001", "tape.002"]);
+    assert_eq!(f.file(1), blocks(&[3]));
+    assert!(f.file(2).is_empty());
+    good(&mut t, &REWIND);
+    good(&mut t, &space(1, 1));
+    assert_eq!(good(&mut t, &read6(true, false, 1)), blocks(&[3]));
+    // The empty third tape file is a filemark directly.
+    good(&mut t, &space(1, 1));
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!((s.byte2, s.info), (FILEMARK, 1));
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!(s.byte2, 0x08);
+    // Position counts blocks and filemarks of all files: 2+1, 1+1, 0+1.
+    assert_eq!(position(&mut t).1, 6);
+}
+
+#[test]
+fn tap_31_empty_folder_gets_tape_000() {
+    let (mut t, f) = folder(&[]);
+    assert_eq!(f.names(), ["tape.000"]);
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!(s.byte2, 0x08);
+    // A second filemark on the blank tape makes it non-blank.
+    good(&mut t, &write_filemarks(2));
+    assert_eq!(f.names(), ["tape.000", "tape.001"]);
+    good(&mut t, &REWIND);
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!((s.byte2, s.info), (FILEMARK, 1));
+}
+
+#[test]
+fn tap_35_writing_cuts_following_files() {
+    let (mut t, f) = folder(&[
+        ("a.tar", &blocks(&[1, 1])),
+        ("b.tar", &blocks(&[2, 2])),
+        ("c.tar", &blocks(&[3])),
+    ]);
+    good(&mut t, &space(1, 1));
+    good(&mut t, &space(0, 1));
+    run_out(&mut t, &write6(true, 1), &blocks(&[9]));
+    assert_eq!(f.names(), ["a.tar", "b.tar"]);
+    assert_eq!(f.file(1), blocks(&[2, 9]));
+    // ERASE cuts without moving the head.
+    good(&mut t, &space(0, -1));
+    good(&mut t, &ERASE);
+    assert_eq!(f.file(1), blocks(&[2]));
+    assert_eq!(position(&mut t).1, 4);
+}
+
+#[test]
+fn tap_36_new_file_name_variants() {
+    let (mut t, f) = folder(&[("backup.tap", &blocks(&[1]))]);
+    good(&mut t, &space(3, 0));
+    run_out(&mut t, &write6(true, 1), &blocks(&[2]));
+    good(&mut t, &write_filemarks(1));
+    run_out(&mut t, &write6(true, 1), &blocks(&[3]));
+    assert_eq!(
+        f.names(),
+        ["backup.tap", "backup_001.tap", "backup_002.tap"]
+    );
+}
+
+#[test]
+fn tap_53_tap_63_space_blocks_example_on_raw_folder() {
+    // R R R FM R R R FM as two tape files of three blocks.
+    let (mut t, _) = folder(&[
+        ("t.000", &blocks(&[1, 2, 3])),
+        ("t.001", &blocks(&[4, 5, 6])),
+    ]);
+    let s = check(&mut t, &space(0, 5));
+    assert_eq!((s.byte2, s.ascq, s.info), (FILEMARK, 1, 2));
+    assert_eq!(position(&mut t).1, 4);
+    let s = check(&mut t, &space(0, -5));
+    assert_eq!((s.byte2, s.ascq, s.info), (FILEMARK, 1, -5));
+    assert_eq!(position(&mut t).1, 3);
+    let s = check(&mut t, &space(0, -5));
+    assert_eq!((s.byte2, s.ascq, s.info), (EOM, 4, -2));
+    assert_eq!(position(&mut t), (0x80, 0));
+    // Filemarks forward and to end of data.
+    good(&mut t, &space(1, 2));
+    assert_eq!(position(&mut t).1, 8);
+    let s = check(&mut t, &space(0, 1));
+    assert_eq!((s.byte2, s.ascq, s.info), (0x08, 5, 1));
+    let s = check(&mut t, &space(1, -3));
+    assert_eq!((s.byte2, s.ascq, s.info), (EOM, 4, -1));
+    good(&mut t, &space(3, 0));
+    assert_eq!(position(&mut t).1, 8);
+    // Filemarks backward: the head ends on the BOT side of the filemark.
+    good(&mut t, &space(1, -1));
+    assert_eq!(position(&mut t).1, 7);
+    good(&mut t, &space(0, 0));
+    let s = check(&mut t, &space(2, 1));
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+}
+
+#[test]
+fn tap_54_tap_55_locate_and_read_position() {
+    let (mut t, _) = folder(&[("t.000", &blocks(&[1, 2])), ("t.001", &blocks(&[3]))]);
+    assert_eq!(position(&mut t), (0x80, 0));
+    good(&mut t, &locate(3));
+    assert_eq!(position(&mut t), (0, 3));
+    assert_eq!(good(&mut t, &read6(true, false, 1)), blocks(&[3]));
+    assert_eq!(t.unit().delay().0.borrow().as_slice(), [10_000]);
+    let s = check(&mut t, &locate(9));
+    assert_eq!((s.byte2, s.ascq, s.info), (0x08, 5, 0));
+    assert_eq!(position(&mut t).1, 5);
+    // CP with a partition other than 0.
+    let s = check(&mut t, &[0x2B, 0x02, 0, 0, 0, 0, 0, 0, 1, 0]);
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+}
+
+#[test]
+fn tap_56_read_block_limits() {
+    let (mut t, _) = raw(&blocks(&[1]));
+    assert_eq!(
+        good(&mut t, &READ_BLOCK_LIMITS),
+        [0, 0, 0x02, 0x00, 0x02, 0x00]
+    );
+}
+
+#[test]
+fn tap_57_verify_moves_without_data() {
+    let (mut t, _) = raw(&blocks(&[1, 2, 3]));
+    assert!(good(&mut t, &verify6(true, 2)).is_empty());
+    assert_eq!(position(&mut t).1, 2);
+    let s = check(&mut t, &verify6(true, 3));
+    assert_eq!((s.byte2, s.info), (FILEMARK, 2));
+    let s = check(&mut t, &verify6(false, 512));
+    assert_eq!((s.byte2, s.ascq, s.info), (0x08, 5, 512));
+    let s = check(&mut t, &[0x13, 0x02, 0, 0, 1, 0]);
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+}
+
+#[test]
+fn tap_59_tap_75_rewind_and_load_unload() {
+    let (mut t, _) = raw(&blocks(&[1, 2]));
+    good(&mut t, &space(0, 2));
+    good(&mut t, &REWIND);
+    assert_eq!(position(&mut t).1, 0);
+    good(&mut t, &space(0, 1));
+    // UNLOAD rewinds and ejects; the firmware mounts the next image.
+    good(&mut t, &[0x1B, 0, 0, 0, 0, 0]);
+    assert!(t.unit_mut().take_events().ejected);
+    let s = check(&mut t, &[0, 0, 0, 0, 0, 0]);
+    assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+    good(&mut t, &[0x1B, 0, 0, 0, 1, 0]);
+    good(&mut t, &[0, 0, 0, 0, 0, 0]);
+    assert_eq!(position(&mut t).1, 0);
+}
+
+#[test]
+fn tap_10_reinsert_resets_head() {
+    let (mut t, f) = raw(&blocks(&[1, 2]));
+    good(&mut t, &space(0, 2));
+    let folder = embassy_futures::block_on(t.unit_mut().remove()).unwrap();
+    assert!(embassy_futures::block_on(t.unit_mut().insert(folder, Extension::Other)).is_ok());
+    assert_eq!(position(&mut t).1, 0);
+    assert_eq!(f.file(0).len(), 1024);
+}
+
+#[test]
+fn tap_23_omti_reads_raw_as_fixed() {
+    let mut c = config();
+    c.quirks = spork_config::settings::Quirks::Omti;
+    let mut t = target_with(c, Folder::single(&blocks(&[1, 2])), Extension::Other);
+    assert_eq!(good(&mut t, &read6(false, false, 2)), blocks(&[1, 2]));
+}
+
+#[test]
+fn tap_30_single_file_adapter() {
+    let mut tape: Tape<SingleFile<Mem>, Disks, Delays> =
+        Tape::new(config(), Disks::default(), Delays::default());
+    let image = Mem::new(&blocks(&[1]));
+    assert!(
+        embassy_futures::block_on(tape.insert(SingleFile::new(image.clone()), Extension::Other))
+            .is_ok()
+    );
+    let mut t = scsi_target::Target::new(
+        scsi_target::TargetConfig {
+            id: TAPE_ID,
+            sync: None,
+            scsi2: true,
+            report_unit_attention: false,
+            delays: scsi_target::BusDelays::default(),
+        },
+        tape,
+    );
+    let ini = scsi_target::mock::select(&mut t, cmd(&space(3, 0)));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = scsi_target::mock::select(&mut t, cmd(&write6(true, 1)).data(&blocks(&[2])));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(image.bytes(), blocks(&[1, 2]));
+}
+
+#[test]
+fn tap_30_oq_tap_2_short_last_block_reads_zero_padded() {
+    let (mut t, f) = raw(&block(5, 700));
+    let mut expected = block(5, 700);
+    expected.resize(1024, 0);
+    assert_eq!(good(&mut t, &read6(true, false, 2)), expected);
+    // Writing behind it starts at the next block boundary.
+    run_out(&mut t, &write6(true, 1), &block(6, 512));
+    assert_eq!(f.file(0).len(), 1536);
+    assert_eq!(&f.file(0)[700..1024], &[0u8; 324][..]);
+}
