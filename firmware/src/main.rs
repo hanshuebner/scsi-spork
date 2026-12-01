@@ -6,13 +6,15 @@
 #[allow(dead_code, reason = "pin table used as drivers land")]
 mod board;
 mod phy;
+mod profile;
 mod ram_image;
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0};
 use embassy_rp::{bind_interrupts, dma, pio};
-use embassy_time::Timer;
+use embassy_time::{Instant, Timer};
+use profile::Stage;
 use scsi_target::{
     BusDelays, BusError, HostMode, SELECTION_DELAY_AUTO, Selection, Target, TargetConfig,
     selection_delay_us,
@@ -128,6 +130,7 @@ async fn main(_spawner: Spawner) {
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
     let mut reset = true;
+    let mut mark = Instant::now();
     loop {
         if reset {
             target.bus_reset();
@@ -137,7 +140,10 @@ async fn main(_spawner: Spawner) {
             reset = false;
         }
         let data = match phy.wait_selection(id_mask).await {
-            Ok(d) => d,
+            Ok(d) => {
+                mark = phy.prof.add(Stage::Idle, mark, 0);
+                d
+            }
             Err(e) => {
                 reset = e == BusError::Reset;
                 continue;
@@ -145,7 +151,10 @@ async fn main(_spawner: Spawner) {
         };
         let delay = selection_delay_us(SELECTION_DELAY_AUTO, last_mode);
         let atn = match phy.respond(delay).await {
-            Ok(atn) => atn,
+            Ok(atn) => {
+                mark = phy.prof.add(Stage::Respond, mark, 0);
+                atn
+            }
             Err(e) => {
                 reset = e == BusError::Reset;
                 continue;
@@ -160,7 +169,9 @@ async fn main(_spawner: Spawner) {
         } else {
             HostMode::Scsi1
         });
-        if let Err(e) = target.run(&mut phy, sel).await {
+        let result = target.run(&mut phy, sel).await;
+        mark = phy.prof.end_connection(mark, 1024);
+        if let Err(e) = result {
             warn!("selection by {} ended with {}", sel.initiator, e);
             // TGT-30: a transfer without progress ends in the bus reset
             // procedure, like RST.

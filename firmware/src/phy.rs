@@ -61,6 +61,7 @@ use spork_pio::sync::{SyncTiming, sync_timing};
 use spork_pio::{PIO_MAX_HZ, Shift, SmProgram, with_delay};
 
 use crate::board::v2_desktop as pins;
+use crate::profile::{Profile, Stage};
 
 /// A phase transfer that makes no progress for this long fails (TGT-30).
 const NO_PROGRESS: Duration = Duration::from_secs(5);
@@ -68,10 +69,14 @@ const NO_PROGRESS: Duration = Duration::from_secs(5);
 /// SEL still asserted this long after BSY ends the selection (TGT-14).
 const SEL_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
 
-/// Bytes per DMA transfer; the bus words of one chunk sit in RAM. A
-/// synchronous burst covers one chunk, so blocks up to this size transfer
-/// without a pause (DSK-60).
-const CHUNK: usize = 2048;
+/// Bytes per DMA transfer; the bus words of one chunk sit in one of two
+/// buffers. A synchronous burst covers one chunk, so blocks up to this
+/// size transfer without a pause (DSK-60).
+const CHUNK: usize = 4096;
+
+/// Transfers up to this many bytes (messages, status, CDBs) move through
+/// the FIFOs by the CPU.
+const SHORT: usize = 16;
 
 /// What the synchronous PHY offers in SDTR (TGT-37, TGT-38): the Fast-20
 /// floor at 150 MHz, and an offset the joined 8-entry TX FIFO of the REQ
@@ -147,7 +152,12 @@ pub struct V2TargetPhy<'d> {
     sync: Option<(SyncTiming, usize)>,
     /// Second channel of the synchronous transfers.
     dma2: dma::Channel<'d>,
-    data: [Pin<'d, PIO0>; 9],
+    /// Time per connection stage.
+    pub prof: Profile,
+    /// Start of the handshakes of the current phase.
+    xfer_start: Instant,
+    /// Owned so the pins stay with PIO0.
+    _data: [Pin<'d, PIO0>; 9],
     req: Pin<'d, PIO0>,
     dma: dma::Channel<'d>,
     dir: Output<'d>,
@@ -168,8 +178,10 @@ pub struct V2TargetPhy<'d> {
     delays: BusDelays,
     check_parity: bool,
     cycles_100ns: u32,
-    /// FIFO words of one chunk; the PIO FIFOs take whole 32-bit accesses.
-    words: [u32; CHUNK],
+    /// FIFO words of two chunks; the PIO FIFOs take whole 32-bit accesses.
+    words: [[u32; CHUNK]; 2],
+    /// The REQ timing currently patched into `sync_req`.
+    patched: Option<SyncTiming>,
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -293,7 +305,9 @@ impl<'d> V2TargetPhy<'d> {
             pio_hz: sys_hz / u32::from(base_divider),
             sync: None,
             dma2,
-            data,
+            prof: Profile::new(),
+            xfer_start: Instant::from_ticks(0),
+            _data: data,
             req,
             dma,
             dir,
@@ -311,7 +325,8 @@ impl<'d> V2TargetPhy<'d> {
             delays: BusDelays::default(),
             check_parity: true,
             cycles_100ns: (sys_hz / 10_000_000).max(1),
-            words: [0; CHUNK],
+            words: [[0; CHUNK]; 2],
+            patched: None,
         }
     }
 
@@ -427,19 +442,41 @@ impl<'d> V2TargetPhy<'d> {
             .write_value((current ^ levels) & PHASE_LINES);
     }
 
+    /// Drives DB0–DB7 and DBP (released levels first) or makes them inputs,
+    /// with forced instructions on SM0, whose OUT pins they are in every
+    /// program it runs. SM0 stops; only its OSR changes, and each start of
+    /// SM0 resets it.
+    fn data_pins(&mut self, drive: bool) {
+        let instrs: &[u16] = if drive {
+            &pins::target::DATA_DRIVE
+        } else {
+            &pins::target::DATA_RELEASE
+        };
+        // A send phase leaves SM0 running, stalled at its `out`; forced
+        // instructions go into a stopped state machine. Every phase starts
+        // SM0 afresh.
+        self.send.set_enable(false);
+        for &instr in instrs {
+            // SAFETY: SM0 is stopped, and none of these instructions can
+            // stall.
+            unsafe { self.send.exec_instr(instr) };
+        }
+    }
+
     async fn enter_phase(&mut self, phase: Phase) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
-        let ack = &self.ack;
-        guarded(until(|| ack.is_high()), &mut self.rst, filter).await?;
+        if self.ack.is_low() {
+            let ack = &self.ack;
+            guarded(until(|| ack.is_high()), &mut self.rst, filter).await?;
+        }
         if self.phase == Some(phase) {
             return Ok(());
         }
         let was_in = self.phase.is_some_and(to_initiator);
         let is_in = to_initiator(phase);
-        let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &self.data[i]);
         if was_in && !is_in {
             self.dir.set_low();
-            self.recv.set_pin_dirs(Direction::In, &data_refs);
+            self.data_pins(false);
         }
         Self::set_phase_lines(phase);
         self.phase = Some(phase);
@@ -447,8 +484,7 @@ impl<'d> V2TargetPhy<'d> {
         let settle = if was_in != is_in { 8 } else { 4 };
         asm::delay(settle * self.cycles_100ns);
         if is_in && !was_in {
-            self.send.set_pins(Level::High, &data_refs);
-            self.send.set_pin_dirs(Direction::Out, &data_refs);
+            self.data_pins(true);
             self.dir.set_high();
         }
         // TGT-23, TGT-24: host delays before the first REQ, counted from
@@ -464,43 +500,129 @@ impl<'d> V2TargetPhy<'d> {
         Ok(())
     }
 
+    /// Polls `done` in a busy loop: short phases complete within
+    /// microseconds, faster than a wake-up through the executor. RST and
+    /// the no-progress timeout end the wait (TGT-29, TGT-30).
+    fn spin_until(&self, mut done: impl FnMut() -> bool) -> Result<(), BusError> {
+        let filter = self.cycles_100ns * 5;
+        let deadline = Instant::now() + NO_PROGRESS;
+        let mut n = 0u32;
+        loop {
+            if done() {
+                return Ok(());
+            }
+            n = n.wrapping_add(1);
+            if n % 64 == 0 {
+                if let Some(rst) = &self.rst {
+                    if rst.is_low() && rst_filtered(rst, filter) {
+                        return Err(BusError::Reset);
+                    }
+                }
+                if Instant::now() > deadline {
+                    return Err(BusError::Timeout);
+                }
+            }
+        }
+    }
+
+    /// Sends a few bytes through SM0's FIFO without DMA.
+    fn send_short(&mut self, data: &[u8]) -> Result<(), BusError> {
+        let pio = embassy_rp::pac::PIO0;
+        self.recv.set_enable(false);
+        start(&mut self.send, &self.send_cfg);
+        for &b in data {
+            self.spin_until(|| pio.fstat().read().txfull() & 1 == 0)?;
+            pio.txf(0)
+                .write_value(u32::from(bus::LEVELS[usize::from(b)]));
+        }
+        // Done when SM0 stalls on the empty FIFO after the last ACK. The
+        // stall flag is cleared only once SM0 holds the last word, so a
+        // stall from before that word cannot count.
+        self.spin_until(|| pio.fstat().read().txempty() & 1 != 0)?;
+        pio.fdebug().write(|w| w.set_txstall(1));
+        self.spin_until(|| pio.fdebug().read().txstall() & 1 != 0)
+    }
+
+    /// Receives a few bytes through SM1's FIFO without DMA.
+    fn receive_short(&mut self, buf: &mut [u8]) -> Result<bool, BusError> {
+        let pio = embassy_rp::pac::PIO0;
+        self.send.set_enable(false);
+        start(&mut self.recv, &self.recv_cfg);
+        pio.txf(1).write_value((buf.len() - 1) as u32);
+        let mut parity_ok = true;
+        for b in buf.iter_mut() {
+            self.spin_until(|| pio.fstat().read().rxempty() & 2 == 0)?;
+            let levels = pio.rxf(1).read() as u16;
+            *b = bus::byte_of(levels);
+            parity_ok &= bus::parity_ok(levels);
+        }
+        Ok(parity_ok)
+    }
+
     async fn send_phase(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
+        let t = Instant::now();
         self.enter_phase(phase).await?;
-        if let (Phase::DataIn, Some((timing, offset))) = (phase, self.sync) {
-            for chunk in data.chunks(CHUNK) {
-                for (w, &b) in self.words.iter_mut().zip(chunk) {
-                    *w = u32::from(bus::LEVELS[usize::from(b)]);
-                }
-                self.sync_burst(true, chunk.len(), timing, offset).await?;
-            }
+        self.xfer_start = self.prof.add(Stage::Enter, t, 0);
+        let sync = match (phase, self.sync) {
+            (Phase::DataIn, Some(agreement)) => Some(agreement),
+            _ => None,
+        };
+        if sync.is_none() && data.len() <= SHORT {
+            self.send_short(data)?;
             self.phase_end = Instant::now();
             return Ok(());
         }
-        // A stalled state machine keeps driving its side-set, so only the
-        // one in use may run (SM1 would hold REQ released over SM0).
-        self.recv.set_enable(false);
-        start(&mut self.send, &self.send_cfg);
-        for chunk in data.chunks(CHUNK) {
-            let words = &mut self.words[..chunk.len()];
-            for (w, &b) in words.iter_mut().zip(chunk) {
-                *w = u32::from(bus::LEVELS[usize::from(b)]);
-            }
-            let xfer = self.send.tx().dma_push(&mut self.dma, words, false);
-            guarded(xfer, &mut self.rst, filter).await?;
+        if sync.is_none() {
+            // A stalled state machine keeps driving its side-set, so only
+            // the one in use may run (SM1 would hold REQ released over SM0).
+            self.recv.set_enable(false);
+            start(&mut self.send, &self.send_cfg);
         }
-        // The last byte is done when SM0 stalls on the empty FIFO after
-        // the ACK of that byte has been released.
-        let tx = &*self.send.tx();
-        let _ = tx.stalled();
-        guarded(until(|| tx.empty() && tx.stalled()), &mut self.rst, filter).await?;
+        // Each chunk goes out while the CPU encodes the next one into the
+        // other buffer.
+        encode(&mut self.words[0], chunk(data, 0));
+        let mut cur = 0;
+        let mut index = 0;
+        while index * CHUNK < data.len() {
+            let n = chunk(data, index).len();
+            let next = chunk(data, index + 1);
+            let overlap = |other: &mut [u32; CHUNK]| encode(other, next);
+            match sync {
+                Some((timing, offset)) => {
+                    self.sync_burst(true, cur, n, timing, offset, overlap)
+                        .await?
+                }
+                None => {
+                    let [w0, w1] = &mut self.words;
+                    let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
+                    let xfer = self.send.tx().dma_push(&mut self.dma, &now[..n], false);
+                    overlap(other);
+                    guarded(xfer, &mut self.rst, filter).await?;
+                }
+            }
+            cur ^= 1;
+            index += 1;
+        }
+        if sync.is_none() {
+            // The last byte is done when SM0 stalls on the empty FIFO after
+            // the ACK of that byte has been released. The stall flag is
+            // cleared only once SM0 holds the last word, so a stall from
+            // before that word cannot count.
+            let tx = &*self.send.tx();
+            guarded(until(|| tx.empty()), &mut self.rst, filter).await?;
+            let _ = tx.stalled();
+            guarded(until(|| tx.stalled()), &mut self.rst, filter).await?;
+        }
         self.phase_end = Instant::now();
         Ok(())
     }
 
     async fn receive_phase(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
+        let t = Instant::now();
         self.enter_phase(phase).await?;
+        self.xfer_start = self.prof.add(Stage::Enter, t, 0);
         if buf.is_empty() {
             return Ok(());
         }
@@ -508,29 +630,49 @@ impl<'d> V2TargetPhy<'d> {
             (Phase::DataOut, Some(agreement)) => Some(agreement),
             _ => None,
         };
-        if sync.is_none() {
-            self.send.set_enable(false);
-            start(&mut self.recv, &self.recv_cfg);
-            self.recv.tx().push((buf.len() - 1) as u32);
-        }
-        let mut parity_ok = true;
-        for chunk in buf.chunks_mut(CHUNK) {
-            match sync {
-                Some((timing, offset)) => {
-                    self.sync_burst(false, chunk.len(), timing, offset).await?
-                }
-                None => {
-                    let words = &mut self.words[..chunk.len()];
-                    let xfer = self.recv.rx().dma_pull(&mut self.dma, words, false);
-                    guarded(xfer, &mut self.rst, filter).await?;
-                }
+        let parity_ok = if sync.is_none() && buf.len() <= SHORT {
+            self.receive_short(buf)?
+        } else {
+            if sync.is_none() {
+                self.send.set_enable(false);
+                start(&mut self.recv, &self.recv_cfg);
+                self.recv.tx().push((buf.len() - 1) as u32);
             }
-            for (b, &w) in chunk.iter_mut().zip(self.words.iter()) {
-                let levels = w as u16;
-                *b = bus::byte_of(levels);
-                parity_ok &= bus::parity_ok(levels);
+            // Each chunk comes in while the CPU decodes the previous one
+            // from the other buffer.
+            let mut parity_ok = true;
+            let mut cur = 0;
+            let mut prev: Option<&mut [u8]> = None;
+            for piece in buf.chunks_mut(CHUNK) {
+                let n = piece.len();
+                let done = prev.take();
+                let ok = &mut parity_ok;
+                let overlap = |other: &mut [u32; CHUNK]| {
+                    if let Some(bytes) = done {
+                        *ok &= decode(other, bytes);
+                    }
+                };
+                match sync {
+                    Some((timing, offset)) => {
+                        self.sync_burst(false, cur, n, timing, offset, overlap)
+                            .await?
+                    }
+                    None => {
+                        let [w0, w1] = &mut self.words;
+                        let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
+                        let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
+                        overlap(other);
+                        guarded(xfer, &mut self.rst, filter).await?;
+                    }
+                }
+                prev = Some(piece);
+                cur ^= 1;
             }
-        }
+            if let Some(bytes) = prev {
+                parity_ok &= decode(&self.words[cur ^ 1], bytes);
+            }
+            parity_ok
+        };
         self.phase_end = Instant::now();
         if parity_ok || !self.check_parity {
             Ok(())
@@ -539,51 +681,59 @@ impl<'d> V2TargetPhy<'d> {
         }
     }
 
-    /// One synchronous burst of `n` bytes (TGT-27, TGT-28, TGT-37). DATA
-    /// IN sends `words[..n]`; DATA OUT samples into `words[..n]`.
+    /// One synchronous burst of `n` bytes (TGT-27, TGT-28, TGT-37) from or
+    /// into buffer `cur`; `overlap` gets the other buffer and runs while the
+    /// burst is on the bus.
     ///
     /// SM1 runs `sync_ack`, one RX word per ACK. SM0 runs `sync_req` with
     /// its REQ halves patched for the agreement, one REQ per TX word. The
     /// first `offset` words go into SM0 up front; after that, both DMA
     /// channels are paced by SM1's RX DREQ, each keeping its own count of
-    /// it: the second channel drains SM1 (into `words` or nowhere) and the
-    /// first feeds SM0 one more word (data or a token) per ACK. So at most
-    /// `offset` REQs are ever waiting for their ACK, and the burst is done
-    /// when the last ACK has been counted.
+    /// it: the second channel drains SM1 (into the buffer or nowhere) and
+    /// the first feeds SM0 one more word (data or a token) per ACK. So at
+    /// most `offset` REQs are ever waiting for their ACK, and the burst is
+    /// done when the last ACK has been counted.
     async fn sync_burst(
         &mut self,
         data_in: bool,
+        cur: usize,
         n: usize,
         timing: SyncTiming,
         offset: usize,
+        overlap: impl FnOnce(&mut [u32; CHUNK]),
     ) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
         self.send.set_enable(false);
         self.recv.set_enable(false);
 
         // REQ pulse shape for this agreement.
-        let pio = embassy_rp::pac::PIO0;
-        let bits = pins::target::SYNC_REQ_SIDE_SET_BITS;
-        let origin = usize::from(self.sync_req_origin);
-        for (index, delay) in [
-            (pins::target::SYNC_REQ_NEGATE, timing.negate_delay()),
-            (pins::target::SYNC_REQ_ASSERT, timing.assert_delay()),
-        ] {
-            let instr = with_delay(self.sync_req_code[index], bits, delay);
-            pio.instr_mem(origin + index)
-                .write(|w| w.set_instr_mem(instr));
+        if self.patched != Some(timing) {
+            let pio = embassy_rp::pac::PIO0;
+            let bits = pins::target::SYNC_REQ_SIDE_SET_BITS;
+            let origin = usize::from(self.sync_req_origin);
+            for (index, delay) in [
+                (pins::target::SYNC_REQ_NEGATE, timing.negate_delay()),
+                (pins::target::SYNC_REQ_ASSERT, timing.assert_delay()),
+            ] {
+                let instr = with_delay(self.sync_req_code[index], bits, delay);
+                pio.instr_mem(origin + index)
+                    .write(|w| w.set_instr_mem(instr));
+            }
+            self.sync_req_cfg.clock_divider =
+                FixedU32::from_num(self.base_divider * timing.divider);
+            self.patched = Some(timing);
         }
-        self.sync_req_cfg.clock_divider = FixedU32::from_num(self.base_divider * timing.divider);
 
         start(&mut self.recv, &self.sync_ack_cfg);
         self.send.restart();
         self.send.set_config(&self.sync_req_cfg);
         self.send.set_enable(false);
         self.send.clear_fifos();
+        let [w0, w1] = &mut self.words;
+        let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
         let preload = offset.min(n);
-        for i in 0..preload {
-            let w = if data_in { self.words[i] } else { 0 };
-            self.send.tx().push(w);
+        for &w in &now[..preload] {
+            self.send.tx().push(if data_in { w } else { 0 });
         }
 
         let treq = self.recv.rx_treq();
@@ -591,11 +741,11 @@ impl<'d> V2TargetPhy<'d> {
         let tx = self.send.tx_fifo_ptr();
         // SAFETY: the FIFO pointers belong to the state machines this PHY
         // owns, and both transfers end (or are dropped, which aborts them)
-        // before `words` is touched again.
+        // before the buffer is touched again.
         let (feed, drain) = unsafe {
             let feed = (n > preload).then(|| {
                 if data_in {
-                    self.dma.write(&self.words[preload..n], tx, treq, false)
+                    self.dma.write(&now[preload..n], tx, treq, false)
                 } else {
                     self.dma.write_zeros::<u32>(n - preload, tx, treq)
                 }
@@ -603,12 +753,12 @@ impl<'d> V2TargetPhy<'d> {
             let drain = if data_in {
                 self.dma2.read_discard::<u32>(rx, n, treq)
             } else {
-                self.dma2
-                    .read(rx as *const u32, &mut self.words[..n], treq, false)
+                self.dma2.read(rx as *const u32, &mut now[..n], treq, false)
             };
             (feed, drain)
         };
         self.send.set_enable(true);
+        overlap(other);
         let feed = async {
             if let Some(f) = feed {
                 f.await;
@@ -627,8 +777,7 @@ impl<'d> V2TargetPhy<'d> {
         self.bsy.set_high();
         self.send.set_enable(false);
         self.recv.set_enable(false);
-        let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &self.data[i]);
-        self.recv.set_pin_dirs(Direction::In, &data_refs);
+        self.data_pins(false);
         self.send.set_pins(Level::High, &[&self.req]);
         self.send.set_pin_dirs(Direction::In, &[&self.req]);
         for f in [&mut self.cd, &mut self.msg, &mut self.io] {
@@ -655,6 +804,10 @@ impl<'d> V2TargetPhy<'d> {
 impl TargetPhy for V2TargetPhy<'_> {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
         let r = self.receive_phase(phase, buf).await;
+        if r.is_ok() {
+            self.prof
+                .add(Stage::Transfer(phase), self.xfer_start, buf.len());
+        }
         trace!("<- {} {=[u8]:02x} {}", phase, &buf[..buf.len().min(16)], r);
         match r {
             Err(e) if e != BusError::Parity => self.fail(e),
@@ -664,6 +817,10 @@ impl TargetPhy for V2TargetPhy<'_> {
 
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
         let r = self.send_phase(phase, data).await;
+        if r.is_ok() {
+            self.prof
+                .add(Stage::Transfer(phase), self.xfer_start, data.len());
+        }
         trace!(
             "-> {} {=[u8]:02x} {}",
             phase,
@@ -701,6 +858,7 @@ impl TargetPhy for V2TargetPhy<'_> {
     }
 
     async fn release(&mut self) {
+        let t = Instant::now();
         // TGT-8: bus free delay from the end of the last phase. A bus reset
         // during the wait releases the bus at once all the same.
         let free = self.phase_end + Duration::from_micros(u64::from(self.delays.bus_free));
@@ -711,6 +869,7 @@ impl TargetPhy for V2TargetPhy<'_> {
         self.release_signals();
         // TGT-8: 800 ns before selections count again.
         asm::delay(8 * self.cycles_100ns);
+        self.prof.add(Stage::Release, t, 0);
     }
 }
 
@@ -765,6 +924,30 @@ fn shift(s: Shift) -> ShiftConfig {
         },
         auto_fill: s.auto,
     }
+}
+
+/// Chunk `index` of `data`; empty past the end.
+fn chunk(data: &[u8], index: usize) -> &[u8] {
+    let start = (index * CHUNK).min(data.len());
+    &data[start..(start + CHUNK).min(data.len())]
+}
+
+/// FIFO words with the bus levels of `bytes`.
+fn encode(words: &mut [u32; CHUNK], bytes: &[u8]) {
+    for (w, &b) in words.iter_mut().zip(bytes) {
+        *w = u32::from(bus::LEVELS[usize::from(b)]);
+    }
+}
+
+/// The bytes in sampled FIFO words; whether all had odd parity.
+fn decode(words: &[u32; CHUNK], bytes: &mut [u8]) -> bool {
+    let mut ok = true;
+    for (b, &w) in bytes.iter_mut().zip(words.iter()) {
+        let levels = w as u16;
+        *b = bus::byte_of(levels);
+        ok &= bus::parity_ok(levels);
+    }
+    ok
 }
 
 fn to_initiator(phase: Phase) -> bool {

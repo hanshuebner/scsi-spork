@@ -513,3 +513,26 @@ fn tgt_25_send_after_receive_needs_the_receiver_stopped() {
         assert_eq!(req_seen, stop_receiver, "receiver stopped: {stop_receiver}");
     }
 }
+
+#[test]
+fn tgt_25_forced_data_pin_switching_works_with_autopull() {
+    // SM0 holds the send or sync_req configuration (autopull at 9 bits)
+    // when the firmware switches the data pins with forced instructions.
+    for program in [target::send(), target::sync_req()] {
+        let mut pio = Pio::new();
+        let (l, cfg) = load(&mut pio, &program);
+        pio.start(0, cfg, l.origin);
+        pio.set_enabled(0, false);
+        for &i in &target::DATA_DRIVE {
+            pio.exec(0, i);
+        }
+        let (level, dir) = pio.driven();
+        assert_eq!(dir & DATA, DATA, "data pins driven");
+        assert_eq!(level & DATA, DATA, "at released levels");
+        assert!(!asserted(pio.pads(IDLE), REQ), "REQ untouched");
+        for &i in &target::DATA_RELEASE {
+            pio.exec(0, i);
+        }
+        assert_eq!(pio.driven().1 & DATA, 0, "data pins released");
+    }
+}

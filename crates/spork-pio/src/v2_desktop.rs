@@ -167,6 +167,23 @@ pub mod target {
         }
     }
 
+    /// Forced instructions that drive DB0–DB7 and DBP at released (high)
+    /// levels, for a state machine whose OUT pins they are: the OSR is
+    /// reloaded before each `out`, so autopull never makes a forced `out`
+    /// wait for the FIFO.
+    pub const DATA_DRIVE: [u16; 4] = [
+        0xA0EB, // mov osr, ~null
+        0x6009, // out pins, 9
+        0xA0EB, // mov osr, ~null
+        0x6089, // out pindirs, 9
+    ];
+
+    /// Forced instructions that make DB0–DB7 and DBP inputs.
+    pub const DATA_RELEASE: [u16; 2] = [
+        0xA0E3, // mov osr, null
+        0x6089, // out pindirs, 9
+    ];
+
     /// Index of the instruction whose delay sets the REQ negation of
     /// [`sync_req`]; the next one sets the assertion.
     pub const SYNC_REQ_NEGATE: usize = 0;
