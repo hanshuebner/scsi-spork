@@ -1,0 +1,47 @@
+[package]
+name = "spike-usb-net"
+description = "USB network link spike: CDC-NCM, DHCP server, mDNS and HTTP on a bare Pico 2"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+# Standalone: not a member of the scsi-spork workspace.
+[workspace]
+
+[[bin]]
+name = "spike-usb-net"
+path = "src/main.rs"
+test = false
+bench = false
+
+[dependencies]
+embassy-rp = { version = "0.10", features = ["defmt", "time-driver", "critical-section-impl", "unstable-pac", "rp235xa", "imagedef-secure-exe", "binary-info"] }
+embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "defmt"] }
+embassy-time = { version = "0.5", features = ["defmt", "defmt-timestamp-uptime"] }
+embassy-sync = { version = "0.8", features = ["defmt"] }
+embassy-futures = "0.1"
+embassy-usb = { version = "0.6", default-features = false, features = ["defmt", "max-interface-count-8", "max-handler-count-8"] }
+embassy-net = { version = "0.9", features = ["defmt", "proto-ipv4", "proto-ipv6", "medium-ethernet", "tcp", "udp", "multicast", "auto-icmp-echo-reply"] }
+edge-nal = "0.7"
+edge-nal-embassy = { version = "0.9", default-features = false, features = ["proto-ipv4", "proto-ipv6", "medium-ethernet", "udp", "tcp", "multicast", "defmt"] }
+edge-dhcp = { version = "0.8", features = ["defmt"] }
+edge-mdns = { version = "0.9", features = ["defmt"] }
+cortex-m = { version = "0.7", features = ["inline-asm"] }
+cortex-m-rt = "0.7"
+defmt = "1.0"
+defmt-rtt = "1.0"
+panic-probe = { version = "1.0", features = ["print-defmt"] }
+static_cell = "2"
+heapless = "0.9"
+rand_core = { version = "0.10", default-features = false }
+
+[features]
+# Subnet 10.83.<n>.0/24 with n from the chip ID; default is 10.83.0.0/24.
+subnet-from-id = []
+
+[profile.release]
+debug = 2
+lto = true
+opt-level = "s"
+codegen-units = 1

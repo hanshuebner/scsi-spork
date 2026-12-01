@@ -689,8 +689,10 @@ Conventions:
 
 ## 13. Host quirk modes
 
-The quirk mode is a single value for all targets, set by `[SCSI] Quirks`
-(numeric) or by a system preset. Values are exclusive (not a bit mask).
+In `bluescsi.ini` the quirk mode is a single value for all targets, set by
+`[SCSI] Quirks` (numeric) or by a system preset; values are exclusive (not a
+bit mask). In `spork.toml` each requirement below is a named quirk that can
+be selected on its own and per device (new-capabilities SCF-20 to SCF-25).
 
 | Value | Name |
 |---|---|

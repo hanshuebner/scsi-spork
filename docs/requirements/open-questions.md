@@ -136,6 +136,55 @@ Questions raised while implementing, with the source that resolved them.
   lengths. The TDC 3820 INQUIRY is 51 bytes. Check with a VMS host whether
   odd-length data phases (INQUIRY, REQUEST SENSE of 29 or 51 bytes) work.
 
+- OQ-CFG-1 (new-capabilities SCF-1): the configuration format. TOML is
+  the proposal: typed values, arrays for quirks and image lists, nested
+  tables for devices and LUNs, comments, and a format many users and
+  editors know. A `no_std` parser with format-preserving edits (SCF-40,
+  SCF-41) has to be written for it. The alternative is an extended INI
+  syntax with arrays and dotted sections, which is closer to `bluescsi.ini`
+  but has no standard. Decide before the parser is written.
+- OQ-WEB-1 (new-capabilities WEB-20): resolved by the USB network spike
+  (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
+  macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10
+  (the oldest build with the in-box NCM driver) and Linux are checked
+  when the link is in the firmware.
+- OQ-WEB-2 (WEB-23): the default USB link subnet. `10.83.0.0/24` collides
+  with any network the computer already has in that range (company VPNs
+  use 10/8 widely), and two devices on one computer get the same subnet.
+  Options: a fixed subnet with the collision documented; a subnet derived
+  from the board ID (unique, but not memorable, leaving mDNS as the only
+  name); or the device picks a free subnet at plug-in. Resolve with the
+  spike's `subnet-from-id` build: measure what each host OS does with two
+  devices on the same subnet and with a colliding VPN route. Not yet
+  measured.
+- OQ-WEB-3 (WEB-31, WEB-32): access-point security for first-time setup.
+  An open access point lets anyone in radio range edit the configuration
+  while it is up. Options: open network, up only for a limited time after
+  power-on; WPA2 with a passphrase derived from the board ID and printed
+  in the log and on the panel (unreadable without console or panel);
+  access-point mode only on request from the USB console or a button.
+- OQ-WEB-4 (WEB-40): multicast DNS resolution of `.local` names in Firefox
+  on Windows 10/11 over the USB link, and whether hosts send mDNS queries
+  on an interface without a router. The spike shows that macOS sends mDNS
+  queries on the link and resolves both names; Firefox on Windows is not
+  yet measured. The launch drive (WEB-45) and the numeric address reach
+  the device without mDNS.
+- OQ-WEB-5 (WEB-20, PLT-100): the composite device of PLT-100 uses the
+  existing firmware's VID/PID and strings. Adding the network interface
+  changes the descriptors; decide whether the RP2350 builds keep that
+  VID/PID or get their own.
+- OQ-WEB-7 (WEB-42): browsers upgrade a bare `spork.local` typed into the
+  address bar to HTTPS. The device refuses port 443 at once, and Firefox
+  on macOS still shows "can't connect" instead of falling back to HTTP;
+  `http://spork.local/` works. No certificate authority issues
+  certificates for `.local` names, and a self-signed certificate replaces
+  the error with a certificate warning. Open: whether Chrome, Edge and
+  Safari fall back, and whether any device-side behavior on port 443
+  makes Firefox fall back. Until then every shown URL carries `http://`.
+- OQ-WEB-6 (WEB-45): resolved: the composite device carries a small
+  read-only "launch" drive with `OPEN-SPORK.html` (WEB-45), so users open
+  the page from a file on a drive that appears by itself.
+
 ## Product decisions
 
 Decided 2026-12-01: each recommendation below is adopted. Questions whose

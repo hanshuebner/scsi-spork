@@ -186,7 +186,10 @@ lands.
      across targets (CDR-50); Toolbox commands D0h–DAh (CDR-59);
      removable, MO, floppy and SASI personalities.
 7. **USB** mass storage and console; firmware update from SD.
-8. **WiFi**: DaynaPORT emulation (NET-), web interface (WEB-) on core 1.
+8. **Web interface** (WEB-, RP2350 only) on core 1: the USB network link
+   and HTTP server first, on the design the USB network spike confirmed
+   (`docs/research/usb-network-spike.md`); then WiFi with DaynaPORT
+   emulation (NET-), station and access-point mode.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,

@@ -6,7 +6,7 @@
 | [block-and-optical.md](block-and-optical.md) | DSK-, CDR- | Disks, removable, MO, floppy, ROM drive, CD-ROM, audio |
 | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | TAP-, PRN-, NET-, TBX- | Tape (incl. Tandberg TDC 3820 and COPY), printer, network, Toolbox |
 | [platform-config-initiator.md](platform-config-initiator.md) | CFG-, PLT-, PNL-, INI- | Configuration, boards and pin maps, SD, USB, logging, front panel, initiator mode |
-| [new-capabilities.md](new-capabilities.md) | BRD-, MIX-, TRC-, DIA-, TST-, WEB-, SAS-, ACS- | Boards, mixed initiator/target, tracing, diagnostics, test suite, web server, SASI, Atari ACSI |
+| [new-capabilities.md](new-capabilities.md) | BRD-, MIX-, TRC-, DIA-, TST-, SCF-, WEB-, SAS-, ACS- | Boards, mixed initiator/target, tracing, diagnostics, test suite, `spork.toml` configuration, web interface and USB network link, SASI, Atari ACSI |
 | [open-questions.md](open-questions.md) | | Questions raised during implementation |
 
 The first four documents were derived from the behavior of the existing

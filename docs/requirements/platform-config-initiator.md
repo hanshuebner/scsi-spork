@@ -39,9 +39,16 @@ network and Toolbox (TAP-, PRN-, NET-, TBX-).
 
 ## 1.1 Configuration file format and loading
 
+Informative: the firmware's own configuration file is `spork.toml`
+(new-capabilities SCF-). This chapter specifies `bluescsi.ini`, which the
+firmware reads only when `spork.toml` is absent (SCF-2) and never writes
+(SCF-3). The keys, presets and processing rules here are also the meaning of
+their `spork.toml` equivalents (SCF-30).
+
 - **CFG-001** The firmware shall read its configuration from `bluescsi.ini`
-  in the SD root.
-- **CFG-002** If `bluescsi.ini` is absent, the firmware shall log
+  in the SD root when `spork.toml` is absent (SCF-2).
+- **CFG-002** If neither `spork.toml` nor `bluescsi.ini` is present, the
+  firmware shall log
   `bluescsi.ini not found, using defaults` and use built-in defaults. If
   `bluescsi.ini.txt` or `bluescsi.ini.rtf` exists instead, it shall log a
   warning that the config file has the wrong extension. In both cases it
@@ -540,7 +547,8 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 ## 1.13 Quirks selection
 
 - **CFG-130** `Quirks` shall select one host compatibility profile for all
-  devices. The profile's behavior is specified in TGT-, DSK-, TAP-. The
+  devices. In `spork.toml`, profiles are sets of individual quirks that can
+  be combined, trimmed and set per device (SCF-20 to SCF-25). The profile's behavior is specified in TGT-, DSK-, TAP-. The
   default is Apple (1), because classic Macintosh hosts are the most common
   hosts and need the Apple INQUIRY identities and mode page 30h; other
   hosts select their profile with `Quirks` or `System`.

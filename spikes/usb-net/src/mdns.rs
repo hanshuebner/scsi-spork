@@ -1,0 +1,163 @@
+//! mDNS responder on the USB link.
+//!
+//! Answers A queries for `spork.local` and the unique `spork-XXXX.local`,
+//! and DNS-SD queries for an `_http._tcp` service on port 80. Each answered
+//! query is counted and logged.
+
+use core::sync::atomic::Ordering;
+
+use edge_mdns::buf::VecBufAccess;
+use edge_mdns::domain::base::Ttl;
+use edge_mdns::host::{Host, Service, ServiceAnswers};
+use edge_mdns::io::{IPV6_DEFAULT_SOCKET, Mdns};
+use edge_mdns::{
+    Continuation, HostAnswersMdnsHandler, MdnsError, MdnsHandler, MdnsRequest, MdnsResponse,
+    NoHostAnswers,
+};
+use edge_nal::UdpSplit;
+use edge_nal_embassy::{Udp, UdpBuffers};
+use embassy_net::Stack;
+use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::signal::Signal;
+use static_cell::StaticCell;
+
+use crate::{Identity, MDNS_ANSWERS, say};
+
+/// Seeded from the chip ID; mDNS uses it only to spread its reply delays.
+struct XorShift(u64);
+
+impl rand_core::TryRng for XorShift {
+    type Error = core::convert::Infallible;
+
+    fn try_next_u32(&mut self) -> Result<u32, Self::Error> {
+        Ok(self.try_next_u64()? as u32)
+    }
+
+    fn try_next_u64(&mut self) -> Result<u64, Self::Error> {
+        let mut x = self.0;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.0 = x;
+        Ok(x)
+    }
+
+    fn try_fill_bytes(&mut self, dst: &mut [u8]) -> Result<(), Self::Error> {
+        for chunk in dst.chunks_mut(8) {
+            let v = self.try_next_u64()?.to_le_bytes();
+            chunk.copy_from_slice(&v[..chunk.len()]);
+        }
+        Ok(())
+    }
+}
+
+/// Counts and logs the queries the inner handler answers.
+struct Logged<H>(H);
+
+impl<H: MdnsHandler> Logged<H> {
+    fn note(request: &MdnsRequest<'_>, response: &MdnsResponse<'_>) {
+        if let MdnsRequest::Request {
+            legacy, multicast, ..
+        } = request
+            && !matches!(response, MdnsResponse::None)
+        {
+            let n = MDNS_ANSWERS.fetch_add(1, Ordering::Relaxed) + 1;
+            say!(
+                "mDNS: answered query #{} ({}{})",
+                n,
+                if *multicast { "multicast" } else { "unicast" },
+                if *legacy { ", legacy port" } else { "" }
+            );
+        }
+    }
+}
+
+impl<H: MdnsHandler> MdnsHandler for Logged<H> {
+    fn handle<'a>(
+        &mut self,
+        request: MdnsRequest<'_>,
+        response_buf: &'a mut [u8],
+    ) -> Result<MdnsResponse<'a>, MdnsError> {
+        let r = self.0.handle(request.clone(), response_buf)?;
+        Self::note(&request, &r);
+        Ok(r)
+    }
+
+    fn handle_part<'a>(
+        &mut self,
+        request: MdnsRequest<'_>,
+        current: Continuation,
+        response_buf: &'a mut [u8],
+    ) -> Result<MdnsResponse<'a>, MdnsError> {
+        let r = self.0.handle_part(request.clone(), current, response_buf)?;
+        if current == Continuation::FIRST {
+            Self::note(&request, &r);
+        }
+        Ok(r)
+    }
+}
+
+#[embassy_executor::task]
+pub async fn mdns_task(stack: Stack<'static>, id: &'static Identity) -> ! {
+    static BUFFERS: StaticCell<UdpBuffers<1, 1472, 1472, 4>> = StaticCell::new();
+    let udp = Udp::new(stack, BUFFERS.init(UdpBuffers::new()));
+    let mut socket = edge_mdns::io::bind(&udp, IPV6_DEFAULT_SOCKET, Some(id.device_ip), Some(0))
+        .await
+        .unwrap();
+    let (recv, send) = socket.split();
+
+    let ttl = Ttl::from_secs(60);
+    let host = Host {
+        hostname: id.hostname,
+        ipv4: id.device_ip,
+        ipv6: id.device_ip6,
+        ttl,
+    };
+    let unique = Host {
+        hostname: id.unique_name.as_str(),
+        ipv4: id.device_ip,
+        ipv6: id.device_ip6,
+        ttl,
+    };
+    let service = Service {
+        name: id.unique_name.as_str(),
+        priority: 1,
+        weight: 5,
+        service: "_http",
+        protocol: "_tcp",
+        port: 80,
+        service_subtypes: &[],
+        txt_kvs: &[("path", "/")],
+    };
+    let service_answers = ServiceAnswers::new(&unique, &service);
+    let answers = NoHostAnswers.chain(&host).chain(&service_answers);
+
+    let recv_buf = VecBufAccess::<NoopRawMutex, 1500>::new();
+    let send_buf = VecBufAccess::<NoopRawMutex, 1500>::new();
+    let signal = Signal::<NoopRawMutex, ()>::new();
+    let mdns = Mdns::<_, _, _, _, _, NoopRawMutex>::new(
+        Some(id.device_ip),
+        Some(0),
+        recv,
+        send,
+        &recv_buf,
+        &send_buf,
+        XorShift(id.chip_id | 1),
+        &signal,
+    );
+
+    say!(
+        "mDNS responder for {}.local and {}.local",
+        id.hostname,
+        id.unique_name.as_str()
+    );
+    loop {
+        if let Err(e) = mdns
+            .run(Logged(HostAnswersMdnsHandler::new(&answers)))
+            .await
+        {
+            say!("mDNS: error {:?}, restarting", e);
+            embassy_time::Timer::after_secs(1).await;
+        }
+    }
+}

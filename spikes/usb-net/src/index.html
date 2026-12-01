@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>spork USB network spike</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 46rem; margin: 2rem auto; padding: 0 1rem; line-height: 1.45; }
+  h1 { font-size: 1.4rem; margin-bottom: .2rem; }
+  .sub { color: GrayText; margin-top: 0; }
+  table { border-collapse: collapse; width: 100%; }
+  td { padding: .25rem .5rem; border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, transparent); }
+  td:first-child { color: GrayText; width: 13rem; }
+  code, .mono { font-family: ui-monospace, monospace; }
+  button { font: inherit; padding: .35rem .8rem; margin-right: .5rem; }
+  #out { white-space: pre-wrap; font-family: ui-monospace, monospace; font-size: .9rem;
+         padding: .6rem; border: 1px solid color-mix(in srgb, CanvasText 20%, transparent); min-height: 4rem; }
+  a { word-break: break-all; }
+</style>
+</head>
+<body>
+<h1>spork USB network spike</h1>
+<p class="sub">Served by the Pico over the USB network link.</p>
+
+<h2>Status</h2>
+<table id="status"><tr><td>loading…</td><td></td></tr></table>
+
+<h2>Name resolution</h2>
+<p>Each link opens this page through a different way of finding the device. Note which ones load.</p>
+<ul id="links"></ul>
+
+<h2>Throughput</h2>
+<p>
+  <button id="down">Download 4 MiB</button>
+  <button id="up">Upload 4 MiB</button>
+</p>
+<div id="out"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const out = (s) => { $("out").textContent += s + "\n"; };
+
+async function status() {
+  const s = await (await fetch("/api/status", { cache: "no-store" })).json();
+  const rows = [
+    ["Chip ID", s.chip_id],
+    ["Names", `${s.hostname}.local, ${s.unique_name}.local`],
+    ["Device address", s.device_ip],
+    ["Address for the computer", s.host_ip],
+    ["Last DHCP lease", s.leased_ip],
+    ["This browser connects from", s.client],
+    ["Page opened via", location.host],
+    ["USB configured", `${(s.usb_configured_ms_ago / 1000).toFixed(1)} s ago`],
+    ["Uptime", `${(s.uptime_ms / 1000).toFixed(1)} s`],
+    ["HTTP requests / mDNS answers", `${s.http_requests} / ${s.mdns_answers}`],
+    ["Browser", navigator.userAgent],
+  ];
+  $("status").innerHTML = rows.map(([k, v]) =>
+    `<tr><td>${k}</td><td class="mono">${String(v).replace(/</g, "&lt;")}</td></tr>`).join("");
+  if (!$("links").childElementCount) {
+    for (const h of [s.device_ip, `${s.hostname}.local`, `${s.unique_name}.local`]) {
+      const li = document.createElement("li");
+      li.innerHTML = `<a href="http://${h}/">http://${h}/</a>`;
+      $("links").appendChild(li);
+    }
+  }
+}
+
+const SIZE = 4 * 1024 * 1024;
+const rate = (bytes, ms) => `${(bytes / 1024 / 1024 / (ms / 1000)).toFixed(2)} MiB/s`;
+
+$("down").onclick = async () => {
+  const t0 = performance.now();
+  const buf = await (await fetch(`/api/blob?size=${SIZE}`, { cache: "no-store" })).arrayBuffer();
+  const ms = performance.now() - t0;
+  out(`download ${buf.byteLength} bytes in ${ms.toFixed(0)} ms: ${rate(buf.byteLength, ms)}`);
+};
+
+$("up").onclick = async () => {
+  const body = new Uint8Array(SIZE);
+  for (let i = 0; i < SIZE; i++) body[i] = i & 0xff;
+  const t0 = performance.now();
+  const r = await (await fetch("/api/blob", { method: "PUT", body })).json();
+  const ms = performance.now() - t0;
+  out(`upload ${r.bytes} bytes in ${ms.toFixed(0)} ms: ${rate(r.bytes, ms)} (device side ${r.device_ms} ms)`);
+};
+
+status();
+setInterval(status, 3000);
+</script>
+</body>
+</html>
