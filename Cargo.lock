@@ -1405,6 +1405,8 @@ dependencies = [
  "embassy-futures",
  "flate2",
  "heapless",
+ "spork-config",
+ "spork-disk",
 ]
 
 [[package]]

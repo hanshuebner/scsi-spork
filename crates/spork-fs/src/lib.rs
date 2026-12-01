@@ -9,6 +9,9 @@
 //!   names, attributes, size and first cluster.
 //! - [`File`]: a file mapped to its extents, read and written at byte
 //!   offsets within its size.
+//! - [`CardFs`], [`FileStore`], [`RawStore`]: the adapters to image
+//!   discovery (`spork_config::discovery::Fs`) and to the disk personality
+//!   (`spork_disk::ImageStore`).
 //!
 //! The crate writes file data only. It does not allocate clusters or change
 //! directories, so files keep their size and new files are not created.
@@ -20,6 +23,7 @@
 #![cfg_attr(not(test), no_std)]
 #![allow(async_fn_in_trait)]
 
+mod adapters;
 mod block;
 mod dir;
 mod error;
@@ -28,6 +32,7 @@ mod io;
 mod partition;
 mod volume;
 
+pub use adapters::{CardFs, FileStore, RawStore};
 pub use block::{BlockDevice, SECTOR_SIZE};
 pub use dir::{Attributes, Dir, DirEntry, DirIter, NAME_BUF_LEN};
 pub use error::Error;

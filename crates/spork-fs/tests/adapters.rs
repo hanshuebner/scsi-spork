@@ -1,0 +1,208 @@
+//! Image discovery and image stores on card images.
+
+mod common;
+
+use common::{Card, block_on, pattern};
+use spork_config::discovery::{self, Fs, Hardware, Name, Source};
+use spork_config::{Board, DeviceType, Ini, Settings};
+use spork_disk::{ImageStore, StoreError};
+use spork_fs::{CardFs, File, FileStore, RawStore, Volume};
+
+const FIXTURES: [&str; 5] = [
+    "fat12-raw",
+    "fat16-mbr",
+    "fat32-mbr",
+    "exfat-mbr",
+    "exfat-gpt",
+];
+
+const NARROW: Hardware = Hardware {
+    wide: false,
+    ids: 8,
+    wifi: false,
+};
+
+fn settings(text: &'static str) -> Settings<'static> {
+    let board = Board {
+        ids: 8,
+        max_width: 0,
+        cd_audio_default: false,
+    };
+    Settings::from_ini(&Ini::new(text.as_bytes()), board, |_| {})
+}
+
+fn card_fs(name: &str) -> CardFs<Card> {
+    let mut card = Card::fixture(name);
+    let vol = block_on(Volume::mount(&mut card)).unwrap();
+    CardFs::new(card, vol)
+}
+
+/// All entries of `dir` through [`Fs::entry`].
+fn entries(fs: &mut CardFs<Card>, dir: &[u8]) -> Vec<(String, discovery::EntryInfo)> {
+    let mut name = Name::new();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while let Some(info) = fs.entry(dir, i, &mut name).unwrap() {
+        out.push((String::from_utf8(name.to_vec()).unwrap(), info));
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn cfg_062_fs_lists_entries_in_on_disk_order() {
+    for name in FIXTURES {
+        let mut fs = card_fs(name);
+        let root = entries(&mut fs, b"/");
+        let pos = |n: &str| root.iter().position(|(x, _)| x == n).unwrap();
+        assert!(pos("HD10_512.hda") < pos("frag.img"));
+        assert!(pos("file00.txt") < pos("file19.txt"));
+        let hidden = &root[pos("hidden.img")].1;
+        assert!(hidden.hidden && !hidden.is_dir && hidden.size == 600);
+        assert!(root[pos("Sub Dir")].1.is_dir);
+        // A name of 134 bytes fits discovery's 255-byte names.
+        assert!(root.iter().any(|(n, _)| n.len() == 134));
+
+        // Random access by index gives the same entries.
+        let mut n = Name::new();
+        for i in [5, 2, 2, 17, 0] {
+            fs.entry(b"/", i, &mut n).unwrap().unwrap();
+            assert_eq!(n.as_slice(), root[i].0.as_bytes(), "{name} entry {i}");
+        }
+        assert_eq!(fs.entry(b"/", root.len(), &mut n), Ok(None));
+
+        // macOS adds hidden `._` files for extended attributes.
+        let sub: Vec<_> = entries(&mut fs, b"/sub dir/nested")
+            .into_iter()
+            .filter(|(n, _)| !n.starts_with("._"))
+            .collect();
+        assert_eq!(sub.len(), 1, "{name}: {sub:?}");
+        assert_eq!(sub[0].0, "deep.bin");
+        assert_eq!(fs.entry(b"/missing", 0, &mut n), Err(discovery::NotFound));
+    }
+}
+
+#[test]
+fn cfg_062_listing_reads_each_directory_sector_once() {
+    let mut fs = card_fs("fat16-mbr");
+    entries(&mut fs, b"/");
+    fs.device().reads.clear();
+    entries(&mut fs, b"/");
+    let reads = &fs.device().reads;
+    let mut sectors: Vec<u64> = reads.iter().map(|r| r.0).collect();
+    sectors.sort();
+    sectors.dedup();
+    assert_eq!(sectors.len(), reads.len(), "{reads:?}");
+}
+
+#[test]
+fn cfg_060_discovery_on_a_card() {
+    for name in FIXTURES {
+        let mut fs = card_fs(name);
+        let s = settings("[SCSI3]\nImgDir=/Sub Dir\n");
+        let mut events = Vec::new();
+        let d = discovery::discover(&mut fs, &s, NARROW, false, |e| {
+            events.push(format!("{e:?}"))
+        });
+        let slot1 = d.slots[1].as_ref().unwrap();
+        assert_eq!(slot1.path.as_slice(), b"/HD10_512.hda", "{name}");
+        assert_eq!(slot1.device_type, DeviceType::Fixed);
+        assert_eq!(slot1.source, Source::Scan);
+        let slot3 = d.slots[3].as_ref().unwrap();
+        assert_eq!(slot3.path.as_slice(), b"/Sub Dir/CD3-a.iso", "{name}");
+        assert!(matches!(slot3.source, Source::Directory(_)));
+        // `readonly.img` reads as a removable disk without an ID.
+        let slot0 = d.slots[0].as_ref().unwrap();
+        assert_eq!(slot0.path.as_slice(), b"/readonly.img", "{name}");
+        assert_eq!(slot0.device_type, DeviceType::Removable);
+        assert_eq!(d.slots.iter().flatten().count(), 3, "{name}: {events:?}");
+    }
+}
+
+#[test]
+fn create_and_clear_rom_leave_the_card_unchanged() {
+    let mut fs = card_fs("fat16-mbr");
+    let before = fs.device().data.clone();
+    let cmd = spork_config::image_name::CreateCommand {
+        size: 1 << 20,
+        name: b"HD20.img",
+        add_bin: false,
+    };
+    assert!(!fs.create_image(b"/", b"create 1M HD20.img", &cmd));
+    assert!(!fs.clear_rom_requested());
+    fs.clear_rom(b"/CLEAR_ROM");
+    assert!(fs.clear_rom_requested());
+    assert!(fs.device().data == before);
+}
+
+fn file_store(name: &str, path: &[u8]) -> FileStore<Card, 8> {
+    let mut card = Card::fixture(name);
+    let vol = block_on(Volume::mount(&mut card)).unwrap();
+    let file: File<8> = block_on(vol.open_file(&mut card, path)).unwrap();
+    FileStore::new(card, file)
+}
+
+#[test]
+fn image_store_on_a_file() {
+    for name in FIXTURES {
+        let mut store = file_store(name, b"frag.img");
+        assert_eq!(store.size(), 141072);
+        assert!(!store.read_only());
+        let mut buf = vec![0u8; 4096];
+        block_on(store.read(65536 - 1000, &mut buf)).unwrap();
+        assert_eq!(buf, pattern(141072, 7)[64536..68632], "{name}");
+        block_on(store.write(512, &[9; 1024])).unwrap();
+        block_on(store.read(0, &mut buf)).unwrap();
+        assert_eq!(buf[512..1536], [9; 1024]);
+        assert_eq!(buf[..512], pattern(512, 7)[..]);
+        assert_eq!(
+            block_on(store.read(141072 - 10, &mut buf)),
+            Err(StoreError::Seek)
+        );
+        assert_eq!(block_on(store.write(141072, &[0])), Err(StoreError::Seek));
+
+        // A VHD presents the data in front of its footer.
+        let mut vhd = file_store(name, b"frag.img").with_size(141072 - 512);
+        assert_eq!(vhd.size(), 140560);
+        assert_eq!(
+            block_on(vhd.read(140560 - 1, &mut [0u8; 2])),
+            Err(StoreError::Seek)
+        );
+    }
+}
+
+#[test]
+fn cfg_080_read_only_attribute_makes_the_store_read_only() {
+    for name in FIXTURES {
+        let mut store = file_store(name, b"readonly.img");
+        assert!(store.read_only(), "{name}");
+        assert_eq!(block_on(store.write(0, &[1])), Err(StoreError::Write));
+        let mut buf = vec![0u8; 1024];
+        block_on(store.read(0, &mut buf)).unwrap();
+        assert_eq!(buf, pattern(1024, 4));
+    }
+}
+
+#[test]
+fn cfg_085_raw_sector_range() {
+    let card = Card::new((0..64 * 512).map(|i| (i / 512) as u8).collect());
+    let mut raw = RawStore::new(card, 4, 9);
+    assert!(!raw.clamped());
+    assert_eq!(raw.size(), 6 * 512);
+    let mut buf = [0u8; 600];
+    block_on(raw.read(500, &mut buf)).unwrap();
+    assert!(buf[..12].iter().all(|&b| b == 4));
+    assert!(buf[12..524].iter().all(|&b| b == 5));
+    block_on(raw.write(510, &[0xEE; 4])).unwrap();
+    assert_eq!(block_on(raw.read(6 * 512, &mut [0])), Err(StoreError::Seek));
+    let card = raw.into_inner();
+    assert_eq!(
+        &card.data[4 * 512 + 509..4 * 512 + 515],
+        &[4, 0xEE, 0xEE, 0xEE, 0xEE, 5]
+    );
+
+    // CFG-110: RAW:0:0xFFFFFFFF covers the whole card.
+    let raw = RawStore::new(card, 0, 0xFFFF_FFFF);
+    assert!(raw.clamped());
+    assert_eq!(raw.range(), (0, 64));
+}

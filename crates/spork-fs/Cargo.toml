@@ -1,6 +1,6 @@
 [package]
 name = "spork-fs"
-description = "FAT12/16/32 and exFAT volumes on a block device: partitions, directories and file extents"
+description = "FAT12/16/32 and exFAT volumes on a block device: partitions, directories, file extents, and the adapters for image discovery and image stores"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,12 +8,14 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+embassy-futures.workspace = true
 heapless.workspace = true
+spork-config.workspace = true
+spork-disk.workspace = true
 defmt = { workspace = true, optional = true }
 
 [dev-dependencies]
-embassy-futures.workspace = true
 flate2 = "1.1"
 
 [features]
-defmt = ["dep:defmt", "heapless/defmt"]
+defmt = ["dep:defmt", "heapless/defmt", "spork-config/defmt", "spork-disk/defmt"]
