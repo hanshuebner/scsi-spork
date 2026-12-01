@@ -54,7 +54,7 @@ pub const IATN_IMSG: u8 = 28;
 /// Target-mode programs, for the board jumpered with J10 on SEL.
 ///
 /// Delays count PIO cycles at [`crate::PIO_MAX_HZ`] or slower, so 16 cycles
-/// are at least 106 ns.
+/// are at least 102.5 ns.
 ///
 /// Side-set is optional, so that instructions the CPU forces into a state
 /// machine (the jump to the program start when it is configured, `set pins`

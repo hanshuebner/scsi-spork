@@ -24,7 +24,7 @@ The concurrency group `hil-rig` queues runs; a running job always finishes.
 it reads the controller's chip ID over SWD and flashes the matching build
 from FWDIR (the RP2040 or the RP2350 firmware; the workflow builds both),
 so the suite runs whether a Pico or a Pico 2 sits on the board. The RAM
-disk at ID 3 has 512 sectors on the RP2350 and 128 on the RP2040; the
+disk at ID 3 has 256 sectors on the RP2350 and 128 on the RP2040; the
 data checks and the ext2 round trip scale with it, and throughput is
 reported at the largest request size that fits. `smoke.sh ELF OUTDIR`
 flashes the given ELF. The suite then:
@@ -34,7 +34,7 @@ flashes the given ELF. The suite then:
 | Rig health | `smoke.sh` | tools present, probe on USB, probe not in use, sudo for the helper, host0 is `aic7xxx` |
 | Flash | `flash.sh` | `probe-rs download` and `reset` |
 | Log | `rtt.sh` | defmt over RTT (`probe-rs attach`) into `rtt.log`, stopped at the end |
-| Attach | `rescan.sh` | ID 3 removed and rescanned; vendor QUANTUM, 512 sectors |
+| Attach | `rescan.sh` | ID 3 removed and rescanned; vendor QUANTUM, the RAM disk size of the chip |
 | INQUIRY, READ CAPACITY | `sg_inq`, `sg_readcap` | vendor, last LBA 511, 512-byte blocks |
 | Data integrity | `dd` with O_DIRECT | 5 × 256 KiB random write and read back at `min_period` 50, 100 and 200 ns |
 | ext2 round trip | `mkfs.ext2`, mount, `e2fsck -f -n` | files written, fsck clean, contents identical after remount |

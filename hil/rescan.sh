@@ -1,7 +1,7 @@
 #!/bin/bash
 # rescan.sh: removes SCSI ID 3 from Linux, scans it again and prints the
 # block device (sdX) when ID 3 is the emulated disk (vendor QUANTUM,
-# 512 sectors).
+# the RAM disk size in EXPECT_SECTORS).
 set -u
 . "$(dirname "$0")/lib.sh"
 

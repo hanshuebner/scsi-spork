@@ -48,7 +48,7 @@ const RAMDISK_ID: u8 = 3;
 #[cfg(feature = "rp2040")]
 const RAMDISK_BYTES: usize = 64 * 1024;
 #[cfg(feature = "rp2350")]
-const RAMDISK_BYTES: usize = 256 * 1024;
+const RAMDISK_BYTES: usize = 128 * 1024;
 
 /// Zero-initialized in place, so the image never passes through the stack.
 /// Highest SD clock in high speed.
@@ -117,17 +117,46 @@ fn fast_ram_init() {
     cortex_m::asm::isb();
 }
 
+/// The system clock: 150 MHz on the RP2350, where the Fast-20 period 18
+/// (72 ns) is exactly 11 PIO cycles (OQ-PLT-12); the base clock of PLT-040,
+/// 203.2 MHz, on the RP2040 (12 MHz / 3 × 254 / (5 × 1), VCO 1016 MHz, core
+/// at 1.15 V).
+fn clock_config() -> embassy_rp::config::Config {
+    #[cfg(feature = "rp2350")]
+    let config = embassy_rp::config::Config::default();
+    #[cfg(feature = "rp2040")]
+    let config = {
+        use embassy_rp::clocks::{ClockConfig, CoreVoltage, PllConfig};
+        let mut clocks = ClockConfig::crystal(12_000_000);
+        if let Some(xosc) = &mut clocks.xosc {
+            xosc.sys_pll = Some(PllConfig {
+                refdiv: 3,
+                fbdiv: 254,
+                post_div1: 5,
+                post_div2: 1,
+            });
+        }
+        clocks.core_voltage = CoreVoltage::V1_15;
+        embassy_rp::config::Config::new(clocks)
+    };
+    config
+}
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     fast_ram_init();
     #[cfg(feature = "rp2350")]
     stack::guard();
-    let p = embassy_rp::init(Default::default());
+    let p = embassy_rp::init(clock_config());
     log_info!(
         "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT")
+    );
+    log_info!(
+        "System clock {} kHz",
+        embassy_rp::clocks::clk_sys_freq() / 1000
     );
 
     let mut phy = V2TargetPhy::new(

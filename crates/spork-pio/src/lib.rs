@@ -14,8 +14,9 @@ pub use pio::Program;
 pub const PROGRAM_SIZE: usize = 32;
 
 /// Highest PIO clock the program delays are written for; the firmware
-/// divides the system clock down to at most this.
-pub const PIO_MAX_HZ: u32 = 150_000_000;
+/// divides the system clock down to at most this. It covers 155.25 MHz
+/// undivided (16 cycles are at least 102.5 ns).
+pub const PIO_MAX_HZ: u32 = 156_000_000;
 
 /// Shift register settings.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

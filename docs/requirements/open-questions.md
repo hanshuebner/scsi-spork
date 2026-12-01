@@ -223,6 +223,13 @@ Questions raised while implementing, with the source that resolved them.
   SCSI IDs, counts and sizes print in decimal for readability. Resolved
   that way.
 
+- OQ-PLT-12 (PLT-040): the RP2350's base clock. At 155.25 MHz the
+  Fast-20 period 18 (72 ns) is 11.2 PIO cycles; REQ timing rounds up to
+  12 cycles (77 ns) and 256 KiB reads on the 2940UW drop from 12.5 to
+  12.2 MB/s, while SD reads gain 3 % (25.9 MHz). At 150 MHz period 18 is
+  exactly 11 cycles. Resolved: the RP2350 runs at 150 MHz; the RP2040 runs
+  at PLT-040's 203.2 MHz.
+
 ## Product decisions
 
 Decided 2026-12-01: each recommendation below is adopted. Questions whose
