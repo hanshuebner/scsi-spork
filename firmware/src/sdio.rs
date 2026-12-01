@@ -504,11 +504,36 @@ impl<'d> Sdio<'d> {
             true,
         );
 
+        // A block is complete once its two CRC words are in; blocks are
+        // checked as they complete, while later ones arrive.
+        let crc_ok = |i: usize, data: &[u8]| {
+            // SAFETY: DMA has written block `i`'s CRC words.
+            let (hi, lo) = unsafe {
+                (
+                    crcs.add(2 * i).read_volatile(),
+                    crcs.add(2 * i + 1).read_volatile(),
+                )
+            };
+            let mut bytes = [0u8; 8];
+            bytes[..4].copy_from_slice(&hi.to_le_bytes());
+            bytes[4..].copy_from_slice(&lo.to_le_bytes());
+            crc16x4(data) == u64::from_be_bytes(bytes)
+        };
+        let mut checked = 0;
+        let mut crc_failed = false;
         let mut r = self.command_sync(frame, Resp::Short, out);
         if r.is_ok() {
             let deadline = Instant::now() + READ_TIMEOUT * (blocks as u32).min(10);
-            let end = crcs as u32 + 8 * blocks as u32;
-            while pac::DMA.ch(CRC).write_addr().read() != end {
+            loop {
+                let done = (pac::DMA.ch(CRC).write_addr().read() - crcs as u32) as usize / 8;
+                while checked < done {
+                    compiler_fence(Ordering::SeqCst);
+                    crc_failed |= !crc_ok(checked, &buf[checked * block..(checked + 1) * block]);
+                    checked += 1;
+                }
+                if done == blocks {
+                    break;
+                }
                 if timed_out(deadline) {
                     r = Err(BusError::Timeout);
                     break;
@@ -523,21 +548,8 @@ impl<'d> Sdio<'d> {
             self.wait_not_busy()?;
         }
         r?;
-        compiler_fence(Ordering::SeqCst);
-        for (i, data) in buf.chunks(block).enumerate() {
-            // SAFETY: DMA has finished writing the CRC words.
-            let (hi, lo) = unsafe {
-                (
-                    crcs.add(2 * i).read_volatile(),
-                    crcs.add(2 * i + 1).read_volatile(),
-                )
-            };
-            let mut bytes = [0u8; 8];
-            bytes[..4].copy_from_slice(&hi.to_le_bytes());
-            bytes[4..].copy_from_slice(&lo.to_le_bytes());
-            if crc16x4(data) != u64::from_be_bytes(bytes) {
-                return Err(BusError::DataCrc);
-            }
+        if crc_failed {
+            return Err(BusError::DataCrc);
         }
         Ok(())
     }

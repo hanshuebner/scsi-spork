@@ -443,9 +443,11 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
                     .await
                     .map_err(|e| read_error(e, at / bs))?;
             } else {
-                let (sent, read) = join(
-                    data.data_in(&cur[..len]),
+                // The image read goes first: it starts its transfer before
+                // the bus send takes over.
+                let (read, sent) = join(
                     image.read(at, &mut next[..next_len]),
+                    data.data_in(&cur[..len]),
                 )
                 .await;
                 sent?;
