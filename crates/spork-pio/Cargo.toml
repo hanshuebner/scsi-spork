@@ -1,0 +1,15 @@
+[package]
+name = "spork-pio"
+description = "PIO programs of the scsi-spork bus PHYs, with their state machine settings and board pins"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pio = "0.3"
+
+[dev-dependencies]
+pio-sim = { path = "../pio-sim" }
+scsi-core.workspace = true

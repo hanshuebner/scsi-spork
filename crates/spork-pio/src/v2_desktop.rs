@@ -1,0 +1,158 @@
+//! BlueSCSI v2 Desktop 50-pin board, October 2023 design
+//! (`hardware/bluescsi-v2-desktop-50`), with a Pico-footprint module.
+//!
+//! Pin functions as wired in the KiCad netlist. Control lines go through
+//! 74LVT125 buffers. A GPIO marked "driver input" feeds a buffer whose output
+//! drives the bus line; a receiver output feeds a GPIO through 1 kΩ, so the
+//! GPIO reads the receiver while it is an input and overrides it while it is
+//! an output.
+//!
+//! `OBSY` is the role switch: low asserts BSY and enables the IO, REQ, CD and
+//! MSG drivers and the ATN receiver; high enables the IO, REQ, CD and MSG
+//! receivers and the ACK driver. See `docs/hardware/mixed-initiator-target.md`.
+//!
+//! Jumpers: the boards in use are set up for target mode, J10 connecting the
+//! SEL receiver to GPIO 18 and J11 open (ACK driver disconnected). Initiator
+//! mode needs J10 on the C/D receiver and J11 closed.
+
+/// DB0–DB7 on GPIO 0–7, DBP on GPIO 8, through 1 kΩ to the data transceivers.
+pub const DATA_BASE: u8 = 0;
+pub const DATA_COUNT: u8 = 9;
+
+/// Data transceiver direction: high drives the bus.
+pub const DATA_DIR: u8 = 9;
+
+/// SD card: SDIO clock, command and data 0–3 (D3 is chip select in SPI mode).
+pub const SD_CLK: u8 = 10;
+pub const SD_CMD: u8 = 11;
+pub const SD_D0: u8 = 12;
+
+/// I²C to the expansion connector, with 4.7 kΩ pull-ups.
+pub const I2C_SDA: u8 = 16;
+pub const I2C_SCL: u8 = 17;
+
+/// CD driver input; also the receiver selected by jumper J10: C/D receiver
+/// (pins 1–2) or SEL receiver (pins 2–3).
+pub const OCD_ISEL: u8 = 18;
+/// REQ driver input and REQ receiver.
+pub const OREQ_IREQ: u8 = 19;
+/// MSG driver input and BSY receiver.
+pub const OMSG_IBSY: u8 = 20;
+/// SEL driver, asserted by driving low (input and enable of the buffer), and
+/// RST receiver, enabled by RST itself. Pulled up by 4.7 kΩ.
+pub const OSEL_IRST: u8 = 21;
+/// IO driver input and IO receiver.
+pub const OIO_IIO: u8 = 22;
+/// ACK driver input (reaches the bus through jumper J11) and ACK receiver.
+pub const OACK_IACK: u8 = 26;
+/// BSY driver and role switch, asserted low. Pulled up by 4.7 kΩ.
+pub const OBSY: u8 = 27;
+/// ATN receiver (enabled while BSY is asserted) and MSG receiver (enabled
+/// while BSY is released).
+pub const IATN_IMSG: u8 = 28;
+
+/// Target-mode programs, for the board jumpered with J10 on SEL.
+///
+/// Delays count PIO cycles at [`crate::PIO_MAX_HZ`] or slower, so 16 cycles
+/// are at least 106 ns.
+pub mod target {
+    use super::*;
+    use crate::{Shift, SmProgram};
+
+    /// Sends one byte per TX FIFO word: bits 0–8 are the levels of DB0–DB7
+    /// and DBP (`scsi_core::bus::to_levels`). Data is set up 16 cycles before
+    /// REQ is asserted (TGT-25); REQ is released when ACK is seen asserted,
+    /// and the next byte waits for ACK to be released. The state machine
+    /// stalls on the empty FIFO after the last ACK is released.
+    pub fn send() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".side_set 1",
+                ".wrap_target",
+                "    out pins, 9     side 1 [15]",
+                "    wait 0 gpio 26  side 0",
+                "    wait 1 gpio 26  side 1",
+                ".wrap",
+            )
+            .program,
+            out_pins: Some((DATA_BASE, DATA_COUNT)),
+            in_base: DATA_BASE,
+            side_set_base: Some(OREQ_IREQ),
+            jmp_pin: None,
+            shift_in: Shift::DEFAULT,
+            shift_out: Shift {
+                threshold: 9,
+                right: true,
+                auto: true,
+            },
+        }
+    }
+
+    /// Receives bytes: a TX FIFO word gives the byte count minus one, then
+    /// each byte asserts REQ, waits for ACK, samples DB0–DB7 and DBP 16
+    /// cycles later (TGT-26), releases REQ and waits for ACK to be released.
+    /// Each RX FIFO word holds the levels of one byte in bits 0–8.
+    pub fn receive() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".side_set 1",
+                ".wrap_target",
+                "    out x, 32       side 1",
+                "byte:",
+                "    wait 0 gpio 26  side 0",
+                "    nop             side 0 [15]",
+                "    in pins, 9      side 0",
+                "    wait 1 gpio 26  side 1",
+                "    jmp x-- byte    side 1",
+                ".wrap",
+            )
+            .program,
+            out_pins: None,
+            in_base: DATA_BASE,
+            side_set_base: Some(OREQ_IREQ),
+            jmp_pin: None,
+            shift_in: Shift {
+                threshold: 9,
+                right: false,
+                auto: true,
+            },
+            shift_out: Shift {
+                threshold: 32,
+                right: true,
+                auto: true,
+            },
+        }
+    }
+
+    /// Watches for selection (TGT-10, TGT-12): SEL (GPIO 18) asserted while
+    /// BSY (GPIO 20, the jump pin) is released. DB0–DB7 are sampled 16
+    /// cycles later and pushed as one RX FIFO word (levels in bits 0–7),
+    /// once per assertion of SEL.
+    pub fn select() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".wrap_target",
+                "idle:",
+                "    wait 0 gpio 18",
+                "    jmp pin latch",
+                "    jmp idle",
+                "latch:",
+                "    nop [15]",
+                "    in pins, 8",
+                "    wait 1 gpio 18",
+                ".wrap",
+            )
+            .program,
+            out_pins: None,
+            in_base: DATA_BASE,
+            side_set_base: None,
+            jmp_pin: Some(OMSG_IBSY),
+            shift_in: Shift {
+                threshold: 8,
+                right: false,
+                auto: true,
+            },
+            shift_out: Shift::DEFAULT,
+        }
+    }
+}

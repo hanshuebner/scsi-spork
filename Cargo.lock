@@ -1031,6 +1031,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pio-sim"
+version = "0.1.0"
+dependencies = [
+ "pio",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1321,7 +1328,17 @@ dependencies = [
  "portable-atomic",
  "scsi-core",
  "scsi-target",
+ "spork-pio",
  "static_cell",
+]
+
+[[package]]
+name = "spork-pio"
+version = "0.1.0"
+dependencies = [
+ "pio",
+ "pio-sim",
+ "scsi-core",
 ]
 
 [[package]]

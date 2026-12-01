@@ -1,7 +1,18 @@
 [workspace]
 resolver = "3"
-members = ["crates/scsi-core", "crates/scsi-target", "firmware"]
-default-members = ["crates/scsi-core", "crates/scsi-target"]
+members = [
+    "crates/pio-sim",
+    "crates/scsi-core",
+    "crates/scsi-target",
+    "crates/spork-pio",
+    "firmware",
+]
+default-members = [
+    "crates/pio-sim",
+    "crates/scsi-core",
+    "crates/scsi-target",
+    "crates/spork-pio",
+]
 
 [workspace.package]
 version = "0.1.0"
@@ -13,6 +24,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 scsi-core = { path = "crates/scsi-core" }
 scsi-target = { path = "crates/scsi-target" }
+spork-pio = { path = "crates/spork-pio" }
 defmt = "1.0"
 heapless = "0.9"
 embassy-futures = "0.1"

@@ -24,7 +24,10 @@ lands.
      SEL-release timeout, asynchronous send and receive with parity through
      PIO and DMA, phase-line switching, RST sensing with glitch filter in
      all three BRD-1a modes, 5 s no-progress timeout. `firmware/src/ramdisk.rs`
-     is a 32 KiB RAM disk on ID 3 for bring-up.
+     is a 32 KiB RAM disk on ID 3 for bring-up. The PIO programs live in
+     `crates/spork-pio` and are tested in the PIO simulator (`crates/pio-sim`)
+     for byte and parity transfer, data setup before REQ, sampling after
+     ACK, handshake order, FIFO starvation and selection latching.
    - Open: first run on the board and logic-analyzer measurements of
      selection response, data setup before REQ and sampling after ACK;
      synchronous DATA IN/OUT and the TGT-38 floors (targets stay

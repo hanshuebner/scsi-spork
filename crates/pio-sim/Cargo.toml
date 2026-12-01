@@ -1,0 +1,12 @@
+[package]
+name = "pio-sim"
+description = "Cycle-level simulator of the RP2040/RP2350 PIO for host tests of PIO programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+pio = "0.3"

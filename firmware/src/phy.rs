@@ -1,7 +1,8 @@
 //! Target-mode bus PHY of the BlueSCSI v2 Desktop board
 //! (`board::v2_desktop`), jumpered for target mode (J10 on SEL, J11 open).
 //!
-//! PIO0 runs three state machines:
+//! PIO0 runs the three programs of `spork_pio::v2_desktop::target`, which
+//! the host tests run in the PIO simulator:
 //!
 //! - SM0 sends bytes to the initiator (DATA IN, STATUS, MESSAGE IN): it puts
 //!   a byte with parity on DB0–DB7/DBP, asserts REQ after the data setup
@@ -47,17 +48,16 @@ use embassy_rp::peripherals::{
     PIN_0, PIN_1, PIN_2, PIN_3, PIN_4, PIN_5, PIN_6, PIN_7, PIN_8, PIN_9, PIN_17, PIN_18, PIN_19,
     PIN_20, PIN_21, PIN_22, PIN_26, PIN_27, PIN_28, PIO0,
 };
-use embassy_rp::pio::program::pio_asm;
-use embassy_rp::pio::{Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine};
+use embassy_rp::pio::{
+    Common, Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
+};
 use embassy_time::{Duration, Timer};
 use fixed::FixedU32;
 use scsi_core::bus;
 use scsi_target::{BusError, Phase, TargetPhy};
+use spork_pio::{PIO_MAX_HZ, Shift, SmProgram};
 
 use crate::board::v2_desktop as pins;
-
-/// Highest PIO clock the program delays are written for.
-pub const PIO_MAX_HZ: u32 = 150_000_000;
 
 /// A phase transfer that makes no progress for this long fails (TGT-30).
 const NO_PROGRESS: Duration = Duration::from_secs(5);
@@ -201,88 +201,27 @@ impl<'d> V2TargetPhy<'d> {
         let sys_hz = embassy_rp::clocks::clk_sys_freq();
         let divider = FixedU32::from_num(sys_hz.div_ceil(PIO_MAX_HZ).max(1));
 
-        // TGT-25: 16 cycles of data setup (≥ 100 ns at 150 MHz) before REQ.
-        let send_prog = pio_asm!(
-            ".side_set 1",
-            ".wrap_target",
-            "    out pins, 9     side 1 [15]",
-            "    wait 0 gpio 26  side 0",
-            "    wait 1 gpio 26  side 1",
-            ".wrap",
+        let send_cfg = configure(
+            &mut common,
+            &pins::target::send(),
+            &data_refs,
+            &req,
+            divider,
         );
-        // TGT-26: sample 16 cycles (≥ 100 ns) after ACK is seen. X counts
-        // the bytes of the phase minus one.
-        let recv_prog = pio_asm!(
-            ".side_set 1",
-            ".wrap_target",
-            "    out x, 32       side 1",
-            "byte:",
-            "    wait 0 gpio 26  side 0",
-            "    nop             side 0 [15]",
-            "    in pins, 9      side 0",
-            "    wait 1 gpio 26  side 1",
-            "    jmp x-- byte    side 1",
-            ".wrap",
+        let recv_cfg = configure(
+            &mut common,
+            &pins::target::receive(),
+            &data_refs,
+            &req,
+            divider,
         );
-        // TGT-10/12: SEL (GPIO 18) asserted with BSY (jump pin GPIO 20)
-        // released; the data bus is sampled after it settles and pushed
-        // once per assertion of SEL.
-        let sel_prog = pio_asm!(
-            ".wrap_target",
-            "idle:",
-            "    wait 0 gpio 18",
-            "    jmp pin latch",
-            "    jmp idle",
-            "latch:",
-            "    nop [15]",
-            "    in pins, 8",
-            "    wait 1 gpio 18",
-            ".wrap",
+        let sel_cfg = configure(
+            &mut common,
+            &pins::target::select(),
+            &data_refs,
+            &req,
+            divider,
         );
-        let send_prog = common.load_program(&send_prog.program);
-        let recv_prog = common.load_program(&recv_prog.program);
-        let sel_prog = common.load_program(&sel_prog.program);
-
-        let mut send_cfg = Config::default();
-        send_cfg.use_program(&send_prog, &[&req]);
-        send_cfg.set_out_pins(&data_refs);
-        send_cfg.shift_out = ShiftConfig {
-            threshold: 9,
-            direction: ShiftDirection::Right,
-            auto_fill: true,
-        };
-        send_cfg.clock_divider = divider;
-
-        let mut recv_cfg = Config::default();
-        recv_cfg.use_program(&recv_prog, &[&req]);
-        recv_cfg.set_in_pins(&data_refs);
-        recv_cfg.shift_in = ShiftConfig {
-            threshold: 9,
-            direction: ShiftDirection::Left,
-            auto_fill: true,
-        };
-        recv_cfg.shift_out = ShiftConfig {
-            threshold: 32,
-            direction: ShiftDirection::Right,
-            auto_fill: true,
-        };
-        recv_cfg.clock_divider = divider;
-
-        let mut sel_cfg = Config::default();
-        sel_cfg.use_program(&sel_prog, &[]);
-        sel_cfg.set_in_pins(&data_refs[..8]);
-        sel_cfg.shift_in = ShiftConfig {
-            threshold: 8,
-            direction: ShiftDirection::Left,
-            auto_fill: true,
-        };
-        // The jump pin is GPIO 20, which stays an SIO pin (MSG driver input).
-        let mut exec = sel_cfg.get_exec();
-        exec.jmp_pin = pins::OMSG_IBSY;
-        // SAFETY: only the jump pin changes; wrap and side-set settings come
-        // from `use_program`.
-        unsafe { sel_cfg.set_exec(exec) };
-        sel_cfg.clock_divider = divider;
 
         send.set_config(&send_cfg);
         recv.set_config(&recv_cfg);
@@ -560,6 +499,56 @@ impl TargetPhy for V2TargetPhy<'_> {
         self.release_signals();
         // TGT-8: 800 ns before selections count again.
         asm::delay(8 * self.cycles_100ns);
+    }
+}
+
+/// Loads `p` and builds its state machine configuration. `data` are the
+/// PIO pins of DB0–DB7 and DBP (GPIO 0–8).
+fn configure<'d>(
+    common: &mut Common<'d, PIO0>,
+    p: &SmProgram,
+    data: &[&Pin<'d, PIO0>; 9],
+    req: &Pin<'d, PIO0>,
+    divider: FixedU32<fixed::types::extra::U8>,
+) -> Config<'d, PIO0> {
+    let loaded = common.load_program(&p.program);
+    let mut cfg = Config::default();
+    match p.side_set_base {
+        Some(base) => {
+            assert_eq!(base, req.pin(), "side-set drives REQ");
+            cfg.use_program(&loaded, &[req]);
+        }
+        None => cfg.use_program(&loaded, &[]),
+    }
+    let from = usize::from(pins::DATA_BASE);
+    if let Some((base, count)) = p.out_pins {
+        let first = usize::from(base) - from;
+        cfg.set_out_pins(&data[first..first + usize::from(count)]);
+    }
+    cfg.set_in_pins(&data[usize::from(p.in_base) - from..]);
+    if let Some(pin) = p.jmp_pin {
+        // The jump pin may be an SIO pin (GPIO 20 is the MSG driver input).
+        let mut exec = cfg.get_exec();
+        exec.jmp_pin = pin;
+        // SAFETY: only the jump pin changes; wrap and side-set settings come
+        // from `use_program`.
+        unsafe { cfg.set_exec(exec) };
+    }
+    cfg.shift_in = shift(p.shift_in);
+    cfg.shift_out = shift(p.shift_out);
+    cfg.clock_divider = divider;
+    cfg
+}
+
+fn shift(s: Shift) -> ShiftConfig {
+    ShiftConfig {
+        threshold: s.threshold,
+        direction: if s.right {
+            ShiftDirection::Right
+        } else {
+            ShiftDirection::Left
+        },
+        auto_fill: s.auto,
     }
 }
 

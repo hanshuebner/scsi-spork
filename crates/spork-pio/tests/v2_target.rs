@@ -1,0 +1,449 @@
+//! The v2 Desktop target-mode PIO programs in the PIO simulator, against a
+//! simulated initiator (docs/requirements/target-core.md, sections 3 and 5).
+//!
+//! One simulator cycle is one PIO clock at `PIO_MAX_HZ` (6.67 ns). Pad
+//! levels are active low like the bus: an asserted line reads 0.
+
+use pio_sim::{Loaded, Pio, SmConfig};
+use scsi_core::bus;
+use spork_pio::v2_desktop::{OACK_IACK, OCD_ISEL, OMSG_IBSY, OREQ_IREQ, target};
+use spork_pio::{Shift, SmProgram};
+
+const REQ: u32 = 1 << OREQ_IREQ;
+const ACK: u32 = 1 << OACK_IACK;
+const SEL: u32 = 1 << OCD_ISEL;
+const BSY: u32 = 1 << OMSG_IBSY;
+const DATA: u32 = bus::WORD_MASK as u32;
+const IDLE: u32 = u32::MAX;
+
+/// Cycles at 150 MHz covering `ns`, rounded up.
+const fn cycles(ns: u64) -> u64 {
+    (ns * 150).div_ceil(1000)
+}
+
+fn shift(s: Shift) -> pio_sim::Shift {
+    pio_sim::Shift {
+        threshold: s.threshold,
+        right: s.right,
+        auto: s.auto,
+    }
+}
+
+/// Loads `p` and builds the state machine configuration from its settings,
+/// as the firmware does.
+fn load(pio: &mut Pio, p: &SmProgram) -> (Loaded, SmConfig) {
+    let l = pio.load(&p.program);
+    let mut c = l.config();
+    if let Some((base, count)) = p.out_pins {
+        c.out_base = base;
+        c.out_count = count;
+    }
+    c.in_base = p.in_base;
+    c.side_set_base = p.side_set_base.unwrap_or(0);
+    c.jmp_pin = p.jmp_pin.unwrap_or(0);
+    c.shift_in = shift(p.shift_in);
+    c.shift_out = shift(p.shift_out);
+    (l, c)
+}
+
+fn asserted(pads: u32, line: u32) -> bool {
+    pads & line == 0
+}
+
+/// An initiator answering REQ with ACK, with configurable reaction times.
+struct Initiator {
+    /// Cycles from seeing REQ asserted to asserting ACK.
+    ack_after_req: u64,
+    /// Cycles from seeing REQ released to releasing ACK.
+    release_after_req: u64,
+    /// Bytes to send in an initiator-to-target phase.
+    to_target: Vec<u8>,
+    /// Bytes latched on REQ in a target-to-initiator phase.
+    received: Vec<u8>,
+    parity_errors: usize,
+    ack: bool,
+    data: Option<u16>,
+    pending: Option<(u64, bool)>,
+    req_seen: bool,
+}
+
+impl Initiator {
+    fn new(ack_after_req: u64, release_after_req: u64) -> Self {
+        Initiator {
+            ack_after_req,
+            release_after_req,
+            to_target: Vec::new(),
+            received: Vec::new(),
+            parity_errors: 0,
+            ack: false,
+            data: None,
+            pending: None,
+            req_seen: false,
+        }
+    }
+
+    /// External levels this cycle, given the pads of this cycle.
+    fn step(&mut self, now: u64, pads: u32, target_drives_data: bool) -> u32 {
+        let req = asserted(pads, REQ);
+        if req && !self.req_seen {
+            self.req_seen = true;
+            if target_drives_data {
+                let levels = (pads & DATA) as u16;
+                match bus::from_levels(levels) {
+                    Some(b) => self.received.push(b),
+                    None => self.parity_errors += 1,
+                }
+            }
+            self.pending = Some((now + self.ack_after_req, true));
+        } else if !req && self.req_seen {
+            self.req_seen = false;
+            self.pending = Some((now + self.release_after_req, false));
+        }
+        if let Some((at, ack)) = self.pending {
+            if now >= at {
+                self.pending = None;
+                self.ack = ack;
+                if !target_drives_data {
+                    // Data appears together with ACK (no setup at all) and
+                    // turns to garbage when ACK is released.
+                    self.data = if ack {
+                        let b = self.to_target.remove(0);
+                        Some(bus::to_levels(b))
+                    } else {
+                        Some(0x0A5)
+                    };
+                }
+            }
+        }
+        let mut ext = IDLE;
+        if self.ack {
+            ext &= !ACK;
+        }
+        if let Some(d) = self.data {
+            ext = (ext & !DATA) | u32::from(d);
+        }
+        ext
+    }
+}
+
+/// Pads of every cycle.
+struct Trace(Vec<u32>);
+
+impl Trace {
+    fn edges(&self, line: u32, to_asserted: bool) -> Vec<usize> {
+        self.0
+            .windows(2)
+            .enumerate()
+            .filter(|(_, w)| {
+                asserted(w[0], line) != to_asserted && asserted(w[1], line) == to_asserted
+            })
+            .map(|(i, _)| i + 1)
+            .collect()
+    }
+}
+
+/// Runs SM0 with the send program: `feed_every` cycles between TX FIFO
+/// writes models a slow DMA. Returns the initiator, the trace and the cycle
+/// at which the firmware's completion test (TX FIFO empty and TXSTALL set,
+/// checked after the last word was written) first passed.
+fn run_send(bytes: &[u8], ini: Initiator, feed_every: u64) -> (Initiator, Trace, Option<usize>) {
+    let mut pio = Pio::new();
+    let (l, cfg) = load(&mut pio, &target::send());
+    pio.set_pins(REQ, true);
+    pio.set_pindirs(REQ | DATA, true);
+    pio.start(0, cfg, l.origin);
+    let mut ini = ini;
+    let mut trace = Vec::new();
+    let mut next = 0;
+    let mut done_at = None;
+    let mut fed_all = false;
+    for now in 0..200_000u64 {
+        if next < bytes.len()
+            && now % feed_every == 0
+            && pio.push(0, u32::from(bus::LEVELS[usize::from(bytes[next])]))
+        {
+            next += 1;
+            if next == bytes.len() {
+                fed_all = true;
+                let _ = pio.take_tx_stall(0);
+            }
+        } else if fed_all && done_at.is_none() && pio.tx_level(0) == 0 && pio.take_tx_stall(0) {
+            done_at = Some(now as usize);
+        }
+        let pads = pio.pads(IDLE);
+        let ext = ini.step(now, pads, true);
+        trace.push(pio.pads(ext));
+        pio.step(ext);
+        if done_at.is_some() {
+            break;
+        }
+    }
+    (ini, Trace(trace), done_at)
+}
+
+#[test]
+fn tgt_25_send_delivers_bytes_with_parity() {
+    let bytes: Vec<u8> = (0..=255).collect();
+    let (ini, _, done) = run_send(&bytes, Initiator::new(10, 10), 1);
+    assert_eq!(ini.received, bytes);
+    assert_eq!(ini.parity_errors, 0);
+    assert!(done.is_some());
+}
+
+#[test]
+fn tgt_25_send_sets_data_up_before_req() {
+    let bytes = [0x00, 0xFF, 0x55, 0xAA, 0x01];
+    let (_, trace, _) = run_send(&bytes, Initiator::new(5, 5), 1);
+    for fall in trace.edges(REQ, true) {
+        let data = trace.0[fall] & DATA;
+        let stable = trace.0[..fall]
+            .iter()
+            .rev()
+            .take_while(|&&p| p & DATA == data)
+            .count() as u64;
+        assert!(
+            stable >= cycles(100),
+            "data stable {stable} cycles before REQ"
+        );
+    }
+}
+
+#[test]
+fn tgt_25_send_holds_data_and_req_until_ack() {
+    let bytes = [0x12, 0x34, 0x56];
+    let (_, trace, _) = run_send(&bytes, Initiator::new(40, 3), 1);
+    let falls = trace.edges(REQ, true);
+    let rises = trace.edges(REQ, false);
+    let acks = trace.edges(ACK, true);
+    let ack_releases = trace.edges(ACK, false);
+    assert_eq!(falls.len(), 3);
+    for i in 0..3 {
+        assert!(rises[i] > acks[i], "REQ released after ACK asserted");
+        let data = trace.0[falls[i]] & DATA;
+        assert!(
+            trace.0[falls[i]..=rises[i]]
+                .iter()
+                .all(|&p| p & DATA == data),
+            "data held while REQ is asserted"
+        );
+        if i + 1 < 3 {
+            // The next byte goes on the bus only after ACK is released.
+            let change = (rises[i]..falls[i + 1])
+                .find(|&c| trace.0[c] & DATA != data)
+                .unwrap();
+            assert!(change > ack_releases[i]);
+        }
+    }
+}
+
+#[test]
+fn tgt_25_send_survives_a_slow_fifo_feed() {
+    let bytes: Vec<u8> = (0..40u8).map(|i| i.wrapping_mul(7)).collect();
+    let (ini, _, done) = run_send(&bytes, Initiator::new(2, 2), 150);
+    assert_eq!(ini.received, bytes);
+    assert!(done.is_some());
+}
+
+#[test]
+fn tgt_22_send_completes_only_after_the_last_ack_is_released() {
+    for slow_ack in [1, 50, 2000] {
+        let (_, trace, done) = run_send(&[0xC3, 0x3C], Initiator::new(3, slow_ack), 1);
+        let last_release = *trace.edges(ACK, false).last().unwrap();
+        assert!(done.unwrap() > last_release, "ACK release delay {slow_ack}");
+    }
+}
+
+/// Runs SM1 with the receive program over `phases` (byte counts pushed one
+/// after the other). `pull_every` models a slow DMA reading the RX FIFO.
+fn run_receive(
+    bytes: &[u8],
+    phases: &[usize],
+    ini: Initiator,
+    pull_every: u64,
+) -> (Vec<u16>, Trace) {
+    let mut pio = Pio::new();
+    let (l, cfg) = load(&mut pio, &target::receive());
+    pio.set_pins(REQ, true);
+    pio.set_pindirs(REQ, true);
+    pio.start(1, cfg, l.origin);
+    let mut ini = ini;
+    ini.to_target = bytes.to_vec();
+    let mut words = Vec::new();
+    let mut trace = Vec::new();
+    let mut phase = 0;
+    let mut expected = 0;
+    for now in 0..200_000u64 {
+        if words.len() == expected && phase < phases.len() {
+            pio.push(1, phases[phase] as u32 - 1);
+            expected += phases[phase];
+            phase += 1;
+        }
+        if now % pull_every == 0 {
+            if let Some(w) = pio.pull(1) {
+                words.push(w as u16);
+            }
+        }
+        let ext = ini.step(now, pio.pads(IDLE), false);
+        trace.push(pio.pads(ext));
+        pio.step(ext);
+        if phase == phases.len() && words.len() == expected && now > 0 && trace.len() > 1000 {
+            break;
+        }
+    }
+    (words, Trace(trace))
+}
+
+#[test]
+fn tgt_26_receive_samples_bytes_and_parity() {
+    let bytes: Vec<u8> = (0..=255).rev().collect();
+    let (words, _) = run_receive(&bytes, &[256], Initiator::new(4, 4), 1);
+    let expected: Vec<u16> = bytes.iter().map(|&b| bus::to_levels(b)).collect();
+    assert_eq!(words, expected);
+}
+
+#[test]
+fn tgt_26_receive_samples_after_ack_without_initiator_setup() {
+    // The initiator puts data on the bus in the same cycle as ACK; the
+    // target still samples valid data, and releases REQ only after that.
+    let bytes = [0x81, 0x7E, 0x00];
+    let (words, trace) = run_receive(&bytes, &[3], Initiator::new(20, 2), 1);
+    assert_eq!(words, bytes.map(bus::to_levels));
+    let acks = trace.edges(ACK, true);
+    let rises = trace.edges(REQ, false);
+    for (a, r) in acks.iter().zip(&rises) {
+        assert!(
+            (r - a) as u64 >= cycles(100),
+            "REQ held {} cycles after ACK",
+            r - a
+        );
+    }
+}
+
+#[test]
+fn tgt_26_receive_requests_exactly_the_byte_count() {
+    // A CDB read as first byte, then the rest: two counts, one REQ per byte.
+    let cdb = [0x12, 0x00, 0x00, 0x00, 0x24, 0x00];
+    let (words, trace) = run_receive(&cdb, &[1, 5], Initiator::new(3, 3), 1);
+    assert_eq!(words, cdb.map(bus::to_levels));
+    assert_eq!(trace.edges(REQ, true).len(), 6);
+    assert!(
+        !asserted(*trace.0.last().unwrap(), REQ),
+        "REQ released at the end"
+    );
+}
+
+#[test]
+fn tgt_26_receive_waits_for_ack_release_between_bytes() {
+    let bytes = [1, 2, 3, 4];
+    let (_, trace) = run_receive(&bytes, &[4], Initiator::new(3, 300), 1);
+    let falls = trace.edges(REQ, true);
+    let ack_releases = trace.edges(ACK, false);
+    for i in 1..falls.len() {
+        assert!(falls[i] > ack_releases[i - 1]);
+    }
+}
+
+#[test]
+fn tgt_26_receive_survives_a_slow_fifo_drain() {
+    let bytes: Vec<u8> = (0..32).map(|i| i * 5 + 1).collect();
+    let (words, _) = run_receive(&bytes, &[32], Initiator::new(2, 2), 400);
+    let expected: Vec<u16> = bytes.iter().map(|&b| bus::to_levels(b)).collect();
+    assert_eq!(words, expected);
+}
+
+/// Runs SM2 with the selection program; `bus(cycle)` gives the external
+/// levels. Returns the RX FIFO words with the cycle each was first seen.
+fn run_select(len: u64, bus: impl Fn(u64) -> u32) -> Vec<(u64, u8)> {
+    let mut pio = Pio::new();
+    let (l, cfg) = load(&mut pio, &target::select());
+    pio.start(2, cfg, l.origin);
+    let mut words = Vec::new();
+    for now in 0..len {
+        pio.step(bus(now));
+        while let Some(w) = pio.pull(2) {
+            words.push((now, bus::byte_of(w as u16)));
+        }
+    }
+    words
+}
+
+/// External levels with `ids` asserted on DB0–DB7 and the given control
+/// lines asserted.
+fn levels(ids: u8, sel: bool, bsy: bool) -> u32 {
+    let mut ext = IDLE & !u32::from(ids);
+    if sel {
+        ext &= !SEL;
+    }
+    if bsy {
+        ext &= !BSY;
+    }
+    ext
+}
+
+#[test]
+fn tgt_10_selection_after_arbitration_latches_both_ids() {
+    // Arbitration: BSY and own ID; then SEL; then the target ID is added;
+    // then BSY is released.
+    let words = run_select(2000, |t| match t {
+        0..100 => IDLE,
+        100..300 => levels(0x80, false, true),
+        300..400 => levels(0x80, true, true),
+        400..600 => levels(0x88, true, true),
+        _ => levels(0x88, true, false),
+    });
+    assert_eq!(words.len(), 1);
+    let (at, data) = words[0];
+    assert_eq!(data, 0x88);
+    assert!(at > 600, "latched after BSY is released");
+}
+
+#[test]
+fn tgt_11_single_initiator_selection_without_bsy() {
+    let words = run_select(1000, |t| match t {
+        0..100 => IDLE,
+        100..110 => levels(0x01, false, false),
+        _ => levels(0x01, true, false),
+    });
+    assert_eq!(words, vec![(words[0].0, 0x01)]);
+}
+
+#[test]
+fn tgt_12_short_sel_pulse_is_latched() {
+    // SEL and data together for 600 ns, then everything released.
+    let pulse = cycles(600);
+    let words = run_select(2000, |t| {
+        if (100..100 + pulse).contains(&t) {
+            levels(0x41, true, false)
+        } else {
+            IDLE
+        }
+    });
+    assert_eq!(words.len(), 1);
+    assert_eq!(words[0].1, 0x41);
+}
+
+#[test]
+fn tgt_12_data_settling_with_sel_is_latched() {
+    // The host asserts SEL first and the data bits 50 ns later.
+    let skew = cycles(50);
+    let words = run_select(2000, |t| match t {
+        0..100 => IDLE,
+        t if t < 100 + skew => levels(0x00, true, false),
+        _ => levels(0x24, true, false),
+    });
+    assert_eq!(words[0].1, 0x24);
+}
+
+#[test]
+fn tgt_10_one_latch_per_sel_assertion() {
+    let words = run_select(10_000, |t| match t {
+        0..100 => IDLE,
+        100..5000 => levels(0x09, true, false),
+        5000..6000 => IDLE,
+        _ => levels(0x0A, true, false),
+    });
+    assert_eq!(
+        words.iter().map(|w| w.1).collect::<Vec<_>>(),
+        vec![0x09, 0x0A]
+    );
+}

@@ -6,6 +6,8 @@
 |---|---|---|
 | `crates/scsi-core` | `no_std`, host and MCU | Protocol vocabulary: status codes, sense data, CDB decoding, messages, INQUIRY data, mode page framing |
 | `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, dispatch to logical units |
+| `crates/spork-pio` | `no_std`, host and MCU | PIO programs of the bus PHYs with their state machine settings, and the board pin tables |
+| `crates/pio-sim` | host | Cycle-level PIO simulator; the tests of `spork-pio` run the programs in it against a simulated initiator |
 | `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
 
 Planned crates, added when their first code lands: device personalities
@@ -14,7 +16,9 @@ configuration parsing, initiator engine, trace format and decoder, a
 signal-level bus simulator, and a host CLI for traces and images.
 
 Everything above the PHY is `no_std` without an allocator and is tested on
-the host with `cargo test`. Only `firmware` touches hardware.
+the host with `cargo test`. The PIO programs are tested on the host in
+`pio-sim`; the CPU side of the PHY (sequencing, DMA, GPIO) is tested on the
+board. Only `firmware` touches hardware.
 
 ## Layering
 
