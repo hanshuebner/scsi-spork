@@ -21,6 +21,12 @@ pub trait BlockDevice {
 
     /// Writes `data.len() / 512` sectors starting at `lba`.
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Self::Error>;
+
+    /// Completes the writes so far; a device may hold a transfer open
+    /// across consecutive writes until this.
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 impl<T: BlockDevice> BlockDevice for &mut T {
@@ -36,5 +42,9 @@ impl<T: BlockDevice> BlockDevice for &mut T {
 
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Self::Error> {
         T::write(self, lba, data).await
+    }
+
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        T::flush(self).await
     }
 }

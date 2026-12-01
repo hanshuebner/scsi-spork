@@ -61,6 +61,18 @@ impl BlockDevice for SdHandle {
         }
         r
     }
+
+    #[allow(
+        clippy::await_holding_refcell_ref,
+        reason = "one task uses the card, one command at a time"
+    )]
+    async fn flush(&mut self) -> Result<(), Self::Error> {
+        let r = self.0.borrow_mut().flush().await;
+        if let Err(e) = r {
+            defmt::warn!("SD flush failed: {}", e);
+        }
+        r
+    }
 }
 
 /// Bytes the disks move per data phase call: large pieces keep the bus
@@ -145,6 +157,14 @@ impl ImageStore for Image {
             Image::Ram(i) => i.write(offset, data).await,
             Image::File(i) => i.write(offset, data).await,
             Image::Raw(i) => i.write(offset, data).await,
+        }
+    }
+
+    async fn flush(&mut self) -> Result<(), StoreError> {
+        match self {
+            Image::Ram(i) => i.flush().await,
+            Image::File(i) => i.flush().await,
+            Image::Raw(i) => i.flush().await,
         }
     }
 }

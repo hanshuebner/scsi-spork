@@ -75,16 +75,15 @@ impl ImageStore for Mem {
         d[o..o + data.len()].copy_from_slice(data);
         Ok(())
     }
+    async fn flush(&mut self) -> Result<(), StoreError> {
+        *self.flushes.borrow_mut() += 1;
+        Ok(())
+    }
 }
 
 impl TapeImage for Mem {
     async fn truncate(&mut self, len: u64) -> Result<(), StoreError> {
         self.data.borrow_mut().truncate(len as usize);
-        Ok(())
-    }
-
-    async fn flush(&mut self) -> Result<(), StoreError> {
-        *self.flushes.borrow_mut() += 1;
         Ok(())
     }
 }

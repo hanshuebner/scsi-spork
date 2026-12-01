@@ -39,8 +39,11 @@ pub const MAX_BLOCKS: usize = 256;
 
 static mut CRCS: [u32; 2 * MAX_BLOCKS] = [0; 2 * MAX_BLOCKS];
 static mut COUNT_WORD: u32 = 0;
-/// The CRC words of the block being written, sent by DMA right after its
-/// data: the card's clock runs on, so the stream must not pause.
+/// The words around the data of the block being written: the sender's
+/// count and the lead before it, the CRC after it. DMA sends header, data
+/// and CRC as one chain: the card's clock runs on, so the stream must not
+/// pause.
+static mut TX_HEAD: [u32; 2] = [0; 2];
 static mut TX_CRC: [u32; 2] = [0; 2];
 
 const CMD_SM: usize = 0;
@@ -566,21 +569,24 @@ impl<'d> Sdio<'d> {
     /// runs meanwhile.
     async fn write_blocks(
         &mut self,
-        frame: &[u8; 6],
-        out: &mut [u8; 17],
+        start: Option<(&[u8; 6], &mut [u8; 17])>,
         buf: &[u8],
         block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
     ) -> Result<(), BusError> {
         assert!(block % 4 == 0 && buf.len() % block == 0);
-        self.command_sync(frame, Resp::Short, out)?;
-        let status = u32::from_be_bytes([out[1], out[2], out[3], out[4]]);
-        if status & spork_sd::cmd::status::ERRORS != 0 {
-            return Err(BusError::Timeout);
+        if let Some((frame, out)) = start {
+            self.command_sync(frame, Resp::Short, out)?;
+            let status = u32::from_be_bytes([out[1], out[2], out[3], out[4]]);
+            if status & spork_sd::cmd::status::ERRORS != 0 {
+                return Err(BusError::Timeout);
+            }
         }
         // The receiver stays in status mode for the whole write: after each
         // token it waits for the sender's next IRQ.
-        self.start_rx(true);
+        if !buf.is_empty() {
+            self.start_rx(true);
+        }
         let mut blocks = buf.chunks(block).peekable();
         let mut crc = blocks.peek().map_or(0, |d| crc16x4(d));
         let mut r = Ok(());
@@ -612,11 +618,12 @@ impl<'d> Sdio<'d> {
         self.wait_not_busy_yielding().await?;
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         self.push(RX_SM, 7, deadline)?;
-        self.push(TX_SM, sd::tx_count(data.len()), deadline)?;
-        self.push(TX_SM, sd::TX_LEAD, deadline)?;
         let txf = pio().txf(TX_SM).as_ptr() as u32;
-        // SAFETY: DMA reads the CRC words only during this block.
-        unsafe { TX_CRC = [(crc >> 32) as u32, crc as u32] };
+        // SAFETY: DMA reads these words only during this block.
+        unsafe {
+            TX_HEAD = [sd::tx_count(data.len()), sd::TX_LEAD];
+            TX_CRC = [(crc >> 32) as u32, crc as u32];
+        }
         dma_setup(
             CRC,
             (&raw const TX_CRC) as u32,
@@ -639,6 +646,18 @@ impl<'d> Sdio<'d> {
             treq_tx(TX_SM),
             true,
             CRC,
+            false,
+        );
+        dma_setup(
+            COUNT,
+            (&raw const TX_HEAD) as u32,
+            txf,
+            2,
+            true,
+            false,
+            treq_tx(TX_SM),
+            false,
+            DATA,
             true,
         );
         let next_crc = next.map_or(0, crc16x4);
@@ -676,7 +695,7 @@ impl<'d> Sdio<'d> {
         let word = match r {
             Ok(w) => w,
             Err(e) => {
-                dma_abort(1 << DATA | 1 << CRC);
+                dma_abort(1 << COUNT | 1 << DATA | 1 << CRC);
                 self.reset_tx();
                 return Err(e);
             }
@@ -739,12 +758,11 @@ impl SdBus for Sdio<'_> {
 
     async fn write(
         &mut self,
-        frame: &[u8; 6],
-        out: &mut [u8; 17],
+        start: Option<(&[u8; 6], &mut [u8; 17])>,
         buf: &[u8],
         block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
     ) -> Result<(), BusError> {
-        self.write_blocks(frame, out, buf, block, stop).await
+        self.write_blocks(start, buf, block, stop).await
     }
 }

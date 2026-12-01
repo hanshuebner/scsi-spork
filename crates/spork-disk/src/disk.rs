@@ -522,7 +522,12 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         let end = pos + u64::from(r.blocks) * bs;
         data.expect_data_out(usize::try_from(end - pos).unwrap_or(usize::MAX));
         if !verify && bs as usize <= buf.len() / 2 {
-            return write_overlapped(image, buf, data, pos, end, bs).await;
+            write_overlapped(image, buf, data, pos, end, bs).await?;
+            // The data is on the medium before the command completes.
+            return image
+                .flush()
+                .await
+                .map_err(|e| write_error(e, end / bs - 1));
         }
         while pos < end {
             let len = piece_len(bs, buf.len(), end - pos);
@@ -548,7 +553,10 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             }
             pos += len as u64;
         }
-        Ok(())
+        image
+            .flush()
+            .await
+            .map_err(|e| write_error(e, end / bs - 1))
     }
 
     /// VERIFY(10/12/16) (DSK-64, DSK-66).

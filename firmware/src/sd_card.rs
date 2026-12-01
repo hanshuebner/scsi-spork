@@ -33,6 +33,9 @@ impl BlockDevice for SdCard<'_> {
         }
         Ok(())
     }
+    async fn flush(&mut self) -> Result<(), Error> {
+        self.0.flush().await
+    }
 }
 
 /// Logs the card (PLT-056).

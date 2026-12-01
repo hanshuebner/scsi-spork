@@ -32,6 +32,12 @@ pub trait ImageStore {
 
     /// Writes `data` at `offset`.
     async fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), StoreError>;
+
+    /// Completes the writes so far on the medium; a store may hold a
+    /// transfer open across writes until this.
+    async fn flush(&mut self) -> Result<(), StoreError> {
+        Ok(())
+    }
 }
 
 /// Waiting for the timing rules of DSK-61 and DSK-72.

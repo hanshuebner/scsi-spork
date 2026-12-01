@@ -11,12 +11,11 @@ pub const NAME_MAX: usize = 255;
 /// is written at or beyond its end and that can be cut (TAP-35, TAP-44).
 ///
 /// A write beyond the current end extends the file; the gap reads as zero.
+/// Buffered data reaches the SD card with `ImageStore::flush` (TAP-52,
+/// TAP-61).
 pub trait TapeImage: ImageStore {
     /// Cuts the file to `len` bytes.
     async fn truncate(&mut self, len: u64) -> Result<(), StoreError>;
-
-    /// Writes buffered data to the SD card (TAP-52, TAP-61).
-    async fn flush(&mut self) -> Result<(), StoreError>;
 }
 
 /// Why a folder operation failed (TAP-36, TAP-37).

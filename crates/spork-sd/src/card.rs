@@ -45,14 +45,14 @@ pub trait SdBus {
         block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
     ) -> Result<(), BusError>;
-    /// Sends `frame` (an R1 command), puts its response into `out` and
-    /// writes the blocks of `buf`, each followed by its CRC, checking the
-    /// card's CRC status and waiting while it is busy. With `stop`, sends
-    /// that frame (R1b) after the last block and waits while busy.
+    /// With `start`, sends its frame (an R1 command) and puts the response
+    /// into its buffer; without, continues the open write. Then writes the
+    /// blocks of `buf`, each followed by its CRC, checking the card's CRC
+    /// status and waiting while it is busy. With `stop`, sends that frame
+    /// (R1b) after the last block and waits while busy.
     async fn write(
         &mut self,
-        frame: &[u8; 6],
-        out: &mut [u8; 17],
+        start: Option<(&[u8; 6], &mut [u8; 17])>,
         buf: &[u8],
         block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
@@ -121,6 +121,8 @@ const ACMD41_ARG: u32 = (1 << 30) | 0x00FF_8000;
 pub struct Card<B: SdBus> {
     bus: B,
     info: CardInfo,
+    /// The sector the open multi-block write (CMD25) continues at.
+    write_open: Option<u64>,
 }
 
 impl<B: SdBus> Card<B> {
@@ -129,7 +131,11 @@ impl<B: SdBus> Card<B> {
     /// and `max_hz` is above the default-speed limit (PLT-054).
     pub async fn init(mut bus: B, max_hz: u32) -> Result<Card<B>, (B, Error)> {
         match init(&mut bus, max_hz).await {
-            Ok(info) => Ok(Card { bus, info }),
+            Ok(info) => Ok(Card {
+                bus,
+                info,
+                write_open: None,
+            }),
             Err(e) => Err((bus, e)),
         }
     }
@@ -162,6 +168,7 @@ impl<B: SdBus> Card<B> {
     /// CMD12 for more.
     pub async fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Error> {
         let addr = self.address(lba, buf.len())?;
+        self.flush().await?;
         let mut out = [0u8; 17];
         let mut stop_out = [0u8; 17];
         let multi = buf.len() > SECTOR;
@@ -184,39 +191,62 @@ impl<B: SdBus> Card<B> {
         Ok(())
     }
 
-    /// Writes whole sectors from `buf` at `lba`: CMD24 for one; for more,
-    /// ACMD23 with the block count so the card erases ahead, then CMD25
-    /// and CMD12.
+    /// Writes whole sectors from `buf` at `lba`. Writes run as one open
+    /// multi-block write (CMD25) while each starts where the last ended, so
+    /// the card programs them together; [`Card::flush`] ends it (CMD12).
     pub async fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error> {
         let addr = self.address(lba, buf.len())?;
         let mut out = [0u8; 17];
-        let mut stop_out = [0u8; 17];
-        let multi = buf.len() > SECTOR;
-        if multi {
-            app(&mut self.bus, self.info.rca).await?;
-            r1(&mut self.bus, 23, (buf.len() / SECTOR) as u32).await?;
+        let start = self.write_open != Some(lba);
+        if start {
+            self.flush().await?;
         }
-        let index = if multi { 25 } else { 24 };
-        let stop = frame(12, 0);
         let r = self
             .bus
             .write(
-                &frame(index, addr),
-                &mut out,
+                start.then_some((&frame(25, addr), &mut out)),
                 buf,
                 SECTOR,
-                multi.then_some((&stop, &mut stop_out)),
+                None,
             )
             .await;
-        finish(index, &out, r)?;
-        if multi {
-            check_r1(12, &stop_out)?;
+        let r = if start {
+            finish(25, &out, r).map(|_| ())
+        } else {
+            r.map_err(Error::Bus)
+        };
+        match r {
+            Ok(()) => {
+                self.write_open = Some(lba + (buf.len() / SECTOR) as u64);
+                Ok(())
+            }
+            Err(e) => {
+                // End the transfer; the first error is the one reported.
+                self.write_open = Some(u64::MAX);
+                let _ = self.flush().await;
+                Err(e)
+            }
         }
-        Ok(())
+    }
+
+    /// Ends an open multi-block write (CMD12) and waits until the card has
+    /// programmed it.
+    pub async fn flush(&mut self) -> Result<(), Error> {
+        if self.write_open.take().is_none() {
+            return Ok(());
+        }
+        let mut stop_out = [0u8; 17];
+        let r = self
+            .bus
+            .write(None, &[], SECTOR, Some((&frame(12, 0), &mut stop_out)))
+            .await;
+        r?;
+        check_r1(12, &stop_out).map(|_| ())
     }
 
     /// The card status (CMD13), for presence checks (PLT-058).
     pub async fn status(&mut self) -> Result<u32, Error> {
+        self.flush().await?;
         r1(&mut self.bus, 13, u32::from(self.info.rca) << 16).await
     }
 }
@@ -450,17 +480,27 @@ mod tests {
         block_on(card.write(200, &data[..512])).unwrap();
         let n = sim.log.len();
         assert_eq!(
-            &sim.log[n - 7..],
-            &[
-                (55, 0x1234 << 16),
-                (23, 8),
-                (25, 100),
-                (12, 0),
-                (18, 100),
-                (12, 0),
-                (24, 200)
-            ]
+            &sim.log[n - 5..],
+            &[(25, 100), (12, 0), (18, 100), (12, 0), (25, 200)]
         );
+    }
+
+    #[test]
+    fn plt_060_consecutive_writes_share_one_multi_block_write() {
+        let mut sim = SimCard::new(4096, true);
+        let mut card = block_on(Card::init(&mut sim, 25_000_000)).ok().unwrap();
+        let start = card.bus().log.len();
+        for i in 0..4u8 {
+            block_on(card.write(300 + u64::from(i) * 8, &[i; 4096])).unwrap();
+        }
+        // A write elsewhere ends the open one and starts another.
+        block_on(card.write(900, &[9; 512])).unwrap();
+        block_on(card.flush()).unwrap();
+        block_on(card.flush()).unwrap();
+        let log: std::vec::Vec<_> = card.bus().log[start..].to_vec();
+        assert_eq!(log, [(25, 300), (12, 0), (25, 900), (12, 0)]);
+        assert!((0..4).all(|i| sim.sectors[300 + i * 8] == [i as u8; 512]));
+        assert_eq!(sim.sectors[900], [9; 512]);
     }
 
     #[test]

@@ -361,6 +361,10 @@ impl<D: BlockDevice, const N: usize> ImageStore for FileStore<D, N> {
             .await
             .map_err(|_| StoreError::Write)
     }
+
+    async fn flush(&mut self) -> Result<(), StoreError> {
+        self.dev.flush().await.map_err(|_| StoreError::Write)
+    }
 }
 
 /// A range of device sectors as an image (`RAW:<first>:<last>`, CFG-085,
@@ -447,5 +451,9 @@ impl<D: BlockDevice> ImageStore for RawStore<D> {
         io::write(&mut self.dev, &map, offset, data)
             .await
             .map_err(|_| StoreError::Write)
+    }
+
+    async fn flush(&mut self) -> Result<(), StoreError> {
+        self.dev.flush().await.map_err(|_| StoreError::Write)
     }
 }

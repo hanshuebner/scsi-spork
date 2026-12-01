@@ -26,6 +26,8 @@ pub struct SimCard {
     app: bool,
     /// Corrupt the CRC of the next data block read.
     pub corrupt_next_block: bool,
+    /// The sector the open multi-block write goes on at.
+    writing: Option<usize>,
 }
 
 const RCA: u32 = 0x1234;
@@ -46,6 +48,7 @@ impl SimCard {
             ready: false,
             app: false,
             corrupt_next_block: false,
+            writing: None,
         }
     }
 
@@ -106,6 +109,13 @@ impl SimCard {
         let index = frame[0] & 0x3F;
         let arg = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]);
         self.log.push((index, arg));
+        assert!(
+            self.writing.is_none() || index == 12,
+            "CMD{index} during an open write"
+        );
+        if index == 12 {
+            self.writing = None;
+        }
         let app = core::mem::take(&mut self.app);
         Some(match (app, index) {
             (_, 0) => {
@@ -278,22 +288,27 @@ impl SdBus for &mut SimCard {
 
     async fn write(
         &mut self,
-        frame: &[u8; 6],
-        out: &mut [u8; 17],
+        start: Option<(&[u8; 6], &mut [u8; 17])>,
         buf: &[u8],
         _block: usize,
         stop: Option<(&[u8; 6], &mut [u8; 17])>,
     ) -> Result<(), BusError> {
         assert!(self.wide, "data phase on the 1-bit bus");
-        *out = self.respond(frame).ok_or(BusError::Timeout)?;
-        let arg = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]);
-        let lba = if self.high_capacity {
-            arg as usize
-        } else {
-            arg as usize / 512
-        };
-        for (i, b) in buf.chunks(512).enumerate() {
-            self.sectors[lba + i].copy_from_slice(b);
+        if let Some((frame, out)) = start {
+            *out = self.respond(frame).ok_or(BusError::Timeout)?;
+            let arg = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]);
+            self.writing = Some(if self.high_capacity {
+                arg as usize
+            } else {
+                arg as usize / 512
+            });
+        }
+        if !buf.is_empty() {
+            let lba = self.writing.expect("a write is open");
+            for (i, b) in buf.chunks(512).enumerate() {
+                self.sectors[lba + i].copy_from_slice(b);
+            }
+            self.writing = Some(lba + buf.len() / 512);
         }
         if let Some((f, o)) = stop {
             *o = self.respond(f).ok_or(BusError::Timeout)?;
