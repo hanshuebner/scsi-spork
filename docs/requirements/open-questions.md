@@ -69,11 +69,9 @@ Questions raised while implementing, with the source that resolved them.
 - Options: a) keep suspending I2C during initiator commands; b) keep it active like SPI.
 - Recommendation: a) until a measurement on RP2040 shows the I2C interrupt does not disturb initiator transfer timing.
 
-### OQ-PLT-5: RST output in initiator mode on v2 boards
+### OQ-PLT-5: RST output in initiator mode on v2 boards (resolved)
 - Document: platform-config-initiator.md (INI-018, PLT-020)
-- Question: On v2 boards the RST output shares GPIO22 with the I/O signal, which is an input in initiator mode, so the initiator bus reset may never reach the bus. Can a v2 board assert RST as an initiator, and with which polarity and pin state?
-- Options: a) measure on hardware and drive GPIO22 as RST output for the reset pulse if the transceiver routing allows it; b) document that v2 boards cannot reset the bus in initiator mode and recover from hung targets by other means.
-- Recommendation: a) measure first; fall back to b) with a log line when the pulse cannot reach the bus.
+- Resolution: the v2 Desktop netlist has no RST driver. The bus RST line connects only to the reset switch and the RST receiver; GPIO 22 drives the I/O driver input and receives the I/O receiver. A v2 board cannot assert RST. In initiator mode on v2 the firmware logs that it cannot reset the bus and recovers from a hung target by releasing all its signals and waiting for bus free; boards with an RST driver (Ultra, the new board) pulse RST.
 
 ### OQ-PLT-6: File offset for InitiatorStartSector
 - Document: platform-config-initiator.md (INI-055, INI-070)
