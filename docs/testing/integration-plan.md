@@ -12,294 +12,277 @@ runner) and feed the coverage report of TST-3.
 
 ## Principles
 
-- **Unattended.** A run starts from CI (push or nightly), sets up every
-  component from a known state, and ends with a verdict and artifacts. No
-  step needs a person at the rig. One-time rig setup (jumpers, adapter BIOS
-  settings, cabling) is manual and documented in the rig description.
-- **Outside-in verdicts.** All assertions run on the controller. The test PC
-  and the device under test (DUT) are observed through channels that keep
-  working when either of them hangs: power state, serial console,
-  netconsole, SWD/RTT.
-- **Every run starts cold.** Both the PC and the DUT are power-cycled at the
-  start of a run, so a run never inherits state from the previous one. This
-  also makes cancelling a run safe.
-- **Rig failures are not test failures.** Health checks before and during a
-  run classify problems as *rig* (infrastructure) or *test* (firmware)
-  failures, and only test failures turn a commit red.
+- **Unattended.** A run starts from CI (push or nightly) and ends with a
+  verdict and artifacts. No step needs a person at the rig. One-time rig
+  setup (jumpers, adapter and mainboard BIOS settings, cabling) is manual and
+  recorded in `hil/rig.toml`.
+- **The test PC is host, runner and observer.** It carries the SCSI host
+  adapter, runs the Forgejo runner, and has the debug probe and the logic
+  analyzer attached. Hangs are recovered by the PC's hardware watchdog and by
+  SWD resets of the board.
+- **Defined start state.** Every job resets the board over SWD, reloads the
+  `aic7xxx` driver and checks rig health before the first test.
+- **Rig failures are not test failures.** Health checks classify problems as
+  *rig* (infrastructure) or *test* (firmware) failures, and only test
+  failures turn a commit red.
 
 ## Test hardware
 
-### Host PC
+### Test PC
 
-| Part | Fact | Consequence |
+| Item | Value | Consequence |
 |---|---|---|
-| Mainboard ASUS P5K Pro (Intel P35, ICH9R) | 2 × PCI 2.2, 2 × PCIe x16 (one x4 electrical), 2 × PCIe x1 | Room for two AHA-2940 cards (multi-initiator tests); graphics card in PCIe |
-| Onboard LAN Marvell 88E8056 | PXE listed in the board specification | Network boot of the test OS (Linux driver `sky2`) |
-| Internal COM header | 1 × COM connector | Serial console and the BIOS-level result channel |
-| BIOS (AMI, P5K series) | "Restore on AC Power Loss" with Power Off / Power On / Last State | Set to Power On: an AC cycle from the smart plug boots the PC |
-| ICH9 TCO watchdog | Linux `iTCO_wdt` | Reboot on kernel hang without the controller |
-| No integrated graphics (P35) | A graphics card is present | Video capture of BIOS screens needs that card's output |
+| Host | `weinberg-labor.huebner.org`, wired (`enp2s0`, Marvell 88E8056) | Reaches Forgejo directly; runner polls over HTTPS |
+| Mainboard | ASUS P5K PRO, BIOS 1303, legacy BIOS boot; 2 × PCI, 2 × PCIe x16 (one x4 electrical), 2 × PCIe x1 | Second PCI slot available for a second host adapter |
+| CPU, memory | Core 2 Duo E8500, 5.8 GiB | Runs the harness; firmware is built elsewhere |
+| Storage | 1 TB SATA disk (Debian, an NTFS partition), SATA DVD writer | Debian on the SATA disk is the test OS |
+| OS | Debian 12, kernel 6.1 (`aic7xxx`, `scsi_transport_spi` load) | Stock driver stack |
+| Serial | `ttyS0`, 16550A at 3F8h | Optional diagnostic output of the boot payload |
+| Watchdog | `iTCO_wdt` (ICH9R TCO v2), `/dev/watchdog` | systemd resets the PC on a kernel hang |
+| Account | `hans` with passwordless sudo, member of `dialout` | Provisioning; the runner gets its own account |
 
-ASUS documents that the power-loss restore only triggers from a fully
-powered-off state; the controller keeps AC off for 30 s per cycle.
+### Host adapter
 
-### Adaptec AHA-2940 family
+AHA-2940UW: AIC-7880, PCI ID 9004:8178, adapter BIOS 1.25, driver report
+`Adaptec 2940 Ultra SCSI adapter`, `Ultra Wide Channel A, SCSI Id=7`.
 
-The variant decides the fastest synchronous rate and whether wide
-negotiation is exercised. Data from the Linux `aic7xxx` documentation and
-PCI table:
+- **Fast-20 synchronous** (SDTR period factor 12, 50 ns): the TGT-38 floors
+  of both chips and the PLT-160 throughput targets are measurable.
+- **16-bit wide:** the adapter sends WDTR to every target that it is set to
+  negotiate wide with. The v2 board is narrow and must agree to width 0
+  (TGT-43 to TGT-47).
+- **Cabling and termination.** The board connects to the adapter's internal
+  50-pin connector; the 68-pin connectors stay unused. With only the narrow
+  segment in use, the adapter sits at one end of the bus and terminates both
+  the low byte and the unused high byte: SCSISelect "Host Adapter SCSI
+  Termination" set to Automatic, or Low ON / High ON (option names to be
+  checked in BIOS 1.25). The board, at the other end of the ribbon,
+  terminates with its on-board terminator.
 
-| Card | Chip | PCI ID (vendor:device) | Max sync (SE) | Width | Notes for this project |
-|---|---|---|---|---|---|
-| AHA-2940 | AIC-7870 | 9004:7178 | Fast-10 (10 MB/s) | 8 | Sync tests up to Fast-10 only; TGT-38 Fast-20 floors and PLT-160 targets out of reach |
-| AHA-2940W | AIC-7870 | 9004:7178 | Fast-10 | 16 | Sends WDTR: covers TGT-43 to TGT-47 |
-| AHA-2940U | AIC-7880 | 9004:8178 | Fast-20 (20 MB/s) | 8 | Full narrow coverage, Fast-20 floor tests |
-| AHA-2940UW (also UW Pro) | AIC-7880 | 9004:8178 / 9004:8778 | Fast-20 | 16 | Full narrow coverage plus WDTR; has an internal 50-pin connector |
-| AHA-2940AU | AIC-7860 | 9004:6178 | Fast-20 | 8 | Like 2940U; reduced SCSISelect (unverified) |
-| AHA-2940U2W | AIC-7890 | 9005:0010 | Fast-20 on a single-ended bus (Ultra2 needs LVD) | 16 | Internal 50-pin SE connector; behaves as an Ultra wide card with narrow SE devices |
+### Board under test
 
-Identifying the card takes one boot of the test image:
+One BlueSCSI v2 Desktop 50-pin board, jumpered for target mode (J10 on the
+SEL receiver, J11 open), at the end of a 50-pin ribbon routed out of the PC
+case.
 
-1. Label on the bracket or PCB and the chip marking (AIC-78xx).
-2. POST banner of the adapter BIOS (needs the video capture or a one-time
-   look at the screen).
-3. `lspci -nn` (PCI ID above), `dmesg | grep -i aic` (the driver prints e.g.
-   `aic7880: Ultra Wide Channel A, SCSI Id=7, 16/253 SCBs`),
-   `/proc/scsi/aic7xxx/<host>` (per-target User/Goal/Curr negotiation),
-   `/sys/class/spi_host/host<N>/signalling` and
-   `/sys/class/spi_transport/target<H>:0:<ID>/min_period`.
-
-The rig health check records these values and fails the run as a rig failure
-if they change. A plain 2940 or 2940W limits synchronous coverage to Fast-10;
-a used 2940U or 2940UW closes that gap cheaply (shopping list).
-
-### Device under test
-
-Two BlueSCSI v2 Desktop 50-pin boards, jumpered for target mode (J10 on the
-SEL receiver, J11 open):
-
-| DUT | Module | SCSI ID | Purpose |
-|---|---|---|---|
-| A | Pico (RP2040) | 3 | Milestone-1 bring-up configuration, RP2040 builds |
-| B | Pico 2 (RP2350) | 4 | RP2350 builds |
-
-Both stay on the bus permanently; a test addresses one of them, the other is
-powered off or idle. A third board jumpered for initiator mode joins at
-milestone 9.
-
-Power arrangement, from the board netlist: TERMPWR (connector pin 26) feeds
-the on-board 5 V node through D1, the Berg connector through D2; jumper J8
-(EPWR) connects that node to the Pico VBUS (+5VP), jumper J7 (TERM_BCKF)
-back-feeds TERMPWR through F3. The termination regulator runs from +5VP.
-In the rig:
+Power, from the board netlist: TERMPWR (connector pin 26) feeds the on-board
+5 V node through D1, the Berg connector through D2; jumper J8 (EPWR)
+connects that node to the Pico VBUS (+5VP); jumper J7 (TERM_BCKF) back-feeds
+TERMPWR through F3. The termination regulator runs from +5VP. In the rig:
 
 - **J8 and J7 open.** The Pico, the transceivers and the termination
-  regulator are powered only from the Pico USB port, so switching that USB
-  port power-cycles the whole DUT. The host adapter's TERMPWR cannot keep a
-  DUT alive, and the DUT cannot back-power a USB hub port.
-- **On-board termination off.** The bus is terminated by the host adapter
-  at one end and an external active terminator at the other (powered from
-  the adapter's TERMPWR), so the bus stays correctly terminated while a DUT
-  is powered off. The 74LVT245/74LVT125 bus parts support partial power-down
-  (I_off), so an unpowered DUT does not load the bus.
-- Each Pico's SWD is wired to its own Raspberry Pi Debug Probe.
-- Each microSD slot carries the DUT end of an SD multiplexer.
+  regulator run from the Pico's USB port on the PC, so the board's power is
+  exactly its USB power and the adapter's TERMPWR never back-feeds the PC's
+  USB port.
+- **On-board termination on** (board at the cable end).
+- **SWD** wired to a Raspberry Pi Debug Probe on a PC USB port.
+
+### Measurement instruments
+
+| Instrument | Role | Interface |
+|---|---|---|
+| Digilent Analog Discovery 2 | Automated timing captures in CI | WaveForms SDK (`libdwf`, Python bindings) on Linux; 16 digital inputs at up to 100 MS/s |
+| Intronix LogicPort | Manual deep timing work on all bus lines (34 channels) | Windows software |
+| PicoScope | Manual analog signal integrity (edges, ringing, termination levels) | PicoScope software; Pico's Linux drivers support Ubuntu and openSUSE on x86-64 officially |
 
 ## Rig topology
 
 ```
-                     Forgejo (code.netzhansa.com)
-                                 ▲ HTTPS (runner polls)
-                                 │
-   home LAN ── eth0 ──┬──────────┴───────────────────────────────┐
-                      │  Controller: Raspberry Pi 5              │
-   Shelly plug ◄──────┤  forgejo-runner (hil-scsi:host)          │
-   (PC mains)         │  dnsmasq DHCP/TFTP, HTTP, netconsole sink│
-                      │  probe-rs, usbsdmux, ykushcmd, sigrok-cli│
-                      └──┬──────────┬──────────┬──────────┬──────┘
-             USB-Ethernet│  USB-RS232│      USB │       USB│
-             (test LAN)  │   (COM1)  │          │          │
-                         ▼           ▼          │          │
-   ┌──────────────────────────────────────┐     │          │
-   │ Test PC: ASUS P5K Pro, diskless      │     │          │
-   │ PXE → Linux / FreeBSD / FreeDOS /    │     │          │
-   │       INT13 boot of the DUT disk     │     │          │
-   │ AHA-2940, ID 7   (2nd 2940, ID 6)    │     │          │
-   └───────────┬──────────────────────────┘     │          │
-               │ 50-pin SE SCSI                 │          │
-               ▼                                ▼          ▼
-   ═══[2940]═══[DUT A ID 3]═══[DUT B ID 4]═══[LA tap]═══[active terminator]
-                  ▲   ▲   ▲      ▲   ▲   ▲       ▲
-                  │   │   │      │   │   │       └─ DSLogic (USB)
-                  │   │   │      │   │   └─ SD mux B (USB)
-                  │   │   │      │   └─ Debug Probe B (USB)
-                  │   │   │      └─ YKUSH3 port 2 (power + USB data)
-                  │   │   └─ SD mux A (USB)
-                  │   └─ Debug Probe A (USB)
-                  └─ YKUSH3 port 1 (power + USB data)
-
-   Optional on the controller: HDMI capture of the PC's graphics output,
-   USB HID keyboard Pico on the PC, optocoupler on the front-panel header.
+   Forgejo (code.netzhansa.com)
+        ▲  HTTPS, runner polls
+        │
+  ┌─────┴─────────────────────────────────────────────┐
+  │ Test PC weinberg-labor: Debian 12 on SATA disk     │
+  │  forgejo-runner (label hil-scsi:host)              │
+  │  harness, probe-rs, WaveForms SDK, sg3-utils       │
+  │                                                    │
+  │  PCI: AHA-2940UW, ID 7, internal 50-pin            │
+  │  USB ─────────────┬──────────────┬─────────────┐   │
+  └───────┬───────────┼──────────────┼─────────────┼───┘
+          │           │              │             │
+          │     Debug Probe    Analog Discovery 2  │  SD mux (milestone 2)
+          │           │ SWD          │ 16 DIO      │     │ microSD
+          │           │              │             │     │
+          │ 50-pin    │              │             │ USB power + data
+          ▼           ▼              ▼             ▼     ▼
+   ═[2940UW]═════════════════════[LA tap]════[v2 board, ID 3, term. on]
 ```
-
-The controller has two network interfaces: `eth0` to the home LAN (Forgejo,
-smart plug) and a USB-Ethernet adapter on a point-to-point test LAN to the PC.
-dnsmasq serves DHCP only on the test LAN, so PXE never touches the home
-network.
-
-The SCSI cable leaves the PC through the adapter's external connector (an
-HD50-to-IDC50 cable; the external connector type depends on the variant) to
-a 50-pin ribbon with connectors for both DUTs, the logic-analyzer tap, a
-spare position, and the active terminator at the far end.
 
 ## Automation building blocks
 
-### Orchestration
+### Runner and harness
 
-The controller is a Raspberry Pi 5 running `forgejo-runner` in host mode
-(label `hil-scsi:host`, capacity 1), registered on the `scsi-spork`
-repository only. It owns every control channel, so test logic and verdicts
-survive a hang of the PC or the DUT. Firmware is built on the existing amd64
-runner and handed to the controller as a workflow artifact; the controller
-builds nothing heavier than the test harness.
+`forgejo-runner` runs on the PC in host mode (label `hil-scsi:host`,
+capacity 1) as a dedicated user `hil` in the groups `dialout`, `plugdev` and
+`disk` (for `/dev/sg*`), with sudo rights limited to `grub-reboot`,
+`systemctl reboot`, `modprobe`/`rmmod aic7xxx` and writes below
+`/sys/class/spi_transport` and `/sys/class/scsi_host`. It is registered on
+the `scsi-spork` repository only, and only `push` to `main`, `schedule` and
+`workflow_dispatch` reach it. Its `shutdown_timeout` is set so a stopping
+runner finishes the current job before it exits (the reboot sequence below
+depends on this).
 
-The harness is a Python package with pytest (`hil/`, see "Repository
-layout"). Python gives JUnit output, per-test timeouts, markers for
-quarantine and retries, and direct use of the vendor tools (`usbsdmux`,
-`ykushcmd`, `sigrok-cli`, `probe-rs`). Commands on the PC run over SSH with
-a timeout on every call.
+Firmware and boot payloads are built on the existing amd64 runner and handed
+over as workflow artifacts; the PC builds nothing but the harness's Python
+environment.
 
-### Power control
+The harness is a Python package with pytest (`hil/`). Python gives JUnit
+output, per-test timeouts, markers for quarantine and retries, and direct use
+of the WaveForms SDK. Every external command runs with a timeout.
 
-| Target | Device | Control |
-|---|---|---|
-| PC | Shelly smart plug (Gen2+ with local RPC API and power metering) | `http://<plug>/rpc/Switch.Set?id=0&on=false`; `Switch.GetStatus` reports watts, which tells off / idle / running |
-| DUT A, DUT B (later C) | Yepkit YKUSH3, one port per DUT | `ykushcmd ykush3 -d <port>` / `-u <port>`; ports default off (`-c`) so a controller reboot leaves DUTs unpowered |
-| PC soft power and reset (optional) | Optocoupler board on the front-panel PWR and RESET pins, PWR LED to a Pi GPIO | Faster reset than an AC cycle; LED sense confirms state |
+### Test OS state
 
-The YKUSH3 passes USB data through, so the same cable later carries the DUT's
-USB mass storage and serial console (milestone 7).
+The installed Debian is the test OS. `hil/pc/provision.sh` brings it to a
+defined state idempotently: package list (`sg3-utils`, `lsscsi`, `fio`,
+`sdparm`, `mt-st`, `python3-venv`, `grub-pc`), WaveForms and Adept runtime,
+`probe-rs` (release binary), `forgejo-runner`, udev rules for the probe, the
+analyzer and the SD mux, the systemd units below, the GRUB entries, and
+`/etc/systemd/system.conf` with `RuntimeWatchdogSec=30s` and
+`RebootWatchdogSec=10min`. Kernel and driver packages are held, so updates
+happen deliberately. G0 records kernel version, package versions and the
+provisioning commit in every report and fails as a rig failure when they
+differ from `hil/rig.toml`.
 
-### Test PC operating system
+### Board firmware, logs and recovery
 
-The PC is diskless. Its BIOS boot order is network first, then the SCSI
-adapter. PXE loads iPXE, which fetches a per-run script from the controller.
-The script selects what the PC boots:
-
-| Boot target | Mechanism | Use |
-|---|---|---|
-| Linux test image | iPXE loads kernel and initramfs; root is a squashfs fetched over HTTP with a tmpfs overlay | Main test stack; identical state on every boot |
-| FreeBSD | mfsBSD image booted by iPXE (unverified with this board) | Second initiator stack (`ahc`, `camcontrol`) |
-| FreeDOS | Floppy image through syslinux `memdisk` (drive 00h, so the SCSI disk stays 80h) | INT13 tests from DOS, ASPI tests |
-| Emulated disk | `sanboot --no-describe --drive 0x80` | INT13 boot of the DUT image through the Adaptec BIOS |
-
-The Linux image is built reproducibly from `hil/pc-image/` (Debian with
-`mmdebstrap`, then `mksquashfs`), versioned by content hash and recorded in
-every test report. It contains `sg3_utils`, `lsscsi`, `sdparm`, `fio`, `mt-st`,
-`pciutils`, `openssh-server` with the controller's key, and builds
-`aic7xxx` as a module so tests can reload it. Kernel command line:
-`console=ttyS0,115200 console=tty0 netconsole=…@<controller>/… panic=10
-softlockup_panic=1 aic7xxx.aic7xxx=verbose`. The `iTCO_wdt` watchdog runs
-under systemd with a 60 s timeout.
-
-The `aic7xxx` driver is in current mainline Linux (`drivers/scsi/aic7xxx`,
-checked on the kernel.org tree on 2026-12-01); the FreeBSD `ahc(4)` driver
-received commits in 2025 and is present in FreeBSD 14.3.
-
-### DUT firmware, logs and recovery
-
-- **Flash:** `probe-rs download --chip RP2040|RP235x --probe <serial>`
-  with the CI artifact, then reset.
-- **Log:** `probe-rs attach` streams defmt over RTT into a per-test log file
-  for the whole run; the harness re-attaches after every DUT power cycle.
-  From milestone 2 on, the controller also collects `log.txt` and
-  `lastlog.txt` from the SD card after the run (PLT-072).
-- **Hang:** silence on RTT combined with SCSI timeouts. The harness halts
-  the core through SWD, saves registers and the defmt backtrace, then
-  power-cycles the DUT.
+- **Flash:** `probe-rs download --chip RP2040|RP235x` with the CI artifact,
+  then reset.
+- **Log:** `probe-rs attach` streams defmt over RTT into a per-test log file.
+  Test builds use a 32 KiB RTT buffer, so log output produced while no host
+  reads it (across a PC reboot) is still there when the harness re-attaches.
+  From milestone 2 on, the harness also collects `log.txt` and `lastlog.txt`
+  from the SD card (PLT-072).
+- **Hang:** silence on RTT combined with SCSI timeouts. The harness halts the
+  core over SWD, saves registers and the defmt backtrace, then resets the
+  board. A reset returns all bus GPIOs to inputs, which releases the bus.
 - **Unexpected reboot:** a boot banner in the RTT stream during a test fails
   that test (watchdog resets, PLT-130 onward).
+- **Safe state at shutdown:** `spork-hil-safe.service` runs at every PC
+  shutdown. Unless a boot test is armed, it resets the board and holds the
+  core halted over SWD, so the board stays off the bus during POST and the
+  adapter BIOS scan.
 
-### SD card contents
+### PC recovery
 
-Each DUT's microSD slot holds the DUT end of a USB-SD-Mux FAST. Before a
-test group, the controller switches the card to the host side, writes the
-group's configuration file and images (generated by `hil/images/` from a
-declarative description, including pattern images whose every sector
-encodes its LBA and a checksum), syncs, switches the card back to the DUT
-and power-cycles the DUT. After the group, the controller reads the logs
-back the same way. The mux is rated for UHS-I between DUT and card; the SD
-clock the firmware reaches through the mux is measured during milestone 2,
-and the test configuration lowers the SD clock if needed.
+| Symptom | Detection | Action |
+|---|---|---|
+| Board hang or panic | RTT silent, probe-rs reports a fault, SCSI timeouts | Save core state; SWD reset; re-attach RTT |
+| Bus hang (BSY or phase stuck) | `sg_*` timeouts, Linux error-handler messages | SWD reset of the board; `sg_reset -b`; `rmmod aic7xxx; modprobe aic7xxx` |
+| Kernel hang | none needed | TCO watchdog resets the PC after 30 s; Debian boots, the runner reconnects |
+| Hang during a reboot (POST, boot payload) | none needed | TCO watchdog armed by `RebootWatchdogSec`, if it survives POST (setup check S3) |
+| Previous boot ended by the watchdog | `spork-hil-resume.service` finds no clean-shutdown marker | Recorded; the next job reports it as a rig event |
 
-From milestone 7 on, firmware USB mass storage gives a second path to the
-card; the mux stays as the path that works when the firmware does not.
+### BIOS-level tests without an observer
 
-### BIOS-level observation
+INT13 tests run on the PC itself. A boot payload on the emulated disk does
+the checks, stores the results on the emulated disk, and boots Debian from
+the SATA disk; the next CI job reads the results with sg3-utils.
 
-The Adaptec BIOS and the INT13 boot path run before any OS, so results come
-from channels that need no screen:
+**Boot payload** (`hil/payloads/bootprobe`, NASM). LBA 0 holds an MBR stage
+that loads stage 2 from LBA 1–15 via INT13 (itself the first test). Stage 2:
 
-- **Boot probe on the emulated disk.** `hil/payloads/bootprobe` is an MBR
-  program (NASM) placed on the DUT's disk image. It programs the COM1 UART
-  directly (I/O 3F8h, 115200 8N1), prints a start marker, queries INT13
-  AH=08h and AH=41h, reads pattern sectors with AH=02h and AH=42h, writes and
-  reads back a scratch area with AH=03h/43h, prints one result line per
-  check with a checksum and an end marker, and halts. The controller reads
-  the serial line; a missing start marker within the timeout means the BIOS
-  did not boot the disk.
-- **Linux cross-check.** The next Linux boot verifies the sectors the boot
-  probe wrote.
-- **Video capture (optional).** A USB HDMI capture stick on the graphics
-  card output records the POST and the Adaptec scan list. The harness saves
-  frames as artifacts and OCRs the scan list (`tesseract`) to check that the
-  DUT's ID and INQUIRY strings appear. This diagnoses boot failures; the
-  verdict still comes from serial.
-- **Keyboard (later).** A Pico running a USB HID keyboard firmware, driven
-  over UART by the controller, can enter SCSISelect (Ctrl-A) for tests that
-  change adapter settings. Until then the adapter settings are fixed at rig
-  setup.
+1. Queries INT13 AH=08h (geometry) and AH=41h (extensions).
+2. Reads pattern sectors (each encodes its LBA and a checksum) with AH=02h
+   (CHS) and AH=42h (extended), including multi-sector and track-crossing
+   reads.
+3. Writes and reads back a scratch area with AH=03h and AH=43h.
+4. Writes a result block at LBA 16: magic, run ID, per-check status, BIOS
+   return codes, geometry, tick counts. It also prints the same lines to COM1
+   for manual diagnosis.
+5. Loads LBA 0 of drive 81h (the SATA disk) to 0000:7C00h and jumps to it
+   with DL=81h. If that sector has no boot signature, it resets the PC through
+   the keyboard controller.
 
-Adapter settings set once in SCSISelect (names as in SCSISelect 2.x; check
-against the card's BIOS version): host adapter ID 7, parity checking
-enabled, host adapter termination automatic/enabled, boot target ID 3,
-"Initiate Sync Negotiation" yes, maximum sync rate highest, "Send Start Unit
-Command" yes for IDs 3 and 4, BIOS INT13 extensions enabled, "Host Adapter
-BIOS" enabled. A second adapter, if fitted, has its BIOS disabled and ID 6.
+Every step has a time limit taken from the BIOS tick counter. Debian's GRUB
+finds its files and the root file system by UUID, so it starts correctly
+from drive 81h (setup check S4).
+
+**BIOS configuration.** The adapter BIOS lists the emulated disk as an INT13
+drive only when a boot test puts it there:
+
+| Setting | Value | Reason |
+|---|---|---|
+| SCSISelect: Host Adapter BIOS | Enabled | INT13 services for SCSI disks |
+| SCSISelect: Boot Target ID | 0 | Boot tests put the disk on ID 0 |
+| SCSISelect: Include in BIOS Scan | Yes for ID 0, No for IDs 1–6 | Data tests on ID 3 never become INT13 drives |
+| SCSISelect: Send Start Unit Command | Yes for ID 0 | Exercises START STOP UNIT at POST |
+| SCSISelect: BIOS Support for Int 13 Extensions | Enabled | AH=41h/42h/43h tests |
+| SCSISelect: Initiate Sync / Wide Negotiation | Yes / Yes | SDTR and WDTR at every selection by the BIOS |
+| P5K BIOS: Hard Disk Drives order | SCSI disk first, SATA disk second | The emulated disk becomes drive 80h when present |
+| P5K BIOS: Boot Device Priority | Hard disk first | Boots drive 80h |
+| P5K BIOS: Restore on AC Power Loss | Power On | Unattended restart after a power cut |
+
+Without a disk on ID 0 the adapter BIOS installs no drive, so the SATA disk
+is drive 80h and Debian boots normally. A boot test always writes the
+payload before it places the disk on ID 0, and both the arming step and
+`spork-hil-safe.service` read back LBA 0 and verify the payload signature
+before the reboot; on a mismatch the board is reset and the boot test fails
+without rebooting into an unbootable disk.
+
+Setup checks, run once when the rig is built and after any BIOS change:
+
+| Check | Expected | Otherwise |
+|---|---|---|
+| S1 | With a disk on ID 0, the P5K BIOS 1303 keeps the SCSI disk ahead of the SATA disk in its hard disk order after a POST without that disk | Standing configuration switches to the GRUB path below |
+| S2 | The board keeps USB power across a warm reboot of the PC | Add the powered hub (upgrades) |
+| S3 | The TCO watchdog keeps running through POST (a deliberately hanging payload resets the PC) | Add the smart plug (upgrades) |
+| S4 | Debian boots when chained from the payload with DL=81h | Payload resets the PC instead, and the GRUB path is used |
+
+**GRUB path.** If S1 or S4 fails, the hard disk order stays SATA first, the
+adapter BIOS scans ID 3 as well, and boot tests use a GRUB one-shot entry
+(`grub-reboot hil-int13`, `GRUB_DEFAULT=saved`) that runs `drivemap -s (hd0)
+(hd1)` and `chainloader (hd1)+1`. The payload then sees the emulated disk as
+drive 80h through the adapter's INT13 services exactly as in a BIOS boot, and
+its jump to drive 81h reaches the SATA disk through the same mapping.
+
+### Jobs across a reboot
+
+A boot test needs a PC reboot, and no job survives a reboot of its own
+runner. A boot test is therefore two jobs of the same workflow:
+
+1. **`hil-boot-arm`:** flashes the firmware, writes payload and pattern image
+   to the emulated disk, verifies LBA 0, writes
+   `/var/lib/spork-hil/pending.json` (run ID, test, boot ID, deadline) and
+   finishes with `systemctl start --no-block spork-hil-reboot.service`.
+   That unit stops `forgejo-runner` (which first finishes the current job and
+   stops polling, so no further job starts) and reboots.
+2. **Boot:** the payload runs, writes its result block and boots Debian.
+3. **`spork-hil-resume.service`** (ordered before `forgejo-runner.service`):
+   when a pending file exists and the boot ID changed, it attaches to the
+   board, saves the RTT log, reads the result block with `sg_dd`, places the
+   disk back on ID 3 or halts the board, and writes
+   `/var/lib/spork-hil/results/<run>.json`.
+4. **`hil-boot-check`** (`needs: hil-boot-arm`): picked up when the runner is
+   back; reads the results file, asserts, cross-checks the scratch sectors
+   from Linux, and uploads the artifacts. It fails as a rig failure when the
+   results file is missing after the deadline.
 
 ### Logic analyzer
 
-A DreamSourceLab DSLogic Plus on a passive 50-pin tap, controlled with
-`sigrok-cli` (driver `dreamsourcelab-dslogic`). In buffer mode it samples
-16 channels at 100 MHz (10 ns resolution) or 4 channels at 400 MHz (2.5 ns);
-streaming at 16 channels drops to about 20 MHz, so all captures are
-triggered buffer captures.
+The Analog Discovery 2 sits on a passive 50-pin IDC breakout in the ribbon
+between adapter and board. Its digital inputs are 3.3 V CMOS; the
+single-ended bus idles at the terminator voltage (about 2.85 V) and is
+asserted near 0 V, which these inputs read directly. The harness drives it
+through the WaveForms SDK with hardware triggers on bus patterns.
 
-| Capture profile | Channels | Rate | Measures |
+The AD2 has 16 inputs for 18 bus lines, so captures use profiles:
+
+| Profile | Lines | Rate | Measures |
 |---|---|---|---|
-| Phase | DB0–7, REQ, ACK, BSY, SEL, ATN, C/D, I/O, MSG | 100 MHz | Selection response, phase sequencing, async setup/hold, bus free |
-| Edge | REQ, ACK, DB0, BSY (or SEL, RST) | 400 MHz | Synchronous REQ period and pulse widths, RST glitch filter |
+| Control | REQ, ACK, BSY, SEL, ATN, MSG, C/D, I/O, RST, DB0–DB6 | 100 MS/s | Selection response, ATN sampling, phase sequencing, bus free, RST glitch filter |
+| Data | DB0–DB7, DBP, REQ, ACK, BSY, SEL, MSG, C/D, I/O | 100 MS/s | Data setup before REQ, sampling after ACK, synchronous REQ period and offset |
+| Overview | Control profile | 1–10 MS/s | Whole commands and resets in one capture |
 
-The threshold is set to about 1.4 V for the single-ended bus (the exact
-`sigrok-cli` option name for the DSLogic threshold is unverified). Captures
-are saved as `.sr` artifacts and converted to an edge list that the planned
-trace decoder crate turns into the timing figures of TGT-8, TGT-13 to
-TGT-15, TGT-22 to TGT-26, TGT-28 and TGT-31. Each measurement is checked
-against its requirement with the analyzer's resolution as margin.
-
-### Recovery ladder
-
-| Symptom | Detection | Action, in order |
-|---|---|---|
-| DUT firmware hang or panic | RTT silent, probe-rs reports a fault, SCSI command timeouts | Save core state over SWD; power-cycle the DUT port; re-attach RTT |
-| Bus hang (BSY stuck, phase stuck) | Linux error handling messages on netconsole, `sg_*` timeouts | Power-cycle the DUT; `sg_reset -b`; `rmmod aic7xxx; modprobe aic7xxx`; AC-cycle the PC |
-| PC kernel hang | SSH timeout and no netconsole output | `iTCO_wdt` reboots within 60 s; otherwise AC cycle |
-| PC does not boot | No DHCP request within 120 s of power-on | Up to two AC cycles, then rig failure |
-| Probe, mux or hub missing | USB enumeration on the controller | Rig failure |
-| Controller | systemd watchdog on the Pi, runner as a systemd service | Automatic restart; the interrupted job fails as a rig failure |
-
-Every recovery action is logged into the run's artifacts. A test that needed
-recovery fails unless it is a recovery test.
+At 100 MS/s the resolution is 10 ns: enough for the asynchronous timings of
+TGT-8, TGT-13 to TGT-15 and TGT-22 to TGT-26 and for synchronous periods,
+and coarse for the Fast-20 setup and pulse-width targets of TGT-28, which go
+to manual LogicPort and PicoScope measurements. The capture buffer is 4 Ki
+samples per channel in the default device configuration (41 µs at
+100 MS/s); larger buffers come from alternate device configurations
+(sizes to be checked with the SDK on this unit). Captures are stored as
+artifacts and converted by the planned trace decoder crate
+(`docs/architecture.md`) into timing figures checked against each
+requirement with the analyzer's resolution as margin.
 
 ## What the rig exercises
 
@@ -307,45 +290,43 @@ recovery fails unless it is a recovery test.
 
 | Area | Tools and interfaces |
 |---|---|
-| Discovery | Driver load (bus reset unless `no_reset`), sequential LUN scan, `/sys/class/scsi_host/host<N>/scan`, device delete and rescan, `lsscsi -t -L` |
+| Discovery | Driver load (bus reset unless `no_reset`), LUN scan, `/sys/class/scsi_host/host<N>/scan`, device delete and rescan, `lsscsi -t -L` |
 | Commands | `sg_inq` (standard and VPD), `sg_turs -n`, `sg_readcap`, `sg_requests`, `sg_luns`, `sg_modes`, `sg_senddiag`, `sg_read_buffer`, `sg_write_buffer`, `sg_raw` for arbitrary CDBs (`-r` data in, `-s` data out, `-t` timeout, `-n` no sense) |
-| Logging | `scsi_logging_level` to log every command in `dmesg`, collected via netconsole |
-| Negotiation | `/sys/class/spi_transport/target<H>:0:<ID>/` attributes `period` (written in ns), `offset`, `width`, `min_period`, `max_offset`, `max_width`, `revalidate`; current agreement in `/proc/scsi/aic7xxx/<host>` |
-| Domain validation | Runs on first configure and on `revalidate`. On these adapters it repeats INQUIRY at the maximum negotiated rate and compares the data; the echo-buffer WRITE/READ BUFFER test (modes 0Ah/0Bh) only runs after DT negotiation, which no 2940 performs. On mismatch it steps the period down and ends in asynchronous mode |
-| Resets | `sg_reset -d` (BUS DEVICE RESET message), `-t` (target reset), `-b` (bus reset), `-H` (adapter reset); `aic7xxx` delivers ABORT and BUS DEVICE RESET by asserting ATN while the target is connected |
+| Logging | `scsi_logging_level` logs every command to the kernel log |
+| Negotiation | `/sys/class/spi_transport/target<H>:0:<ID>/` attributes `period` (written in ns), `offset`, `width`, `min_period`, `max_offset`, `max_width`, `revalidate`; current agreement in `/proc/scsi/aic7xxx/<host>` (User/Goal/Curr per target) |
+| Domain validation | Runs on first configure and on `revalidate`: wide test, then repeated INQUIRY at the maximum negotiated rate with data compare, stepping the period down on mismatch and ending in asynchronous mode. The WRITE/READ BUFFER echo-buffer test runs only after DT negotiation, which the 2940UW does not perform |
+| Resets | `sg_reset -d` (BUS DEVICE RESET), `-t` (target reset), `-b` (bus reset), `-H` (adapter reset); `aic7xxx` delivers ABORT and BUS DEVICE RESET by asserting ATN while the target is connected |
 | Parity | Enabled in SCSISelect; the adapter answers parity errors in DATA IN with INITIATOR DETECTED ERROR |
 | Data | `fio` with `--direct=1 --verify=crc32c --verify_fatal=1`, `sg_dd` for throughput without the page cache, `dd` for the PLT-160 measurement method |
 | Driver options | `aic7xxx=` string: `verbose`, `no_reset`, `seltime:N`, `extended`, `periodic_otag`, `pci_parity`, `tag_info`, `global_tag_depth`, `dv` |
 
 ABORT and BUS DEVICE RESET need a command that is still connected when the
-host's timeout expires. The DUT's error injection (DIA-4, delayed REQ)
+host's timeout expires. The board's error injection (DIA-4, delayed REQ)
 stalls a chosen command; `sg_raw -t 2` then drives the Linux error handler
-through abort, device reset and bus reset, and the test checks the DUT's
-log and its state afterwards.
+through abort, device reset and bus reset, and the test checks the board's
+log and state afterwards.
 
 ### Other initiator stacks
 
 | Stack | Unattended path | Adds |
 |---|---|---|
-| FreeBSD `ahc` + CAM | mfsBSD via iPXE, SSH and serial console | Different scan and error recovery; `camcontrol negotiate`, `camcontrol cmd`, `camcontrol reset`, `camcontrol tur/inquiry/readcap` |
-| FreeDOS + INT13 | `memdisk` floppy with a test program that reports over COM1 | INT13 CHS and extended reads/writes through the Adaptec BIOS from a running OS |
-| DOS + ASPI | Same, with Adaptec `ASPI8DOS.SYS` | ASPI command path; needs the proprietary driver supplied locally, never committed |
+| FreeDOS + INT13 | GRUB one-shot entry booting a FreeDOS floppy image through syslinux `memdisk` (drive 00h, so the SCSI disk keeps its number); the DOS test program writes its results to the result block, then reboots | INT13 tests from a running DOS |
+| DOS + ASPI | Same, with Adaptec `ASPI8DOS.SYS` supplied locally and never committed | ASPI command path |
 
 ### Gaps and how to close them
 
-| Not covered by the PC with one 2940 | Requirements affected | Closing it |
+| Not covered | Requirements affected | Closing it |
 |---|---|---|
 | SCSI-1/SASI hosts, selection without arbitration and without ATN | TGT-11, TGT-18, TGT-20, SAS- | Trace replay (TST-6); vintage hosts later |
 | Host quirk modes (Apple, OMTI, Xebec, VMS, X68000, EWSD, PC-98, AS/400) | TGT-113 to TGT-130 and section 16 | Trace replay; real hosts where available, recorded with the logic analyzer |
-| Multiple initiators | TGT-5, TGT-77, TGT-86 to TGT-89 per initiator, TGT-90 to TGT-94 | Second AHA-2940 (ID 6) in the second PCI slot, BIOS disabled; both adapters see the DUT |
-| Wide negotiation | TGT-43 to TGT-47 | A wide 2940 (W, UW, U2W) |
-| PPR | TGT-48 | Needs an Ultra160 adapter (AIC-7892, e.g. AHA-29160); out of scope for this rig |
-| Fast-20 synchronous floors | TGT-38, PLT-160 | 2940U, UW, AU or U2W |
-| Parity errors sent by the host, target-side stalls by the host | TGT-58, TGT-66, TGT-30 | Second v2 board as initiator with error injection (DIA-2) |
-| Linked commands | TGT-69, TGT-70 | Linux never issues them; `sg_raw` with LINK set runs as an exploratory test with the observed adapter behavior recorded; conformance comes from DIA-2 |
-| Initiator mode needs a target and no competing initiator | INI- | Real 50-pin disk inside the PC, or DUT B as target; PC booted into a parking image with `aic7xxx` blacklisted, so the adapter stays idle (or FreeBSD `ahc` target mode, unverified) |
+| Multiple initiators | TGT-5, TGT-77, TGT-86 to TGT-89 per initiator, TGT-90 to TGT-94 | Second AHA-2940 (ID 6, BIOS disabled) in the second PCI slot |
+| PPR | TGT-48 | Needs an Ultra160 adapter (AIC-7892, e.g. AHA-29160) |
+| Parity errors and stalls caused by the host | TGT-58, TGT-66, TGT-30 | Second v2 board as initiator with error injection (DIA-2) |
+| Linked commands | TGT-69, TGT-70 | Linux never issues them; `sg_raw` with LINK set runs as an exploratory test recording the adapter's behavior; conformance from DIA-2 |
+| Both chips in one run | All | Second v2 board with the other Pico module on ID 4 |
+| Initiator mode needs a target and an idle host adapter | INI- | Second v2 board or a real disk as target, `aic7xxx` unloaded |
 | Mixed initiator/target, arbitration, reselection | MIX-, TRC-, ACS- | New board (milestone 10) |
-| Tape and COPY on real hosts | TAP- host profiles | Linux `st` covers the command set; TAMOS on the Nixdorf 8870 stays a manual check |
+| Tape on real hosts | TAP- host profiles | Linux `st` covers the command set; TAMOS on the Nixdorf 8870 stays a manual check |
 
 ## Test groups
 
@@ -355,160 +336,128 @@ TST-3 coverage report picks them up.
 
 | Group | Content | Requirements | Milestone | Suite |
 |---|---|---|---|---|
-| G0 Rig health | Plug, hub, probes, muxes, LA present; PC boots image; adapter identity unchanged; DUT banner on RTT; empty-bus scan with all DUTs off | — | 0 | every run |
+| G0 Rig health | Probe and AD2 present, adapter identity (PCI ID, driver banner), OS state matches `rig.toml`, previous boot clean, board banner on RTT, scan with the board halted finds no devices | — | 0 | every job |
 | G1 Bus basics | Scan finds exactly the configured IDs, INQUIRY data, LUN 1–7 report 7Fh, power-on unit attention on first TUR, repeated TUR, driver reload | TGT-1 to TGT-3, TGT-10, TGT-15, TGT-16, TGT-19, TGT-53, TGT-74, TGT-86, TGT-87, TGT-95 to TGT-101 | 1 | smoke |
-| G2 Command set | `sg_raw` sweeps over all CDB groups and lengths, unknown opcodes, REQUEST SENSE per initiator, SEND DIAGNOSTIC, READ/WRITE BUFFER modes, REPORT LUNS, RESERVE/RELEASE, MODE SENSE/SELECT framework | TGT-63 to TGT-68, TGT-71 to TGT-112, TGT section 14 | 1 (generic), 3 (disk) | nightly |
-| G3 Data integrity | Pattern read verify, `fio` random write/verify, unaligned and maximum transfer lengths, READ/WRITE 6 and 10 boundaries | TGT-21 to TGT-26, DSK section 4 | 1 (RAM disk), 3 | smoke (short), nightly |
-| G4 Negotiation | SDTR via `period`/`offset` sweep from async to the adapter maximum, reply checked in `/proc/scsi/aic7xxx`, domain validation result, renegotiation after reset, WDTR on wide cards | TGT-27, TGT-35 to TGT-47, TGT-38 floors per chip and clock | 1 (async agreement), 1b (sync) | nightly |
-| G5 Reset and recovery | Bus reset in each BRD-1a sensing mode, unit attention after reset, BUS DEVICE RESET, ABORT via DIA-4 stall, adapter reset, DUT power loss mid-command, PC reboot with DUT running | TGT-29, TGT-31 to TGT-34, TGT-51, TGT-52, TGT-54, BRD-1a, DIA-4 | 1 | nightly |
-| G6 Parity | Parity on and off in DUT configuration; DUT-injected DATA IN parity error answered by INITIATOR DETECTED ERROR, retry succeeds | TGT-51, TGT-58, DIA-4 | 1 (needs DIA-4) | nightly |
-| G7 Timing | Logic-analyzer captures: selection response, BSY-to-ATN sample, data setup before REQ, sampling after ACK, bus free delay, phase-change delays, sync REQ period, RST glitch filter | TGT-8, TGT-13 to TGT-15, TGT-22 to TGT-26, TGT-28, TGT-31 | 1, 1b | nightly |
-| G8 Throughput | Sequential `dd`/`sg_dd` read and write per chip and negotiated rate; trend tracked across nights | PLT-160 | 1b, 3, 4 | nightly |
-| G9 Configuration and SD | Config variants written through the mux: image discovery and naming, per-device keys, presets, RAW fallback, `log.txt` rotation | CFG-001 to CFG-140, DSK-12 to DSK-47, PLT-050 to PLT-072 | 2 | nightly |
-| G10 BIOS and INT13 | Adapter scan lists the DUT (OCR), START UNIT at scan, boot probe over INT13 CHS and extensions, FreeDOS INT13 tests, boot from images of several sizes and geometries | DSK section 3, DSK section 4, milestone 3 | 3 | nightly |
-| G11 Other stacks | FreeBSD scan, `camcontrol negotiate` sweep, reset; DOS/ASPI command set | TGT-, DSK- subsets | 3 | weekly |
-| G12 Soak | Mixed random I/O with verify for 2 h per chip, periodic bus resets and renegotiation; zero errors, no watchdog resets | DSK-, TGT-30, PLT-130 | 3 | nightly |
-| G13 Multi-initiator | Sense and unit attention per initiator, reservations across two adapters | TGT-5, TGT-77, TGT-86 to TGT-94 | 3 (needs second adapter) | nightly |
-| G14 Device classes | Tape through Linux `st`/`mt` (write, read, space, filemarks, EOD), CD-ROM through `sr` (TOC, reads, El Torito boot via the adapter BIOS), removable/MO media change | TAP-, CDR-, DSK section 5 | 5, 6 | nightly |
-| G15 USB and update | MSC exposes the card, CDC console commands, firmware update from SD | PLT-100 to PLT-120 | 7 | nightly |
-| G16 Network | DaynaPORT vendor commands over `sg_raw`, Wi-Fi association with a controller-side access point, web interface | NET-, WEB- | 8 | nightly |
-| G17 Initiator mode | Third board images DUT B or a real disk; output compared with the source image | INI-, DIA-2, DIA-3 | 9 | nightly |
+| G2 Command set | `sg_raw` sweeps over all CDB groups and lengths, unknown opcodes, REQUEST SENSE, SEND DIAGNOSTIC, READ/WRITE BUFFER modes, REPORT LUNS, RESERVE/RELEASE, MODE SENSE/SELECT framework | TGT-63 to TGT-68, TGT-71 to TGT-112, TGT section 14 | 1 (generic), 3 (disk) | nightly |
+| G3 Data integrity | Pattern read verify, `fio` random write/verify, maximum transfer lengths, READ/WRITE 6 and 10 boundaries | TGT-21 to TGT-26, DSK section 4 | 1 (RAM disk), 3 | smoke (short), nightly |
+| G4 Negotiation | WDTR answered with width 0; SDTR sweep from asynchronous to Fast-20 through `period`/`offset`, agreement read from `/proc/scsi/aic7xxx`; domain validation result; renegotiation after resets | TGT-27, TGT-35 to TGT-47, TGT-38 floors per chip and clock | 1 (asynchronous agreement), 1b (sync) | nightly |
+| G5 Reset and recovery | Bus reset in each BRD-1a sensing mode, unit attention after reset, BUS DEVICE RESET, ABORT via DIA-4 stall, adapter reset, board reset mid-command, PC reboot with the board running | TGT-29, TGT-31 to TGT-34, TGT-51, TGT-52, TGT-54, BRD-1a, DIA-4 | 1 | nightly |
+| G6 Parity | Parity on and off in the board configuration; board-injected DATA IN parity error answered by INITIATOR DETECTED ERROR, retry succeeds | TGT-51, TGT-58, DIA-4 | 1 (needs DIA-4) | nightly |
+| G7 Timing | AD2 captures per profile: selection response, BSY-to-ATN sample, data setup before REQ, sampling after ACK, bus free, phase-change delays, sync REQ period, RST glitch filter | TGT-8, TGT-13 to TGT-15, TGT-22 to TGT-26, TGT-28 (period), TGT-31 | 1, 1b | nightly |
+| G8 Throughput | Sequential `dd`/`sg_dd` read and write per negotiated rate; trend across nights | PLT-160 | 1b, 3, 4 | nightly |
+| G9 Configuration and SD | Configuration variants written through the SD mux: image discovery and naming, per-device keys, presets, RAW fallback, `log.txt` rotation | CFG-001 to CFG-140, DSK-12 to DSK-47, PLT-050 to PLT-072 | 2 | nightly |
+| G10 BIOS and INT13 | Boot payload over the RAM disk (milestone 1 test build with the disk on ID 0) and over SD images of several sizes and geometries; START UNIT at POST; FreeDOS INT13 tests | DSK section 3, DSK section 4, milestone 3 | 1 (RAM disk), 3 | nightly |
+| G11 Soak | Mixed random I/O with verify for 2 h, periodic bus resets and renegotiation; zero errors, no board watchdog resets | DSK-, TGT-30, PLT-130 | 3 | nightly |
+| G12 Device classes | Tape through Linux `st`/`mt` (write, read, space, filemarks, EOD), CD-ROM through `sr` (TOC, reads, El Torito boot via the adapter BIOS), removable media change | TAP-, CDR-, DSK section 5 | 5, 6 | nightly |
+| G13 USB and update | MSC exposes the card, CDC console commands, firmware update from SD | PLT-100 to PLT-120 | 7 | nightly |
+| G14 Network | DaynaPORT vendor commands over `sg_raw`, Wi-Fi association, web interface | NET-, WEB- | 8 | nightly |
 
 The RP2040 throughput target in PLT-160 (at least 10.2 MB/s with Fast-20
 negotiated) exceeds the bus rate at the TGT-38 RP2040 floor of period 30
 (120 ns, 8.3 MB/s). G8 reports the measured value against both until the
 requirements are reconciled.
 
+The RAM disk's contents survive a PC warm reboot as long as the board keeps
+power (setup check S2), which lets G10 run from milestone 1 on.
+
 ## Rollout
 
 | Phase | Roadmap | Content | Exit criterion |
 |---|---|---|---|
-| 0 Rig | before milestone 1 | Build the rig; PXE image; power, probes, mux, serial; G0; optional real disk validates adapter and cabling | G0 green ten runs in a row |
-| 1 Bring-up | milestone 1 | First light with the RAM disk on ID 3 run by hand through the harness's interactive mode; then G1, G3 (RAM disk), G5, G7 async in CI | DUT A answers INQUIRY reliably; smoke suite on every push |
-| 1b Sync | milestone 1 (sync) | G4 sweep, G7 edge captures, G8 | Floors of TGT-38 measured on both chips |
-| 2 Storage | milestone 2 | SD mux in use; G9 | Config matrix green nightly |
-| 3 Disk | milestone 3 | G2 disk commands, G10 INT13 boot, G11, G12 soak, G13 with the second adapter | Boot probe passes nightly on both chips |
-| 4 Load | milestone 4 | G8 trends and timing under load feed `docs/research/core-allocation.md` | Baseline recorded |
-| 5+ | milestones 5–10 | G14 to G17 as the features land; new board joins as DUT C | Per milestone |
+| 0 Rig | before milestone 1 | Provisioning, runner, probe, AD2, BIOS settings, setup checks S1–S4 (S1, S3 and S4 with a payload on a spare USB stick or a real SCSI disk if one is at hand, otherwise in phase 1), G0 | G0 green ten jobs in a row |
+| 1 Bring-up | milestone 1 | First light with the RAM disk on ID 3, run by hand through the harness's interactive mode; then G1, G3, G5 and G7 asynchronous in CI; G10 with the RAM disk | Board answers INQUIRY reliably; smoke suite on every push |
+| 1b Sync | milestone 1 (sync) | G4 sweep up to Fast-20, G7 synchronous, G8 | TGT-38 floors measured |
+| 2 Storage | milestone 2 | SD mux; G9 | Configuration matrix green nightly |
+| 3 Disk | milestone 3 | G2 disk commands, G10 with SD images, FreeDOS, G11 soak | Boot payload passes nightly |
+| 4 Load | milestone 4 | G8 trends and G7 under load feed `docs/research/core-allocation.md` | Baseline recorded |
+| 5+ | milestones 5–10 | G12 to G14 as the features land | Per milestone |
 
 ## Repository layout
 
 ```
 hil/
-  rig.toml             rig description: serials, ports, IPs, DUT IDs, adapter identity
-  rig/                 Python package: power, probe, sdmux, serial, pxe, la, video, ssh
-  tests/               pytest suites per group (G0–G17), conftest with fixtures
-  images/              generators for DUT SD contents: configs and pattern images
-  payloads/            bootprobe (NASM MBR), DOS test programs
-  pc-image/            recipe for the netboot Linux image, iPXE scripts
-  controller/          provisioning of the Raspberry Pi: dnsmasq, systemd units, runner config
+  rig.toml             rig description: device serials, IDs, adapter identity, OS state
+  rig/                 Python package: probe, analyzer, sdmux, scsi, boot, reports
+  tests/               pytest suites per group, conftest with fixtures
+  images/              generators for emulated-disk and SD contents: configs, pattern images
+  payloads/            bootprobe (NASM), DOS test programs
+  pc/                  provisioning script, systemd units, GRUB entries, runner config
 .forgejo/workflows/
   hil.yml              hardware tests
-  hil-image.yml        builds the PC image when hil/pc-image/ changes
 ```
-
-The trace analysis for G7 lives in the planned trace decoder crate and its
-host CLI (`docs/architecture.md`), so the same code decodes rig captures
-and, later, TRC- traces from the new board.
 
 ## CI integration
 
 `hil.yml`:
 
 - **Triggers:** `push` to `main` (smoke suite), `schedule` nightly (full
-  suite and soak), `workflow_dispatch` with inputs for suite, groups and
-  chip. Pull requests from forks never reach the hardware runner.
+  suite and soak), `workflow_dispatch` with inputs for suite and groups.
 - **Jobs:**
-  1. `build` on `[self-hosted, netzhansa, amd64]`: both firmware builds,
-     the boot probe and DOS payloads, the harness wheel; uploaded as
+  1. `build` on `[self-hosted, netzhansa, amd64]`: firmware for the board's
+     chip (normal and test builds), boot payload, DOS programs; uploaded as
      artifacts.
-  2. `hil` on `[hil-scsi]`, `needs: build`: downloads the artifacts, runs
-     `hil/rig` health checks (G0), then the selected suite for DUT A and DUT
-     B in sequence. Timeout 30 min for smoke, 6 h for nightly (the runner's
-     job timeout is raised to match).
-- **Concurrency:** one group for the rig; a newer push cancels a running
-  smoke run (safe because every run starts cold), nightly runs are never
-  cancelled.
+  2. `hil` on `[hil-scsi]`, `needs: build`: G0, then the selected groups.
+     Timeout 30 min for smoke, 4 h for nightly; the runner's job timeout is
+     raised to match.
+  3. `hil-boot-arm` and `hil-boot-check` (nightly, `needs: hil`): the boot
+     test across a reboot, as described above.
+- **Concurrency:** one group for the rig; nightly runs are never cancelled.
+  A newer push waits for a running smoke job instead of cancelling it.
 - **Artifacts** (always uploaded, also on failure): JUnit XML, a Markdown
-  summary per run (also printed to the job log), DUT RTT logs per test,
-  SD-card logs, PC serial console, netconsole, `dmesg`, `/proc/scsi/aic7xxx`
-  snapshots, logic-analyzer `.sr` files with decoded timing CSV, BIOS frames,
-  recovery log, PC image hash and firmware commit.
-- **Coverage:** the run writes the requirement IDs of passed tests to
+  summary (also printed to the job log), RTT logs per test, SD-card logs,
+  kernel log, `/proc/scsi/aic7xxx` snapshots, analyzer captures with decoded
+  timing CSV, boot result blocks, recovery log, OS state and firmware commit.
+- **Coverage:** each run writes the requirement IDs of passed tests to
   `coverage-hil.json`, which the TST-3 report merges with host-test coverage.
-- **PC image:** `hil-image.yml` builds the image on the amd64 runner and
-  publishes it to the Forgejo generic package registry under its content
-  hash; the controller fetches and caches the version named in
-  `hil/pc-image/VERSION`.
 
 ### Flaky hardware
 
 - **Classification.** The harness exits with distinct codes for test
-  failure and rig failure. The workflow retries the whole `hil` job once on
-  a rig failure, after a full AC and DUT power cycle; a second rig failure
-  fails the run with a rig label in the summary.
+  failure and rig failure. The workflow retries a job once on a rig failure,
+  after an SWD reset of the board and a driver reload.
 - **Retries.** Tests do not retry by default. A test marked `flaky` reruns
   once after a recovery step, and the rerun is reported.
 - **Quarantine.** A test marked `quarantine` runs and reports, but does not
-  fail the job. Quarantining needs an entry with a reason and a tracking
-  issue; the nightly summary lists all quarantined tests.
+  fail the job. Quarantining needs a reason and a tracking issue; the nightly
+  summary lists all quarantined tests.
 - **Health checks** run before every group, so a broken component stops the
-  run early with a precise rig error rather than producing a cascade of test
-  failures.
-- **Statistics.** The nightly summary lists retries, recoveries and
-  per-test failure rates over the last 30 runs, from the stored JUnit
-  history.
+  run early with a precise rig error.
+- **Statistics.** The nightly summary lists retries, recoveries, watchdog
+  resets and per-test failure rates over the last 30 runs.
 
-## Shopping list
+## Purchases
 
-Prices are rough estimates (EUR, new unless noted).
+| Item | When | Price (approx.) |
+|---|---|---|
+| Raspberry Pi Debug Probe (or a spare Pico flashed with the `debugprobe` firmware) | Now | 12 € (Pico: 5 €) |
+| Passive 50-pin IDC breakout for the AD2, and a 50-pin ribbon long enough to leave the case, if not at hand | Now | 15 € |
+| SDWire-class microSD multiplexer (e.g. Badgerd SDWireC) | Milestone 2 | 40 € (check current price) |
 
-| Item | Qty | Purpose | Est. |
-|---|---|---|---|
-| Raspberry Pi 5 (4 GB) with PSU, case, SSD or high-endurance microSD | 1 | Controller and runner | 120 |
-| USB 3 Gigabit Ethernet adapter (RTL8153 or AX88179) | 1 | Test LAN to the PC | 15 |
-| Shelly smart plug, Gen2+ (local RPC, power metering) | 1 | PC AC power | 25 |
-| Yepkit YKUSH3 with 5 V supply | 1 | Switched USB power and data for DUTs | 50 |
-| Raspberry Pi Debug Probe | 2 | SWD and RTT for DUT A and B | 25 |
-| Linux Automation USB-SD-Mux FAST | 2 | SD card contents without card swapping | 300 |
-| High-endurance microSD cards | 3 | DUT cards and a spare | 30 |
-| USB-RS232 adapter (FTDI), null-modem cable, ASUS-pinout COM header bracket | 1 | PC serial console and boot-probe results | 25 |
-| HD50 (or the adapter's external type) to IDC50 cable | 1 | Bus out of the PC case | 20 |
-| 50-pin IDC ribbon with 5+ connectors | 1 | DUTs, tap, spare | 15 |
-| Active 50-pin terminator | 1 | Bus end, independent of DUT power | 25 |
-| Passive 50-pin IDC breakout | 1 | Logic-analyzer tap | 15 |
-| DreamSourceLab DSLogic Plus (if no sigrok-supported 16-channel analyzer is available) | 1 | G7 timing | 130 |
-| **Optional** | | | |
-| AHA-2940U or 2940UW (used) | 1 | Fast-20 and WDTR coverage if the present card is a plain 2940; second initiator for G13 | 25 |
-| Narrow 50-pin SCSI disk (used) | 1 | Rig validation in phase 0, initiator-mode target | 30 |
-| USB HDMI capture stick (MS2109) plus a matching video adapter | 1 | BIOS screen frames | 25 |
-| Optocoupler board for front-panel PWR/RESET and LED sense | 1 | Faster PC reset | 10 |
-| Pico for USB HID keyboard emulation | 1 | SCSISelect automation | 5 |
+## Upgrades
+
+| Upgrade | Add when | Price (approx.) |
+|---|---|---|
+| Powered USB hub with per-port power switching (uhubctl-compatible, checked against the uhubctl list) | The board loses power during a PC reboot (S2), or a board hang survives an SWD reset | 30–60 € |
+| Smart plug with local API for the PC | The TCO watchdog does not cover POST (S3), or a hang during POST or the payload occurs | 25 € |
+| Second AHA-2940 (U or UW) in the second PCI slot | Multi-initiator tests (TGT-77, TGT-90 to TGT-94) are due | 25 € used |
+| Second v2 board with the other Pico module | Both chips per run, or DIA-2 initiator tests | board cost |
+| External active terminator | A second device joins the bus behind the board | 25 € |
+| Separate controller (e.g. Raspberry Pi) | Tests need the PC powered off, e.g. initiator mode against a real disk without an active host adapter | 120 € |
+| Network boot of the PC from the controller | Drift of the installed Debian becomes a problem, or several OS stacks run nightly | none beyond the controller |
+| One SD mux per board | More than one board is in the rig | 40 € each |
+| Pico as USB HID keyboard | Tests need different SCSISelect settings | 5 € |
 
 ## Open questions
 
-1. Which AHA-2940 variant and BIOS version is in the PC, and in which slot?
-   Is a second 2940 (preferably U or UW) acceptable?
-2. Which graphics card does the PC have, and which outputs (for video capture)?
-3. Which logic analyzer is available (model, channels, sample rate, sigrok
-   support)?
-4. Where does the PC stand, is there wired Ethernet for the controller, and is
-   a dedicated point-to-point test LAN acceptable?
-5. Is a Raspberry Pi 5 the controller of choice, or is other always-on
-   hardware available?
-6. Power switching: is frequent AC cycling of the PC through a smart plug
-   acceptable (PSU age, noise at night), or should the front-panel
-   optocoupler be the primary path?
-7. Budget ceiling, and which optional items are wanted.
-8. How many v2 boards and which modules (Pico, Pico W, Pico 2, Pico 2 W) are
-   available for the rig, and can one board be dedicated to initiator
-   jumpering from milestone 9?
-9. Are the Pico SWD pins accessible on the mounted boards (Pico H connector
-   or soldered pads)?
-10. Does the PC have SATA or IDE disks that must stay? The plan assumes a
-    diskless PC booting from the network.
-11. May a hardware runner be registered on the repository, and which time
-    window suits the nightly run?
-12. Is a licensed copy of the Adaptec DOS ASPI driver available for the DOS
-    tests?
-13. Which vintage hosts are available later for trace capture (TST-6)?
+1. Which Pico module is on the rig board (Pico, Pico W, Pico 2, Pico 2 W),
+   and are its SWD pins accessible (Pico H connector or soldered pads)?
+2. Does the NTFS partition hold a Windows installation that must stay
+   bootable? The GRUB settings (`GRUB_DEFAULT=saved`, one-shot entries) and
+   the hard disk order change how the PC boots.
+3. May a hardware runner be registered on the `scsi-spork` repository, and
+   which time window suits the nightly run (the PC stays on for it)?
+4. Where does the board sit relative to the PC: is routing the 50-pin ribbon
+   out of the case (open slot cover) acceptable?
+5. Is a licensed copy of the Adaptec DOS ASPI driver available for the DOS
+   ASPI tests?
+6. Which vintage hosts are available later for trace capture (TST-6)?
