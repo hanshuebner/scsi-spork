@@ -4,6 +4,7 @@ members = [
     "crates/pio-sim",
     "crates/scsi-core",
     "crates/scsi-target",
+    "crates/spork-config",
     "crates/spork-pio",
     "firmware",
 ]
@@ -11,6 +12,7 @@ default-members = [
     "crates/pio-sim",
     "crates/scsi-core",
     "crates/scsi-target",
+    "crates/spork-config",
     "crates/spork-pio",
 ]
 
@@ -24,6 +26,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 scsi-core = { path = "crates/scsi-core" }
 scsi-target = { path = "crates/scsi-target" }
+spork-config = { path = "crates/spork-config" }
 spork-pio = { path = "crates/spork-pio" }
 defmt = "1.0"
 heapless = "0.9"
