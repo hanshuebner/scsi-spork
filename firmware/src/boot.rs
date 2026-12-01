@@ -10,7 +10,7 @@ use scsi_target::{BusDelays, Target, TargetConfig};
 use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
 use spork_config::ini::Ini;
-use spork_config::settings::DevicePreset;
+use spork_config::settings::{DevicePreset, Quirks};
 use spork_config::{Board, DeviceType, Settings};
 use spork_disk::{Disk, DiskConfig};
 use spork_fs::{BlockDevice, CardFs, FileStore, RawStore, Volume};
@@ -88,6 +88,8 @@ pub struct Targets {
     pub targets: &'static mut heapless::Vec<Target<Unit>, 8>,
     pub ids: heapless::Vec<u8, 8>,
     pub scsi2: bool,
+    /// The VMS quirk (`Quirks = 8`) for every target (TGT-99, TGT-123).
+    vms: bool,
     tapes: TapeSlots,
 }
 
@@ -98,7 +100,9 @@ impl Targets {
 
     fn push(&mut self, target: TargetConfig, unit: Unit) {
         let id = target.id;
-        if self.targets.push(Target::new(target, unit)).is_ok() {
+        let mut target = Target::new(target, unit);
+        target.set_vms_quirk(self.vms);
+        if self.targets.push(target).is_ok() {
             let _ = self.ids.push(id);
         }
         crate::tapes::set_disks(self.targets);
@@ -183,6 +187,7 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
         },
         ids: heapless::Vec::new(),
         scsi2: true,
+        vms: false,
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
     };
@@ -262,6 +267,8 @@ enum UnitConfig {
 /// configuration, and the image slot for images on the card.
 struct Plan {
     scsi2: bool,
+    /// The VMS quirk (`Quirks = 8`).
+    vms: bool,
     /// `Debug` and `DebugLogMask` (PLT-074).
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
@@ -320,6 +327,7 @@ async fn run_load(
         plan(text, vol, handle, with_ram)
     };
     targets.scsi2 = plan.scsi2;
+    targets.vms = plan.vms;
     spork_log::configure(plan.debug.0, plan.debug.1);
     if let (Some(data), Some((config, target))) = (ram, plan.ram) {
         log_info!(
@@ -407,6 +415,7 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
     };
     let mut plan = Plan {
         scsi2: system.enable_scsi2,
+        vms: system.quirks == Quirks::Vms,
         debug: (system.debug, system.debug_log_mask),
         raw: false,
         ram: None,
