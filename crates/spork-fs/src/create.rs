@@ -46,7 +46,8 @@ pub struct Created {
 
 /// Where a new entry goes, from one pass over the directory.
 struct Slots {
-    /// Slots in the directory's sectors.
+    /// Slots in the directory's sectors, counted up to where the room
+    /// behind the last entry suffices.
     total: u32,
     /// The slot after the last entry in use.
     tail: u32,
@@ -337,19 +338,9 @@ impl Volume {
         if exfat && self.bitmap_cluster() == 0 {
             return Err(Error::Unsupported);
         }
-        let mut set = [[0u8; ENTRY]; MAX_SLOTS];
-        let set = &mut set[..usize::from(e.loc.count)];
-        self.read_slots(dev, e.loc, set).await?;
-        for s in set.iter_mut() {
-            if exfat {
-                s[0] &= 0x7F;
-            } else {
-                s[0] = 0xE5;
-            }
-        }
         // Entries first: an interruption leaves lost clusters, never a
         // file on free clusters.
-        self.write_slots(dev, e.loc, set).await?;
+        self.delete_slots(dev, e.loc).await?;
         if self.valid_cluster(e.first_cluster) {
             let count = e
                 .contiguous
@@ -359,6 +350,54 @@ impl Volume {
                 .await?;
         }
         Ok(())
+    }
+
+    /// Renames the file `e` in the directory `dir` to `name` (PLT-072:
+    /// `log.txt` becomes `lastlog.txt`) and returns its new entry. The
+    /// data stays in its clusters: a new entry of that name takes them
+    /// over and the old entry is deleted. Errors as
+    /// [`Volume::create_file`] for the new name; [`Error::IsADirectory`]
+    /// for a directory.
+    pub async fn rename<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        dir: &[u8],
+        e: &DirEntry,
+        name: &[u8],
+    ) -> Result<DirEntry, Error<D::Error>> {
+        if e.attributes.is_dir() {
+            return Err(Error::IsADirectory);
+        }
+        let mut new = self.create_file(dev, dir, name, 0).await?.entry;
+        // The old entry goes first: an interruption leaves lost clusters,
+        // never two files on the same clusters.
+        self.delete_slots(dev, e.loc).await?;
+        new.size = e.size;
+        new.valid_size = e.valid_size;
+        new.first_cluster = e.first_cluster;
+        new.contiguous = e.contiguous;
+        self.write_size(dev, &new).await?;
+        Ok(new)
+    }
+
+    /// Marks the directory slots `loc` deleted.
+    async fn delete_slots<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        loc: Loc,
+    ) -> Result<(), Error<D::Error>> {
+        let exfat = self.fs_type() == FsType::ExFat;
+        let mut set = [[0u8; ENTRY]; MAX_SLOTS];
+        let set = &mut set[..usize::from(loc.count)];
+        self.read_slots(dev, loc, set).await?;
+        for s in set.iter_mut() {
+            if exfat {
+                s[0] &= 0x7F;
+            } else {
+                s[0] = 0xE5;
+            }
+        }
+        self.write_slots(dev, loc, set).await
     }
 
     /// The entry named `name` in `dir`, ASCII case folded.
@@ -420,6 +459,11 @@ impl Volume {
                 run += 1;
                 if slots.first_fit.is_none() && run >= needed {
                     slots.first_fit = Some(run_start);
+                }
+                // Behind the end of the directory every slot is free, and
+                // the room behind the last entry is known to suffice.
+                if ended && run >= needed {
+                    break;
                 }
                 continue;
             }
@@ -632,7 +676,9 @@ impl Volume {
         let mut k = 0u32;
         let entries = bytes / 2;
         let mut skip_next = false;
-        while k < entries && ch <= 0xFFFF {
+        // The walk ends behind the name's highest character.
+        let last = units.iter().copied().max().map_or(0, u32::from);
+        while k < entries && ch <= last {
             let off = u64::from(k) * 2;
             let s = buf.load(dev, base + off / SECTOR_SIZE as u64).await?;
             let v = le16(s, (off % SECTOR_SIZE as u64) as usize);

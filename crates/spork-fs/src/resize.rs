@@ -213,7 +213,7 @@ impl Volume {
 
     /// Writes the size, valid data length, first cluster and NoFatChain
     /// flag of `entry` into its directory entry.
-    async fn write_size<D: BlockDevice>(
+    pub(crate) async fn write_size<D: BlockDevice>(
         &self,
         dev: &mut D,
         entry: &DirEntry,

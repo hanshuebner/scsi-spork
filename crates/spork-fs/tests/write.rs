@@ -559,6 +559,53 @@ fn tap_35_resize_errors() {
     check(&mut card);
 }
 
+#[test]
+fn plt_072_rename_keeps_the_data_and_replaces_the_name() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let cb = cluster_bytes(&mut card) as usize;
+        create(&mut card, "/", "log.txt", 0).unwrap();
+        let data = pattern(2 * cb + 77, 5);
+        append(&mut card, "/log.txt", &data[..cb + 1]);
+        create(&mut card, "/", "other.bin", 0).unwrap();
+        append(&mut card, "/other.bin", &data[..10]);
+        // The log grows past a used cluster: on exFAT it gets a FAT chain.
+        let old = append(&mut card, "/log.txt", &data[cb + 1..]);
+        let mid = check(&mut card);
+        let vol = mount(&mut card);
+        let new = block_on(vol.rename(&mut card, b"/", &old, b"lastlog.txt")).unwrap();
+        assert_eq!(
+            (new.size, new.valid_size, new.first_cluster, new.contiguous),
+            (old.size, old.valid_size, old.first_cluster, old.contiguous),
+            "{name}"
+        );
+        assert_eq!(
+            lookup(&mut card, "/log.txt"),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/LASTLOG.TXT")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data, "{name}");
+        let after = check(&mut card);
+        assert_eq!(after.files, before.files + 2, "{name}");
+        // The data keeps its clusters; the directory may grow by one.
+        assert!(mid.free - after.free <= 1, "{name}");
+
+        // A new log of the old name; renaming onto an existing name fails.
+        let e = create(&mut card, "/", "log.txt", 0).unwrap().entry;
+        assert_eq!(
+            block_on(vol.rename(&mut card, b"/", &e, b"LastLog.txt")),
+            Err(Error::Exists)
+        );
+        let vol = mount(&mut card);
+        block_on(vol.remove(&mut card, b"/lastlog.txt")).unwrap();
+        block_on(vol.rename(&mut card, b"/", &e, b"lastlog.txt")).unwrap();
+        // The old log's 3 clusters are free again.
+        assert!(after.free + 3 - check(&mut card).free <= 1, "{name}");
+    }
+}
+
 /// Runs the operations of the tests above on one card; the result is
 /// what `fsck` checks.
 fn scenario(name: &str) -> Card {
@@ -613,6 +660,7 @@ fn scenario(name: &str) -> Card {
         .unwrap()
         .unwrap();
     block_on(vol.set_size(&mut card, &mut e, 2 * cb + 1)).unwrap();
+    block_on(vol.rename(&mut card, b"/", &e, b"lastlog.txt")).unwrap();
     check(&mut card);
     card
 }

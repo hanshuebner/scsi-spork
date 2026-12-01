@@ -403,7 +403,8 @@ impl Alloc {
 
     /// Frees the clusters of a file or directory: `count` consecutive
     /// clusters from `first` for an exFAT NoFatChain allocation, otherwise
-    /// the FAT chain from `first`.
+    /// the FAT chain from `first`. The free count follows without a scan
+    /// of the volume ([`Alloc::adjust_free`] on exFAT).
     pub(crate) async fn free<D: BlockDevice>(
         &mut self,
         vol: &Volume,
@@ -454,8 +455,7 @@ impl Alloc {
         }
         self.flush(dev).await?;
         if exfat {
-            let (free, _) = self.scan(vol, dev, u32::MAX).await?;
-            self.update_free(vol, dev, Some(free), None).await
+            self.adjust_free(vol, dev, i64::from(freed)).await
         } else {
             self.add_free(vol, dev, freed).await
         }
