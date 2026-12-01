@@ -55,6 +55,12 @@ pub const IATN_IMSG: u8 = 28;
 ///
 /// Delays count PIO cycles at [`crate::PIO_MAX_HZ`] or slower, so 16 cycles
 /// are at least 106 ns.
+///
+/// Side-set is optional, so that instructions the CPU forces into a state
+/// machine (the jump to the program start when it is configured, `set pins`
+/// and `set pindirs`) leave REQ as it is; a forced instruction with a
+/// mandatory side-set would drive REQ to its side-set field, 0, and the
+/// initiator would take that as a request.
 pub mod target {
     use super::*;
     use crate::{Shift, SmProgram};
@@ -67,9 +73,10 @@ pub mod target {
     pub fn send() -> SmProgram {
         SmProgram {
             program: pio::pio_asm!(
-                ".side_set 1",
+                ".side_set 1 opt",
                 ".wrap_target",
-                "    out pins, 9     side 1 [15]",
+                "    out pins, 9     side 1 [7]",
+                "    nop                    [7]",
                 "    wait 0 gpio 26  side 0",
                 "    wait 1 gpio 26  side 1",
                 ".wrap",
@@ -95,15 +102,16 @@ pub mod target {
     pub fn receive() -> SmProgram {
         SmProgram {
             program: pio::pio_asm!(
-                ".side_set 1",
+                ".side_set 1 opt",
                 ".wrap_target",
                 "    out x, 32       side 1",
                 "byte:",
                 "    wait 0 gpio 26  side 0",
-                "    nop             side 0 [15]",
-                "    in pins, 9      side 0",
+                "    nop                    [7]",
+                "    nop                    [7]",
+                "    in pins, 9",
                 "    wait 1 gpio 26  side 1",
-                "    jmp x-- byte    side 1",
+                "    jmp x-- byte",
                 ".wrap",
             )
             .program,

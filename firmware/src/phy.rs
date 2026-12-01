@@ -15,7 +15,8 @@
 //!   the data bus (TGT-10, TGT-12).
 //!
 //! SM0 and SM1 drive REQ by side-set and DB0–DB7/DBP with `out`; one DMA
-//! channel feeds them 16-bit bus words (`scsi_core::bus`). The CPU switches
+//! channel moves 32-bit FIFO words holding the bus levels of one byte
+//! (`scsi_core::bus`). The CPU switches
 //! MSG, C/D and I/O with a single SIO write, so they change together
 //! (TGT-22), and owns BSY and the data transceiver direction.
 //!
@@ -38,7 +39,7 @@
 use core::future::Future;
 
 use cortex_m::asm;
-use defmt::{debug, warn};
+use defmt::{debug, trace, warn};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
 use embassy_rp::Peri;
@@ -140,7 +141,8 @@ pub struct V2TargetPhy<'d> {
     delays: BusDelays,
     check_parity: bool,
     cycles_100ns: u32,
-    words: [u16; CHUNK],
+    /// FIFO words of one chunk; the PIO FIFOs take whole 32-bit accesses.
+    words: [u32; CHUNK],
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -413,11 +415,14 @@ impl<'d> V2TargetPhy<'d> {
     async fn send_phase(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
         self.enter_phase(phase).await?;
+        // A stalled state machine keeps driving its side-set, so only the
+        // one in use may run (SM1 would hold REQ released over SM0).
+        self.recv.set_enable(false);
         start(&mut self.send, &self.send_cfg);
         for chunk in data.chunks(CHUNK) {
             let words = &mut self.words[..chunk.len()];
             for (w, &b) in words.iter_mut().zip(chunk) {
-                *w = bus::LEVELS[usize::from(b)];
+                *w = u32::from(bus::LEVELS[usize::from(b)]);
             }
             let xfer = self.send.tx().dma_push(&mut self.dma, words, false);
             guarded(xfer, &mut self.rst, filter).await?;
@@ -437,6 +442,7 @@ impl<'d> V2TargetPhy<'d> {
         if buf.is_empty() {
             return Ok(());
         }
+        self.send.set_enable(false);
         start(&mut self.recv, &self.recv_cfg);
         self.recv.tx().push((buf.len() - 1) as u32);
         let mut parity_ok = true;
@@ -445,8 +451,9 @@ impl<'d> V2TargetPhy<'d> {
             let xfer = self.recv.rx().dma_pull(&mut self.dma, words, false);
             guarded(xfer, &mut self.rst, filter).await?;
             for (b, &w) in chunk.iter_mut().zip(words.iter()) {
-                *b = bus::byte_of(w);
-                parity_ok &= bus::parity_ok(w);
+                let levels = w as u16;
+                *b = bus::byte_of(levels);
+                parity_ok &= bus::parity_ok(levels);
             }
         }
         self.phase_end = Instant::now();
@@ -491,14 +498,23 @@ impl<'d> V2TargetPhy<'d> {
 
 impl TargetPhy for V2TargetPhy<'_> {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
-        match self.receive_phase(phase, buf).await {
+        let r = self.receive_phase(phase, buf).await;
+        trace!("<- {} {=[u8]:02x} {}", phase, &buf[..buf.len().min(16)], r);
+        match r {
             Err(e) if e != BusError::Parity => self.fail(e),
             r => r,
         }
     }
 
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
-        match self.send_phase(phase, data).await {
+        let r = self.send_phase(phase, data).await;
+        trace!(
+            "-> {} {=[u8]:02x} {}",
+            phase,
+            &data[..data.len().min(16)],
+            r
+        );
+        match r {
             Err(e) => self.fail(e),
             r => r,
         }

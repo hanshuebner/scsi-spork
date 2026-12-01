@@ -6,8 +6,8 @@
 //! - 32 instruction slots, four state machines, 4-entry TX and RX FIFOs.
 //! - Each state machine executes one instruction per cycle; a stalled
 //!   instruction repeats; the delay of an instruction starts after it
-//!   completes. Side-set takes effect on the first cycle of an instruction,
-//!   also when the instruction stalls.
+//!   completes. Side-set takes effect on every cycle an instruction
+//!   executes, stalled cycles included, and holds through its delay.
 //! - Pin outputs and directions are shared registers; when several state
 //!   machines write a pin in the same cycle the highest-numbered one wins.
 //! - Inputs pass a two-flop synchronizer, so a state machine sees the pad
@@ -112,8 +112,6 @@ struct Sm {
     tx: VecDeque<u32>,
     rx: VecDeque<u32>,
     delay: u8,
-    /// Side-set of the current instruction has been applied.
-    side_done: bool,
     tx_stall: bool,
     rx_stall: bool,
 }
@@ -231,7 +229,6 @@ impl Pio {
         s.osr = 0;
         s.osr_count = 32;
         s.delay = 0;
-        s.side_done = false;
     }
 
     pub fn set_enabled(&mut self, sm: usize, on: bool) {
@@ -254,6 +251,26 @@ impl Pio {
         } else {
             self.out_dir & !mask
         };
+    }
+
+    /// SMx_INSTR: executes `instr` at once, as the CPU forces an instruction
+    /// into a state machine, whether it is enabled or not. Its side-set
+    /// applies; a stall leaves the state machine unchanged; a jump sets the
+    /// program counter. The delay field counts as side-set or ignored.
+    pub fn exec(&mut self, sm: usize, instr: u16) {
+        let inp = self.sync[1];
+        let Pio {
+            sms,
+            out_level,
+            out_dir,
+            irq,
+            ..
+        } = self;
+        let s = &mut sms[sm];
+        side_set(s, instr, out_level, out_dir);
+        if let Step::Jump(a) = execute(s, instr, inp, out_level, out_dir, irq, sm) {
+            s.pc = a;
+        }
     }
 
     /// Bypasses the input synchronizer for the pins in `mask`.
@@ -347,31 +364,8 @@ impl Pio {
             return;
         }
         let instr = mem[usize::from(sm.pc)];
-        let field = ((instr >> 8) & 0x1F) as u8;
-        let ss = sm.cfg.side_set;
-        let delay_bits = 5 - ss.bits;
-        let delay = field & ((1u8 << delay_bits) - 1);
-        let side = field >> delay_bits;
-        if ss.bits > 0 && !sm.side_done {
-            let (enabled, value, count) = if ss.optional {
-                (
-                    side >> (ss.bits - 1) & 1 == 1,
-                    side & ((1 << (ss.bits - 1)) - 1),
-                    ss.bits - 1,
-                )
-            } else {
-                (true, side, ss.bits)
-            };
-            if enabled {
-                let target = if ss.pindirs {
-                    &mut *out_dir
-                } else {
-                    &mut *out_level
-                };
-                write_pins(target, sm.cfg.side_set_base, count, u32::from(value));
-            }
-            sm.side_done = true;
-        }
+        let delay = delay_of(sm, instr);
+        side_set(sm, instr, out_level, out_dir);
 
         let step = execute(sm, instr, inp, out_level, out_dir, irq, i);
         match step {
@@ -383,14 +377,40 @@ impl Pio {
                     (sm.pc + 1) % 32
                 };
                 sm.delay = delay;
-                sm.side_done = false;
             }
             Step::Jump(a) => {
                 sm.pc = a;
                 sm.delay = delay;
-                sm.side_done = false;
             }
         }
+    }
+}
+
+/// The delay of `instr` under the state machine's side-set settings.
+fn delay_of(sm: &Sm, instr: u16) -> u8 {
+    let field = ((instr >> 8) & 0x1F) as u8;
+    field & ((1u8 << (5 - sm.cfg.side_set.bits)) - 1)
+}
+
+/// Applies the side-set of `instr`, if any.
+fn side_set(sm: &Sm, instr: u16, out_level: &mut u32, out_dir: &mut u32) {
+    let ss = sm.cfg.side_set;
+    if ss.bits == 0 {
+        return;
+    }
+    let side = ((instr >> 8) & 0x1F) as u8 >> (5 - ss.bits);
+    let (enabled, value, count) = if ss.optional {
+        (
+            side >> (ss.bits - 1) & 1 == 1,
+            side & ((1 << (ss.bits - 1)) - 1),
+            ss.bits - 1,
+        )
+    } else {
+        (true, side, ss.bits)
+    };
+    if enabled {
+        let target = if ss.pindirs { out_dir } else { out_level };
+        write_pins(target, sm.cfg.side_set_base, count, u32::from(value));
     }
 }
 

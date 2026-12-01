@@ -255,11 +255,27 @@ fn tgt_22_send_completes_only_after_the_last_ack_is_released() {
 
 /// Runs SM1 with the receive program over `phases` (byte counts pushed one
 /// after the other). `pull_every` models a slow DMA reading the RX FIFO.
-fn run_receive(
+/// What the firmware does to start a state machine for a phase: disable,
+/// clear the FIFOs, restart, force a jump to the program start (embassy's
+/// `set_config`, whose forced `jmp` carries a side-set field of 0) and
+/// enable.
+fn firmware_start(pio: &mut Pio, sm: usize, cfg: SmConfig, origin: u8) {
+    pio.set_enabled(sm, false);
+    pio.start(sm, cfg, origin);
+    pio.set_enabled(sm, false);
+    pio.exec(sm, u16::from(origin));
+    pio.set_enabled(sm, true);
+}
+
+/// Runs SM1 with the receive program over `phases` (byte counts, one
+/// receive call each). With `restart`, each call starts the state machine
+/// the way the firmware does, after ACK has been released.
+fn run_receive_calls(
     bytes: &[u8],
     phases: &[usize],
     ini: Initiator,
     pull_every: u64,
+    restart: bool,
 ) -> (Vec<u16>, Trace) {
     let mut pio = Pio::new();
     let (l, cfg) = load(&mut pio, &target::receive());
@@ -269,11 +285,15 @@ fn run_receive(
     let mut ini = ini;
     ini.to_target = bytes.to_vec();
     let mut words = Vec::new();
-    let mut trace = Vec::new();
+    let mut trace: Vec<u32> = Vec::new();
     let mut phase = 0;
     let mut expected = 0;
     for now in 0..200_000u64 {
-        if words.len() == expected && phase < phases.len() {
+        let ack_released = trace.last().is_none_or(|&p| !asserted(p, ACK));
+        if words.len() == expected && phase < phases.len() && (!restart || ack_released) {
+            if restart {
+                firmware_start(&mut pio, 1, cfg, l.origin);
+            }
             pio.push(1, phases[phase] as u32 - 1);
             expected += phases[phase];
             phase += 1;
@@ -291,6 +311,15 @@ fn run_receive(
         }
     }
     (words, Trace(trace))
+}
+
+fn run_receive(
+    bytes: &[u8],
+    phases: &[usize],
+    ini: Initiator,
+    pull_every: u64,
+) -> (Vec<u16>, Trace) {
+    run_receive_calls(bytes, phases, ini, pull_every, false)
 }
 
 #[test]
@@ -446,4 +475,64 @@ fn tgt_10_one_latch_per_sel_assertion() {
         words.iter().map(|w| w.1).collect::<Vec<_>>(),
         vec![0x09, 0x0A]
     );
+}
+
+#[test]
+fn tgt_26_forced_instructions_leave_req_released() {
+    // The firmware configures state machines and pin directions by forcing
+    // instructions; none of them may assert REQ.
+    let mut pio = Pio::new();
+    let (l, cfg) = load(&mut pio, &target::receive());
+    pio.set_pins(REQ, true);
+    pio.set_pindirs(REQ, true);
+    firmware_start(&mut pio, 1, cfg, l.origin);
+    assert!(!asserted(pio.pads(IDLE), REQ), "forced jmp");
+    pio.exec(1, 0xE080); // set pindirs, 0
+    pio.exec(1, 0xE000); // set pins, 0
+    assert!(!asserted(pio.pads(IDLE), REQ), "forced set");
+    for _ in 0..50 {
+        pio.step(IDLE);
+        assert!(!asserted(pio.pads(IDLE), REQ), "no count pushed yet");
+    }
+    let (sl, scfg) = load(&mut pio, &target::send());
+    firmware_start(&mut pio, 0, scfg, sl.origin);
+    assert!(!asserted(pio.pads(IDLE), REQ), "send program start");
+}
+
+#[test]
+fn tgt_26_receive_calls_with_restarts_keep_every_byte() {
+    // The engine reads a CDB as its first byte, then the rest; MESSAGE OUT
+    // comes byte by byte. Each call restarts the state machine.
+    let bytes = [0xC0, 0x12, 0x00, 0x00, 0x00, 0x24, 0x00];
+    for (ack, release) in [(3, 3), (20, 2), (2, 40)] {
+        let (words, trace) =
+            run_receive_calls(&bytes, &[1, 1, 5], Initiator::new(ack, release), 1, true);
+        assert_eq!(words, bytes.map(bus::to_levels), "ACK after {ack}");
+        assert_eq!(trace.edges(REQ, true).len(), 7, "one REQ per byte");
+    }
+}
+
+#[test]
+fn tgt_25_send_after_receive_needs_the_receiver_stopped() {
+    // After a receive, SM1 stalls at `out x, 32 side 1` and keeps driving
+    // REQ released; a send on SM0 only reaches the bus with SM1 disabled.
+    let mut pio = Pio::new();
+    let (rl, rcfg) = load(&mut pio, &target::receive());
+    let (sl, scfg) = load(&mut pio, &target::send());
+    pio.set_pins(REQ, true);
+    pio.set_pindirs(REQ | DATA, true);
+    firmware_start(&mut pio, 1, rcfg, rl.origin);
+    for stop_receiver in [false, true] {
+        if stop_receiver {
+            pio.set_enabled(1, false);
+        }
+        firmware_start(&mut pio, 0, scfg, sl.origin);
+        pio.push(0, u32::from(bus::to_levels(0x5A)));
+        let mut req_seen = false;
+        for _ in 0..100 {
+            pio.step(IDLE);
+            req_seen |= asserted(pio.pads(IDLE), REQ);
+        }
+        assert_eq!(req_seen, stop_receiver, "receiver stopped: {stop_receiver}");
+    }
 }
