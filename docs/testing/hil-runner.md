@@ -32,11 +32,19 @@ The concurrency group `hil-rig` queues runs; a running job always finishes.
 | Data integrity | `dd` with O_DIRECT | 5 × 256 KiB random write and read back at `min_period` 50, 100 and 200 ns |
 | ext2 round trip | `mkfs.ext2`, mount, `e2fsck -f -n` | files written, fsck clean, contents identical after remount |
 | Throughput | `bench.py` | O_DIRECT read and write per request size (reported, no threshold) |
+| SD card image | `dd` with O_DIRECT on ID 4 | the card's `HD40_512.hda` (64 MB) answers as ID 4; 16 MB and 64 MB random write and read back equal; read and write rate reported |
 | Host errors | kernel log since the start | no parity, bus free, offline or timeout messages |
 
 Outputs in OUTDIR: `summary.md` (also printed to the job log), `rtt.log`,
 `kernel.log`, `bench.txt`, `state.txt` (commit, firmware hash, kernel,
 probe-rs version, negotiated period and offset).
+
+The SD card in the board is a scratch card with one exFAT partition holding
+`HD40_512.hda`, a 64 MB file (131072 sectors). The SD check overwrites its
+contents on every run. To set the card up again, let the firmware expose
+the blank card through the RAW fallback (no images on it) as ID 1 and, on
+the PC, partition it (`sfdisk`, one type-7 partition from sector 2048),
+`mkfs.exfat` it, and copy a 64 MB file of that name onto it.
 
 Exit codes of all `hil/` scripts: 0 pass, 1 test failure, 2 rig failure.
 

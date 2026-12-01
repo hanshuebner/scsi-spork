@@ -163,6 +163,36 @@ throughput() {
     echo "$(grep 'read  bs=262144' "$out/bench.txt" | sed 's/.*: *//') read, $(grep 'write bs=262144' "$out/bench.txt" | sed 's/.*: *//') write at 256 KiB"
 }
 
+# The SD card holds HD40_512.hda, 64 MB, served as ID 4 (docs/testing).
+SD_SECTORS=131072
+SD_SDEV=/sys/bus/scsi/devices/0:0:4:0
+SD_SPI=/sys/class/spi_transport/target0:0:4
+
+sd_image() {
+    local dev s e i
+    $PRIV --id 4 delete && sleep 1 && timeout 120 $PRIV --id 4 scan || return 1
+    for i in $(seq 1 20); do
+        dev=$(ls "$SD_SDEV/block" 2>/dev/null) && [ -n "$dev" ] && [ -w "/dev/$dev" ] && break
+        sleep 0.5
+    done
+    [ -n "$dev" ] || { echo "ID 4 does not answer: no image on the card"; return 1; }
+    [ "$(cat "/sys/block/$dev/size")" = "$SD_SECTORS" ] || { echo "ID 4 has $(cat "/sys/block/$dev/size") sectors, expected $SD_SECTORS"; return 1; }
+    $PRIV --id 4 min-period 50 && $PRIV --id 4 revalidate && sleep 1
+    head -c 16777216 /dev/urandom > "$work/sd.bin"
+    timeout 120 dd if="$work/sd.bin" of="/dev/$dev" bs=262144 oflag=direct status=none || return 1
+    timeout 120 dd if="/dev/$dev" bs=262144 count=64 iflag=direct status=none | cmp -s - "$work/sd.bin" \
+        || { echo "16 MB written to the card image read back different"; return 1; }
+    head -c 67108864 /dev/urandom > "$work/sd.bin"
+    s=$(date +%s%N); timeout 300 dd if="$work/sd.bin" of="/dev/$dev" bs=262144 oflag=direct status=none || return 1
+    e=$(date +%s%N); local w=$((67108864 * 1000 / ((e - s) / 1000)))
+    s=$(date +%s%N); timeout 300 dd if="/dev/$dev" bs=262144 iflag=direct status=none | cmp -s - "$work/sd.bin" || { echo "64 MB read back different"; return 1; }
+    e=$(date +%s%N); local r=$((67108864 * 1000 / ((e - s) / 1000)))
+    local period
+    period=$(cat "$SD_SPI/period" 2>/dev/null || echo ?)
+    $PRIV --id 4 delete
+    echo "period $period ns; round trips equal; $((r / 1000)).$((r % 1000 / 10)) MB/s read, $((w / 1000)).$((w % 1000 / 10)) MB/s write at 256 KiB"
+}
+
 host_errors() {
     local e
     e=$(kernel_log | grep -iE 'parity|busfree|offline|dropping|timed out|timeout|error' | grep -v usb)
@@ -175,6 +205,7 @@ check "READ CAPACITY" readcap
 for mp in 50 100 200; do check "data integrity, min_period $mp" integrity "$mp"; done
 check "ext2 round trip" fs_roundtrip
 check "throughput" throughput
+check "SD card image (ID 4)" sd_image
 set_rate 50
 check "host errors" host_errors
 sleep 1

@@ -1,23 +1,28 @@
 #!/bin/sh
 # Privileged operations of the HIL scripts. Installed root-owned to
 # /usr/local/libexec/spork-hil-priv and run by the hil user through sudo.
-# Every subcommand acts on the emulated disk at SCSI address 0:0:3:0
-# (host0, the AHA-2940UW) and takes no device argument.
+# Every subcommand acts on an emulated disk on host0 (the AHA-2940UW): the
+# RAM disk at SCSI ID 3, or with --id 4 the SD card image at ID 4. Mounting
+# is for ID 3 only.
 set -eu
 
 HOST=0
 ID=3
+if [ "${1:-}" = --id ]; then
+    case "${2:-}" in 3|4) ID=$2 ;; *) echo "only IDs 3 and 4" >&2; exit 64 ;; esac
+    shift 2
+fi
 SDEV=/sys/bus/scsi/devices/$HOST:0:$ID:0
 SPI=/sys/class/spi_transport/target$HOST:0:$ID
 MNT=/run/spork-hil/mnt
 
 usage() {
-    echo "usage: spork-hil-priv delete|scan|min-period NS|revalidate|flush|mount|umount" >&2
+    echo "usage: spork-hil-priv [--id 3|4] delete|scan|min-period NS|revalidate|flush|mount|umount" >&2
     exit 64
 }
 
 disk() {
-    # The block device of 0:0:3:0, when it is the emulated disk.
+    # The block device of 0:0:$ID:0, when it is an emulated disk.
     vendor=$(tr -d ' ' < "$SDEV/vendor")
     [ "$vendor" = QUANTUM ] || { echo "0:0:$ID:0 is not the emulated disk" >&2; exit 1; }
     ls "$SDEV/block"
@@ -36,6 +41,7 @@ revalidate)
 flush)
     blockdev --flushbufs "/dev/$(disk)" ;;
 mount)
+    [ "$ID" = 3 ] || usage
     dev=$(disk)
     mkdir -p "$MNT"
     mount -t ext2 -o nosuid,nodev,noexec "/dev/$dev" "$MNT" ;;
