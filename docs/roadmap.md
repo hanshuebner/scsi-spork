@@ -30,13 +30,17 @@ lands.
      for byte and parity transfer, data setup before REQ, sampling after
      ACK, handshake order, FIFO starvation and selection latching. The
      host delays of TGT-8, TGT-23 and TGT-24 are applied, and a transfer
-     timeout (TGT-30) ends in the bus reset procedure.
-   - Open: an RP2040 run; logic-analyzer measurements of selection
-     response, data setup before REQ and sampling after ACK;
-     synchronous DATA IN/OUT and the TGT-38 floors (targets stay
-     asynchronous until then); the TGT-30 log line (CDB, phase, byte
-     count); the Xebec selection timings (TGT-13, TGT-14), which come with
-     the quirk configuration.
+     timeout (TGT-30) ends in the bus reset procedure. Synchronous DATA
+     IN/OUT runs from the Fast-20 floor of 84 ns to Fast-5 with offset 8,
+     DMA-paced so the offset holds, and passes data checks on the 2940UW at
+     84, 100 and 200 ns.
+   - Deferred: RP2040 runs and logic-analyzer measurements (selection
+     response, data setup before REQ, sampling after ACK, the RP2040 floors
+     of TGT-38).
+   - Open: the TGT-30 log line (CDB, phase, byte count); the Xebec
+     selection timings (TGT-13, TGT-14), which come with the quirk
+     configuration; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
+     20 (TGT-37), which come with the configuration.
 2. **SD card and configuration.** SDIO driver, FAT access, `bluescsi.ini`
    parsing (CFG-), image discovery and naming (DSK-12 to DSK-47), logging.
    - In place (`crates/spork-config`, host-tested): ini syntax, typed
