@@ -17,6 +17,7 @@ mod storage;
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either, select};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::{Instant, Timer};
@@ -130,13 +131,12 @@ async fn main(_spawner: Spawner) {
             atn_msg: p.PIN_28,
         },
         ResetSense::Shared,
+        // SAFETY: the chunk buffers go to the PHY alone; boot and card
+        // insertion use them as scratch only while the bus is free.
+        unsafe { storage::phy_words() },
     );
 
-    let boot::Targets {
-        targets,
-        ids,
-        scsi2,
-    } = boot::targets(
+    let (mut card, mut targets) = boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
             pwm: p.PWM_SLICE5,
@@ -153,7 +153,6 @@ async fn main(_spawner: Spawner) {
         IMAGE.take(),
     )
     .await;
-    let id_mask = ids.iter().fold(0u8, |m, &id| m | 1 << id);
 
     phy.self_test();
     #[cfg(feature = "rp2350")]
@@ -164,7 +163,7 @@ async fn main(_spawner: Spawner) {
     info!(
         "scsi-spork {} on BlueSCSI v2 Desktop, {} targets",
         env!("CARGO_PKG_VERSION"),
-        targets.len()
+        targets.ids.len()
     );
 
     // TGT-34: start with a bus reset cycle.
@@ -173,7 +172,7 @@ async fn main(_spawner: Spawner) {
     let mut mark = Instant::now();
     loop {
         if reset {
-            for t in targets.iter_mut() {
+            for t in targets.targets.iter_mut() {
                 t.bus_reset();
             }
             last_mode = None;
@@ -181,7 +180,14 @@ async fn main(_spawner: Spawner) {
             Timer::after_millis(2).await;
             reset = false;
         }
-        let data = match phy.wait_selection(id_mask).await {
+        // While the bus is free, the card slot is checked every 5 s
+        // (PLT-058).
+        let waited = select(phy.wait_selection(targets.id_mask()), Timer::after_secs(5)).await;
+        let Either::First(selected) = waited else {
+            card.poll(&mut targets).await;
+            continue;
+        };
+        let data = match selected {
             Ok(d) => {
                 mark = phy.prof.add(Stage::Idle, mark, 0);
                 d
@@ -202,19 +208,20 @@ async fn main(_spawner: Spawner) {
                 continue;
             }
         };
-        let Some(sel) = Selection::decode(u16::from(data), atn, &ids) else {
+        let Some(sel) = Selection::decode(u16::from(data), atn, &targets.ids) else {
             continue;
         };
         // TGT-17 to TGT-19.
-        last_mode = Some(if atn && scsi2 {
+        last_mode = Some(if atn && targets.scsi2 {
             HostMode::Scsi2
         } else {
             HostMode::Scsi1
         });
-        let Some(target) = ids
+        let Some(target) = targets
+            .ids
             .iter()
             .position(|&id| id == sel.target)
-            .and_then(|i| targets.get_mut(i))
+            .and_then(|i| targets.targets.get_mut(i))
         else {
             continue;
         };

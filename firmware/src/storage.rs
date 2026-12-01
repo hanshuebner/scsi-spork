@@ -9,12 +9,22 @@ use spork_fs::{BlockDevice, FileStore, RawStore};
 
 use crate::ram_image::RamImage;
 use crate::sd_card::SdCard;
+use crate::sdio::Sdio;
 
 /// Extents a disk image file may have.
 pub const EXTENTS: usize = 32;
 
+/// The card slot: an initialized card, or the bus while no card answers.
+pub enum CardState {
+    Ready(SdCard<'static>),
+    Absent(Option<Sdio<'static>>),
+}
+
 /// The card, shared by every image on it.
-pub type SharedCard = RefCell<SdCard<'static>>;
+pub type SharedCard = RefCell<CardState>;
+
+/// What image access reports while no card is in the slot.
+const NO_CARD: spork_sd::Error = spork_sd::Error::Bus(spork_sd::BusError::Timeout);
 
 /// A handle to the shared card. Images use the card one command at a
 /// time, from the one task that runs the SCSI targets.
@@ -25,7 +35,10 @@ impl BlockDevice for SdHandle {
     type Error = spork_sd::Error;
 
     fn sectors(&self) -> u64 {
-        self.0.borrow().sectors()
+        match &*self.0.borrow() {
+            CardState::Ready(card) => card.sectors(),
+            CardState::Absent(_) => 0,
+        }
     }
 
     #[allow(
@@ -33,7 +46,10 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
-        let r = self.0.borrow_mut().read(lba, buf).await;
+        let r = match &mut *self.0.borrow_mut() {
+            CardState::Ready(card) => card.read(lba, buf).await,
+            CardState::Absent(_) => Err(NO_CARD),
+        };
         if let Err(e) = r {
             defmt::warn!(
                 "SD read of {} sectors at {} failed: {}",
@@ -50,7 +66,10 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Self::Error> {
-        let r = self.0.borrow_mut().write(lba, data).await;
+        let r = match &mut *self.0.borrow_mut() {
+            CardState::Ready(card) => card.write(lba, data).await,
+            CardState::Absent(_) => Err(NO_CARD),
+        };
         if let Err(e) = r {
             defmt::warn!(
                 "SD write of {} sectors at {} failed: {}",
@@ -67,7 +86,10 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn flush(&mut self) -> Result<(), Self::Error> {
-        let r = self.0.borrow_mut().flush().await;
+        let r = match &mut *self.0.borrow_mut() {
+            CardState::Ready(card) => card.flush().await,
+            CardState::Absent(_) => Err(NO_CARD),
+        };
         if let Err(e) = r {
             defmt::warn!("SD flush failed: {}", e);
         }
@@ -82,7 +104,33 @@ pub const TRANSFER: usize = 8192;
 #[cfg(feature = "rp2350")]
 pub const TRANSFER: usize = 32768;
 
-static mut TRANSFER_BUF: [u8; TRANSFER] = [0; TRANSFER];
+/// The buffers that are idle while the bus is free, in one region: the
+/// PHY's chunk buffers, then the disks' transfer buffer. Between commands
+/// (start-up, card insertion) the whole region is scratch space: the ini
+/// text and the stack of settings and discovery.
+const CHUNK_BYTES: usize = core::mem::size_of::<crate::phy::ChunkBuffers>();
+pub const SCRATCH: usize = CHUNK_BYTES + TRANSFER;
+
+static mut IDLE: [u32; SCRATCH / 4] = [0; SCRATCH / 4];
+
+fn idle() -> *mut u8 {
+    (&raw mut IDLE).cast::<u8>()
+}
+
+/// The PHY's chunk buffers at the start of the idle region.
+///
+/// # Safety
+///
+/// Called once; the PHY uses them only while a bus phase runs.
+pub unsafe fn phy_words() -> crate::phy::Words {
+    // SAFETY: the region starts with room for the chunk buffers, aligned
+    // for words; the caller hands them to the PHY alone.
+    unsafe {
+        crate::phy::Words::new(core::ptr::NonNull::new_unchecked(
+            idle().cast::<crate::phy::ChunkBuffers>(),
+        ))
+    }
+}
 
 /// The transfer buffer of all disks.
 pub struct SharedBuffer(());
@@ -97,14 +145,16 @@ impl SharedBuffer {
 }
 
 impl SharedBuffer {
-    /// The transfer buffer as scratch space at start-up.
+    /// The whole idle region (PHY chunk buffers and transfer buffer) as
+    /// scratch space between commands.
     ///
     /// # Safety
     ///
-    /// No disk runs a command while the returned slice is in use.
+    /// No disk runs a command and the PHY runs no bus phase while the
+    /// returned slice is in use.
     pub unsafe fn scratch() -> &'static mut [u8] {
         // SAFETY: the caller keeps the disks idle (see above).
-        unsafe { core::slice::from_raw_parts_mut((&raw mut TRANSFER_BUF).cast::<u8>(), TRANSFER) }
+        unsafe { core::slice::from_raw_parts_mut(idle(), SCRATCH) }
     }
 }
 
@@ -112,7 +162,7 @@ impl Buffer for SharedBuffer {
     fn bytes(&mut self) -> &mut [u8] {
         // SAFETY: commands run one at a time (see `new`), so only the disk
         // running a command holds this reference.
-        unsafe { core::slice::from_raw_parts_mut((&raw mut TRANSFER_BUF).cast::<u8>(), TRANSFER) }
+        unsafe { core::slice::from_raw_parts_mut(idle().add(CHUNK_BYTES), TRANSFER) }
     }
 }
 

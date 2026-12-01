@@ -71,11 +71,43 @@ const SEL_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
 /// Bytes per DMA transfer; the bus words of one chunk sit in one of two
 /// buffers. A synchronous burst covers one chunk, so blocks up to this
 /// size transfer without a pause (DSK-60).
-const CHUNK: usize = 4096;
+pub const CHUNK: usize = 4096;
 
 /// Chunk buffers: DATA IN alternates between them; DATA OUT receives into
 /// one while it decodes the other.
-const BUFFERS: usize = 2;
+pub const BUFFERS: usize = 2;
+
+/// The chunk buffers.
+pub type ChunkBuffers = [[u32; CHUNK]; BUFFERS];
+
+/// The PHY's chunk buffers, kept in a static region outside the PHY: while
+/// the bus is free they serve as scratch space (`storage::IDLE`).
+pub struct Words(core::ptr::NonNull<ChunkBuffers>);
+
+impl Words {
+    /// # Safety
+    ///
+    /// `p` points at chunk buffers that nothing else uses while the PHY
+    /// runs a bus phase.
+    pub unsafe fn new(p: core::ptr::NonNull<ChunkBuffers>) -> Self {
+        Words(p)
+    }
+}
+
+impl core::ops::Deref for Words {
+    type Target = ChunkBuffers;
+    fn deref(&self) -> &ChunkBuffers {
+        // SAFETY: see `new`.
+        unsafe { self.0.as_ref() }
+    }
+}
+
+impl core::ops::DerefMut for Words {
+    fn deref_mut(&mut self) -> &mut ChunkBuffers {
+        // SAFETY: see `new`.
+        unsafe { self.0.as_mut() }
+    }
+}
 
 /// Bytes decoded between two looks at the running DATA OUT burst.
 const SLICE: usize = 512;
@@ -189,7 +221,7 @@ pub struct V2TargetPhy<'d> {
     check_parity: bool,
     cycles_100ns: u32,
     /// FIFO words of two chunks; the PIO FIFOs take whole 32-bit accesses.
-    words: [[u32; CHUNK]; BUFFERS],
+    words: Words,
     /// The REQ timing currently patched into `sync_req`.
     patched: Option<SyncTiming>,
     /// Buffer of the synchronous DATA IN burst still running after `send`
@@ -215,6 +247,7 @@ impl<'d> V2TargetPhy<'d> {
         dma2: dma::Channel<'d>,
         p: Pins<'d>,
         reset: ResetSense<'d>,
+        words: Words,
     ) -> Self {
         let Pio {
             mut common,
@@ -349,7 +382,7 @@ impl<'d> V2TargetPhy<'d> {
             delays: BusDelays::default(),
             check_parity: true,
             cycles_100ns: (sys_hz / 10_000_000).max(1),
-            words: [[0; CHUNK]; BUFFERS],
+            words,
             patched: None,
             burst: None,
             burst_start: (Instant::from_ticks(0), 0),
@@ -641,7 +674,7 @@ impl<'d> V2TargetPhy<'d> {
         let mut index = 0;
         while index * CHUNK < data.len() {
             let n = chunk(data, index).len();
-            let [w0, w1] = &mut self.words;
+            let [w0, w1] = &mut *self.words;
             let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
             let xfer = self.send.tx().dma_push(&mut self.dma, &now[..n], false);
             encode(other, chunk(data, index + 1));
@@ -741,7 +774,7 @@ impl<'d> V2TargetPhy<'d> {
             for piece in buf.chunks_mut(CHUNK) {
                 let n = piece.len();
                 let done = prev.take();
-                let [w0, w1] = &mut self.words;
+                let [w0, w1] = &mut *self.words;
                 let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
                 let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
                 if let Some(bytes) = done {

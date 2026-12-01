@@ -97,3 +97,19 @@ pub fn on_stack<R>(region: &mut [u8], f: impl FnOnce() -> R) -> R {
     }
     result.expect("ran")
 }
+
+/// Fills `region` with the pattern [`untouched`] looks for.
+pub fn fill(region: &mut [u8]) {
+    for w in region.chunks_exact_mut(4) {
+        w.copy_from_slice(&FILL.to_ne_bytes());
+    }
+}
+
+/// Bytes at the bottom of `region` still holding the fill pattern.
+pub fn untouched(region: &[u8]) -> usize {
+    region
+        .chunks_exact(4)
+        .take_while(|w| *w == FILL.to_ne_bytes())
+        .count()
+        * 4
+}

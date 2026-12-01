@@ -22,7 +22,7 @@ use crate::phy;
 use crate::ram_image::{RamImage, TimerDelay};
 use crate::sd_card;
 use crate::sdio::{SdPins, Sdio};
-use crate::storage::{EXTENTS, Image, SdHandle, SharedBuffer, SharedCard};
+use crate::storage::{CardState, EXTENTS, Image, SdHandle, SharedBuffer, SharedCard};
 
 static CARD: StaticCell<SharedCard> = StaticCell::new();
 static TARGETS: StaticCell<heapless::Vec<Target<DiskUnit>, 8>> = StaticCell::new();
@@ -75,38 +75,219 @@ pub struct Targets {
     pub scsi2: bool,
 }
 
+impl Targets {
+    pub fn id_mask(&self) -> u8 {
+        self.ids.iter().fold(0, |m, &id| m | 1 << id)
+    }
+
+    fn push(&mut self, target: TargetConfig, config: DiskConfig, img: Image) {
+        // SAFETY: the targets run one command at a time in this task.
+        let buf = unsafe { SharedBuffer::new() };
+        let unit = Disk::with_buffer(config, Some(img), TimerDelay, buf);
+        let id = target.id;
+        if self.targets.push(Target::new(target, unit)).is_ok() {
+            let _ = self.ids.push(id);
+        }
+    }
+
+    /// Drops the targets of images on the card; the RAM disk stays.
+    fn drop_card_targets(&mut self) {
+        let mut i = 0;
+        while i < self.ids.len() {
+            if self.ids[i] == crate::RAMDISK_ID {
+                i += 1;
+            } else {
+                self.ids.remove(i);
+                self.targets.remove(i);
+            }
+        }
+    }
+}
+
+/// The SD card slot, watched for removal and insertion while the bus is
+/// free (PLT-058).
+pub struct Card {
+    shared: &'static SharedCard,
+    failures: u8,
+    /// Lowest free main stack seen, for the log.
+    #[cfg(feature = "rp2350")]
+    stack_low: usize,
+}
+
 /// Brings up the card, reads the settings and opens the images; the RAM
 /// disk `image` serves its ID. The SD measurement borrows `image` first.
 #[inline(never)]
-pub async fn targets(sd: SdPeripherals, image: &'static mut [u8]) -> Targets {
-    // The SD measurement at start-up borrows the RAM disk buffer.
+pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Targets) {
     let sdio = Sdio::new(pio::Pio::new(sd.pio, Irqs), sd.pwm, sd.pins, sd.dma);
-    let mut card_fs: Option<(SdHandle, Volume)> = None;
-    match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
+    let state = match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
         Ok(card) => {
             sd_card::log_card(&card);
             let mut card = sd_card::SdCard(card);
             sd_card::probe(&mut card, &mut image[..]).await;
             image.fill(0);
-            let mut handle = SdHandle(CARD.init(RefCell::new(card)));
-            match Volume::mount(&mut handle).await {
-                Ok(vol) => card_fs = Some((handle, vol)),
-                Err(e) => warn!("SD card without filesystem! ({})", defmt::Debug2Format(&e)),
+            CardState::Ready(card)
+        }
+        Err((sdio, e)) => {
+            warn!(
+                "No SD card detected, please check SD card slot to make sure it is in correctly ({})",
+                e
+            );
+            CardState::Absent(Some(sdio))
+        }
+    };
+    let card = Card {
+        shared: CARD.init(RefCell::new(state)),
+        failures: 0,
+        #[cfg(feature = "rp2350")]
+        stack_low: usize::MAX,
+    };
+    let mut targets = Targets {
+        targets: TARGETS.init(heapless::Vec::new()),
+        ids: heapless::Vec::new(),
+        scsi2: true,
+    };
+    run_load(card.shared, &mut targets, Some(image)).await;
+    (card, targets)
+}
+
+impl Card {
+    /// Checks the slot: two failed status queries in a row mean the card
+    /// was removed, and its images go; while no card answers, tries to
+    /// bring one up and loads its settings and images (PLT-057, PLT-058).
+    #[allow(
+        clippy::await_holding_refcell_ref,
+        reason = "one task uses the card, one command at a time"
+    )]
+    pub async fn poll(&mut self, targets: &mut Targets) {
+        #[cfg(feature = "rp2350")]
+        {
+            let unused = crate::stack::unused();
+            if unused < self.stack_low {
+                self.stack_low = unused;
+                info!("Stack: {} bytes never used so far", unused);
             }
         }
-        Err((_, e)) => warn!(
-            "No SD card detected, please check SD card slot to make sure it is in correctly ({})",
-            e
-        ),
+        let mut state = self.shared.borrow_mut();
+        match &mut *state {
+            CardState::Ready(card) => {
+                if card.0.status().await.is_ok() {
+                    self.failures = 0;
+                    return;
+                }
+                self.failures += 1;
+                if self.failures < 2 {
+                    return;
+                }
+                warn!("SD card removed, trying to reinit");
+                targets.drop_card_targets();
+                if let CardState::Ready(card) =
+                    core::mem::replace(&mut *state, CardState::Absent(None))
+                {
+                    *state = CardState::Absent(Some(card.0.into_bus()));
+                }
+            }
+            CardState::Absent(slot) => {
+                let Some(sdio) = slot.take() else { return };
+                match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
+                    Ok(card) => {
+                        info!("SD card reinit succeeded");
+                        sd_card::log_card(&card);
+                        *state = CardState::Ready(sd_card::SdCard(card));
+                        self.failures = 0;
+                        drop(state);
+                        run_load(self.shared, targets, None).await;
+                    }
+                    Err((sdio, _)) => *slot = Some(sdio),
+                }
+            }
+        }
     }
+}
 
-    // bluescsi.ini from the card, or the built-in defaults (CFG-002).
-    let text: &'static [u8] = match card_fs {
-        // SAFETY: no disk runs a command before start-up ends, and the
-        // settings that borrow the text end with it.
-        Some((handle, vol)) => read_ini(&vol, handle, unsafe { SharedBuffer::scratch() }).await,
+/// What the settings and discovery decided: per ID the disk and target
+/// configuration, and the image slot for images on the card.
+struct Plan {
+    scsi2: bool,
+    ram: Option<(DiskConfig, TargetConfig)>,
+    images: heapless::Vec<(u8, Slot, DiskConfig, TargetConfig), 8>,
+}
+
+/// Mounts the card, reads `bluescsi.ini` (or uses the defaults, CFG-002),
+/// runs discovery and adds a target per disk image; with `ram`, the RAM
+/// disk too.
+async fn run_load(
+    shared: &'static SharedCard,
+    targets: &mut Targets,
+    ram: Option<&'static mut [u8]>,
+) {
+    let mut handle = SdHandle(shared);
+    let ready = matches!(&*shared.borrow(), CardState::Ready(_));
+    let vol = if ready {
+        match Volume::mount(&mut handle).await {
+            Ok(vol) => Some(vol),
+            Err(e) => {
+                warn!("SD card without filesystem! ({})", defmt::Debug2Format(&e));
+                None
+            }
+        }
+    } else {
+        None
+    };
+    // The transfer buffer is idle until a command runs: the ini text goes
+    // into its start. Settings and discovery need more stack than the main
+    // stack has; on the RP2350 they run on the rest of the buffer.
+    // SAFETY: no disk runs a command while this runs, and the settings
+    // that borrow the text end with `plan`.
+    let scratch = unsafe { SharedBuffer::scratch() };
+    let (text_buf, stack) = scratch.split_at_mut(4096);
+    let text: &[u8] = match vol {
+        Some(vol) => read_ini(&vol, handle, text_buf).await,
         None => &[],
     };
+    let with_ram = ram.is_some();
+    #[cfg(feature = "rp2350")]
+    let plan = {
+        crate::stack::fill(stack);
+        let plan = crate::stack::on_stack(stack, || plan(text, vol, handle, with_ram));
+        defmt::debug!(
+            "Settings and discovery: {} of {} stack bytes never used",
+            crate::stack::untouched(stack),
+            stack.len()
+        );
+        plan
+    };
+    #[cfg(feature = "rp2040")]
+    let plan = {
+        let _ = stack;
+        plan(text, vol, handle, with_ram)
+    };
+    targets.scsi2 = plan.scsi2;
+    if let (Some(data), Some((config, target))) = (ram, plan.ram) {
+        info!(
+            "SCSI ID {}: RAM disk, {} bytes",
+            crate::RAMDISK_ID,
+            crate::RAMDISK_BYTES
+        );
+        targets.push(target, config, Image::Ram(RamImage::new(data)));
+    }
+    let Some(vol) = vol else { return };
+    for (id, slot, config, target) in plan.images {
+        info!(
+            "SCSI ID {}: {=[u8]:a}, {}, {}-byte blocks",
+            id,
+            &slot.path[..],
+            defmt::Debug2Format(&slot.device_type),
+            slot.block_size
+        );
+        if let Some(img) = open(&vol, handle, &slot).await {
+            targets.push(target, config, img);
+        }
+    }
+}
+
+/// Parses the settings from `text`, runs discovery on `vol` and decides
+/// the configuration of each target.
+fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> Plan {
     let ini = Ini::new(text);
     let settings = settings(&ini, crate::BOARD);
     let system = &settings.system;
@@ -115,98 +296,77 @@ pub async fn targets(sd: SdPeripherals, image: &'static mut [u8]) -> Targets {
         ids: crate::BOARD.ids,
         wifi: false,
     };
-    // Discovery takes more stack than the main stack has; on the RP2350 it
-    // runs on the RAM disk buffer, which holds no data yet.
-    let found = card_fs.map(|(handle, vol)| {
-        #[cfg(feature = "rp2350")]
-        let found = crate::stack::on_stack(image, || discover(vol, handle, &settings, hw));
-        #[cfg(feature = "rp2040")]
-        let found = discover(vol, handle, &settings, hw);
-        found
-    });
-    image.fill(0);
-
-    let mut ram = Some(image);
-    let targets = TARGETS.init(heapless::Vec::new());
-    let mut ids: heapless::Vec<u8, 8> = heapless::Vec::new();
-    for id in 0..crate::BOARD.ids {
+    let mut plan = Plan {
+        scsi2: system.enable_scsi2,
+        ram: None,
+        images: heapless::Vec::new(),
+    };
+    if with_ram {
+        let id = crate::RAMDISK_ID;
         let device = &settings.devices[usize::from(id)];
-        let disk = if let Some(data) = ram.take_if(|_| id == crate::RAMDISK_ID) {
-            let config = DiskConfig::from_settings(
-                system,
+        let config = DiskConfig::from_settings(
+            system,
+            device,
+            DeviceType::Fixed,
+            512,
+            identity(
                 device,
                 DeviceType::Fixed,
-                512,
-                identity(
-                    device,
-                    DeviceType::Fixed,
-                    system.quirks,
-                    crate::PLATFORM,
-                    b"RAMDISK",
-                ),
-                crate::FIRMWARE_ID,
+                system.quirks,
+                crate::PLATFORM,
+                b"RAMDISK",
+            ),
+            crate::FIRMWARE_ID,
+        );
+        plan.ram = Some((config, target_config(id, system)));
+    }
+    let Some(vol) = vol else { return plan };
+    let found = discover(vol, handle, &settings, hw);
+    for (id, slot) in found
+        .slots
+        .into_iter()
+        .enumerate()
+        .take(usize::from(crate::BOARD.ids))
+    {
+        let Some(slot) = slot else { continue };
+        let id = id as u8;
+        if id == crate::RAMDISK_ID {
+            info!(
+                "SCSI ID {}: {=[u8]:a} skipped, the RAM disk has this ID",
+                id,
+                &slot.path[..]
             );
-            info!("SCSI ID {}: RAM disk, {} bytes", id, crate::RAMDISK_BYTES);
-            Some((config, Image::Ram(RamImage::new(data))))
-        } else {
-            match (
-                card_fs,
-                found
-                    .as_ref()
-                    .and_then(|f| f.slots[usize::from(id)].as_ref()),
-            ) {
-                (Some((handle, vol)), Some(slot)) if is_disk(slot.device_type) => {
-                    let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
-                    info!(
-                        "SCSI ID {}: {=[u8]:a}, {}, {}-byte blocks",
-                        id,
-                        &slot.path[..],
-                        defmt::Debug2Format(&slot.device_type),
-                        slot.block_size
-                    );
-                    open(&vol, handle, slot).await.map(|img| {
-                        let config = DiskConfig::from_settings(
-                            system,
-                            device,
-                            slot.device_type,
-                            slot.block_size,
-                            identity(
-                                device,
-                                slot.device_type,
-                                system.quirks,
-                                crate::PLATFORM,
-                                name,
-                            ),
-                            crate::FIRMWARE_ID,
-                        );
-                        (config, img)
-                    })
-                }
-                (_, Some(slot)) => {
-                    info!(
-                        "SCSI ID {}: {=[u8]:a} is a {} device, not served yet",
-                        id,
-                        &slot.path[..],
-                        defmt::Debug2Format(&slot.device_type)
-                    );
-                    None
-                }
-                _ => None,
-            }
-        };
-        if let Some((config, img)) = disk {
-            // SAFETY: the targets run one command at a time in this task.
-            let buf = unsafe { SharedBuffer::new() };
-            let unit = Disk::with_buffer(config, Some(img), TimerDelay, buf);
-            let _ = targets.push(Target::new(target_config(id, system), unit));
-            let _ = ids.push(id);
+            continue;
         }
+        if !is_disk(slot.device_type) {
+            info!(
+                "SCSI ID {}: {=[u8]:a} is a {} device, not served yet",
+                id,
+                &slot.path[..],
+                defmt::Debug2Format(&slot.device_type)
+            );
+            continue;
+        }
+        let device = &settings.devices[usize::from(id)];
+        let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+        let config = DiskConfig::from_settings(
+            system,
+            device,
+            slot.device_type,
+            slot.block_size,
+            identity(
+                device,
+                slot.device_type,
+                system.quirks,
+                crate::PLATFORM,
+                name,
+            ),
+            crate::FIRMWARE_ID,
+        );
+        let target = target_config(id, system);
+        let _ = plan.images.push((id, slot, config, target));
     }
-    Targets {
-        targets,
-        ids,
-        scsi2: system.enable_scsi2,
-    }
+    plan
 }
 
 /// Reads `bluescsi.ini` from the root into `buf`; the text, empty when the
