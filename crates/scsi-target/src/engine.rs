@@ -121,12 +121,17 @@ impl<L: LogicalUnit> Target<L> {
     }
 
     /// Runs one selection from the end of the selection phase to bus free.
-    pub async fn run<P: TargetPhy>(&mut self, phy: &mut P, sel: Selection) {
+    /// Returns the bus error that ended the connection early; on
+    /// [`BusError::Reset`] this target has already been reset and the caller
+    /// resets the other targets (TGT-32).
+    pub async fn run<P: TargetPhy>(&mut self, phy: &mut P, sel: Selection) -> Result<(), BusError> {
         phy.set_transfer_mode(self.period, self.offset, self.width);
-        match self.connected(phy, sel).await {
+        let result = self.connected(phy, sel).await;
+        match result {
             Err(BusError::Reset) => self.bus_reset(),
             Ok(()) | Err(_) => phy.release().await,
         }
+        result
     }
 
     async fn connected<P: TargetPhy>(

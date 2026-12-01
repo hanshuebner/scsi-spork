@@ -36,6 +36,37 @@ pub struct Selection {
     pub atn: bool,
 }
 
+impl Selection {
+    /// Decodes the selection data (bit n asserted = DBn) for the target IDs
+    /// in `ids`, in configuration slot order. The first slot whose ID bit is
+    /// set is selected (TGT-4); the highest other set bit is the initiator
+    /// (TGT-16). `None` when no ID of ours is selected.
+    pub fn decode(data: u16, atn: bool, ids: &[u8]) -> Option<Selection> {
+        let target = *ids.iter().find(|&&id| id < 16 && data & (1 << id) != 0)?;
+        let others = data & !(1 << target);
+        let initiator = (others != 0).then(|| 15 - others.leading_zeros() as u8);
+        Some(Selection {
+            target,
+            initiator,
+            atn,
+        })
+    }
+}
+
+/// `SelectionDelay` value that selects the automatic delay (TGT-13).
+pub const SELECTION_DELAY_AUTO: u8 = 255;
+
+/// Time from detecting a selection to asserting BSY (TGT-13), in
+/// microseconds. `last_mode` is the host mode of the previous selection,
+/// `None` after power-on and bus reset.
+pub fn selection_delay_us(setting: u8, last_mode: Option<crate::HostMode>) -> u32 {
+    match (setting, last_mode) {
+        (SELECTION_DELAY_AUTO, Some(crate::HostMode::Scsi2)) => 0,
+        (SELECTION_DELAY_AUTO, _) => 1000,
+        (ms, _) => u32::from(ms) * 1000,
+    }
+}
+
 /// Bus operations of a target. Each call performs a whole phase:
 /// handshakes, parity and synchronous timing are the PHY's business.
 pub trait TargetPhy {

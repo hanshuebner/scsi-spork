@@ -1,0 +1,627 @@
+//! Target-mode bus PHY of the BlueSCSI v2 Desktop board
+//! (`board::v2_desktop`), jumpered for target mode (J10 on SEL, J11 open).
+//!
+//! PIO0 runs three state machines:
+//!
+//! - SM0 sends bytes to the initiator (DATA IN, STATUS, MESSAGE IN): it puts
+//!   a byte with parity on DB0–DB7/DBP, asserts REQ after the data setup
+//!   time, releases REQ when ACK is asserted and waits for ACK to be
+//!   released before the next byte (TGT-25).
+//! - SM1 receives bytes (COMMAND, DATA OUT, MESSAGE OUT): it asserts REQ,
+//!   waits for ACK, samples data and parity 100 ns later, releases REQ and
+//!   waits for ACK to be released (TGT-26).
+//! - SM2 watches for selection: SEL asserted while BSY is released latches
+//!   the data bus (TGT-10, TGT-12).
+//!
+//! SM0 and SM1 drive REQ by side-set and DB0–DB7/DBP with `out`; one DMA
+//! channel feeds them 16-bit bus words (`scsi_core::bus`). The CPU switches
+//! MSG, C/D and I/O with a single SIO write, so they change together
+//! (TGT-22), and owns BSY and the data transceiver direction.
+//!
+//! Board behavior this module depends on (from the netlist):
+//!
+//! - Asserting BSY (GPIO 27 low) enables the MSG, C/D, I/O and REQ drivers
+//!   and the ACK and ATN receivers, and disables the MSG, C/D, I/O and REQ
+//!   receivers.
+//! - The BSY and SEL receivers are always enabled. They feed GPIO 20 (MSG
+//!   driver input) and GPIO 18 (C/D driver input) through 1 kΩ, so GPIO 20 is
+//!   driven before BSY is asserted, and GPIO 18 stays an input until SEL is
+//!   released: C/D follows SEL in that interval, and GPIO 18 shows when SEL
+//!   goes away (TGT-14).
+//! - The RST receiver output drives the SEL driver on GPIO 21 (see
+//!   [`ResetSense`]).
+//!
+//! PIO delays count cycles at the PIO clock, which is divided down to at
+//! most [`PIO_MAX_HZ`] so the delays below are minimum times on every clock.
+
+use core::future::Future;
+
+use cortex_m::asm;
+use defmt::{debug, warn};
+use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::yield_now;
+use embassy_rp::Peri;
+use embassy_rp::dma;
+use embassy_rp::gpio::{Flex, Input, Level, Output, Pull};
+use embassy_rp::peripherals::{
+    PIN_0, PIN_1, PIN_2, PIN_3, PIN_4, PIN_5, PIN_6, PIN_7, PIN_8, PIN_9, PIN_17, PIN_18, PIN_19,
+    PIN_20, PIN_21, PIN_22, PIN_26, PIN_27, PIN_28, PIO0,
+};
+use embassy_rp::pio::program::pio_asm;
+use embassy_rp::pio::{Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine};
+use embassy_time::{Duration, Timer};
+use fixed::FixedU32;
+use scsi_core::bus;
+use scsi_target::{BusError, Phase, TargetPhy};
+
+use crate::board::v2_desktop as pins;
+
+/// Highest PIO clock the program delays are written for.
+pub const PIO_MAX_HZ: u32 = 150_000_000;
+
+/// A phase transfer that makes no progress for this long fails (TGT-30).
+const NO_PROGRESS: Duration = Duration::from_secs(5);
+
+/// SEL still asserted this long after BSY ends the selection (TGT-14).
+const SEL_RELEASE_TIMEOUT: Duration = Duration::from_millis(250);
+
+/// Bytes per DMA transfer; the bus words of one chunk sit in RAM.
+const CHUNK: usize = 256;
+
+const PHASE_LINES: u32 = 1 << pins::OCD_ISEL | 1 << pins::OMSG_IBSY | 1 << pins::OIO_IIO;
+
+/// How the board senses bus reset (BRD-1a, `docs/hardware/mixed-initiator-target.md`).
+#[allow(
+    dead_code,
+    reason = "chosen by configuration, which arrives with the SD card"
+)]
+pub enum ResetSense<'d> {
+    /// GPIO 21 is an input and reads the RST receiver. A bus reset also
+    /// asserts SEL through the shared SEL driver.
+    Shared,
+    /// The RST receiver is wired to GPIO 17; GPIO 21 holds SEL negated.
+    Gpio17(Peri<'d, PIN_17>),
+    /// GPIO 21 holds SEL negated and bus resets go unseen.
+    Off,
+}
+
+/// DB0–DB7 and DBP.
+pub type DataPins<'d> = (
+    Peri<'d, PIN_0>,
+    Peri<'d, PIN_1>,
+    Peri<'d, PIN_2>,
+    Peri<'d, PIN_3>,
+    Peri<'d, PIN_4>,
+    Peri<'d, PIN_5>,
+    Peri<'d, PIN_6>,
+    Peri<'d, PIN_7>,
+    Peri<'d, PIN_8>,
+);
+
+/// The board pins the PHY uses.
+pub struct Pins<'d> {
+    pub db: DataPins<'d>,
+    pub data_dir: Peri<'d, PIN_9>,
+    pub cd_sel: Peri<'d, PIN_18>,
+    pub req: Peri<'d, PIN_19>,
+    pub msg_bsy: Peri<'d, PIN_20>,
+    pub sel_rst: Peri<'d, PIN_21>,
+    pub io: Peri<'d, PIN_22>,
+    pub ack: Peri<'d, PIN_26>,
+    pub bsy: Peri<'d, PIN_27>,
+    pub atn_msg: Peri<'d, PIN_28>,
+}
+
+pub struct V2TargetPhy<'d> {
+    send: StateMachine<'d, PIO0, 0>,
+    recv: StateMachine<'d, PIO0, 1>,
+    sel: StateMachine<'d, PIO0, 2>,
+    send_cfg: Config<'d, PIO0>,
+    recv_cfg: Config<'d, PIO0>,
+    sel_cfg: Config<'d, PIO0>,
+    data: [Pin<'d, PIO0>; 9],
+    req: Pin<'d, PIO0>,
+    dma: dma::Channel<'d>,
+    dir: Output<'d>,
+    bsy: Output<'d>,
+    cd: Flex<'d>,
+    msg: Flex<'d>,
+    io: Flex<'d>,
+    ack: Input<'d>,
+    atn: Input<'d>,
+    rst: Option<Flex<'d>>,
+    /// GPIO 21 held high, when it does not sense RST.
+    _sel_negated: Option<Output<'d>>,
+    /// A bus reset was reported and RST has not been seen released since.
+    rst_held: bool,
+    phase: Option<Phase>,
+    check_parity: bool,
+    cycles_100ns: u32,
+    words: [u16; CHUNK],
+}
+
+impl<'d> V2TargetPhy<'d> {
+    pub fn new(
+        pio: Pio<'d, PIO0>,
+        dma: dma::Channel<'d>,
+        p: Pins<'d>,
+        reset: ResetSense<'d>,
+    ) -> Self {
+        let Pio {
+            mut common,
+            sm0: mut send,
+            sm1: mut recv,
+            sm2: mut sel,
+            ..
+        } = pio;
+
+        // Idle: BSY released, transceiver receiving, phase lines read the bus.
+        let bsy = Output::new(p.bsy, Level::High);
+        let dir = Output::new(p.data_dir, Level::Low);
+        let mut cd = Flex::new(p.cd_sel);
+        let mut msg = Flex::new(p.msg_bsy);
+        let mut io = Flex::new(p.io);
+        for f in [&mut cd, &mut msg, &mut io] {
+            f.set_pull(Pull::None);
+            f.set_as_input();
+        }
+        let ack = Input::new(p.ack, Pull::None);
+        let atn = Input::new(p.atn_msg, Pull::None);
+        let (rst, sel_negated) = match reset {
+            ResetSense::Shared => {
+                let mut f = Flex::new(p.sel_rst);
+                f.set_pull(Pull::None);
+                f.set_as_input();
+                (Some(f), None)
+            }
+            ResetSense::Gpio17(pin) => {
+                let mut f = Flex::new(pin);
+                f.set_pull(Pull::None);
+                f.set_as_input();
+                (Some(f), Some(Output::new(p.sel_rst, Level::High)))
+            }
+            ResetSense::Off => (None, Some(Output::new(p.sel_rst, Level::High))),
+        };
+
+        let (d0, d1, d2, d3, d4, d5, d6, d7, dp) = p.db;
+        let data = [
+            common.make_pio_pin(d0),
+            common.make_pio_pin(d1),
+            common.make_pio_pin(d2),
+            common.make_pio_pin(d3),
+            common.make_pio_pin(d4),
+            common.make_pio_pin(d5),
+            common.make_pio_pin(d6),
+            common.make_pio_pin(d7),
+            common.make_pio_pin(dp),
+        ];
+        let req = common.make_pio_pin(p.req);
+        let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &data[i]);
+
+        let sys_hz = embassy_rp::clocks::clk_sys_freq();
+        let divider = FixedU32::from_num(sys_hz.div_ceil(PIO_MAX_HZ).max(1));
+
+        // TGT-25: 16 cycles of data setup (≥ 100 ns at 150 MHz) before REQ.
+        let send_prog = pio_asm!(
+            ".side_set 1",
+            ".wrap_target",
+            "    out pins, 9     side 1 [15]",
+            "    wait 0 gpio 26  side 0",
+            "    wait 1 gpio 26  side 1",
+            ".wrap",
+        );
+        // TGT-26: sample 16 cycles (≥ 100 ns) after ACK is seen. X counts
+        // the bytes of the phase minus one.
+        let recv_prog = pio_asm!(
+            ".side_set 1",
+            ".wrap_target",
+            "    out x, 32       side 1",
+            "byte:",
+            "    wait 0 gpio 26  side 0",
+            "    nop             side 0 [15]",
+            "    in pins, 9      side 0",
+            "    wait 1 gpio 26  side 1",
+            "    jmp x-- byte    side 1",
+            ".wrap",
+        );
+        // TGT-10/12: SEL (GPIO 18) asserted with BSY (jump pin GPIO 20)
+        // released; the data bus is sampled after it settles and pushed
+        // once per assertion of SEL.
+        let sel_prog = pio_asm!(
+            ".wrap_target",
+            "idle:",
+            "    wait 0 gpio 18",
+            "    jmp pin latch",
+            "    jmp idle",
+            "latch:",
+            "    nop [15]",
+            "    in pins, 8",
+            "    wait 1 gpio 18",
+            ".wrap",
+        );
+        let send_prog = common.load_program(&send_prog.program);
+        let recv_prog = common.load_program(&recv_prog.program);
+        let sel_prog = common.load_program(&sel_prog.program);
+
+        let mut send_cfg = Config::default();
+        send_cfg.use_program(&send_prog, &[&req]);
+        send_cfg.set_out_pins(&data_refs);
+        send_cfg.shift_out = ShiftConfig {
+            threshold: 9,
+            direction: ShiftDirection::Right,
+            auto_fill: true,
+        };
+        send_cfg.clock_divider = divider;
+
+        let mut recv_cfg = Config::default();
+        recv_cfg.use_program(&recv_prog, &[&req]);
+        recv_cfg.set_in_pins(&data_refs);
+        recv_cfg.shift_in = ShiftConfig {
+            threshold: 9,
+            direction: ShiftDirection::Left,
+            auto_fill: true,
+        };
+        recv_cfg.shift_out = ShiftConfig {
+            threshold: 32,
+            direction: ShiftDirection::Right,
+            auto_fill: true,
+        };
+        recv_cfg.clock_divider = divider;
+
+        let mut sel_cfg = Config::default();
+        sel_cfg.use_program(&sel_prog, &[]);
+        sel_cfg.set_in_pins(&data_refs[..8]);
+        sel_cfg.shift_in = ShiftConfig {
+            threshold: 8,
+            direction: ShiftDirection::Left,
+            auto_fill: true,
+        };
+        // The jump pin is GPIO 20, which stays an SIO pin (MSG driver input).
+        let mut exec = sel_cfg.get_exec();
+        exec.jmp_pin = pins::OMSG_IBSY;
+        // SAFETY: only the jump pin changes; wrap and side-set settings come
+        // from `use_program`.
+        unsafe { sel_cfg.set_exec(exec) };
+        sel_cfg.clock_divider = divider;
+
+        send.set_config(&send_cfg);
+        recv.set_config(&recv_cfg);
+        sel.set_config(&sel_cfg);
+        recv.set_pin_dirs(Direction::In, &data_refs);
+        send.set_pin_dirs(Direction::In, &[&req]);
+
+        Self {
+            send,
+            recv,
+            sel,
+            send_cfg,
+            recv_cfg,
+            sel_cfg,
+            data,
+            req,
+            dma,
+            dir,
+            bsy,
+            cd,
+            msg,
+            io,
+            ack,
+            atn,
+            rst,
+            _sel_negated: sel_negated,
+            rst_held: false,
+            phase: None,
+            check_parity: true,
+            cycles_100ns: (sys_hz / 10_000_000).max(1),
+            words: [0; CHUNK],
+        }
+    }
+
+    /// Checks parity of received bytes (`EnableParity`).
+    #[allow(
+        dead_code,
+        reason = "set from configuration, which arrives with the SD card"
+    )]
+    pub fn set_parity_check(&mut self, on: bool) {
+        self.check_parity = on;
+    }
+
+    /// Waits until one of the IDs in `ids` (bit n = ID n) is selected and
+    /// returns the selection data latched with SEL (bit n = DBn asserted).
+    /// Fails with [`BusError::Reset`] on a bus reset; a reset still held from
+    /// an earlier report is not reported again.
+    pub async fn wait_selection(&mut self, ids: u8) -> Result<u8, BusError> {
+        let filter = self.cycles_100ns * 5;
+        if let Some(rst) = &self.rst {
+            if rst.is_high() {
+                self.rst_held = false;
+            } else if !self.rst_held && rst_filtered(rst, filter) {
+                self.rst_held = true;
+                return Err(BusError::Reset);
+            }
+        }
+        start(&mut self.sel, &self.sel_cfg);
+        let result = loop {
+            match select(
+                self.sel.rx().wait_pull(),
+                rst_asserted(&mut self.rst, true, filter),
+            )
+            .await
+            {
+                Either::First(word) => {
+                    let data = bus::byte_of(word as u16);
+                    if data & ids != 0 {
+                        break Ok(data);
+                    }
+                }
+                Either::Second(()) => {
+                    self.rst_held = true;
+                    break Err(BusError::Reset);
+                }
+            }
+        };
+        self.sel.set_enable(false);
+        result
+    }
+
+    /// Answers a selection: waits `delay_us` (TGT-13), asserts BSY, samples
+    /// ATN (TGT-15) and waits for SEL to be released (TGT-14). Returns ATN.
+    /// [`BusError::Reset`] asks for the bus reset procedure: RST was
+    /// asserted, or SEL stayed asserted.
+    pub async fn respond(&mut self, delay_us: u32) -> Result<bool, BusError> {
+        let filter = self.cycles_100ns * 5;
+        if delay_us > 0 {
+            let delay = Timer::after_micros(u64::from(delay_us));
+            if let Err(e) = guarded(delay, &mut self.rst, filter).await {
+                return self.fail(e);
+            }
+        }
+
+        self.send.set_pins(Level::High, &[&self.req]);
+        self.send.set_pin_dirs(Direction::Out, &[&self.req]);
+        for f in [&mut self.msg, &mut self.io] {
+            f.set_high();
+            f.set_as_output();
+        }
+        self.bsy.set_low();
+        asm::delay(self.cycles_100ns);
+        let atn = self.atn.is_low();
+
+        let cd = &self.cd;
+        let released = select3(
+            until(|| cd.is_high()),
+            rst_asserted(&mut self.rst, false, filter),
+            Timer::after(SEL_RELEASE_TIMEOUT),
+        )
+        .await;
+        match released {
+            Either3::First(()) => {}
+            Either3::Second(()) => return self.fail(BusError::Reset),
+            Either3::Third(()) => {
+                warn!("SEL held {} ms after BSY", SEL_RELEASE_TIMEOUT.as_millis());
+                return self.fail(BusError::Reset);
+            }
+        }
+        self.cd.set_high();
+        self.cd.set_as_output();
+        self.phase = None;
+        Ok(atn)
+    }
+
+    /// Drives MSG, C/D and I/O for `phase` with one register write.
+    fn set_phase_lines(phase: Phase) {
+        let (msg, cd, io) = match phase {
+            Phase::DataOut => (false, false, false),
+            Phase::DataIn => (false, false, true),
+            Phase::Command => (false, true, false),
+            Phase::Status => (false, true, true),
+            Phase::MessageOut => (true, true, false),
+            Phase::MessageIn => (true, true, true),
+        };
+        let asserted = u32::from(msg) << pins::OMSG_IBSY
+            | u32::from(cd) << pins::OCD_ISEL
+            | u32::from(io) << pins::OIO_IIO;
+        let levels = !asserted & PHASE_LINES;
+        let out = embassy_rp::pac::SIO.gpio_out(0);
+        let current = out.value().read();
+        out.value_xor()
+            .write_value((current ^ levels) & PHASE_LINES);
+    }
+
+    async fn enter_phase(&mut self, phase: Phase) -> Result<(), BusError> {
+        let filter = self.cycles_100ns * 5;
+        let ack = &self.ack;
+        guarded(until(|| ack.is_high()), &mut self.rst, filter).await?;
+        if self.phase == Some(phase) {
+            return Ok(());
+        }
+        let was_in = self.phase.is_some_and(to_initiator);
+        let is_in = to_initiator(phase);
+        let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &self.data[i]);
+        if was_in && !is_in {
+            self.dir.set_low();
+            self.recv.set_pin_dirs(Direction::In, &data_refs);
+        }
+        Self::set_phase_lines(phase);
+        self.phase = Some(phase);
+        // TGT-23: bus settle, and the direction change.
+        let settle = if was_in != is_in { 8 } else { 4 };
+        asm::delay(settle * self.cycles_100ns);
+        if is_in && !was_in {
+            self.send.set_pins(Level::High, &data_refs);
+            self.send.set_pin_dirs(Direction::Out, &data_refs);
+            self.dir.set_high();
+        }
+        Ok(())
+    }
+
+    async fn send_phase(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
+        let filter = self.cycles_100ns * 5;
+        self.enter_phase(phase).await?;
+        start(&mut self.send, &self.send_cfg);
+        for chunk in data.chunks(CHUNK) {
+            let words = &mut self.words[..chunk.len()];
+            for (w, &b) in words.iter_mut().zip(chunk) {
+                *w = bus::LEVELS[usize::from(b)];
+            }
+            let xfer = self.send.tx().dma_push(&mut self.dma, words, false);
+            guarded(xfer, &mut self.rst, filter).await?;
+        }
+        // The last byte is done when SM0 stalls on the empty FIFO after
+        // the ACK of that byte has been released.
+        let tx = &*self.send.tx();
+        let _ = tx.stalled();
+        guarded(until(|| tx.empty() && tx.stalled()), &mut self.rst, filter).await
+    }
+
+    async fn receive_phase(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
+        let filter = self.cycles_100ns * 5;
+        self.enter_phase(phase).await?;
+        if buf.is_empty() {
+            return Ok(());
+        }
+        start(&mut self.recv, &self.recv_cfg);
+        self.recv.tx().push((buf.len() - 1) as u32);
+        let mut parity_ok = true;
+        for chunk in buf.chunks_mut(CHUNK) {
+            let words = &mut self.words[..chunk.len()];
+            let xfer = self.recv.rx().dma_pull(&mut self.dma, words, false);
+            guarded(xfer, &mut self.rst, filter).await?;
+            for (b, &w) in chunk.iter_mut().zip(words.iter()) {
+                *b = bus::byte_of(w);
+                parity_ok &= bus::parity_ok(w);
+            }
+        }
+        if parity_ok || !self.check_parity {
+            Ok(())
+        } else {
+            Err(BusError::Parity)
+        }
+    }
+
+    /// Releases every bus signal: BSY, and with it the control drivers,
+    /// the data bus, REQ and the phase lines.
+    fn release_signals(&mut self) {
+        self.dir.set_low();
+        self.bsy.set_high();
+        self.send.set_enable(false);
+        self.recv.set_enable(false);
+        let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &self.data[i]);
+        self.recv.set_pin_dirs(Direction::In, &data_refs);
+        self.send.set_pins(Level::High, &[&self.req]);
+        self.send.set_pin_dirs(Direction::In, &[&self.req]);
+        for f in [&mut self.cd, &mut self.msg, &mut self.io] {
+            f.set_high();
+            f.set_as_input();
+        }
+        self.phase = None;
+    }
+
+    /// Stops the transfer engines after a failed phase; on a bus reset
+    /// releases the bus at once (TGT-32).
+    fn fail<T>(&mut self, e: BusError) -> Result<T, BusError> {
+        debug!("bus error {} in {}", e, self.phase);
+        self.send.set_enable(false);
+        self.recv.set_enable(false);
+        if e == BusError::Reset {
+            self.release_signals();
+            self.rst_held = true;
+        }
+        Err(e)
+    }
+}
+
+impl TargetPhy for V2TargetPhy<'_> {
+    async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
+        match self.receive_phase(phase, buf).await {
+            Err(e) if e != BusError::Parity => self.fail(e),
+            r => r,
+        }
+    }
+
+    async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
+        match self.send_phase(phase, data).await {
+            Err(e) => self.fail(e),
+            r => r,
+        }
+    }
+
+    fn atn(&self) -> bool {
+        self.atn.is_low()
+    }
+
+    fn set_transfer_mode(&mut self, _period: u8, offset: u8, width_exponent: u8) {
+        if offset != 0 || width_exponent != 0 {
+            warn!("synchronous and wide transfers are not implemented; staying asynchronous");
+        }
+    }
+
+    async fn release(&mut self) {
+        self.release_signals();
+        // TGT-8: 800 ns before selections count again.
+        asm::delay(8 * self.cycles_100ns);
+    }
+}
+
+fn to_initiator(phase: Phase) -> bool {
+    matches!(phase, Phase::DataIn | Phase::Status | Phase::MessageIn)
+}
+
+/// Starts a state machine at the top of its program with empty FIFOs.
+fn start<'d, const SM: usize>(sm: &mut StateMachine<'d, PIO0, SM>, cfg: &Config<'d, PIO0>) {
+    sm.set_enable(false);
+    sm.clear_fifos();
+    sm.restart();
+    sm.set_config(cfg);
+    sm.set_enable(true);
+}
+
+async fn until(mut done: impl FnMut() -> bool) {
+    while !done() {
+        yield_now().await;
+    }
+}
+
+/// RST reads asserted again after the glitch filter time (TGT-31).
+fn rst_filtered(rst: &Flex<'_>, filter_cycles: u32) -> bool {
+    asm::delay(filter_cycles);
+    rst.is_low()
+}
+
+/// Completes when a bus reset is seen: on a falling edge of RST with
+/// `edge`, otherwise while RST is asserted.
+async fn rst_asserted(rst: &mut Option<Flex<'_>>, edge: bool, filter_cycles: u32) {
+    let Some(rst) = rst else {
+        return core::future::pending().await;
+    };
+    loop {
+        if edge {
+            rst.wait_for_falling_edge().await;
+        } else {
+            rst.wait_for_low().await;
+        }
+        if rst_filtered(rst, filter_cycles) {
+            return;
+        }
+    }
+}
+
+/// Runs `fut` until it completes, RST is asserted, or [`NO_PROGRESS`]
+/// passes (TGT-29, TGT-30).
+async fn guarded<F: Future>(
+    fut: F,
+    rst: &mut Option<Flex<'_>>,
+    filter_cycles: u32,
+) -> Result<F::Output, BusError> {
+    match select3(
+        fut,
+        rst_asserted(rst, false, filter_cycles),
+        Timer::after(NO_PROGRESS),
+    )
+    .await
+    {
+        Either3::First(v) => Ok(v),
+        Either3::Second(()) => Err(BusError::Reset),
+        Either3::Third(()) => Err(BusError::Timeout),
+    }
+}

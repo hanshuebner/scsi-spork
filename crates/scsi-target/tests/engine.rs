@@ -161,7 +161,7 @@ fn target() -> Target<Disk> {
 fn select(t: &mut Target<Disk>, ini: Initiator) -> Initiator {
     let atn = matches!(ini.to_target.front(), Some((Phase::MessageOut, _)));
     let mut ini = ini;
-    block_on(t.run(
+    let _ = block_on(t.run(
         &mut ini,
         Selection {
             target: 3,
@@ -258,7 +258,7 @@ fn tgt_77_sense_is_per_initiator_and_cleared_by_next_command() {
     select(&mut t, Initiator::default().send(Phase::Command, &TUR));
     // Another initiator sees no sense data.
     let mut other = Initiator::default().send(Phase::Command, &REQUEST_SENSE_18);
-    block_on(t.run(
+    let _ = block_on(t.run(
         &mut other,
         Selection {
             target: 3,
@@ -542,7 +542,7 @@ fn bus_reset_during_command_leaves_unit_attention() {
     );
     select(&mut t, Initiator::default().send(Phase::Command, &TUR));
     let mut phy = Resetting(Initiator::default());
-    block_on(t.run(
+    let result = block_on(t.run(
         &mut phy,
         Selection {
             target: 3,
@@ -550,6 +550,7 @@ fn bus_reset_during_command_leaves_unit_attention() {
             atn: false,
         },
     ));
+    assert_eq!(result, Err(BusError::Reset));
     let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
     assert_eq!(ini.status(), [0x02]);
     let ini = select(

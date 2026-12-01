@@ -14,5 +14,5 @@ mod phy;
 mod unit;
 
 pub use engine::{HostMode, SyncLimits, Target, TargetConfig};
-pub use phy::{BusError, Phase, Selection, TargetPhy};
+pub use phy::{BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, selection_delay_us};
 pub use unit::{CommandError, DataPhase, LogicalUnit};

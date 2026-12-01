@@ -19,6 +19,18 @@ lands.
    parity, synchronous transfers up to the board's floor (TGT-38), ATN
    sampling, bus reset sensing modes (BRD-1a). Measure handshake timing
    with a logic analyzer.
+   - In place (`firmware/src/phy.rs`, builds for both chips, not yet run on
+     hardware): selection latch in PIO, BSY response with ATN sampling and
+     SEL-release timeout, asynchronous send and receive with parity through
+     PIO and DMA, phase-line switching, RST sensing with glitch filter in
+     all three BRD-1a modes, 5 s no-progress timeout. `firmware/src/ramdisk.rs`
+     is a 32 KiB RAM disk on ID 3 for bring-up.
+   - Open: first run on the board and logic-analyzer measurements of
+     selection response, data setup before REQ and sampling after ACK;
+     synchronous DATA IN/OUT and the TGT-38 floors (targets stay
+     asynchronous until then); the SCSI-1 host delays (bus free TGT-8,
+     phase change TGT-23, data phase TGT-24); the bus reset procedure after
+     a TGT-30 timeout; the Xebec selection timings (TGT-13, TGT-14).
 2. **SD card and configuration.** SDIO driver, FAT access, `bluescsi.ini`
    parsing (CFG-), image discovery and naming (DSK-12 to DSK-47), logging.
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
