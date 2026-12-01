@@ -11,8 +11,8 @@ use crate::volume::{FsType, Next, Root, SectorBuf, Volume};
 /// 765 bytes of UTF-8.
 pub const NAME_BUF_LEN: usize = 765;
 
-const ENTRY: usize = 32;
-const ENTRIES_PER_SECTOR: u8 = (SECTOR_SIZE / ENTRY) as u8;
+pub(crate) const ENTRY: usize = 32;
+pub(crate) const ENTRIES_PER_SECTOR: u8 = (SECTOR_SIZE / ENTRY) as u8;
 
 /// FAT/exFAT attribute bits of an entry.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -58,12 +58,25 @@ pub struct DirEntry {
     pub contiguous: bool,
     /// Length of the UTF-8 name in bytes.
     pub name_len: usize,
+    /// Where the entry lies in its directory.
+    pub(crate) loc: Loc,
+}
+
+/// The directory slots of an entry: `count` consecutive 32-byte entries
+/// from slot `index` of the directory `chain` (FAT: the long-name entries
+/// and the short entry; exFAT: the entry set).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub(crate) struct Loc {
+    pub(crate) chain: Chain,
+    pub(crate) index: u32,
+    pub(crate) count: u8,
 }
 
 /// The sectors a directory occupies.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-enum Chain {
+pub(crate) enum Chain {
     /// FAT12/16 root directory.
     Fixed { lba: u64, sectors: u32 },
     /// A cluster chain; `count` consecutive clusters when the FAT does not
@@ -75,7 +88,9 @@ enum Chain {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub struct Dir {
-    chain: Chain,
+    pub(crate) chain: Chain,
+    /// The directory's own entry in its parent; `None` for the root.
+    pub(crate) entry: Option<Loc>,
 }
 
 impl Dir {
@@ -84,7 +99,7 @@ impl Dir {
             Root::Fixed { lba, sectors } => Chain::Fixed { lba, sectors },
             Root::Cluster(first) => Chain::Clusters { first, count: None },
         };
-        Dir { chain }
+        Dir { chain, entry: None }
     }
 
     /// The directory `e` describes.
@@ -103,6 +118,7 @@ impl Dir {
                 first: e.first_cluster,
                 count,
             },
+            entry: Some(e.loc),
         })
     }
 
@@ -118,6 +134,7 @@ impl Dir {
             sector: 0,
             slot: 0,
             hops: 0,
+            pos: 0,
             end,
             pushback: None,
             buf: SectorBuf::new(),
@@ -136,6 +153,8 @@ pub struct DirIter {
     slot: u8,
     /// Clusters left behind; bounds the walk on a looping chain.
     hops: u32,
+    /// Slot index of the raw entry returned next.
+    pos: u32,
     end: bool,
     /// An entry read ahead while checking an exFAT entry set.
     pushback: Option<[u8; ENTRY]>,
@@ -164,13 +183,25 @@ impl DirIter {
         }
     }
 
-    /// The next raw 32-byte entry.
-    async fn raw<D: BlockDevice>(
+    /// Slot index of the raw entry [`DirIter::raw`] returns next.
+    pub(crate) fn pos(&self) -> u32 {
+        self.pos
+    }
+
+    fn push_back(&mut self, e: [u8; ENTRY]) {
+        self.pushback = Some(e);
+        self.pos -= 1;
+    }
+
+    /// The next raw 32-byte entry, through the end of the directory's
+    /// sectors.
+    pub(crate) async fn raw<D: BlockDevice>(
         &mut self,
         vol: &Volume,
         dev: &mut D,
     ) -> Result<Option<[u8; ENTRY]>, Error<D::Error>> {
         if let Some(e) = self.pushback.take() {
+            self.pos += 1;
             return Ok(Some(e));
         }
         if self.end {
@@ -196,6 +227,7 @@ impl DirIter {
         let mut e = [0u8; ENTRY];
         e.copy_from_slice(&s[at..at + ENTRY]);
         self.slot += 1;
+        self.pos += 1;
         Ok(Some(e))
     }
 
@@ -254,6 +286,8 @@ impl DirIter {
         let mut lfn_units = 0usize;
         let mut lfn_sum = 0u8;
         let mut have_lfn = false;
+        // Slot of the first long-name entry.
+        let mut lfn_start = 0u32;
         loop {
             let Some(e) = self.raw(vol, dev).await? else {
                 return Ok(None);
@@ -279,6 +313,7 @@ impl DirIter {
                     }
                     lfn_sum = e[13];
                     lfn_units = usize::from(ord) * 13;
+                    lfn_start = self.pos - 1;
                 } else if expect == 0 || ord != expect || e[13] != lfn_sum {
                     expect = 0;
                     have_lfn = false;
@@ -296,6 +331,20 @@ impl DirIter {
                 continue;
             }
             let long = have_lfn && expect == 0 && short_checksum(&e[0..11]) == lfn_sum;
+            let short_at = self.pos - 1;
+            let loc = if long {
+                Loc {
+                    chain: self.chain,
+                    index: lfn_start,
+                    count: (short_at - lfn_start + 1) as u8,
+                }
+            } else {
+                Loc {
+                    chain: self.chain,
+                    index: short_at,
+                    count: 1,
+                }
+            };
             expect = 0;
             have_lfn = false;
             if attr & 0x08 != 0 || e[0] == b'.' {
@@ -328,6 +377,7 @@ impl DirIter {
                 first_cluster: high | u32::from(le16(&e, 26)),
                 contiguous: false,
                 name_len,
+                loc,
             }));
         }
     }
@@ -355,6 +405,11 @@ impl DirIter {
             if !(2..=18).contains(&secondaries) {
                 continue;
             }
+            let loc = Loc {
+                chain: self.chain,
+                index: self.pos - 1,
+                count: secondaries + 1,
+            };
             let mut sum = 0u16;
             for (k, &b) in e.iter().enumerate() {
                 if k != 2 && k != 3 {
@@ -374,7 +429,7 @@ impl DirIter {
                 };
                 // In-use secondary entries: bits 7 and 6 set.
                 if s[0] & 0xC0 != 0xC0 || (k == 0 && s[0] != 0xC0) {
-                    self.pushback = Some(s);
+                    self.push_back(s);
                     continue 'sets;
                 }
                 for &b in &s {
@@ -408,17 +463,18 @@ impl DirIter {
                 first_cluster,
                 contiguous: flags & 0x02 != 0,
                 name_len,
+                loc,
             }));
         }
     }
 }
 
-fn set_checksum(sum: u16, b: u8) -> u16 {
+pub(crate) fn set_checksum(sum: u16, b: u8) -> u16 {
     sum.rotate_right(1).wrapping_add(u16::from(b))
 }
 
 /// Checksum of an 8.3 name that its long-name entries carry.
-fn short_checksum(name: &[u8]) -> u8 {
+pub(crate) fn short_checksum(name: &[u8]) -> u8 {
     name.iter()
         .fold(0u8, |sum, &b| sum.rotate_right(1).wrapping_add(b))
 }

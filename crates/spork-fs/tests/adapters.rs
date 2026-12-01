@@ -2,11 +2,12 @@
 
 mod common;
 
+use common::check::check;
 use common::{Card, block_on, pattern};
 use spork_config::discovery::{self, Fs, Hardware, Name, Source};
 use spork_config::{Board, DeviceType, Ini, Settings};
 use spork_disk::{ImageStore, StoreError};
-use spork_fs::{CardFs, File, FileStore, RawStore, Volume};
+use spork_fs::{CardFs, CardHooks, File, FileStore, RawStore, Volume};
 
 const FIXTURES: [&str; 5] = [
     "fat12-raw",
@@ -38,7 +39,7 @@ fn card_fs(name: &str) -> CardFs<Card> {
 }
 
 /// All entries of `dir` through [`Fs::entry`].
-fn entries(fs: &mut CardFs<Card>, dir: &[u8]) -> Vec<(String, discovery::EntryInfo)> {
+fn entries(fs: &mut impl Fs, dir: &[u8]) -> Vec<(String, discovery::EntryInfo)> {
     let mut name = Name::new();
     let mut out = Vec::new();
     let mut i = 0;
@@ -119,20 +120,98 @@ fn cfg_060_discovery_on_a_card() {
     }
 }
 
+/// Hook calls, in order.
+#[derive(Default)]
+struct Hooks(Vec<String>);
+
+impl CardHooks for Hooks {
+    fn erase_rom_header(&mut self) {
+        self.0.push("erase".into());
+    }
+
+    fn create_started(&mut self, name: &[u8], size: u64, fragments: u32) {
+        let name = String::from_utf8_lossy(name);
+        self.0.push(format!("start {name} {size} {fragments}"));
+    }
+
+    fn create_progress(&mut self, done: u64, size: u64) {
+        assert!(done <= size);
+        if done == size {
+            self.0.push(format!("filled {size}"));
+        }
+    }
+
+    fn create_finished(&mut self, name: &[u8], ok: bool) {
+        let name = String::from_utf8_lossy(name);
+        self.0.push(format!("done {name} {ok}"));
+    }
+}
+
 #[test]
-fn create_and_clear_rom_leave_the_card_unchanged() {
-    let mut fs = card_fs("fat16-mbr");
-    let before = fs.device().data.clone();
-    let cmd = spork_config::image_name::CreateCommand {
-        size: 1 << 20,
-        name: b"HD20.img",
-        add_bin: false,
-    };
-    assert!(!fs.create_image(b"/", b"create 1M HD20.img", &cmd));
-    assert!(!fs.clear_rom_requested());
-    fs.clear_rom(b"/CLEAR_ROM");
-    assert!(fs.clear_rom_requested());
-    assert!(fs.device().data == before);
+fn cfg_101_create_command_makes_image_and_removes_command_file() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let vol = block_on(Volume::mount(&mut card)).unwrap();
+        block_on(vol.create_file(&mut card, b"/", b"Create_1M_HD20.txt", 20)).unwrap();
+        // A command whose target exists stays.
+        block_on(vol.create_file(&mut card, b"/", b"create 1M readonly.img", 20)).unwrap();
+        let buf: &'static mut [u8] = Box::leak(vec![0u8; 8192].into_boxed_slice());
+        let mut fs = CardFs::new(card, vol)
+            .with_fill_buffer(buf)
+            .with_hooks(Hooks::default());
+        let mut events = Vec::new();
+        let d = discovery::discover(&mut fs, &settings(""), NARROW, false, |e| {
+            events.push(format!("{e:?}"))
+        });
+        // The new image is found in the same scan.
+        let slot2 = d.slots[2].as_ref().unwrap();
+        assert_eq!(slot2.path.as_slice(), b"/HD20.bin", "{name}");
+        assert_eq!(
+            fs.hooks().0,
+            [
+                "start HD20.bin 1048576 1",
+                "filled 1048576",
+                "done HD20.bin true"
+            ]
+        );
+        assert_eq!(
+            events.iter().filter(|e| e.contains("CreateFailed")).count(),
+            1,
+            "{name}: {events:?}"
+        );
+        let root = entries(&mut fs, b"/");
+        let listed = |n: &str| root.iter().any(|(x, _)| x == n);
+        assert!(!listed("Create_1M_HD20.txt"), "{name}");
+        assert!(listed("create 1M readonly.img"));
+        let (_, info) = root.iter().find(|(x, _)| x == "HD20.bin").unwrap();
+        assert_eq!(info.size, 1 << 20);
+
+        let mut card = fs.into_inner();
+        let vol = block_on(Volume::mount(&mut card)).unwrap();
+        let file: File<1> = block_on(vol.open_file(&mut card, b"/HD20.bin")).unwrap();
+        assert!(file.is_contiguous());
+        let mut data = vec![0xFFu8; 1 << 20];
+        block_on(file.read(&mut card, 0, &mut data)).unwrap();
+        assert!(data.iter().all(|&b| b == 0));
+        check(&mut card);
+    }
+}
+
+#[test]
+fn cfg_071_clear_rom_erases_the_header_then_deletes_the_file() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let vol = block_on(Volume::mount(&mut card)).unwrap();
+        block_on(vol.create_file(&mut card, b"/", b"CLEAR_ROM", 0)).unwrap();
+        let mut fs = CardFs::new(card, vol).with_hooks(Hooks::default());
+        assert!(!fs.clear_rom_requested());
+        discovery::discover(&mut fs, &settings(""), NARROW, false, |_| {});
+        assert!(fs.clear_rom_requested());
+        assert_eq!(fs.hooks().0, ["erase"]);
+        let root = entries(&mut fs, b"/");
+        assert!(!root.iter().any(|(x, _)| x == "CLEAR_ROM"), "{name}");
+        check(&mut fs.into_inner());
+    }
 }
 
 fn file_store(name: &str, path: &[u8]) -> FileStore<Card, 8> {

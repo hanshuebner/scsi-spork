@@ -1,0 +1,546 @@
+//! Creating, filling and removing files and growing directories on the
+//! card images; every change is checked on a freshly mounted volume with
+//! the independent checker in `common/check.rs`.
+
+mod common;
+
+use common::check::{Geo, check};
+use common::{Card, block_on, pattern};
+use spork_fs::{Created, DirEntry, Error, File, FsType, NAME_BUF_LEN, Volume};
+
+const FIXTURES: [&str; 5] = [
+    "fat12-raw",
+    "fat16-mbr",
+    "fat32-mbr",
+    "exfat-mbr",
+    "exfat-gpt",
+];
+
+fn mount(card: &mut Card) -> Volume {
+    block_on(Volume::mount(card)).unwrap()
+}
+
+fn names(vol: &Volume, card: &mut Card, path: &str) -> Vec<String> {
+    let dir = block_on(vol.open_dir(card, path.as_bytes())).unwrap();
+    let mut it = dir.iter();
+    let mut name = [0u8; NAME_BUF_LEN];
+    let mut out = Vec::new();
+    while let Some(e) = block_on(it.next(vol, card, &mut name)).unwrap() {
+        out.push(String::from_utf8(name[..e.name_len].to_vec()).unwrap());
+    }
+    out
+}
+
+fn create(
+    card: &mut Card,
+    dir: &str,
+    name: &str,
+    size: u64,
+) -> Result<Created, Error<common::OutOfCard>> {
+    let vol = mount(card);
+    block_on(vol.create_file(card, dir.as_bytes(), name.as_bytes(), size))
+}
+
+/// Creates and zero fills a file; returns the progress reports.
+fn create_filled(card: &mut Card, dir: &str, name: &str, size: u64) -> (Created, Vec<u64>) {
+    let vol = mount(card);
+    let mut c = block_on(vol.create_file(card, dir.as_bytes(), name.as_bytes(), size))
+        .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+    let mut buf = vec![0x55u8; 4096];
+    let mut done = Vec::new();
+    block_on(vol.zero_fill(card, &mut c.entry, &mut buf, |d| done.push(d))).unwrap();
+    (c, done)
+}
+
+fn lookup(card: &mut Card, path: &str) -> Result<Option<DirEntry>, Error<common::OutOfCard>> {
+    let vol = mount(card);
+    block_on(vol.lookup(card, path.as_bytes()))
+}
+
+fn read_all<const N: usize>(card: &mut Card, file: &File<N>) -> Vec<u8> {
+    let mut buf = vec![0u8; file.size() as usize];
+    block_on(file.read(card, 0, &mut buf)).unwrap();
+    buf
+}
+
+fn cluster_bytes(card: &mut Card) -> u64 {
+    mount(card).cluster_bytes()
+}
+
+/// A size that suits the fixture's free space.
+fn image_size(name: &str) -> u64 {
+    if name == "fat12-raw" {
+        200_000
+    } else {
+        2_500_000
+    }
+}
+
+#[test]
+fn cfg_101_new_image_is_contiguous_and_zero_filled() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let size = image_size(name);
+
+        // Old data in the clusters the image will take.
+        let (junk, _) = create_filled(&mut card, "/", "junk.bin", size);
+        let vol = mount(&mut card);
+        let file: File<1> = block_on(File::open(&vol, &mut card, &junk.entry)).unwrap();
+        block_on(file.write(&mut card, 0, &vec![0xAA; size as usize])).unwrap();
+        let junk_range = file.sector_range().unwrap();
+        block_on(vol.remove(&mut card, b"/junk.bin")).unwrap();
+        assert_eq!(check(&mut card).free, before.free, "{name}");
+
+        let (created, done) = create_filled(&mut card, "/", "HD40.bin", size);
+        assert_eq!(created.fragments, 1, "{name}");
+        assert_eq!(done.last(), Some(&size));
+        assert!(done.windows(2).all(|w| w[0] < w[1]));
+
+        let vol = mount(&mut card);
+        let e = block_on(vol.lookup(&mut card, b"hd40.BIN"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((e.size, e.valid_size), (size, size), "{name}");
+        assert_eq!(e.contiguous, vol.fs_type() == FsType::ExFat, "{name}");
+        let file: File<1> = block_on(File::open(&vol, &mut card, &e)).unwrap();
+        assert_eq!(file.sector_range(), Some(junk_range), "{name}");
+        assert!(read_all(&mut card, &file).iter().all(|&b| b == 0), "{name}");
+        block_on(file.write(&mut card, 1000, &pattern(5000, 3))).unwrap();
+
+        // The new entry follows every existing one.
+        assert_eq!(names(&vol, &mut card, "/").last().unwrap(), "HD40.bin");
+        let after = check(&mut card);
+        let clusters = size.div_ceil(vol.cluster_bytes()) as u32;
+        assert_eq!(after.free, before.free - clusters, "{name}");
+        assert_eq!(after.files, before.files + 1);
+    }
+}
+
+#[test]
+fn cfg_101_exfat_file_reads_zeros_before_it_is_filled() {
+    for name in ["exfat-mbr", "exfat-gpt"] {
+        let mut card = Card::fixture(name);
+        let mut c = create(&mut card, "/", "HD41.bin", 100_000).unwrap();
+        assert_eq!(c.entry.valid_size, 0);
+        let vol = mount(&mut card);
+        let e = block_on(vol.lookup(&mut card, b"/HD41.bin"))
+            .unwrap()
+            .unwrap();
+        assert_eq!((e.size, e.valid_size), (100_000, 0));
+        let file: File<1> = block_on(File::open(&vol, &mut card, &e)).unwrap();
+        assert!(read_all(&mut card, &file).iter().all(|&b| b == 0));
+        assert_eq!(
+            block_on(file.write(&mut card, 0, &[1])),
+            Err(Error::BeyondValidData)
+        );
+
+        // CFG-105: a copy writes the whole file, then marks it valid.
+        block_on(vol.set_valid_size(&mut card, &mut c.entry, 100_000)).unwrap();
+        let e = block_on(vol.lookup(&mut card, b"/HD41.bin"))
+            .unwrap()
+            .unwrap();
+        assert_eq!(e.valid_size, 100_000);
+        let file: File<1> = block_on(File::open(&vol, &mut card, &e)).unwrap();
+        block_on(file.write(&mut card, 0, &pattern(100_000, 9))).unwrap();
+        assert_eq!(read_all(&mut card, &file), pattern(100_000, 9));
+        assert_eq!(
+            block_on(vol.set_valid_size(&mut card, &mut c.entry, 100_001)),
+            Err(Error::OutOfRange)
+        );
+        check(&mut card);
+    }
+}
+
+#[test]
+fn cfg_101_names_and_collisions() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        create(&mut card, "/", "HD40.BIN", 1000).unwrap();
+        assert_eq!(create(&mut card, "/", "hd40.bin", 10), Err(Error::Exists));
+        assert_eq!(create(&mut card, "/", "sub dir", 10), Err(Error::Exists));
+        assert_eq!(
+            create(&mut card, "/", "a long file name for an image file.img", 10),
+            Err(Error::Exists)
+        );
+        for long in [
+            "A long name for a new image.img",
+            "A long name for a new image 2.img",
+            "A long name for a new image 3.img",
+            "Größe Äpfel.img",
+            "x+y=z;[1].hda",
+            ".dotfile",
+        ] {
+            create(&mut card, "/", long, 700).unwrap_or_else(|e| panic!("{name} {long}: {e:?}"));
+        }
+        let max = "m".repeat(251) + ".img";
+        create(&mut card, "/Sub Dir", &max, 0).unwrap();
+        for bad in ["", "a/b", "what?.img", "trailing.", "c:d"] {
+            assert_eq!(
+                create(&mut card, "/", bad, 1),
+                Err(Error::InvalidName),
+                "{bad}"
+            );
+        }
+        assert_eq!(
+            create(&mut card, "/", &"m".repeat(256), 1),
+            Err(Error::InvalidName)
+        );
+        assert_eq!(
+            create(&mut card, "/missing", "x.img", 1),
+            Err(Error::NotFound)
+        );
+        assert_eq!(
+            create(&mut card, "/HD10_512.hda", "x.img", 1),
+            Err(Error::NotADirectory)
+        );
+
+        let vol = mount(&mut card);
+        let root = names(&vol, &mut card, "/");
+        for n in [
+            "HD40.BIN",
+            "A long name for a new image.img",
+            "A long name for a new image 2.img",
+            "A long name for a new image 3.img",
+            "Größe Äpfel.img",
+            "x+y=z;[1].hda",
+            ".dotfile",
+        ] {
+            assert!(root.contains(&n.to_string()), "{name}: {n} in {root:?}");
+        }
+        assert!(names(&vol, &mut card, "/Sub Dir").contains(&max));
+        let e = block_on(vol.lookup(&mut card, format!("/sub dir/{max}").as_bytes()))
+            .unwrap()
+            .unwrap();
+        assert_eq!((e.size, e.first_cluster), (0, 0));
+        check(&mut card);
+    }
+}
+
+#[test]
+fn fat_short_names_are_unique_and_exact_names_have_no_long_entries() {
+    for name in ["fat12-raw", "fat16-mbr", "fat32-mbr"] {
+        let mut card = Card::fixture(name);
+        create(&mut card, "/", "HD40.BIN", 0).unwrap();
+        for i in 0..12 {
+            create(&mut card, "/", &format!("Same prefix long name {i}.img"), 0).unwrap();
+        }
+        // The root directory's raw entries.
+        let vol = mount(&mut card);
+        let g = Geo::read(&card, &vol);
+        let root: Vec<u8> = if g.root_cluster == 0 {
+            card.data[g.fats[g.fats.len() - 1] + g.fat_bytes..g.heap].to_vec()
+        } else {
+            g.chain(&card, g.root_cluster)
+                .into_iter()
+                .flat_map(|c| g.cluster_data(&card, c).to_vec())
+                .collect()
+        };
+        let entries: Vec<&[u8]> = root.chunks(32).collect();
+        let mut shorts = Vec::new();
+        let mut long_entries = 0;
+        for (k, e) in entries.iter().enumerate() {
+            let short = e[0] != 0 && e[0] != 0xE5 && e[11] != 0x0F;
+            if short && (e[0..5] == *b"SAMEP" || e[0..11] == *b"HD40    BIN") {
+                shorts.push(String::from_utf8(e[0..11].to_vec()).unwrap());
+                // Long-name entries directly in front, with this checksum.
+                let sum = e[0..11]
+                    .iter()
+                    .fold(0u8, |s, &b| s.rotate_right(1).wrapping_add(b));
+                long_entries += entries[..k]
+                    .iter()
+                    .rev()
+                    .take_while(|l| l[11] == 0x0F && l[13] == sum && l[0] != 0xE5)
+                    .count();
+            }
+        }
+        assert!(
+            shorts.contains(&"HD40    BIN".to_string()),
+            "{name}: {shorts:?}"
+        );
+        assert!(shorts.contains(&"SAMEPR~1IMG".to_string()), "{shorts:?}");
+        assert!(shorts.contains(&"SAMEP~10IMG".to_string()), "{shorts:?}");
+        let mut unique = shorts.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), 13, "{shorts:?}");
+        // 12 names of 28 characters take 3 long-name entries each.
+        assert_eq!(long_entries, 36);
+        check(&mut card);
+    }
+}
+
+#[test]
+fn cfg_071_remove_frees_entries_and_clusters() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let cb = cluster_bytes(&mut card);
+        let vol = mount(&mut card);
+        block_on(vol.remove(&mut card, b"/FRAG.IMG")).unwrap();
+        assert_eq!(lookup(&mut card, "/frag.img"), Err(Error::NotFound));
+        let after = check(&mut card);
+        assert_eq!(
+            after.free,
+            before.free + 141072u64.div_ceil(cb) as u32,
+            "{name}"
+        );
+        assert_eq!(after.files, before.files - 1);
+
+        let vol = mount(&mut card);
+        block_on(vol.remove(&mut card, b"/readonly.img")).unwrap();
+        block_on(vol.remove(&mut card, b"/empty.img")).unwrap();
+        block_on(vol.remove(&mut card, b"/Sub Dir/Nested/deep.bin")).unwrap();
+        assert_eq!(
+            block_on(vol.remove(&mut card, b"/Sub Dir")),
+            Err(Error::IsADirectory)
+        );
+        assert_eq!(
+            block_on(vol.remove(&mut card, b"/")),
+            Err(Error::IsADirectory)
+        );
+        assert_eq!(
+            block_on(vol.remove(&mut card, b"/missing")),
+            Err(Error::NotFound)
+        );
+        let root = names(&vol, &mut card, "/");
+        assert!(!root.contains(&"readonly.img".to_string()));
+        assert!(root.contains(&"spacer2.bin".to_string()));
+        // Neighbours keep their data.
+        let spacer: File<1> = block_on(vol.open_file(&mut card, b"spacer2.bin")).unwrap();
+        assert_eq!(read_all(&mut card, &spacer), pattern(1, 9));
+        assert_eq!(check(&mut card).files, before.files - 4);
+
+        // A removed name can be created again.
+        create_filled(&mut card, "/", "frag.img", 5000);
+        assert_eq!(check(&mut card).files, before.files - 3);
+    }
+}
+
+#[test]
+fn cfg_101_fragmented_when_no_contiguous_run_is_free() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let cb = cluster_bytes(&mut card);
+        // Single clusters f1 g1 f2 g2 f3 g3 at the lowest free clusters,
+        // the rest of the volume in one file, then the g files go: three
+        // free clusters, none next to another.
+        for i in 1..=3 {
+            create(&mut card, "/", &format!("F{i}.BIN"), cb).unwrap();
+            create(&mut card, "/", &format!("G{i}.BIN"), cb).unwrap();
+        }
+        let vol = mount(&mut card);
+        let free = block_on(vol.free_clusters(&mut card)).unwrap();
+        create(&mut card, "/", "REST.BIN", u64::from(free) * cb).unwrap();
+        assert_eq!(block_on(vol.free_clusters(&mut card)).unwrap(), 0);
+        assert_eq!(create(&mut card, "/", "MORE.BIN", 1), Err(Error::NoSpace));
+        for i in 1..=3 {
+            block_on(vol.remove(&mut card, format!("/G{i}.BIN").as_bytes())).unwrap();
+        }
+        check(&mut card);
+
+        let (c, _) = create_filled(&mut card, "/", "HD50.bin", 3 * cb - 100);
+        assert_eq!(c.fragments, 3, "{name}");
+        assert!(!c.entry.contiguous);
+        let vol = mount(&mut card);
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/HD50.bin")).unwrap();
+        assert_eq!(file.fragments(), 3);
+        assert!(read_all(&mut card, &file).iter().all(|&b| b == 0));
+        block_on(file.write(&mut card, 0, &pattern(3 * cb as usize - 100, 5))).unwrap();
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/HD50.bin")).unwrap();
+        assert_eq!(
+            read_all(&mut card, &file),
+            pattern(3 * cb as usize - 100, 5)
+        );
+        assert_eq!(check(&mut card).free, 0);
+
+        // Removing the fragmented file frees all three clusters.
+        block_on(vol.remove(&mut card, b"/HD50.bin")).unwrap();
+        assert_eq!(check(&mut card).free, 3);
+    }
+}
+
+#[test]
+fn directories_grow_when_full() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let mut dirs = vec!["/Sub Dir"];
+        if !matches!(name, "fat12-raw" | "fat16-mbr") {
+            dirs.push("/");
+        }
+        for dir in dirs {
+            let clusters = |card: &mut Card| {
+                let vol = mount(card);
+                let g = Geo::read(card, &vol);
+                match block_on(vol.lookup(card, dir.as_bytes())).unwrap() {
+                    Some(e) => g.clusters_of(card, &e).len(),
+                    None => g.chain(card, g.root_cluster).len(),
+                }
+            };
+            let before = clusters(&mut card);
+            let existing = names(&mount(&mut card), &mut card, dir);
+            let mut made = Vec::new();
+            let mut i = 0;
+            while clusters(&mut card) < before + 2 {
+                let n = format!("growth file number {i:03}.img");
+                let size = if i % 10 == 0 { 1000 } else { 0 };
+                create(&mut card, dir, &n, size).unwrap_or_else(|e| panic!("{name} {n}: {e:?}"));
+                made.push(n);
+                i += 1;
+            }
+            let vol = mount(&mut card);
+            let listed = names(&vol, &mut card, dir);
+            assert_eq!(listed.len(), existing.len() + made.len(), "{name} {dir}");
+            assert_eq!(listed[existing.len()..], made[..], "{name} {dir}");
+            if dir != "/" {
+                let e = block_on(vol.lookup(&mut card, dir.as_bytes()))
+                    .unwrap()
+                    .unwrap();
+                if vol.fs_type() == FsType::ExFat {
+                    assert_eq!(e.size, (before as u64 + 2) * vol.cluster_bytes());
+                    // The clusters behind it were taken, so it moved into
+                    // the FAT.
+                    assert!(!e.contiguous, "{name}");
+                }
+            }
+            check(&mut card);
+        }
+        let vol = mount(&mut card);
+        let deep: File<1> =
+            block_on(vol.open_file(&mut card, b"/Sub Dir/Nested/deep.bin")).unwrap();
+        assert_eq!(read_all(&mut card, &deep), pattern(513, 6));
+        let cd: File<1> = block_on(vol.open_file(&mut card, b"/Sub Dir/CD3-a.iso")).unwrap();
+        assert_eq!(read_all(&mut card, &cd), pattern(5000, 5));
+    }
+}
+
+#[test]
+fn fat12_16_root_directory_full() {
+    for name in ["fat12-raw", "fat16-mbr"] {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let mut made = 0;
+        let err = loop {
+            match create(
+                &mut card,
+                "/",
+                &format!("root file number {made:03}.img"),
+                1,
+            ) {
+                Ok(_) => made += 1,
+                Err(e) => break e,
+            }
+        };
+        assert_eq!(err, Error::DirectoryFull, "{name}");
+        let after = check(&mut card);
+        assert_eq!(after.files, before.files + made);
+        assert_eq!(after.free, before.free - made as u32, "{name}");
+
+        // Freed slots are used again.
+        let vol = mount(&mut card);
+        block_on(vol.remove(&mut card, b"/HD10_512.hda")).unwrap();
+        create(&mut card, "/", "HD10.BIN", 1).unwrap();
+        check(&mut card);
+    }
+}
+
+/// Runs the operations of the tests above on one card; the result is
+/// what `fsck` checks.
+fn scenario(name: &str) -> Card {
+    let mut card = Card::fixture(name);
+    let cb = cluster_bytes(&mut card);
+    create_filled(&mut card, "/", "HD40.bin", image_size(name));
+    create(&mut card, "/", "Größe Äpfel.img", 700).unwrap();
+    create(&mut card, "/", "HD41.BIN", 0).unwrap();
+    let vol = mount(&mut card);
+    block_on(vol.remove(&mut card, b"/frag.img")).unwrap();
+    block_on(vol.remove(&mut card, b"/readonly.img")).unwrap();
+    for i in 0..40 {
+        create(
+            &mut card,
+            "/Sub Dir",
+            &format!("growth file number {i:03}.img"),
+            cb,
+        )
+        .unwrap();
+    }
+    for i in (0..40).step_by(2) {
+        block_on(vol.remove(
+            &mut card,
+            format!("/Sub Dir/growth file number {i:03}.img").as_bytes(),
+        ))
+        .unwrap();
+    }
+    // A full volume with three single free clusters apart, then a file
+    // across them.
+    for i in 1..=3 {
+        create(&mut card, "/", &format!("F{i}.BIN"), cb).unwrap();
+        create(&mut card, "/", &format!("G{i}.BIN"), cb).unwrap();
+    }
+    let free = block_on(vol.free_clusters(&mut card)).unwrap();
+    create(&mut card, "/", "REST.BIN", u64::from(free) * cb).unwrap();
+    for i in 1..=3 {
+        block_on(vol.remove(&mut card, format!("/G{i}.BIN").as_bytes())).unwrap();
+    }
+    let (c, _) = create_filled(&mut card, "/", "HD50.bin", 3 * cb);
+    assert_eq!(c.fragments, 3);
+    check(&mut card);
+    card
+}
+
+/// Checks the changed cards with the macOS file system checkers:
+/// `cargo test -p spork-fs --test write -- --ignored`.
+#[test]
+#[ignore = "needs macOS fsck_msdos, fsck_exfat and hdiutil"]
+fn fsck_accepts_changed_volumes() {
+    use std::process::Command;
+    let dir = std::env::temp_dir().join(format!("spork-fs-fsck-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in FIXTURES {
+        let mut card = scenario(name);
+        let vol = mount(&mut card);
+        let p = vol.partition();
+        let start = p.start as usize * 512;
+        let part = &card.data[start..start + p.sectors as usize * 512];
+        let img = dir.join(format!("{name}.img"));
+        std::fs::write(&img, part).unwrap();
+        let out = if vol.fs_type() == FsType::ExFat {
+            let attach = Command::new("hdiutil")
+                .args([
+                    "attach",
+                    "-nomount",
+                    "-imagekey",
+                    "diskimage-class=CRawDiskImage",
+                ])
+                .arg(&img)
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&attach.stdout).to_string();
+            let disk = text.split_whitespace().next().unwrap().to_string();
+            let out = Command::new("fsck_exfat")
+                .args(["-n", &disk])
+                .output()
+                .unwrap();
+            Command::new("hdiutil")
+                .args(["detach", &disk])
+                .output()
+                .unwrap();
+            out
+        } else {
+            Command::new("fsck_msdos")
+                .arg("-n")
+                .arg(&img)
+                .output()
+                .unwrap()
+        };
+        let log = String::from_utf8_lossy(&out.stdout).to_string()
+            + &String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{name}:\n{log}");
+        assert!(
+            !log.contains("CORRECT") && !log.contains("FIX") && !log.contains("orphan"),
+            "{name}:\n{log}"
+        );
+        eprintln!("{name}:\n{log}");
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
+}

@@ -62,6 +62,21 @@ pub struct Volume {
     /// Number of data clusters; valid cluster numbers are 2..=clusters+1.
     clusters: u32,
     root: Root,
+    /// Sectors per FAT.
+    fat_sectors: u32,
+    /// FAT copies an update writes, from `fat_lba` on: every FAT when the
+    /// FATs mirror each other, the active one otherwise.
+    fat_copies: u8,
+    /// FAT32 FSInfo sector; 0 when the volume has none.
+    fsinfo_lba: u64,
+    /// exFAT: the active allocation bitmap's first cluster; 0 when the
+    /// volume cannot be written (no bitmap, or its clusters are not
+    /// consecutive).
+    bitmap_cluster: u32,
+    /// exFAT: first cluster and length in bytes of the up-case table; 0
+    /// when it is missing or its clusters are not consecutive.
+    upcase_cluster: u32,
+    upcase_bytes: u32,
 }
 
 /// A sector buffer that remembers which sector it holds.
@@ -190,7 +205,7 @@ impl Volume {
         if fat_size * SECTOR_SIZE as u64 * 8 < (u64::from(clusters) + 2) * fat_bits {
             return none;
         }
-        let mut active = 0;
+        let mut active = None;
         let root = if fs_type == FsType::Fat32 {
             let root_cluster = le32(b, 44);
             if root_entries != 0 || fat16_size != 0 || !(2..=clusters + 1).contains(&root_cluster) {
@@ -200,10 +215,11 @@ impl Volume {
             // active.
             let ext_flags = le16(b, 40);
             if ext_flags & 0x80 != 0 {
-                active = u64::from(ext_flags & 0x0F);
-                if active >= fats {
+                let a = u64::from(ext_flags & 0x0F);
+                if a >= fats {
                     return none;
                 }
+                active = Some(a);
             }
             Root::Cluster(root_cluster)
         } else {
@@ -214,6 +230,18 @@ impl Volume {
                 lba: p.start + reserved + fats * fat_size,
                 sectors: root_sectors as u32,
             }
+        };
+        // FAT12/16 and a mirrored FAT32 update every FAT; a FAT32 with
+        // mirroring off updates the active one.
+        let (active, fat_copies) = match active {
+            Some(a) => (a, 1),
+            None => (0, fats.min(u64::from(u8::MAX)) as u8),
+        };
+        let fsinfo = u64::from(le16(b, 48));
+        let fsinfo_lba = if fs_type == FsType::Fat32 && fsinfo != 0 && fsinfo < reserved {
+            p.start + fsinfo
+        } else {
+            0
         };
         Ok(Volume {
             fs_type,
@@ -226,6 +254,12 @@ impl Volume {
             cluster_shift: sectors_per_cluster.trailing_zeros() as u8,
             clusters,
             root,
+            fat_sectors: fat_size.min(u64::from(u32::MAX)) as u32,
+            fat_copies,
+            fsinfo_lba,
+            bitmap_cluster: 0,
+            upcase_cluster: 0,
+            upcase_bytes: 0,
         })
     }
 
@@ -291,7 +325,7 @@ impl Volume {
             return none;
         }
         let active = if fats == 2 && flags & 1 != 0 { 1 } else { 0 };
-        Ok(Volume {
+        let mut vol = Volume {
             fs_type: FsType::ExFat,
             partition: Partition {
                 sectors: volume_length,
@@ -302,7 +336,85 @@ impl Volume {
             cluster_shift,
             clusters,
             root: Root::Cluster(root_cluster),
-        })
+            fat_sectors: fat_length.min(u64::from(u32::MAX)) as u32,
+            fat_copies: 1,
+            fsinfo_lba: 0,
+            bitmap_cluster: 0,
+            upcase_cluster: 0,
+            upcase_bytes: 0,
+        };
+        vol.exfat_system_files(dev, active as u8).await?;
+        Ok(vol)
+    }
+
+    /// Finds the allocation bitmap of FAT `active` and the up-case table
+    /// in the root directory (exFAT specification, sections 7.1 and 7.2).
+    /// Either one missing, or lying in clusters that are not consecutive,
+    /// leaves the volume readable and makes writes fail.
+    async fn exfat_system_files<D: BlockDevice>(
+        &mut self,
+        dev: &mut D,
+        active: u8,
+    ) -> Result<(), Error<D::Error>> {
+        let mut it = self.root().iter();
+        let mut cache = SectorBuf::new();
+        loop {
+            let e = match it.raw(self, dev).await {
+                Ok(Some(e)) => e,
+                Ok(None) | Err(Error::Corrupt) => return Ok(()),
+                Err(e) => return Err(e),
+            };
+            let first = le32(&e, 20);
+            let len = le64(&e, 24);
+            if e[0] == 0x00 {
+                return Ok(());
+            }
+            let bitmap = e[0] == 0x81 && e[1] & 1 == active;
+            let upcase = e[0] == 0x82;
+            let fits = if bitmap {
+                len >= u64::from(self.clusters).div_ceil(8)
+            } else {
+                upcase && (2..=2 * 0x1_0000).contains(&len)
+            };
+            if fits && self.consecutive(dev, &mut cache, first, len).await? {
+                if bitmap {
+                    self.bitmap_cluster = first;
+                } else {
+                    self.upcase_cluster = first;
+                    self.upcase_bytes = len as u32;
+                }
+            }
+            if self.bitmap_cluster != 0 && self.upcase_cluster != 0 {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Whether the FAT chain from `first` covering `len` bytes runs through
+    /// consecutive clusters.
+    async fn consecutive<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        cache: &mut SectorBuf,
+        first: u32,
+        len: u64,
+    ) -> Result<bool, Error<D::Error>> {
+        let n = len.div_ceil(self.cluster_bytes());
+        if !self.valid_cluster(first) || n == 0 || n > u64::from(self.clusters) {
+            return Ok(false);
+        }
+        let n = n as u32;
+        if !self.valid_cluster(first + (n - 1)) {
+            return Ok(false);
+        }
+        for c in first..first + n - 1 {
+            match self.next_cluster(dev, cache, c).await {
+                Ok(Next::Cluster(x)) if x == c + 1 => {}
+                Ok(_) | Err(Error::Corrupt) => return Ok(false),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(true)
     }
 
     pub fn fs_type(&self) -> FsType {
@@ -352,6 +464,30 @@ impl Volume {
     /// First sector of cluster `c`.
     pub(crate) fn cluster_lba(&self, c: u32) -> u64 {
         self.data_lba + (u64::from(c - 2) << self.cluster_shift)
+    }
+
+    pub(crate) fn fat_lba(&self) -> u64 {
+        self.fat_lba
+    }
+
+    pub(crate) fn fat_sectors(&self) -> u32 {
+        self.fat_sectors
+    }
+
+    pub(crate) fn fat_copies(&self) -> u8 {
+        self.fat_copies
+    }
+
+    pub(crate) fn fsinfo_lba(&self) -> u64 {
+        self.fsinfo_lba
+    }
+
+    pub(crate) fn bitmap_cluster(&self) -> u32 {
+        self.bitmap_cluster
+    }
+
+    pub(crate) fn upcase(&self) -> (u32, u32) {
+        (self.upcase_cluster, self.upcase_bytes)
     }
 
     /// The FAT entry of cluster `c`, read through `cache`.

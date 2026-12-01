@@ -26,7 +26,40 @@ struct Cursor {
     used: u32,
 }
 
-/// A mounted volume as image discovery reads it.
+/// What the firmware does around the file operations of [`CardFs`]: the
+/// ROM drive header, and the LED, watchdog and log lines of image
+/// creation (CFG-101). Every method has an empty default; `()` is the
+/// hook set that does nothing.
+pub trait CardHooks {
+    /// Erases the ROM drive header; called before the `CLEAR_ROM` file is
+    /// deleted (CFG-071).
+    fn erase_rom_header(&mut self) {}
+
+    /// Image `name` of `size` bytes is allocated in `fragments` runs of
+    /// clusters (more than 1: the contiguous preallocation failed) and is
+    /// about to be filled with zeros.
+    fn create_started(&mut self, name: &[u8], size: u64, fragments: u32) {
+        let _ = (name, size, fragments);
+    }
+
+    /// `done` of `size` bytes are zero filled; called after each device
+    /// write, for the LED toggle and the watchdog.
+    fn create_progress(&mut self, done: u64, size: u64) {
+        let _ = (done, size);
+    }
+
+    /// Creating image `name` ended; on success the command file is gone.
+    fn create_finished(&mut self, name: &[u8], ok: bool) {
+        let _ = (name, ok);
+    }
+}
+
+impl CardHooks for () {}
+
+/// Longest image name a create command makes: a 255-byte name and `.bin`.
+const TARGET_MAX: usize = 259;
+
+/// A mounted volume as image discovery reads and changes it.
 ///
 /// [`Fs::entry`] runs the directory read to completion with
 /// `embassy_futures::block_on`, so discovery, which is synchronous, polls
@@ -34,17 +67,19 @@ struct Cursor {
 /// directory continue from a kept position, so a listing reads each
 /// directory sector once.
 ///
-/// Files are not created or deleted: [`Fs::create_image`] returns `false`
-/// (discovery logs the create command as failed) and [`Fs::clear_rom`]
-/// leaves the `CLEAR_ROM` file in place and only records the request,
-/// which [`CardFs::clear_rom_requested`] reports so the caller erases the
-/// ROM drive header.
-pub struct CardFs<D: BlockDevice> {
+/// [`Fs::create_image`] creates the image (contiguous where possible),
+/// fills it with zeros and deletes the command file (CFG-101).
+/// [`Fs::clear_rom`] calls [`CardHooks::erase_rom_header`], deletes the
+/// `CLEAR_ROM` file and records the request for
+/// [`CardFs::clear_rom_requested`] (CFG-071).
+pub struct CardFs<D: BlockDevice, H: CardHooks = ()> {
     dev: D,
     vol: Volume,
     cursors: [Option<Cursor>; CURSORS],
     stamp: u32,
     clear_rom: bool,
+    hooks: H,
+    fill: Option<&'static mut [u8]>,
 }
 
 impl<D: BlockDevice> CardFs<D> {
@@ -55,7 +90,36 @@ impl<D: BlockDevice> CardFs<D> {
             cursors: [const { None }; CURSORS],
             stamp: 0,
             clear_rom: false,
+            hooks: (),
+            fill: None,
         }
+    }
+}
+
+impl<D: BlockDevice, H: CardHooks> CardFs<D, H> {
+    /// The same card with `hooks` for the file operations.
+    pub fn with_hooks<H2: CardHooks>(self, hooks: H2) -> CardFs<D, H2> {
+        CardFs {
+            dev: self.dev,
+            vol: self.vol,
+            cursors: self.cursors,
+            stamp: self.stamp,
+            clear_rom: self.clear_rom,
+            hooks,
+            fill: self.fill,
+        }
+    }
+
+    /// A buffer for writing zeros into new images; whole sectors of it go
+    /// to the device per write, so a larger buffer means multi-block
+    /// writes. Without it images are filled one sector per write.
+    pub fn with_fill_buffer(mut self, buf: &'static mut [u8]) -> Self {
+        self.fill = Some(buf);
+        self
+    }
+
+    pub fn hooks(&mut self) -> &mut H {
+        &mut self.hooks
     }
 
     pub fn volume(&self) -> &Volume {
@@ -73,6 +137,59 @@ impl<D: BlockDevice> CardFs<D> {
     /// Discovery found a `CLEAR_ROM` file (CFG-071).
     pub fn clear_rom_requested(&self) -> bool {
         self.clear_rom
+    }
+
+    /// Forgets the kept directory positions after entries changed.
+    fn reset_cursors(&mut self) {
+        self.cursors = [const { None }; CURSORS];
+    }
+
+    /// Creates, zero fills and announces the image of a create command;
+    /// `false` when the target exists or cannot be made.
+    async fn create_async(&mut self, dir: &[u8], command: &[u8], cmd: &CreateCommand<'_>) -> bool {
+        let mut target: Vec<u8, TARGET_MAX> = Vec::new();
+        if target.extend_from_slice(cmd.name).is_err()
+            || (cmd.add_bin && target.extend_from_slice(b".bin").is_err())
+        {
+            return false;
+        }
+        let vol = self.vol;
+        let created = match vol.create_file(&mut self.dev, dir, &target, cmd.size).await {
+            Ok(c) => c,
+            Err(_) => return false,
+        };
+        self.reset_cursors();
+        self.hooks
+            .create_started(&target, cmd.size, created.fragments);
+        let mut entry = created.entry;
+        let mut sector = [0u8; SECTOR_SIZE];
+        let buf: &mut [u8] = match self.fill.as_deref_mut() {
+            Some(b) if b.len() >= SECTOR_SIZE => b,
+            _ => &mut sector,
+        };
+        let hooks = &mut self.hooks;
+        let size = cmd.size;
+        let filled = vol
+            .zero_fill(&mut self.dev, &mut entry, buf, |done| {
+                hooks.create_progress(done, size)
+            })
+            .await;
+        let ok = match filled {
+            Ok(()) => {
+                let mut path: Vec<u8, { PATH_MAX + TARGET_MAX + 1 }> = Vec::new();
+                let _ = path.extend_from_slice(dir);
+                let _ = path.push(b'/');
+                path.extend_from_slice(command).is_ok()
+                    && vol.remove(&mut self.dev, &path).await.is_ok()
+            }
+            Err(_) => {
+                // A partly filled image goes, so the command runs again.
+                let _ = vol.remove_entry(&mut self.dev, &entry).await;
+                false
+            }
+        };
+        self.hooks.create_finished(&target, ok);
+        ok
     }
 
     async fn entry_async(
@@ -157,7 +274,7 @@ async fn step<D: BlockDevice>(
     }
 }
 
-impl<D: BlockDevice> Fs for CardFs<D> {
+impl<D: BlockDevice, H: CardHooks> Fs for CardFs<D, H> {
     fn entry(
         &mut self,
         dir: &[u8],
@@ -167,11 +284,15 @@ impl<D: BlockDevice> Fs for CardFs<D> {
         embassy_futures::block_on(self.entry_async(dir, index, name))
     }
 
-    fn create_image(&mut self, _dir: &[u8], _command: &[u8], _cmd: &CreateCommand<'_>) -> bool {
-        false
+    fn create_image(&mut self, dir: &[u8], command: &[u8], cmd: &CreateCommand<'_>) -> bool {
+        embassy_futures::block_on(self.create_async(dir, command, cmd))
     }
 
-    fn clear_rom(&mut self, _path: &[u8]) {
+    fn clear_rom(&mut self, path: &[u8]) {
+        self.hooks.erase_rom_header();
+        let vol = self.vol;
+        let _ = embassy_futures::block_on(vol.remove(&mut self.dev, path));
+        self.reset_cursors();
         self.clear_rom = true;
     }
 }

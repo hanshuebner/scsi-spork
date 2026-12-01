@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+pub mod check;
+
 use std::io::Read;
 
 use spork_fs::{BlockDevice, SECTOR_SIZE};

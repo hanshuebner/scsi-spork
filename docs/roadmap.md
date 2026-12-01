@@ -57,8 +57,13 @@ lands.
      (host-tested on card images from the macOS drivers): MBR and GPT
      partitions, FAT12/16/32 and exFAT mounting, directories in on-disk
      order with long names and attributes, files mapped to extents with
-     byte-offset reads and writes, discovery's `Fs` and the `ImageStore`s
-     for files (read-only attribute, VHD data area) and `RAW:` ranges.
+     byte-offset reads and writes, file creation with long names and
+     contiguous preallocation, zero fill and the exFAT valid data length,
+     removal, directory growth (FAT chains with both FAT copies and
+     FSInfo, the exFAT bitmap; checked with `fsck_msdos`/`fsck_exfat`),
+     discovery's `Fs` with create commands (CFG-101) and `CLEAR_ROM`
+     removal (CFG-071), and the `ImageStore`s for files (read-only
+     attribute, VHD data area) and `RAW:` ranges.
      `crates/spork-sd` (host-tested against a simulated card): CRCs,
      commands, CID/CSD/SSR/CMD6, card initialization (PLT-051) with the
      high-speed switch (PLT-054), block reads and writes. The 4-bit SDIO
@@ -69,10 +74,10 @@ lands.
    - Open: high speed above 25 MHz (needs the CMD/DAT launch moved
      relative to the clock); writes on hardware; the `BlockDevice` behind
      the disk images and mounting at start-up in place of the RAM disk;
-     PLT-057/058 (no card, hot-plug); file creation and deletion in
-     `spork-fs` (image creation CFG-101, kiosk
-     restore CFG-105, removing `CLEAR_ROM` and create command files); the
-     CFG-008 settings log, the custom timing file (CFG-140).
+     PLT-057/058 (no card, hot-plug); the firmware's `CardHooks` for
+     image creation (LED, watchdog, speed log) and the ROM drive header;
+     kiosk restore (CFG-105) on top of `spork-fs`; the CFG-008 settings
+     log, the custom timing file (CFG-140).
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.

@@ -37,6 +37,20 @@ pub enum Error<E> {
     /// A write past an exFAT file's valid data length, which needs a
     /// directory update.
     BeyondValidData,
+    /// An entry of that name exists.
+    Exists,
+    /// The name is not a valid long file name.
+    InvalidName,
+    /// The volume has fewer free clusters than the file needs.
+    NoSpace,
+    /// The directory has no free entries and cannot grow: a FAT12/16 root
+    /// directory, or a FAT directory at 65536 entries.
+    DirectoryFull,
+    /// The size exceeds the file system's limit (4 GiB - 1 on FAT).
+    FileTooLarge,
+    /// The volume cannot be written: an exFAT volume whose allocation
+    /// bitmap or up-case table is missing or not in consecutive clusters.
+    Unsupported,
 }
 
 impl<E> From<E> for Error<E> {
