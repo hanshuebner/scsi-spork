@@ -2154,8 +2154,10 @@ Header, 5 bytes:
   `Executing BUS RESET after aborted command`. On Ultra boards the RST
   output GPIO (29 on Ultra, 36 on Ultra Wide) shall be configured as an
   output in initiator mode; it is active-high at the GPIO (PLT-025,
-  PLT-030), and the release path shall drive it low. On v2 boards, whether
-  RST can be driven in initiator mode is open question OQ-PLT-5.
+  PLT-030), and the release path shall drive it low. v2 boards have no RST
+  driver: there the firmware shall skip steps 2–3, log `Bus reset not
+  possible on this board`, release all signals and wait for bus free
+  (INI-019).
 - **INI-019** Waiting for bus free after a command:
   - Release all signals and wait for BSY to be negated.
   - If the target asserts REQ while still busy, read and discard bytes
