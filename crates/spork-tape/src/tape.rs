@@ -101,7 +101,7 @@ impl TapeConfig {
             firmware_id,
             build_date: *b"000000",
             scsi2: system.enable_scsi2,
-            quirks: system.quirks,
+            quirks: device.profile(),
             toolbox: system.enable_toolbox,
         }
     }

@@ -1,0 +1,463 @@
+//! Settings from spork.toml (docs/requirements/new-capabilities.md,
+//! SCF-10 to SCF-25).
+
+use spork_config::quirks::{Quirk, QuirkSet};
+use spork_config::settings::{DevicePreset, Quirks, SystemPreset, WifiSecurity};
+use spork_config::toml::Document;
+use spork_config::{Board, DeviceType, Diagnostic, Settings};
+
+const V2: Board = Board {
+    ids: 8,
+    max_width: 0,
+    cd_audio_default: false,
+};
+
+const WIDE: Board = Board {
+    ids: 16,
+    max_width: 1,
+    cd_audio_default: true,
+};
+
+fn settings_on(text: &str, board: Board) -> (Settings<'static>, Vec<String>) {
+    let buf: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
+    let mut diags = Vec::new();
+    let doc = Document::parse(buf, |e| diags.push(Diagnostic::Syntax(e).to_string()));
+    let doc: &'static Document<'static> = Box::leak(Box::new(doc));
+    let s = Settings::from_toml(doc, board, |d| diags.push(d.to_string()));
+    (s, diags)
+}
+
+fn settings(text: &str) -> (Settings<'static>, Vec<String>) {
+    settings_on(text, V2)
+}
+
+#[test]
+fn scf_2_an_empty_file_gives_the_defaults() {
+    let (s, d) = settings("");
+    assert_eq!(d, Vec::<String>::new());
+    assert_eq!(s, Settings::defaults(V2));
+    let (s, _) = settings_on("", WIDE);
+    assert_eq!(s, Settings::defaults(WIDE));
+}
+
+#[test]
+fn scf_11_system_keys() {
+    let (s, d) = settings(
+        "[system]\n\
+         selection-delay = 0\n\
+         max-sync-speed = \"fast-10\"\n\
+         init-pre-delay = \"2s\"\n\
+         init-post-delay = 5\n\
+         enable-scsi2 = false\n\
+         enable-unit-attention = true\n\
+         max-volume = 50\n\
+         speed-grade = \"Turbo\"\n\
+         phase-change-delay = \"1ms\"\n\
+         data-phase-delay = \"auto\"\n\
+         bus-free-delay = \"3us\"\n\
+         dirs = [\"/images\", \"/more\"]\n\
+         debug = true\n\
+         debug-ids = [0, 3, 9]\n\
+         rom-drive-scsi-id = 5\n\
+         toolbox-shared-dir = \"/share\"\n\
+         phy-mode = 1\n",
+    );
+    assert_eq!(d, Vec::<String>::new());
+    let s = s.system;
+    assert_eq!(s.selection_delay, 0);
+    assert_eq!(s.max_sync_speed, 10);
+    assert_eq!(s.init_pre_delay_ms, 2000);
+    assert_eq!(s.init_post_delay_ms, 5);
+    assert!(!s.enable_scsi2 && s.enable_unit_attention);
+    assert_eq!(s.max_volume, 50);
+    assert_eq!(s.speed_grade, b"Turbo");
+    assert_eq!(s.phase_change_delay_us, 1000);
+    assert_eq!(s.data_phase_delay_us, 0);
+    assert_eq!(s.bus_free_delay_us, 3);
+    assert_eq!(s.dirs[..3], [Some(&b"/images"[..]), Some(b"/more"), None]);
+    assert!(s.debug);
+    assert_eq!(s.debug_log_mask, 0b1001, "ID 9 is beyond the board");
+    assert_eq!(s.rom_drive_scsi_id, Some(5));
+    assert_eq!(s.toolbox_shared_dir, b"/share");
+}
+
+#[test]
+fn scf_12_value_types() {
+    let (s, d) = settings(
+        "[system]\n\
+         selection-delay = \"auto\"\n\
+         max-sync-speed = \"ASYNC\"\n\
+         [defaults]\n\
+         prefetch = \"16K\"\n\
+         block-size = \"2K\"\n\
+         tape-capacity = \"650M\"\n\
+         tape-early-warning = 2097152\n\
+         eject-buttons = [1, 2]\n\
+         vendor-extensions = [\"plextor-d8\"]\n\
+         eject-blink-period = \"1s\"\n\
+         [device.2]\n\
+         type = \"CDROM\"\n\
+         max-sync-speed = 5\n\
+         prefetch = 0\n",
+    );
+    assert_eq!(d, Vec::<String>::new());
+    assert_eq!(s.system.selection_delay, 255);
+    assert_eq!(s.system.max_sync_speed, 0);
+    let dev = &s.devices[1];
+    assert_eq!(dev.prefetch_bytes, 16384);
+    assert_eq!(dev.block_size, Some(2048));
+    assert_eq!(dev.tape_capacity_mb, 650);
+    assert_eq!(dev.tape_early_warning_kb, Some(2048));
+    assert_eq!(dev.eject_button, 3);
+    assert_eq!(dev.vendor_extensions, 1);
+    assert_eq!(dev.eject_blink_period_ms, 1000);
+    assert_eq!(s.devices[2].device_type, Some(DeviceType::Optical));
+    assert_eq!(s.max_sync_speed(2), 5);
+    assert_eq!(s.max_sync_speed(1), 0);
+    assert_eq!(s.devices[2].prefetch_bytes, 0);
+}
+
+#[test]
+fn scf_12_wrong_types_and_ranges_are_reported_and_ignored() {
+    let (s, d) = settings(
+        "[system]\n\
+         max-volume = 101\n\
+         enable-parity = \"yes\"\n\
+         selection-delay = \"1500us\"\n\
+         init-pre-delay = \"5 parsecs\"\n\
+         max-sync-speed = \"fast-40\"\n\
+         [defaults]\n\
+         tape-capacity = \"1500K\"\n\
+         type = \"harddisk\"\n\
+         block-size = 32\n\
+         eject-buttons = [3]\n",
+    );
+    assert_eq!(
+        d,
+        [
+            "line 2: invalid value for max-volume, ignored",
+            "line 3: invalid value for enable-parity, ignored",
+            "line 4: invalid value for selection-delay, ignored",
+            "line 5: invalid value for init-pre-delay, ignored",
+            "line 6: unknown name fast-40 for max-sync-speed, did you mean fast-10?",
+            "line 8: invalid value for tape-capacity, ignored",
+            "line 9: unknown name harddisk for type",
+            "line 10: invalid value for block-size, ignored",
+            "line 11: invalid value for eject-buttons, ignored",
+        ]
+    );
+    let def = Settings::defaults(V2);
+    assert_eq!(s.system, def.system);
+    assert_eq!(s.devices, def.devices);
+}
+
+#[test]
+fn scf_13_images_image_dir_and_scan() {
+    let (s, d) = settings(
+        "[system]\n\
+         scan = false\n\
+         [device.1]\n\
+         image = \"HD1.img\"\n\
+         [device.2]\n\
+         images = [\"a.iso\", \"b.iso\"]\n\
+         image-dir = \"/cds\"\n\
+         [device.3.lun.0]\n\
+         image = \"tape.tap\"\n\
+         type = \"tape\"\n",
+    );
+    assert_eq!(d, Vec::<String>::new());
+    assert_eq!(s.system.dirs, [None; 10]);
+    assert_eq!(s.devices[1].images[..2], [Some(&b"HD1.img"[..]), None]);
+    assert_eq!(
+        s.devices[2].images[..3],
+        [Some(&b"a.iso"[..]), Some(b"b.iso"), None]
+    );
+    assert_eq!(s.devices[2].img_dir, Some(&b"/cds"[..]));
+    assert_eq!(s.devices[3].images[0], Some(&b"tape.tap"[..]));
+    assert_eq!(s.devices[3].device_type, Some(DeviceType::Tape));
+}
+
+#[test]
+fn scf_14_precedence_of_presets_defaults_and_devices() {
+    let (s, d) = settings(
+        "[system]\n\
+         system = \"pc-9801-55\"\n\
+         [defaults]\n\
+         sectors-per-track = 30\n\
+         vendor = \"GLOBAL\"\n\
+         device = \"tz87\"\n\
+         [device.4]\n\
+         device = \"TDC3820\"\n\
+         tape-density = 0x15\n\
+         vendor = \"MINE\"\n",
+    );
+    assert_eq!(d, ["Using system preset \"pc-9801-55\""]);
+    assert_eq!(s.system.preset, Some(SystemPreset::Pc9801_55));
+    assert_eq!(s.system.quirks, Quirks::Pc9801);
+    assert!(!s.system.enable_scsi2);
+    let d0 = &s.devices[0];
+    assert_eq!(d0.sectors_per_track, Some(30));
+    assert_eq!(d0.heads_per_cylinder, Some(8));
+    assert_eq!(d0.preset, Some(DevicePreset::Tz87));
+    assert_eq!(d0.vendor.resolve(DeviceType::Tape), Some(&b"DEC"[..]));
+    let d4 = &s.devices[4];
+    assert_eq!(d4.preset, Some(DevicePreset::Tdc3820));
+    assert_eq!(d4.tape_density, 0x15);
+    assert_eq!(d4.vendor.resolve(DeviceType::Tape), Some(&b"MINE"[..]));
+    assert_eq!(d4.vendor.global, Some(&b"GLOBAL"[..]));
+}
+
+#[test]
+fn scf_14_mac_plus_forces_debug_off() {
+    let (s, d) = settings("[system]\nsystem = \"MacPlus\"\ndebug = true\n");
+    assert_eq!(
+        d,
+        [
+            "Using system preset \"MacPlus\"",
+            "Debug can not be enabled on the MacPlus preset."
+        ]
+    );
+    assert!(!s.system.debug && s.system.enable_sel_latch);
+}
+
+#[test]
+fn scf_10_unknown_names_are_reported_with_the_closest_known_name() {
+    let (s, d) = settings(
+        "[sytem]\n\
+         a = 1\n\
+         b = 2\n\
+         [system]\n\
+         selction-delay = 0\n\
+         debug = true\n\
+         debug = false\n\
+         system = \"macplsu\"\n\
+         [device.3]\n\
+         vendr = \"X\"\n\
+         bogus-thing = 1\n\
+         [device.9]\n\
+         type = \"cdrom\"\n\
+         [device.2.lun.1]\n\
+         image = \"x\"\n\
+         [wifi]\n\
+         sid = \"net\"\n\
+         [timing]\n\
+         clk-hz = 150000000\n\
+         [timing.pll]\n\
+         refdiv = 1\n\
+         [timing.plll]\n\
+         x = 1\n\
+         [[images]]\n\
+         x = 1\n\
+         toplevel = 1\n",
+    );
+    assert_eq!(
+        d,
+        [
+            "Unknown System preset name macplsu, using default settings",
+            "line 2: unknown table sytem, did you mean system?",
+            "line 5: unknown key selction-delay in [system], did you mean selection-delay?",
+            "line 7: debug given again, the first value is used",
+            "line 17: unknown key sid in [wifi], did you mean ssid?",
+            "line 23: unknown key plll in [timing], did you mean pll?",
+            "line 25: unknown table images",
+            "line 10: unknown key vendr in [device], did you mean vendor?",
+            "line 11: unknown key bogus-thing in [device]",
+            "line 13: this board has no SCSI ID 9",
+            "line 15: LUN 1 of SCSI ID 2 is not supported, only LUN 0",
+        ]
+    );
+    assert!(s.system.debug, "the first value is used");
+}
+
+#[test]
+fn scf_10_syntax_errors_leave_the_rest_of_the_file() {
+    let (s, d) = settings("[system]\ndebug = tru\nenable-parity = false\n");
+    assert_eq!(
+        d,
+        ["line 2, column 9: invalid value; the statement is skipped"]
+    );
+    assert!(!s.system.debug && !s.system.enable_parity);
+}
+
+#[test]
+fn scf_11_wifi_initiator_and_web() {
+    let (s, d) = settings(
+        "[wifi]\n\
+         ssid = \"home\"\n\
+         password = \"secret12\"\n\
+         security = \"WPA3WPA2\"\n\
+         mac-address = \"02:00:a1:b2:c3:04\"\n\
+         [initiator]\n\
+         mode = true\n\
+         id = 6\n\
+         use-read10 = \"auto\"\n\
+         image-handling = \"overwrite\"\n\
+         bus-width = 0\n\
+         msc-status-interval = \"10s\"\n\
+         [web]\n\
+         hostname = \"lab-spork\"\n\
+         usb-address = \"10.99.0.1\"\n\
+         password = \"pw\"\n\
+         wifi-address = \"192.168.1.20\"\n\
+         wifi-netmask = \"255.255.255.0\"\n\
+         wifi-gateway = \"192.168.1.1\"\n",
+    );
+    assert_eq!(d, Vec::<String>::new());
+    let s = s.system;
+    assert_eq!(s.wifi_ssid, b"home");
+    assert_eq!(s.wifi_password, b"secret12");
+    assert_eq!(s.wifi_security, WifiSecurity::Wpa3Wpa2);
+    assert_eq!(s.wifi_mac, Some([2, 0, 0xA1, 0xB2, 0xC3, 4]));
+    assert!(s.initiator.mode);
+    assert_eq!(s.initiator.id, 6);
+    assert_eq!(s.initiator.use_read10, None);
+    assert_eq!(s.initiator.image_handling, 2);
+    assert_eq!(s.initiator.bus_width, Some(0));
+    assert_eq!(s.initiator.msc_status_interval_ms, 10_000);
+    assert_eq!(s.web.hostname, b"lab-spork");
+    assert_eq!(s.web.usb_address, [10, 99, 0, 1]);
+    assert_eq!(s.web.password, b"pw");
+    assert_eq!(
+        s.web.wifi_static,
+        Some([[192, 168, 1, 20], [255, 255, 255, 0], [192, 168, 1, 1]])
+    );
+}
+
+#[test]
+fn scf_11_web_addresses_need_all_three() {
+    let (s, d) = settings(
+        "[web]\nwifi-address = \"192.168.1.20\"\nhostname = \"no_underscore\"\nusb-address = \"10.83.0.256\"\n",
+    );
+    assert_eq!(
+        d,
+        [
+            "line 3: invalid value for hostname, ignored",
+            "line 4: invalid value for usb-address, ignored",
+            "[web] wifi-address, wifi-netmask and wifi-gateway are needed together, using DHCP"
+        ]
+    );
+    assert_eq!(s.system.web.wifi_static, None);
+    assert_eq!(s.system.web.hostname, b"spork");
+}
+
+fn set(names: &[&str]) -> QuirkSet {
+    names.iter().fold(QuirkSet::EMPTY, |s, n| {
+        s.union(QuirkSet::named(n.as_bytes()).unwrap())
+    })
+}
+
+#[test]
+fn scf_21_scf_22_quirk_arrays_per_scope() {
+    let (s, d) = settings(
+        "[system]\n\
+         quirks = [\"apple\", \"-apple-cd-audio\", \"vms\"]\n\
+         [device.1]\n\
+         quirks = [\"-apple\"]\n\
+         [device.2]\n\
+         quirks = [\"x68000-tur\", \"-inquiry-254\"]\n",
+    );
+    assert_eq!(d, Vec::<String>::new());
+    let system = set(&[
+        "apple-identity",
+        "apple-mode-page",
+        "apple-image-check",
+        "vms",
+    ]);
+    assert_eq!(s.system.quirk_set, system);
+    assert_eq!(s.system.quirks, Quirks::Apple);
+    assert_eq!(s.devices[0].quirks, system);
+    assert_eq!(s.devices[1].quirks, set(&["vms"]));
+    assert_eq!(s.devices[1].profile(), Quirks::Vms);
+    assert_eq!(
+        s.devices[2].quirks,
+        set(&[
+            "apple-identity",
+            "apple-mode-page",
+            "apple-image-check",
+            "x68000"
+        ])
+    );
+    assert_eq!(s.devices[2].profile(), Quirks::X68000);
+    assert!(s.devices[0].quirks.contains(Quirk::Inquiry254));
+}
+
+#[test]
+fn scf_22_bus_quirks_only_in_system() {
+    let (s, d) = settings(
+        "[system]\n\
+         quirks = [\"ewsd\"]\n\
+         [defaults]\n\
+         quirks = [\"xebec\"]\n",
+    );
+    assert_eq!(
+        d,
+        ["line 4: quirk xebec-selection acts on the bus and is only accepted in [system]"]
+    );
+    assert!(s.system.quirk_set.contains(Quirk::EwsdStatusDelay));
+    let q = s.devices[5].quirks;
+    assert!(q.contains(Quirk::XebecStatus) && q.contains(Quirk::XebecSense));
+    assert!(!q.contains(Quirk::XebecSelection));
+    assert!(
+        q.contains(Quirk::EwsdStatusDelay),
+        "inherited from [system]"
+    );
+    assert!(
+        !q.contains(Quirk::Sense22),
+        "replaced by xebec-sense without a report"
+    );
+}
+
+#[test]
+fn scf_23_exclusive_quirks_in_one_scope() {
+    let (s, d) = settings("[system]\nquirks = [\"omti\", \"xebec-status\", \"sense-22\"]\n");
+    assert_eq!(
+        d,
+        [
+            "line 2: quirks omti-status-id and xebec-status exclude each other, using xebec-status",
+            "line 2: quirks omti-sense and sense-22 exclude each other, using sense-22",
+        ]
+    );
+    assert_eq!(
+        s.system.quirk_set,
+        set(&["omti-link", "xebec-status", "sense-22"])
+    );
+}
+
+#[test]
+fn scf_24_without_quirks_the_preset_decides() {
+    let (s, _) = settings("");
+    assert_eq!(s.system.quirk_set, set(&["apple"]));
+    let (s, _) = settings("[system]\nsystem = \"x68000\"\n");
+    assert_eq!(s.system.quirk_set, set(&["x68000"]));
+    assert_eq!(s.devices[0].quirks, set(&["x68000"]));
+    let (s, _) = settings("[system]\nsystem = \"generic\"\n");
+    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
+    let (s, _) = settings("[system]\nsystem = \"mac\"\nquirks = []\n");
+    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
+    assert_eq!(s.system.quirks, Quirks::None);
+}
+
+#[test]
+fn scf_21_unknown_quirk_names() {
+    let (_, d) = settings("[system]\nquirks = [\"aple\", \"-omti-statusid\", 3]\n");
+    assert_eq!(
+        d,
+        [
+            "line 2: unknown name aple for quirks, did you mean apple?",
+            "line 2: unknown name -omti-statusid for quirks, did you mean omti-status-id?",
+            "line 2: invalid value for quirks, ignored",
+        ]
+    );
+}
+
+#[test]
+fn scf_25_effective_quirks_display() {
+    let (s, _) = settings(
+        "[system]\nquirks = [\"apple\", \"vms\"]\n[device.1]\nquirks = [\"-apple-cd-audio\"]\n",
+    );
+    assert_eq!(s.devices[0].quirks.to_string(), "apple, vms");
+    assert_eq!(
+        s.devices[1].quirks.to_string(),
+        "vms, apple-identity, apple-mode-page, apple-image-check"
+    );
+}

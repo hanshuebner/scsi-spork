@@ -2,11 +2,16 @@
 //! `[SCSI]` keys, device preset and `[SCSIn]` keys (CFG-010, CFG-020 to
 //! CFG-050, CFG-130).
 //!
-//! String and path settings borrow from the ini text, which the firmware
-//! keeps cached (CFG-006).
+//! String and path settings borrow from the configuration text, which the
+//! firmware keeps cached (CFG-006). `spork.toml` maps onto the same
+//! settings (`scf`, SCF-14).
+
+use core::fmt;
 
 use crate::image_name::{BLOCK_SIZES, DeviceType};
 use crate::ini::{Ini, parse_bool, parse_int};
+use crate::quirks::QuirkSet;
+use crate::toml::{self, Bytes};
 
 /// The board the settings are for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,6 +95,50 @@ impl SystemPreset {
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|&(_, p)| p)
     }
+
+    /// Every preset with its `spork.toml` name (SCF-12).
+    pub const TOML_NAMES: [(&'static str, SystemPreset); 11] = [
+        ("mac", SystemPreset::Mac),
+        ("mac-plus", SystemPreset::MacPlus),
+        ("mpc3000", SystemPreset::Mpc3000),
+        ("mega-ste", SystemPreset::MegaSte),
+        ("x68000", SystemPreset::X68000),
+        ("x68000-scsi", SystemPreset::X68000),
+        ("x68000-sasi", SystemPreset::X68000Sasi),
+        ("next", SystemPreset::Next),
+        ("pc-9801-55", SystemPreset::Pc9801_55),
+        ("generic", SystemPreset::Generic),
+        ("as400", SystemPreset::As400),
+    ];
+
+    /// The preset for a `spork.toml` name, compared without case and
+    /// without `-`, so the `bluescsi.ini` names match too.
+    pub fn from_toml_name(name: &[u8]) -> Option<Self> {
+        Self::TOML_NAMES
+            .iter()
+            .find(|(n, _)| same_name(n.as_bytes(), name))
+            .map(|&(_, p)| p)
+    }
+
+    pub fn toml_name(self) -> &'static str {
+        Self::TOML_NAMES
+            .iter()
+            .find(|(_, p)| *p == self)
+            .map_or("", |(n, _)| n)
+    }
+}
+
+/// Names compared without case and ignoring `-` and `_`.
+pub fn same_name(a: &[u8], b: &[u8]) -> bool {
+    let mut a = a.iter().filter(|&&c| c != b'-' && c != b'_');
+    let mut b = b.iter().filter(|&&c| c != b'-' && c != b'_');
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(x), Some(y)) if x.eq_ignore_ascii_case(y) => {}
+            _ => return false,
+        }
+    }
 }
 
 /// Device presets (CFG-045).
@@ -130,6 +179,25 @@ impl DevicePreset {
             .find(|(n, _)| name.eq_ignore_ascii_case(n))
             .map(|&(_, p)| p)
     }
+
+    /// Every preset with its `spork.toml` name.
+    pub const TOML_NAMES: [(&'static str, DevicePreset); 8] = [
+        ("st32430n", DevicePreset::St32430n),
+        ("tdc3820", DevicePreset::Tdc3820),
+        ("tz30", DevicePreset::Tz30),
+        ("tzk10", DevicePreset::Tzk10),
+        ("tlz04", DevicePreset::Tlz04),
+        ("tz85", DevicePreset::Tz85),
+        ("tz86", DevicePreset::Tz86),
+        ("tz87", DevicePreset::Tz87),
+    ];
+
+    pub fn toml_name(self) -> &'static str {
+        Self::TOML_NAMES
+            .iter()
+            .find(|(_, p)| *p == self)
+            .map_or("", |(n, _)| n)
+    }
 }
 
 /// `WiFiSecurity` (CFG-020).
@@ -141,6 +209,17 @@ pub enum WifiSecurity {
     Wpa2Aes,
     Wpa3,
     Wpa3Wpa2,
+}
+
+impl WifiSecurity {
+    /// Every mode with its `spork.toml` name; matched with [`same_name`],
+    /// so `WPA2AES` matches `wpa2-aes`.
+    pub const TOML_NAMES: [(&'static str, WifiSecurity); 4] = [
+        ("wpa2", WifiSecurity::Wpa2),
+        ("wpa2-aes", WifiSecurity::Wpa2Aes),
+        ("wpa3", WifiSecurity::Wpa3),
+        ("wpa3-wpa2", WifiSecurity::Wpa3Wpa2),
+    ];
 }
 
 /// Something worth a log line found while applying the configuration.
@@ -167,6 +246,216 @@ pub enum Diagnostic<'a> {
     UnknownWifiSecurity(&'a [u8]),
     /// CFG-020: `Invalid WiFiMACAddress format`.
     InvalidWifiMac(&'a [u8]),
+    /// A syntax error in `spork.toml`; the statement is skipped (SCF-40).
+    Syntax(toml::Error),
+    /// An unknown table, with the closest known name (SCF-10).
+    UnknownTable {
+        line: u32,
+        name: &'a [u8],
+        closest: Option<&'static str>,
+    },
+    /// An unknown key in `table`, with the closest known name (SCF-10).
+    UnknownKey {
+        line: u32,
+        table: &'static str,
+        key: &'a [u8],
+        closest: Option<&'static str>,
+    },
+    /// An unknown name as the value of `key` (an enumeration, a preset or
+    /// a quirk), with the closest known name (SCF-10).
+    UnknownName {
+        line: u32,
+        key: &'static str,
+        name: &'a [u8],
+        closest: Option<&'static str>,
+    },
+    /// A value of the wrong type or outside the range of `key`; ignored.
+    BadValue { line: u32, key: &'static str },
+    /// A key given again in the same table; the first value is used.
+    DuplicateKey { line: u32, key: &'static str },
+    /// A quirk that acts on the bus in a device table; ignored (SCF-22).
+    BusQuirkInDevice { line: u32, quirk: &'static str },
+    /// Two quirks that exclude each other in one `quirks` array; the later
+    /// one is used (SCF-23).
+    QuirkConflict {
+        line: u32,
+        dropped: &'static str,
+        kept: &'static str,
+    },
+    /// `[device.<id>]` for an ID the board does not have; ignored.
+    NoSuchId { line: u32, id: u32 },
+    /// `[device.<id>.lun.<n>]` with a LUN other than 0 (TGT-2); ignored.
+    LunNotSupported { line: u32, id: u8, lun: u32 },
+    /// `[web]` `wifi-address`, `wifi-netmask` and `wifi-gateway` need each
+    /// other; without all three the WiFi address comes from DHCP (WEB-30).
+    IncompleteStaticAddress,
+}
+
+impl Diagnostic<'_> {
+    /// The line of `spork.toml` the diagnostic is about.
+    pub fn line(&self) -> Option<u32> {
+        use Diagnostic::*;
+        match *self {
+            Syntax(e) => Some(e.line),
+            UnknownTable { line, .. }
+            | UnknownKey { line, .. }
+            | UnknownName { line, .. }
+            | BadValue { line, .. }
+            | DuplicateKey { line, .. }
+            | BusQuirkInDevice { line, .. }
+            | QuirkConflict { line, .. }
+            | NoSuchId { line, .. }
+            | LunNotSupported { line, .. } => Some(line),
+            _ => None,
+        }
+    }
+}
+
+struct Suggest(Option<&'static str>);
+
+impl fmt::Display for Suggest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0 {
+            Some(n) => write!(f, ", did you mean {n}?"),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The log line of a diagnostic.
+impl fmt::Display for Diagnostic<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.write(f, true)
+    }
+}
+
+/// A diagnostic without its line number, from [`Diagnostic::without_line`].
+pub struct WithoutLine<'d, 'a>(&'d Diagnostic<'a>);
+
+impl fmt::Display for WithoutLine<'_, '_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.write(f, false)
+    }
+}
+
+/// `line <n>: ` where lines are shown.
+struct At(u32, bool);
+
+impl fmt::Display for At {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.1 {
+            write!(f, "line {}: ", self.0)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl<'a> Diagnostic<'a> {
+    /// The message without the line number, for a text whose lines the
+    /// reader of the log does not see (a converted `bluescsi.ini`).
+    pub fn without_line(&self) -> WithoutLine<'_, 'a> {
+        WithoutLine(self)
+    }
+
+    fn write(&self, f: &mut fmt::Formatter<'_>, lines: bool) -> fmt::Result {
+        use Diagnostic::*;
+        match *self {
+            UnknownSystemPreset(n) => write!(
+                f,
+                "Unknown System preset name {}, using default settings",
+                Bytes(n)
+            ),
+            UsingSystemPreset(n) => write!(f, "Using system preset \"{}\"", Bytes(n)),
+            MacPlusDebugForcedOff => f.write_str("Debug can not be enabled on the MacPlus preset."),
+            UnknownDevicePreset { name, .. } => write!(
+                f,
+                "Unknown Device preset name {}, using default settings",
+                Bytes(name)
+            ),
+            InvalidValue { id, key, value } => {
+                if let Some(id) = id {
+                    write!(f, "[SCSI{id}] ")?;
+                }
+                write!(f, "Invalid value for {key}: {}", Bytes(value))
+            }
+            BusWidthClamped { requested, max } => write!(
+                f,
+                "Bus width {requested} is more than the board supports, using {max}"
+            ),
+            UnknownWifiSecurity(v) => write!(f, "Unknown WiFi security {}, using WPA2", Bytes(v)),
+            InvalidWifiMac(_) => f.write_str("Invalid WiFiMACAddress format"),
+            Syntax(e) => write!(f, "{e}; the statement is skipped"),
+            UnknownTable {
+                line,
+                name,
+                closest,
+            } => write!(
+                f,
+                "{}unknown table {}{}",
+                At(line, lines),
+                Bytes(name),
+                Suggest(closest)
+            ),
+            UnknownKey {
+                line,
+                table,
+                key,
+                closest,
+            } => write!(
+                f,
+                "{}unknown key {} in [{table}]{}",
+                At(line, lines),
+                Bytes(key),
+                Suggest(closest)
+            ),
+            UnknownName {
+                line,
+                key,
+                name,
+                closest,
+            } => write!(
+                f,
+                "{}unknown name {} for {key}{}",
+                At(line, lines),
+                Bytes(name),
+                Suggest(closest)
+            ),
+            BadValue { line, key } => {
+                write!(f, "{}invalid value for {key}, ignored", At(line, lines))
+            }
+            DuplicateKey { line, key } => {
+                write!(
+                    f,
+                    "{}{key} given again, the first value is used",
+                    At(line, lines)
+                )
+            }
+            BusQuirkInDevice { line, quirk } => write!(
+                f,
+                "{}quirk {quirk} acts on the bus and is only accepted in [system]",
+                At(line, lines)
+            ),
+            QuirkConflict {
+                line,
+                dropped,
+                kept,
+            } => write!(
+                f,
+                "{}quirks {dropped} and {kept} exclude each other, using {kept}",
+                At(line, lines)
+            ),
+            NoSuchId { line, id } => write!(f, "{}this board has no SCSI ID {id}", At(line, lines)),
+            LunNotSupported { line, id, lun } => write!(
+                f,
+                "{}LUN {lun} of SCSI ID {id} is not supported, only LUN 0",
+                At(line, lines)
+            ),
+            IncompleteStaticAddress => f.write_str(
+                "[web] wifi-address, wifi-netmask and wifi-gateway are needed together, using DHCP",
+            ),
+        }
+    }
 }
 
 /// Initiator mode keys (CFG-020, INI-).
@@ -192,11 +481,29 @@ pub struct InitiatorSettings {
     pub msc_read_only: bool,
 }
 
+/// The `[web]` table of `spork.toml` (WEB- configuration keys).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WebSettings<'a> {
+    /// mDNS and DHCP host name (WEB-30, WEB-40).
+    pub hostname: &'a [u8],
+    /// Device address on the USB link (WEB-23).
+    pub usb_address: [u8; 4],
+    /// Password over WiFi; empty turns the WiFi server off (WEB-32).
+    pub password: &'a [u8],
+    /// Static WiFi address, netmask and gateway (WEB-30).
+    pub wifi_static: Option<[[u8; 4]; 3]>,
+}
+
 /// Global keys of `[SCSI]` (CFG-020).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemSettings<'a> {
     pub preset: Option<SystemPreset>,
+    /// The profile that stands for [`SystemSettings::quirk_set`]
+    /// ([`QuirkSet::profile`]).
     pub quirks: Quirks,
+    /// The quirks of `[system]` (SCF-22); each device has its effective
+    /// set in [`DeviceSettings::quirks`].
+    pub quirk_set: QuirkSet,
     /// Milliseconds; 255 = automatic (TGT-13).
     pub selection_delay: u8,
     pub max_sync_speed: u8,
@@ -239,6 +546,7 @@ pub struct SystemSettings<'a> {
     pub sca_model_led_enable: bool,
     pub disable_i2c: bool,
     pub initiator: InitiatorSettings,
+    pub web: WebSettings<'a>,
 }
 
 /// One identity string as configured at each layer (CFG-010, CFG-013).
@@ -268,6 +576,8 @@ impl<'a> Layered<'a> {
 pub struct DeviceSettings<'a> {
     /// `Type`; overrides the image name prefix (CFG-011).
     pub device_type: Option<DeviceType>,
+    /// The effective quirks of this ID (SCF-22, SCF-25).
+    pub quirks: QuirkSet,
     pub type_modifier: u8,
     pub preset: Option<DevicePreset>,
     pub vendor: Layered<'a>,
@@ -313,6 +623,7 @@ impl Default for DeviceSettings<'_> {
     fn default() -> Self {
         DeviceSettings {
             device_type: None,
+            quirks: QuirkSet::of(Quirks::Apple),
             type_modifier: 0,
             preset: None,
             vendor: Layered::default(),
@@ -349,6 +660,12 @@ impl Default for DeviceSettings<'_> {
 }
 
 impl DeviceSettings<'_> {
+    /// The profile for code that acts on one profile per device
+    /// ([`QuirkSet::profile`]).
+    pub fn profile(&self) -> Quirks {
+        self.quirks.profile()
+    }
+
     /// Size of the early-warning zone in KiB (TAP-96): `TapeEarlyWarningKB`,
     /// or by default 1 MiB or 1 % of `TapeCapacityMB`, whichever is larger,
     /// at most half the capacity (OQ-TAP-7). 0 without a capacity limit.
@@ -376,6 +693,7 @@ impl<'a> SystemSettings<'a> {
         SystemSettings {
             preset: None,
             quirks: Quirks::Apple,
+            quirk_set: QuirkSet::of(Quirks::Apple),
             selection_delay: 255,
             max_sync_speed: 20,
             init_pre_delay_ms: 0,
@@ -439,6 +757,12 @@ impl<'a> SystemSettings<'a> {
                 msc_prefetch_sectors: 32,
                 msc_status_interval_ms: 5000,
                 msc_read_only: false,
+            },
+            web: WebSettings {
+                hostname: b"spork",
+                usb_address: [10, 83, 0, 1],
+                password: b"",
+                wifi_static: None,
             },
         }
     }
@@ -510,7 +834,7 @@ impl<'a, F: FnMut(Diagnostic<'a>)> Reader<'_, 'a, F> {
     }
 }
 
-const U32: core::ops::RangeInclusive<i64> = 0..=u32::MAX as i64;
+pub(crate) const U32: core::ops::RangeInclusive<i64> = 0..=u32::MAX as i64;
 
 impl<'a> Settings<'a> {
     /// Applies `ini` on top of the defaults for `board` (CFG-010). Messages
@@ -543,6 +867,8 @@ impl<'a> Settings<'a> {
             s.debug = false;
             diag(Diagnostic::MacPlusDebugForcedOff);
         }
+        s.quirk_set = QuirkSet::of(s.quirks);
+        defaults.quirks = s.quirk_set;
 
         // Steps 4 to 6 per ID.
         let mut devices = [defaults; 16];
@@ -584,7 +910,11 @@ impl<'a> Settings<'a> {
     }
 }
 
-fn apply_system_preset(p: SystemPreset, s: &mut SystemSettings<'_>, d: &mut DeviceSettings<'_>) {
+pub(crate) fn apply_system_preset(
+    p: SystemPreset,
+    s: &mut SystemSettings<'_>,
+    d: &mut DeviceSettings<'_>,
+) {
     use SystemPreset::*;
     s.preset = Some(p);
     match p {
@@ -632,7 +962,7 @@ fn apply_system_preset(p: SystemPreset, s: &mut SystemSettings<'_>, d: &mut Devi
     }
 }
 
-fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
+pub(crate) fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
     d.preset = Some(p);
     match p {
         DevicePreset::St32430n => {
@@ -909,7 +1239,7 @@ fn read_device<'a, F: FnMut(Diagnostic<'a>)>(
 }
 
 /// `xx:xx:xx:xx:xx:xx` (CFG-020).
-fn parse_mac(v: &[u8]) -> Option<[u8; 6]> {
+pub(crate) fn parse_mac(v: &[u8]) -> Option<[u8; 6]> {
     let mut mac = [0u8; 6];
     let mut parts = v.split(|&b| b == b':');
     for byte in &mut mac {

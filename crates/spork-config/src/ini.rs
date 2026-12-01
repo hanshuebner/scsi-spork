@@ -22,6 +22,11 @@ impl<'a> Ini<'a> {
         Ini { text }
     }
 
+    /// The file contents.
+    pub fn text(&self) -> &'a [u8] {
+        self.text
+    }
+
     /// Every entry in file order. Entries before the first section have an
     /// empty section name.
     pub fn entries(&self) -> impl Iterator<Item = Entry<'a>> + 'a {

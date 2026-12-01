@@ -161,13 +161,34 @@ Questions raised while implementing, with the source that resolved them.
   lengths. The TDC 3820 INQUIRY is 51 bytes. Check with a VMS host whether
   odd-length data phases (INQUIRY, REQUEST SENSE of 29 or 51 bytes) work.
 
-- OQ-CFG-1 (new-capabilities SCF-1): the configuration format. TOML is
-  the proposal: typed values, arrays for quirks and image lists, nested
-  tables for devices and LUNs, comments, and a format many users and
-  editors know. A `no_std` parser with format-preserving edits (SCF-40,
-  SCF-41) has to be written for it. The alternative is an extended INI
-  syntax with arrays and dotted sections, which is closer to `bluescsi.ini`
-  but has no standard. Decide before the parser is written.
+- OQ-CFG-1 (new-capabilities SCF-1): resolved: `spork.toml` is TOML v1.0
+  without date and time values, for typed values, arrays for quirks and
+  image lists, nested tables for devices and LUNs, comments, and a format
+  many users and editors know. The reader in `spork-config` (`toml`) is
+  `no_std` without an allocator and decodes escaped strings in the file's
+  buffer. Format-preserving edits (SCF-41) come with the web interface.
+- OQ-CFG-2 (new-capabilities SCF-21, SCF-22): resolved: `[system] quirks`
+  is the complete set for the system and replaces the preset's profile;
+  `quirks` in `[defaults]` and then `[device.<id>]` add to and remove from
+  the set they inherit. A quirk added in a device table replaces an
+  inherited quirk of the same status or sense format without a log line;
+  within one array the replacement is logged (SCF-23).
+- OQ-CFG-3 (new-capabilities SCF-10): resolved: a key given twice in one
+  table is logged and its first value is used, as in `bluescsi.ini`
+  (CFG-003); a table header given twice continues the table. A syntax
+  error skips its statement (to the end of the line it is found on); a
+  table header with an error skips the keys up to the next header.
+- OQ-CFG-4 (new-capabilities SCF-12): resolved: durations and sizes as
+  strings are whole numbers of the key's unit (`tape-capacity` in MiB,
+  `tape-early-warning` in KiB, `selection-delay` in ms); for the delays
+  whose CFG- value 0 is automatic (`phase-change-delay`,
+  `data-phase-delay`, `bus-free-delay`) both `0` and `"auto"` are
+  automatic, and `selection-delay = "auto"` is the CFG- value 255. An empty
+  string leaves a key unset; an empty first entry of `images` keeps an
+  image directory's own first image (CFG-090, DSK-30).
+- OQ-CFG-5 (new-capabilities SCF-11, TGT-2): resolved:
+  `[device.<id>.lun.0]` is the device table of that ID; tables of other
+  LUNs are logged and ignored, since only LUN 0 is served.
 - OQ-WEB-1 (new-capabilities WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10

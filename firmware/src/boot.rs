@@ -1,5 +1,5 @@
-//! Start-up: the SD card, `bluescsi.ini`, image discovery and the
-//! targets. Runs once; its code stays in flash (`memory/rp2350.x`).
+//! Start-up: the SD card, the configuration (`spork.toml` or
+//! `bluescsi.ini`), image discovery and the targets. Runs once; its code stays in flash (`memory/rp2350.x`).
 
 use core::cell::RefCell;
 
@@ -7,11 +7,14 @@ use embassy_rp::Peri;
 use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1, PWM_SLICE5};
 use embassy_rp::pio;
 use scsi_target::{BusDelays, Target, TargetConfig};
+use spork_config::convert;
 use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
 use spork_config::ini::Ini;
-use spork_config::settings::{DevicePreset, Quirks};
-use spork_config::{Board, DeviceType, Settings};
+use spork_config::quirks::Quirk;
+use spork_config::settings::DevicePreset;
+use spork_config::toml::Document;
+use spork_config::{Board, DeviceType, Diagnostic, Settings};
 use spork_disk::{Disk, DiskConfig};
 use spork_fs::{BlockDevice, CardFs, FileStore, RawStore, Volume};
 use spork_log::Text;
@@ -88,8 +91,8 @@ pub struct Targets {
     pub targets: &'static mut heapless::Vec<Target<Unit>, 8>,
     pub ids: heapless::Vec<u8, 8>,
     pub scsi2: bool,
-    /// The VMS quirk (`Quirks = 8`) for every target (TGT-99, TGT-123).
-    vms: bool,
+    /// IDs with the VMS quirk `inquiry-254` (TGT-99, TGT-123).
+    vms: u16,
     tapes: TapeSlots,
 }
 
@@ -101,7 +104,7 @@ impl Targets {
     fn push(&mut self, target: TargetConfig, unit: Unit) {
         let id = target.id;
         let mut target = Target::new(target, unit);
-        target.set_vms_quirk(self.vms);
+        target.set_vms_quirk(self.vms & 1 << id != 0);
         if self.targets.push(target).is_ok() {
             let _ = self.ids.push(id);
         }
@@ -188,7 +191,7 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
         },
         ids: heapless::Vec::new(),
         scsi2: true,
-        vms: false,
+        vms: 0,
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
     };
@@ -268,8 +271,8 @@ enum UnitConfig {
 /// configuration, and the image slot for images on the card.
 struct Plan {
     scsi2: bool,
-    /// The VMS quirk (`Quirks = 8`).
-    vms: bool,
+    /// IDs with the VMS quirk `inquiry-254`.
+    vms: u16,
     /// `Debug` and `DebugLogMask` (PLT-074).
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
@@ -278,8 +281,7 @@ struct Plan {
     images: heapless::Vec<(u8, Slot, UnitConfig, TargetConfig), 8>,
 }
 
-/// Mounts the card, reads `bluescsi.ini` (or uses the defaults, CFG-002),
-/// runs discovery and adds a target per disk image; with `ram`, the RAM
+/// Mounts the card, reads the configuration (SCF-2), runs discovery and adds a target per disk image; with `ram`, the RAM
 /// disk too.
 async fn run_load(
     shared: &'static SharedCard,
@@ -299,22 +301,24 @@ async fn run_load(
     } else {
         None
     };
-    // The transfer buffer is idle until a command runs: the ini text goes
-    // into its start. Settings and discovery need more stack than the main
-    // stack has; on the RP2350 they run on the rest of the buffer.
+    // The transfer buffer is idle until a command runs: the configuration
+    // text goes into its start, `bluescsi.ini` after it. Settings and
+    // discovery need more stack than the main stack has; on the RP2350
+    // they run on the rest of the buffer.
     // SAFETY: no disk runs a command while this runs, and the settings
     // that borrow the text end with `plan`.
     let scratch = unsafe { SharedBuffer::scratch() };
-    let (text_buf, stack) = scratch.split_at_mut(4096);
-    let text: &[u8] = match vol {
-        Some(vol) => read_ini(&vol, handle, text_buf).await,
-        None => &[],
+    let (text, rest) = scratch.split_at_mut(CONFIG_BYTES);
+    let (ini, stack) = rest.split_at_mut(INI_BYTES);
+    let config = match vol {
+        Some(vol) => read_config(&vol, handle, text, ini).await,
+        None => Config::Defaults,
     };
     let with_ram = ram.is_some();
     #[cfg(feature = "rp2350")]
     let plan = {
         crate::stack::fill(stack);
-        let plan = crate::stack::on_stack(stack, || plan(text, vol, handle, with_ram));
+        let plan = crate::stack::on_stack(stack, || plan(text, ini, config, vol, handle, with_ram));
         textlog::log_debug!(
             "Settings and discovery: {} of {} stack bytes never used",
             crate::stack::untouched(stack),
@@ -325,7 +329,7 @@ async fn run_load(
     #[cfg(feature = "rp2040")]
     let plan = {
         let _ = stack;
-        plan(text, vol, handle, with_ram)
+        plan(text, ini, config, vol, handle, with_ram)
     };
     targets.scsi2 = plan.scsi2;
     targets.vms = plan.vms;
@@ -403,12 +407,53 @@ pub fn on_idle_stack<R>(what: Option<&str>, f: impl FnOnce() -> R) -> R {
     }
 }
 
-/// Parses the settings from `text`, runs discovery on `vol` and decides
-/// the configuration of each target.
-fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> Plan {
-    let ini = Ini::new(text);
-    let settings = settings(&ini, crate::BOARD);
+/// Parses the settings, runs discovery on `vol` and decides the
+/// configuration of each target. `text` holds `spork.toml`; a
+/// `bluescsi.ini` in `ini` is converted into `text` first (SCF-2, SCF-30).
+/// Kept out of line, so its frame exists only while it runs.
+#[inline(never)]
+fn plan(
+    text: &mut [u8],
+    ini: &[u8],
+    config: Config,
+    vol: Option<Volume>,
+    handle: SdHandle,
+    with_ram: bool,
+) -> Plan {
+    let len = match config {
+        Config::Toml(len) => len,
+        Config::Ini(len) => {
+            let ini = Ini::new(&ini[..len]);
+            match convert::convert(&ini, text, true, |n| log_info!("bluescsi.ini: {}", n)) {
+                Ok(n) => {
+                    log_info!("bluescsi.ini converted to spork.toml settings in RAM");
+                    n
+                }
+                Err(_) => {
+                    log_warn!(
+                        "bluescsi.ini takes more than {} bytes converted, using defaults",
+                        text.len()
+                    );
+                    0
+                }
+            }
+        }
+        Config::Defaults => 0,
+    };
+    let converted = matches!(config, Config::Ini(_));
+    let mut reports = 0;
+    let doc = Document::parse(&mut text[..len], |e| {
+        report(converted, None, &mut reports, &Diagnostic::Syntax(e))
+    });
+    let settings = settings(&doc, converted, crate::BOARD);
     let system = &settings.system;
+    let vms = (0..crate::BOARD.ids)
+        .filter(|&id| {
+            settings.devices[usize::from(id)]
+                .quirks
+                .contains(Quirk::Inquiry254)
+        })
+        .fold(0u16, |m, id| m | 1 << id);
     let hw = Hardware {
         wide: false,
         ids: crate::BOARD.ids,
@@ -416,7 +461,7 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
     };
     let mut plan = Plan {
         scsi2: system.enable_scsi2,
-        vms: system.quirks == Quirks::Vms,
+        vms,
         debug: (system.debug, system.debug_log_mask),
         raw: false,
         ram: None,
@@ -433,7 +478,7 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
             identity(
                 device,
                 DeviceType::Fixed,
-                system.quirks,
+                device.profile(),
                 crate::PLATFORM,
                 b"RAMDISK",
             ),
@@ -466,10 +511,11 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
         }
         let device = &settings.devices[usize::from(id)];
         let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+        log_info!("SCSI ID {}: quirks {}", id, device.quirks);
         let ident = identity(
             device,
             slot.device_type,
-            system.quirks,
+            device.profile(),
             crate::PLATFORM,
             name,
         );
@@ -515,34 +561,108 @@ fn plan(text: &[u8], vol: Option<Volume>, handle: SdHandle, with_ram: bool) -> P
     plan
 }
 
-/// Reads `bluescsi.ini` from the root into `buf`; the text, empty when the
-/// file is missing (CFG-002).
-pub async fn read_ini<'b>(vol: &Volume, mut card: SdHandle, buf: &'b mut [u8]) -> &'b [u8] {
-    let file = match vol.open_file::<_, 4>(&mut card, b"bluescsi.ini").await {
-        Ok(f) => f,
-        Err(_) => {
-            log_info!("No bluescsi.ini, using defaults");
-            return &[];
+/// Bytes of `spork.toml` read (SCF-5).
+const CONFIG_BYTES: usize = 16 * 1024;
+/// Bytes of `bluescsi.ini` read (CFG-006).
+const INI_BYTES: usize = 4096;
+
+/// Where the settings come from (SCF-2).
+#[derive(Clone, Copy)]
+enum Config {
+    /// `spork.toml`, this many bytes.
+    Toml(usize),
+    /// `bluescsi.ini`, this many bytes, converted in RAM (SCF-30).
+    Ini(usize),
+    /// Built-in defaults (CFG-002).
+    Defaults,
+}
+
+/// Reads the configuration (SCF-2): `spork.toml` into `toml`, else
+/// `bluescsi.ini` into `ini`. Neither file is ever written (SCF-3).
+async fn read_config(vol: &Volume, mut card: SdHandle, toml: &mut [u8], ini: &mut [u8]) -> Config {
+    if let Some(read) = read_file(vol, card, b"spork.toml", toml).await {
+        if vol
+            .open_file::<_, 8>(&mut card, b"bluescsi.ini")
+            .await
+            .is_ok()
+        {
+            log_info!("bluescsi.ini ignored, spork.toml is used");
         }
-    };
+        return read.map_or(Config::Defaults, Config::Toml);
+    }
+    if let Some(read) = read_file(vol, card, b"bluescsi.ini", ini).await {
+        return read.map_or(Config::Defaults, Config::Ini);
+    }
+    log_info!("bluescsi.ini not found, using defaults");
+    for name in [&b"bluescsi.ini.txt"[..], b"bluescsi.ini.rtf"] {
+        if vol.open_file::<_, 8>(&mut card, name).await.is_ok() {
+            log_warn!(
+                "Found {}: the configuration file needs the name bluescsi.ini",
+                Text(name)
+            );
+        }
+    }
+    Config::Defaults
+}
+
+/// Reads file `name` from the root into `buf`: `None` when it is missing,
+/// `Some(None)` when reading fails, else the bytes read.
+async fn read_file(
+    vol: &Volume,
+    mut card: SdHandle,
+    name: &[u8],
+    buf: &mut [u8],
+) -> Option<Option<usize>> {
+    let file = vol.open_file::<_, 8>(&mut card, name).await.ok()?;
     let len = (file.size() as usize).min(buf.len());
     if len < file.size() as usize {
         log_warn!(
-            "bluescsi.ini is longer than {} bytes; reading the start",
+            "{} is longer than {} bytes; reading the start",
+            Text(name),
             buf.len()
         );
     }
     if let Err(e) = file.read(&mut card, 0, &mut buf[..len]).await {
-        log_warn!("Reading bluescsi.ini failed: {:?}", e);
-        return &[];
+        log_warn!("Reading {} failed: {:?}, using defaults", Text(name), e);
+        return Some(None);
     }
-    log_info!("Read {} bytes of bluescsi.ini", len);
-    &buf[..len]
+    log_info!("Read {} bytes of {}", len, Text(name));
+    Some(Some(len))
 }
 
-/// Settings from the ini file, with its diagnostics logged (CFG-010).
-pub fn settings<'a>(ini: &'a Ini<'a>, board: Board) -> Settings<'a> {
-    Settings::from_ini(ini, board, |d| log_info!("bluescsi.ini: {:?}", d))
+/// Most configuration messages logged per load.
+const MAX_REPORTS: u32 = 32;
+
+/// Logs a configuration message (SCF-10). For a converted `bluescsi.ini`
+/// the message names the original line, which conversion keeps as a
+/// comment in `text`.
+fn report(converted: bool, text: Option<&[u8]>, count: &mut u32, d: &Diagnostic<'_>) {
+    *count += 1;
+    if *count > MAX_REPORTS {
+        if *count == MAX_REPORTS + 1 {
+            log_info!("Further configuration messages left out");
+        }
+        return;
+    }
+    if !converted {
+        log_info!("spork.toml: {}", d);
+        return;
+    }
+    let origin = text.zip(d.line()).and_then(|(t, l)| convert::origin(t, l));
+    match origin {
+        Some(line) => log_info!("bluescsi.ini: {}: {}", Text(line), d.without_line()),
+        None => log_info!("bluescsi.ini: {}", d.without_line()),
+    }
+}
+
+/// Settings from the configuration document, with its messages logged
+/// (SCF-14). `converted`: the document is a converted `bluescsi.ini`.
+pub fn settings<'a>(doc: &Document<'a>, converted: bool, board: Board) -> Settings<'a> {
+    let text = doc.text();
+    let mut count = 0;
+    Settings::from_toml(doc, board, |d| {
+        report(converted, Some(text), &mut count, &d)
+    })
 }
 
 /// Runs image discovery on the card (CFG-060).

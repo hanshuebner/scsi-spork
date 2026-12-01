@@ -107,7 +107,7 @@ impl DiskConfig {
             identity,
             firmware_id,
             scsi2: system.enable_scsi2,
-            quirks: system.quirks,
+            quirks: device.profile(),
             toolbox: system.enable_toolbox,
             unit_attention: system.enable_unit_attention,
             geometry: Geometry::configured(device.sectors_per_track, device.heads_per_cylinder),

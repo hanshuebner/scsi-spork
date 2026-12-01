@@ -1,0 +1,296 @@
+//! Named host quirks and quirk profiles (SCF-20 to SCF-25, CFG-130).
+//!
+//! A quirk is one host-compatibility behavior of TGT-, DSK-, CDR- or TAP-;
+//! the profiles of CFG-130 are named sets of quirks.
+
+use core::fmt;
+
+use crate::settings::Quirks;
+
+/// One quirk (SCF-20).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum Quirk {
+    /// TGT-114.
+    AppleIdentity,
+    /// TGT-115.
+    AppleModePage,
+    /// TGT-116.
+    AppleCdAudio,
+    /// CFG-131.
+    AppleImageCheck,
+    /// TGT-117.
+    OmtiStatusId,
+    /// TGT-118.
+    OmtiLink,
+    /// TGT-119.
+    OmtiSense,
+    /// TGT-120; acts on the bus.
+    XebecSelection,
+    /// TGT-121.
+    XebecStatus,
+    /// TGT-122.
+    XebecSense,
+    /// TGT-123.
+    Inquiry254,
+    /// TGT-124.
+    X68000Tur,
+    /// TGT-125; acts on the bus.
+    EwsdStatusDelay,
+    /// TGT-126.
+    EwsdUnitAttention,
+    /// TGT-127.
+    Sense22,
+    /// TGT-128.
+    Pc98ModePages,
+    /// TGT-129.
+    Pc98BlockCount,
+    /// TGT-130.
+    Pc98FormatPage,
+    /// TGT- Section 16.
+    As400,
+}
+
+/// Every quirk with its name, in bit order of [`QuirkSet`].
+pub static QUIRKS: [(Quirk, &str); 19] = [
+    (Quirk::AppleIdentity, "apple-identity"),
+    (Quirk::AppleModePage, "apple-mode-page"),
+    (Quirk::AppleCdAudio, "apple-cd-audio"),
+    (Quirk::AppleImageCheck, "apple-image-check"),
+    (Quirk::OmtiStatusId, "omti-status-id"),
+    (Quirk::OmtiLink, "omti-link"),
+    (Quirk::OmtiSense, "omti-sense"),
+    (Quirk::XebecSelection, "xebec-selection"),
+    (Quirk::XebecStatus, "xebec-status"),
+    (Quirk::XebecSense, "xebec-sense"),
+    (Quirk::Inquiry254, "inquiry-254"),
+    (Quirk::X68000Tur, "x68000-tur"),
+    (Quirk::EwsdStatusDelay, "ewsd-status-delay"),
+    (Quirk::EwsdUnitAttention, "ewsd-unit-attention"),
+    (Quirk::Sense22, "sense-22"),
+    (Quirk::Pc98ModePages, "pc98-mode-pages"),
+    (Quirk::Pc98BlockCount, "pc98-block-count"),
+    (Quirk::Pc98FormatPage, "pc98-format-page"),
+    (Quirk::As400, "as400"),
+];
+
+/// A set of quirks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct QuirkSet(pub u32);
+
+const fn bits(quirks: &[Quirk]) -> QuirkSet {
+    let mut b = 0;
+    let mut i = 0;
+    while i < quirks.len() {
+        b |= 1 << quirks[i] as u32;
+        i += 1;
+    }
+    QuirkSet(b)
+}
+
+/// The profiles of CFG-130 by name, with the `Quirks` value each stands
+/// for (SCF-20).
+pub static PROFILES: [(&str, QuirkSet, Quirks); 8] = [
+    (
+        "apple",
+        bits(&[
+            Quirk::AppleIdentity,
+            Quirk::AppleModePage,
+            Quirk::AppleCdAudio,
+            Quirk::AppleImageCheck,
+        ]),
+        Quirks::Apple,
+    ),
+    (
+        "omti",
+        bits(&[Quirk::OmtiStatusId, Quirk::OmtiLink, Quirk::OmtiSense]),
+        Quirks::Omti,
+    ),
+    (
+        "xebec",
+        bits(&[Quirk::XebecSelection, Quirk::XebecStatus, Quirk::XebecSense]),
+        Quirks::Xebec,
+    ),
+    ("vms", bits(&[Quirk::Inquiry254]), Quirks::Vms),
+    ("x68000", bits(&[Quirk::X68000Tur]), Quirks::X68000),
+    (
+        "ewsd",
+        bits(&[
+            Quirk::EwsdStatusDelay,
+            Quirk::EwsdUnitAttention,
+            Quirk::Sense22,
+        ]),
+        Quirks::Ewsd,
+    ),
+    (
+        "pc-9801-55",
+        bits(&[
+            Quirk::Pc98ModePages,
+            Quirk::Pc98BlockCount,
+            Quirk::Pc98FormatPage,
+        ]),
+        Quirks::Pc9801,
+    ),
+    ("as400", bits(&[Quirk::As400]), Quirks::As400),
+];
+
+/// Quirks that act on the bus, accepted only in `[system]` (SCF-22).
+pub const BUS: QuirkSet = bits(&[Quirk::XebecSelection, Quirk::EwsdStatusDelay]);
+
+/// Quirks that answer the same question differently and exclude each
+/// other in one scope (SCF-23): status byte format, sense format.
+pub const EXCLUSIVE: [QuirkSet; 2] = [
+    bits(&[Quirk::OmtiStatusId, Quirk::XebecStatus]),
+    bits(&[Quirk::OmtiSense, Quirk::XebecSense, Quirk::Sense22]),
+];
+
+/// The order in which [`QuirkSet::profile`] picks the profile that stands
+/// for a set.
+const PROFILE_ORDER: [Quirks; 8] = [
+    Quirks::As400,
+    Quirks::Pc9801,
+    Quirks::Ewsd,
+    Quirks::X68000,
+    Quirks::Xebec,
+    Quirks::Omti,
+    Quirks::Apple,
+    Quirks::Vms,
+];
+
+impl QuirkSet {
+    pub const EMPTY: QuirkSet = QuirkSet(0);
+
+    pub fn contains(self, q: Quirk) -> bool {
+        self.0 & 1 << q as u32 != 0
+    }
+
+    pub fn intersects(self, other: QuirkSet) -> bool {
+        self.0 & other.0 != 0
+    }
+
+    pub fn union(self, other: QuirkSet) -> QuirkSet {
+        QuirkSet(self.0 | other.0)
+    }
+
+    pub fn minus(self, other: QuirkSet) -> QuirkSet {
+        QuirkSet(self.0 & !other.0)
+    }
+
+    pub fn and(self, other: QuirkSet) -> QuirkSet {
+        QuirkSet(self.0 & other.0)
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// The quirks of a `Quirks` profile.
+    pub fn of(profile: Quirks) -> QuirkSet {
+        PROFILES
+            .iter()
+            .find(|p| p.2 == profile)
+            .map_or(QuirkSet::EMPTY, |p| p.1)
+    }
+
+    /// The profile that stands for this set where a single profile
+    /// decides: the first of AS/400, PC-9801-55, EWSD, X68000, Xebec,
+    /// OMTI, Apple and VMS with a quirk in the set. `Quirks::of(p)`
+    /// gives back `p` for every profile.
+    pub fn profile(self) -> Quirks {
+        PROFILE_ORDER
+            .iter()
+            .copied()
+            .find(|&p| self.intersects(QuirkSet::of(p)))
+            .unwrap_or(Quirks::None)
+    }
+
+    /// The set named by a profile or quirk name.
+    pub fn named(name: &[u8]) -> Option<QuirkSet> {
+        PROFILES
+            .iter()
+            .find(|p| name.eq_ignore_ascii_case(p.0.as_bytes()))
+            .map(|p| p.1)
+            .or_else(|| {
+                QUIRKS
+                    .iter()
+                    .find(|q| name.eq_ignore_ascii_case(q.1.as_bytes()))
+                    .map(|q| bits(&[q.0]))
+            })
+    }
+
+    /// The name of the first quirk in the set.
+    pub fn first_name(self) -> &'static str {
+        QUIRKS
+            .iter()
+            .find(|q| self.contains(q.0))
+            .map_or("", |q| q.1)
+    }
+
+    /// Every profile and quirk name, for suggestions.
+    pub fn names() -> impl Iterator<Item = &'static str> {
+        PROFILES
+            .iter()
+            .map(|p| p.0)
+            .chain(QUIRKS.iter().map(|q| q.1))
+    }
+}
+
+/// Profile names where the set is a union of whole profiles, else quirk
+/// names; `none` for the empty set (SCF-25).
+impl fmt::Display for QuirkSet {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.is_empty() {
+            return f.write_str("none");
+        }
+        let mut rest = *self;
+        let mut first = true;
+        let mut sep = |f: &mut fmt::Formatter<'_>| {
+            let s = if first { "" } else { ", " };
+            first = false;
+            f.write_str(s)
+        };
+        for (name, set, _) in PROFILES {
+            if rest.and(set) == set {
+                sep(f)?;
+                f.write_str(name)?;
+                rest = rest.minus(set);
+            }
+        }
+        for (q, name) in QUIRKS {
+            if rest.contains(q) {
+                sep(f)?;
+                f.write_str(name)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn scf_20_profiles_round_trip_through_quirks_values() {
+        for (_, set, q) in PROFILES {
+            assert_eq!(set.profile(), q);
+            assert_eq!(QuirkSet::of(q), set);
+        }
+        assert_eq!(QuirkSet::EMPTY.profile(), Quirks::None);
+    }
+
+    #[test]
+    fn scf_25_display() {
+        let apple = QuirkSet::of(Quirks::Apple);
+        assert_eq!(format!("{apple}"), "apple");
+        let trimmed = apple.minus(QuirkSet::named(b"apple-cd-audio").unwrap());
+        assert_eq!(
+            format!("{trimmed}"),
+            "apple-identity, apple-mode-page, apple-image-check"
+        );
+        let mixed = apple.union(QuirkSet::of(Quirks::Vms));
+        assert_eq!(format!("{mixed}"), "apple, vms");
+        assert_eq!(format!("{}", QuirkSet::EMPTY), "none");
+    }
+}

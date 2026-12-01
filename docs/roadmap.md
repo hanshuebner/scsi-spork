@@ -56,10 +56,18 @@ lands.
      selection timings (TGT-13, TGT-14), which come with the quirk
      configuration; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
      20 (TGT-37), which come with the configuration.
-2. **SD card and configuration.** SDIO driver, FAT access, `bluescsi.ini`
-   parsing (CFG-), image discovery and naming (DSK-12 to DSK-47), logging.
-   - In place (`crates/spork-config`, host-tested): ini syntax, typed
-     settings with system and device presets and the CFG-010 precedence,
+2. **SD card and configuration.** SDIO driver, FAT access, `spork.toml`
+   (SCF-) and `bluescsi.ini` (CFG-), image discovery and naming (DSK-12 to
+   DSK-47), logging.
+   - In place (`crates/spork-config`, host-tested): `spork.toml`
+     (`docs/configuration.md`): a `no_std` TOML reader without an allocator
+     (SCF-40) with line and column in its errors, the tables and keys of
+     SCF-11 to SCF-13 with unknown names reported with the closest known
+     one (SCF-10), quirk sets per scope (SCF-20 to SCF-25), and the
+     conversion of `bluescsi.ini` and `bluescsi_timings.ini` (SCF-30),
+     tested to give the same settings for every CFG- key (SCF-31); ini
+     syntax, typed settings with system and device presets and the
+     CFG-010 precedence,
      INQUIRY identity defaults and formatting, image name rules, create
      commands, image discovery with image directories, image lists, scan
      directories, RAW fallback and eject order. `crates/spork-fs`
@@ -80,7 +88,10 @@ lands.
      the pads) and the firmware driver on PIO1 with CLK from PWM: on the
      v2 board a SanDisk 4 GB class-4 card initializes, switches to high
      speed at 25 MHz and mounts as exFAT; reads of 32 KiB run at 9.8 MB/s.
-     At start-up the firmware reads `bluescsi.ini`, runs discovery and
+     At start-up and on card insertion the firmware reads `spork.toml`, or
+     converts `bluescsi.ini` in RAM when there is no `spork.toml` (SCF-2),
+     logs each configuration message, the effective quirks per ID
+     (SCF-25), runs discovery and
      serves each disk image (file, `RAW:` range or the RAW fallback) as a
      target; all disks share one transfer buffer. The RAM disk keeps ID 3
      for the test rig. The image reads the next piece while the bus sends
@@ -110,8 +121,12 @@ lands.
      firmware's `CardHooks` for image creation (LED, watchdog, speed log)
      and the ROM drive header; kiosk restore (CFG-105) on top of
      `spork-fs`; the CFG-008 settings log, the custom timing file
-     (CFG-140); log output to USB and UART (PLT-075, PLT-075a), the
-     bootloader log hand-over (PLT-076), supply voltage monitoring
+     (CFG-140) and `[timing]`; format-preserving edits of `spork.toml`
+     (SCF-41) and writing the conversion to the card (SCF-4, console `c`
+     and web interface); per-quirk behavior in the TGT-, DSK-, CDR- and
+     TAP- code (the units act on the profile that stands for each
+     device's quirk set); log output to USB and UART (PLT-075,
+     PLT-075a), the bootloader log hand-over (PLT-076), supply voltage monitoring
      (PLT-077), the DEBUG switch and USB `d` command of PLT-074.
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real

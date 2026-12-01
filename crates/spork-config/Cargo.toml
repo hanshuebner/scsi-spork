@@ -1,6 +1,6 @@
 [package]
 name = "spork-config"
-description = "bluescsi.ini parsing, settings with presets, image naming and image discovery"
+description = "spork.toml and bluescsi.ini reading, settings with presets and quirks, image naming and image discovery"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

@@ -64,6 +64,10 @@ SECTIONS {
     {
         *(.text._R*4boot*)
         *(.text._R*12spork_config*)
+        *(.rodata.*12spork_config*)
+        /* Merged string constants: format templates and names, read by
+         * the formatting and configuration code, which runs from here. */
+        *(.rodata.str1.*)
         *(.text._R*7sd_card5probe*)
         *(.text._R*7sd_card8log_card*)
         *(.text._R*7sd_card10write_test*)
