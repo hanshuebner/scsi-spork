@@ -17,4 +17,4 @@ pub use engine::{HostMode, SyncLimits, Target, TargetConfig};
 pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, selection_delay_us,
 };
-pub use unit::{CommandError, DataPhase, LogicalUnit};
+pub use unit::{CommandError, Context, DataPhase, LogicalUnit};

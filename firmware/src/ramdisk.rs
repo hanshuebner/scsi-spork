@@ -5,7 +5,7 @@
 use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{BlockRange, Cdb, Sense, SenseKey, opcode};
-use scsi_target::{CommandError, DataPhase, LogicalUnit};
+use scsi_target::{CommandError, Context, DataPhase, LogicalUnit};
 
 pub const BLOCK: usize = 512;
 pub const BLOCKS: usize = 64;
@@ -50,6 +50,7 @@ impl LogicalUnit for RamDisk {
 
     async fn execute<D: DataPhase>(
         &mut self,
+        _ctx: &Context,
         cdb: &Cdb<'_>,
         data: &mut D,
     ) -> Result<(), CommandError> {
@@ -83,11 +84,7 @@ impl LogicalUnit for RamDisk {
                 data.data_in(&d).await?;
                 Ok(())
             }
-            _ => Err(Sense::new(
-                SenseKey::IllegalRequest,
-                asc::INVALID_COMMAND_OPERATION_CODE,
-            )
-            .into()),
+            _ => Err(CommandError::Unsupported),
         }
     }
 }

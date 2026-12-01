@@ -7,7 +7,7 @@ use scsi_core::sense::asc;
 use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 
 use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
-use crate::unit::{CommandError, DataPhase, LogicalUnit};
+use crate::unit::{CommandError, Context, DataPhase, LogicalUnit};
 
 /// Initiator slots: IDs 0–15 plus one for selections without an initiator ID.
 const SLOTS: usize = 17;
@@ -182,6 +182,14 @@ impl<L: LogicalUnit> Target<L> {
                     self.sense[slot] = Some(s);
                     Status::CheckCondition
                 }
+                // `dispatch` resolves Unsupported; kept total for the type.
+                Err(CommandError::Unsupported) => {
+                    self.sense[slot] = Some(Sense::new(
+                        SenseKey::IllegalRequest,
+                        asc::INVALID_COMMAND_OPERATION_CODE,
+                    ));
+                    Status::CheckCondition
+                }
                 Err(CommandError::Status(s)) => s,
                 Err(CommandError::Bus(e)) => return Err(e),
             };
@@ -339,12 +347,21 @@ impl<L: LogicalUnit> Target<L> {
         if lun != 0 && op < 0xD0 {
             return Err(illegal(asc::LOGICAL_UNIT_NOT_SUPPORTED));
         }
-        match op {
-            opcode::TEST_UNIT_READY => self.unit.ready().map_err(Into::into),
-            _ => {
-                let mut data = PhyData { phy };
-                self.unit.execute(cdb, &mut data).await
-            }
+        let ctx = Context {
+            initiator: (slot != UNIDENTIFIED).then_some(slot as u8),
+            mode: self.mode,
+        };
+        let mut data = PhyData { phy };
+        match self.unit.execute(&ctx, cdb, &mut data).await {
+            Err(CommandError::Unsupported) => {}
+            done => return done,
+        }
+        // TGT-73 steps 18 and 19, TGT-75.
+        self.unit.ready()?;
+        if op == opcode::TEST_UNIT_READY {
+            Ok(())
+        } else {
+            Err(illegal(asc::INVALID_COMMAND_OPERATION_CODE))
         }
     }
 

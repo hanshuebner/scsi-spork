@@ -8,8 +8,8 @@ use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Cdb, Sense, SenseKey, message, opcode};
 use scsi_target::{
-    BusDelays, BusError, CommandError, DataPhase, LogicalUnit, Phase, Selection, SyncLimits,
-    Target, TargetConfig, TargetPhy,
+    BusDelays, BusError, CommandError, Context, DataPhase, LogicalUnit, Phase, Selection,
+    SyncLimits, Target, TargetConfig, TargetPhy,
 };
 
 /// Initiator side: bytes it will send, tagged with their phase, and a log
@@ -112,6 +112,7 @@ impl LogicalUnit for Disk {
 
     async fn execute<D: DataPhase>(
         &mut self,
+        _ctx: &Context,
         cdb: &Cdb<'_>,
         data: &mut D,
     ) -> Result<(), CommandError> {
@@ -127,11 +128,7 @@ impl LogicalUnit for Disk {
                 }
                 Ok(())
             }
-            _ => Err(Sense::new(
-                SenseKey::IllegalRequest,
-                asc::INVALID_COMMAND_OPERATION_CODE,
-            )
-            .into()),
+            _ => Err(CommandError::Unsupported),
         }
     }
 
@@ -629,4 +626,41 @@ fn tgt_23_tgt_24_tgt_8_configured_delays_apply_to_every_host() {
             data_phase: 900,
         })
     );
+}
+
+#[test]
+fn tgt_73_unknown_opcode_reports_invalid_command_when_ready() {
+    let mut t = target();
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x06, 0, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    let sense = &ini.sent(Phase::DataIn)[0];
+    assert_eq!((sense[2] & 0x0F, sense[12]), (0x05, 0x20));
+}
+
+#[test]
+fn tgt_73_tgt_75_unknown_opcode_reports_not_ready_first() {
+    let mut t = Target::new(
+        config(),
+        Disk {
+            ready: false,
+            resets: 0,
+        },
+    );
+    select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x06, 0, 0, 0, 0, 0]),
+    );
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    let sense = &ini.sent(Phase::DataIn)[0];
+    assert_eq!((sense[2] & 0x0F, sense[12]), (0x02, 0x3A));
 }
