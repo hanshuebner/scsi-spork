@@ -110,18 +110,21 @@ pub async fn targets(sd: SdPeripherals, image: &'static mut [u8]) -> Targets {
     let ini = Ini::new(text);
     let settings = settings(&ini, crate::BOARD);
     let system = &settings.system;
+    let hw = Hardware {
+        wide: false,
+        ids: crate::BOARD.ids,
+        wifi: false,
+    };
+    // Discovery takes more stack than the main stack has; on the RP2350 it
+    // runs on the RAM disk buffer, which holds no data yet.
     let found = card_fs.map(|(handle, vol)| {
-        discover(
-            vol,
-            handle,
-            &settings,
-            Hardware {
-                wide: false,
-                ids: crate::BOARD.ids,
-                wifi: false,
-            },
-        )
+        #[cfg(feature = "rp2350")]
+        let found = crate::stack::on_stack(image, || discover(vol, handle, &settings, hw));
+        #[cfg(feature = "rp2040")]
+        let found = discover(vol, handle, &settings, hw);
+        found
     });
+    image.fill(0);
 
     let mut ram = Some(image);
     let targets = TARGETS.init(heapless::Vec::new());

@@ -11,6 +11,8 @@ mod profile;
 mod ram_image;
 mod sd_card;
 mod sdio;
+#[cfg(feature = "rp2350")]
+mod stack;
 mod storage;
 
 use defmt::{info, warn};
@@ -105,6 +107,8 @@ fn fast_ram_init() {
 async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     fast_ram_init();
+    #[cfg(feature = "rp2350")]
+    stack::guard();
     let p = embassy_rp::init(Default::default());
 
     let mut phy = V2TargetPhy::new(
@@ -152,6 +156,11 @@ async fn main(_spawner: Spawner) {
     let id_mask = ids.iter().fold(0u8, |m, &id| m | 1 << id);
 
     phy.self_test();
+    #[cfg(feature = "rp2350")]
+    info!(
+        "Stack: {} bytes never used during start-up",
+        stack::unused()
+    );
     info!(
         "scsi-spork {} on BlueSCSI v2 Desktop, {} targets",
         env!("CARGO_PKG_VERSION"),

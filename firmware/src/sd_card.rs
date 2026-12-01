@@ -72,8 +72,8 @@ pub fn log_card(card: &Card<Sdio<'_>>) {
     }
 }
 
-/// Logs the volume and the root directory, measures reads and runs the
-/// write test; `buf` is scratch space.
+/// Logs the volume and the root directory and measures reads; `buf` is
+/// scratch space.
 pub async fn probe(card: &mut SdCard<'_>, buf: &mut [u8]) {
     match Volume::mount(card).await {
         Ok(vol) => {
@@ -104,7 +104,6 @@ pub async fn probe(card: &mut SdCard<'_>, buf: &mut [u8]) {
     }
     let piece = (buf.len() / 8).min(32768);
     measure_reads(card, &mut buf[..piece]).await;
-    write_test(card, buf).await;
 }
 
 async fn measure_reads(card: &mut SdCard<'_>, buf: &mut [u8]) {
@@ -125,80 +124,5 @@ async fn measure_reads(card: &mut SdCard<'_>, buf: &mut [u8]) {
         buf.len(),
         us,
         (rounds * buf.len()) as u64 * 1000 / us
-    );
-}
-
-/// Writes a pattern near the end of the card, reads it back and puts the
-/// original contents back. `buf` holds the saved area, the pattern and
-/// the read-back.
-async fn write_test(card: &mut SdCard<'_>, buf: &mut [u8]) {
-    let piece = (buf.len() / 8).min(32768);
-    let area = (buf.len() / 2).min(4 * 32768);
-    let lba = card.sectors() - 8192;
-    let (saved, rest) = buf.split_at_mut(area);
-    let (pattern, rest) = rest.split_at_mut(piece);
-    let back = &mut rest[..piece];
-    if let Err(e) = card.read(lba, saved).await {
-        warn!("SD write test: saving failed: {}", e);
-        return;
-    }
-    for (i, b) in pattern.iter_mut().enumerate() {
-        *b = (i * 7 + i / 512) as u8;
-    }
-    let pieces = area / piece;
-    let rounds = 16;
-    crate::sdio::BUSY_US.store(0, core::sync::atomic::Ordering::Relaxed);
-    crate::sdio::BUSY_WAITS.store(0, core::sync::atomic::Ordering::Relaxed);
-    let start = Instant::now();
-    let mut result = Ok(());
-    for r in 0..rounds {
-        let at = lba + ((r % pieces) * piece / SECTOR) as u64;
-        result = card.write(at, pattern).await;
-        if result.is_err() {
-            break;
-        }
-    }
-    let us = start.elapsed().as_micros().max(1);
-    info!(
-        "SD write: {} us busy in {} waits",
-        crate::sdio::BUSY_US.load(core::sync::atomic::Ordering::Relaxed),
-        crate::sdio::BUSY_WAITS.load(core::sync::atomic::Ordering::Relaxed)
-    );
-    let mut bad = 0;
-    for p in 0..pieces {
-        if card
-            .read(lba + (p * piece / SECTOR) as u64, back)
-            .await
-            .is_err()
-            || back != pattern
-        {
-            bad += 1;
-        }
-    }
-    match result {
-        Ok(()) => info!(
-            "SD write: {} x {} bytes in {} us, {} kB/s; {} of {} pieces read back wrong",
-            rounds,
-            piece,
-            us,
-            (rounds * piece) as u64 * 1000 / us,
-            bad,
-            pieces
-        ),
-        Err(e) => warn!("SD write failed: {}", e),
-    }
-    if let Err(e) = card.write(lba, saved).await {
-        warn!("SD write test: restoring failed: {}", e);
-        return;
-    }
-    let mut restored = true;
-    for p in 0..pieces {
-        let at = lba + (p * piece / SECTOR) as u64;
-        restored &=
-            card.read(at, back).await.is_ok() && back[..] == saved[p * piece..(p + 1) * piece];
-    }
-    info!(
-        "SD write test: original contents {}",
-        if restored { "restored" } else { "NOT restored" }
     );
 }
