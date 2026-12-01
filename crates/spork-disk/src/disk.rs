@@ -227,6 +227,11 @@ async fn write_overlapped<S: ImageStore, D: DataPhase>(
             data.data_out(&mut next[..next_len]),
         )
         .await;
+        // A bus error other than parity ends the connection, whatever the
+        // image write did.
+        if let Err(e @ (BusError::Timeout | BusError::Reset)) = received {
+            return Err(CommandError::Bus(e));
+        }
         written.map_err(|e| write_error(e, pos / bs))?;
         received.map_err(|e| data_out_error(e, at / bs))?;
         core::mem::swap(&mut cur, &mut next);

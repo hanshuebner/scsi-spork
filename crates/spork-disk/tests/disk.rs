@@ -378,6 +378,17 @@ fn dsk_58_tgt_81_image_failures() {
 }
 
 #[test]
+fn dsk_58_bus_error_during_a_failing_image_write_ends_the_connection() {
+    let mut m = Mem::new(BLOCKS * 512);
+    m.fail_at = Some((4 * 512, StoreError::Write));
+    // One block per piece: block 4 is written while block 5 is received,
+    // and the initiator stops after block 4.
+    let mut t = target_with::<1024>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&write10(4, 4)).data(&[0; 512]));
+    assert_eq!(ini.status(), [0u8; 0]);
+}
+
+#[test]
 fn dsk_60_data_phases_break_at_block_boundaries() {
     let mut c = config(DeviceType::Fixed);
     c.block_size = 384;
