@@ -1393,7 +1393,9 @@ dependencies = [
  "scsi-target",
  "spork-config",
  "spork-disk",
+ "spork-fs",
  "spork-pio",
+ "spork-sd",
  "static_cell",
 ]
 
@@ -1416,6 +1418,14 @@ dependencies = [
  "pio",
  "pio-sim",
  "scsi-core",
+]
+
+[[package]]
+name = "spork-sd"
+version = "0.1.0"
+dependencies = [
+ "defmt",
+ "embassy-futures",
 ]
 
 [[package]]

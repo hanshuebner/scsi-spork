@@ -8,10 +8,12 @@ mod board;
 mod phy;
 mod profile;
 mod ram_image;
+mod sd_card;
+mod sdio;
 
 use defmt::{info, warn};
 use embassy_executor::Spawner;
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::{Instant, Timer};
 use profile::Stage;
@@ -30,6 +32,7 @@ use spork_disk::{Disk, DiskConfig};
 
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
+    PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
 });
 
@@ -44,6 +47,9 @@ const RAMDISK_BYTES: usize = 64 * 1024;
 const RAMDISK_BYTES: usize = 256 * 1024;
 
 /// Zero-initialized in place, so the image never passes through the stack.
+/// Highest SD clock in high speed.
+const SD_MAX_HZ: u32 = 50_000_000;
+
 static IMAGE: ConstStaticCell<[u8; RAMDISK_BYTES]> = ConstStaticCell::new([0; RAMDISK_BYTES]);
 
 /// Bytes the disk moves per data phase call: large pieces keep the bus
@@ -131,6 +137,34 @@ async fn main(_spawner: Spawner) {
         ResetSense::Shared,
     );
 
+    // The SD measurement at start-up borrows the start of the RAM disk.
+    let image = IMAGE.take();
+    let sdio = sdio::Sdio::new(
+        pio::Pio::new(p.PIO1, Irqs),
+        p.PWM_SLICE5,
+        sdio::SdPins {
+            clk: p.PIN_10,
+            cmd: p.PIN_11,
+            d0: p.PIN_12,
+            d1: p.PIN_13,
+            d2: p.PIN_14,
+            d3: p.PIN_15,
+        },
+        (p.DMA_CH2, p.DMA_CH3, p.DMA_CH4),
+    );
+    match spork_sd::Card::init(sdio, SD_MAX_HZ).await {
+        Ok(card) => {
+            sd_card::log_card(&card);
+            let mut card = sd_card::SdCard(card);
+            sd_card::probe(&mut card, &mut image[..32768]).await;
+            image[..32768].fill(0);
+        }
+        Err((_, e)) => warn!(
+            "No SD card detected, please check SD card slot to make sure it is in correctly ({})",
+            e
+        ),
+    }
+
     // Built-in defaults until bluescsi.ini is read from the SD card (CFG-002).
     let settings = Settings::defaults(BOARD);
     let system = &settings.system;
@@ -161,7 +195,7 @@ async fn main(_spawner: Spawner) {
         ),
         FIRMWARE_ID,
     );
-    let image = RamImage::new(IMAGE.take());
+    let image = RamImage::new(image);
     let disk: Disk<_, _, DISK_PIECE> = Disk::new(disk_config, Some(image), TimerDelay);
     let mut target = Target::new(config, disk);
     let ids = [RAMDISK_ID];

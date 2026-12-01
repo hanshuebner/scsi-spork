@@ -1,0 +1,345 @@
+//! The SDIO programs against a card model at the pads: CLK from the test
+//! (PWM on the board), the card sampling host lines at rising edges and
+//! changing its outputs after its output delay.
+
+mod common;
+
+use std::collections::VecDeque;
+
+use pio_sim::{Pio, SmConfig};
+use spork_pio::sd::{self, CLK, CMD, DAT0};
+
+const CMD_SM: usize = 0;
+const RX_SM: usize = 1;
+const TX_SM: usize = 2;
+const DAT_MASK: u32 = 0xF << DAT0;
+
+/// When the card changes its outputs, in system clock cycles.
+#[derive(Clone, Copy)]
+enum Launch {
+    /// High speed: after the rising edge.
+    AfterRising(u64),
+    /// Default speed: after the falling edge.
+    AfterFalling(u64),
+}
+
+struct Rig {
+    pio: Pio,
+    divider: u64,
+    launch: Launch,
+    cycle: u64,
+    rx_origin: u8,
+    /// Card outputs, one entry per clock; idle high when empty.
+    cmd_out: VecDeque<u8>,
+    dat_out: VecDeque<u8>,
+    cmd_level: u8,
+    dat_level: u8,
+    /// Host-driven bits and nibbles the card sampled at rising edges.
+    cmd_seen: Vec<u8>,
+    dat_seen: Vec<u8>,
+    host_drove_dat: bool,
+    /// Queued for the card once the host releases DAT.
+    after_tx: Vec<u8>,
+    cfgs: Option<Vec<SmConfig>>,
+}
+
+impl Rig {
+    fn new(divider: u16, launch: Launch) -> Rig {
+        let mut pio = Pio::new();
+        let mut cfgs: Vec<SmConfig> = Vec::new();
+        let mut rx_origin = 0;
+        for (i, p) in [sd::cmd(), sd::data_rx(), sd::data_tx()].iter().enumerate() {
+            let (l, mut c) = common::load(&mut pio, p);
+            if let Some((base, count)) = p.set_pins {
+                c.set_base = base;
+                c.set_count = count;
+            }
+            c.clock_divider = divider;
+            if i == RX_SM {
+                rx_origin = l.origin;
+            }
+            cfgs.push(c);
+        }
+        pio.set_input_sync_bypass(1 << CMD | DAT_MASK);
+        // CMD and DAT idle high in the output latches.
+        pio.set_pins(1 << CMD | DAT_MASK, true);
+        let mut rig = Rig {
+            pio,
+            divider: u64::from(divider),
+            launch,
+            cycle: 0,
+            rx_origin,
+            cmd_out: VecDeque::new(),
+            dat_out: VecDeque::new(),
+            cmd_level: 1,
+            dat_level: 0xF,
+            cmd_seen: Vec::new(),
+            dat_seen: Vec::new(),
+            host_drove_dat: false,
+            after_tx: Vec::new(),
+            cfgs: None,
+        };
+        let cmd_origin = rig.pio_origin(&cfgs[CMD_SM]);
+        rig.pio.start(CMD_SM, cfgs[CMD_SM], cmd_origin);
+        let tx_origin = rig.pio_origin(&cfgs[TX_SM]);
+        rig.pio.start(TX_SM, cfgs[TX_SM], tx_origin);
+        rig.cfgs = Some(cfgs);
+        rig
+    }
+
+    fn pio_origin(&self, c: &SmConfig) -> u8 {
+        c.wrap_bottom.min(c.wrap_top)
+    }
+
+    /// Starts the receiver for data blocks or for the CRC status token.
+    fn start_rx(&mut self, status: bool) {
+        let mut c = self.cfgs.as_ref().unwrap()[RX_SM];
+        let entry = self.rx_origin
+            + if status {
+                sd::RX_STATUS_ENTRY
+            } else {
+                sd::RX_DATA_ENTRY
+            };
+        c.wrap_bottom = entry;
+        self.pio.start(RX_SM, c, entry);
+    }
+
+    /// High speed at the system clock, default speed divided.
+    fn period(&self) -> u64 {
+        if self.divider == 1 {
+            u64::from(sd::HIGH_SPEED_CYCLES)
+        } else {
+            u64::from(sd::CYCLES_PER_CLOCK) * self.divider
+        }
+    }
+
+    fn clk(&self, cycle: u64) -> bool {
+        cycle % self.period() < u64::from(sd::CYCLES_HIGH) * self.divider
+    }
+
+    fn external(&self) -> u32 {
+        u32::from(self.clk(self.cycle)) << CLK
+            | u32::from(self.cmd_level) << CMD
+            | u32::from(self.dat_level) << DAT0
+    }
+
+    fn step(&mut self) {
+        let ext = self.external();
+        let pads = self.pio.pads(ext);
+        let (_, dirs) = self.pio.driven();
+        let phase = self.cycle % self.period();
+        if phase == 0 {
+            // Rising edge: the card samples what the host drives.
+            // From the start bit on, as a card reads a command.
+            let bit = ((pads >> CMD) & 1) as u8;
+            if dirs & 1 << CMD != 0 && (bit == 0 || !self.cmd_seen.is_empty()) {
+                self.cmd_seen.push(bit);
+            }
+            let drives = dirs & DAT_MASK == DAT_MASK;
+            if drives {
+                self.dat_seen.push(((pads >> DAT0) & 0xF) as u8);
+            } else if self.host_drove_dat {
+                self.dat_out.extend(self.after_tx.drain(..));
+            }
+            self.host_drove_dat = drives;
+        }
+        let launch = match self.launch {
+            Launch::AfterRising(d) => phase == d,
+            Launch::AfterFalling(d) => phase == u64::from(sd::CYCLES_HIGH) * self.divider + d,
+        };
+        if launch {
+            self.cmd_level = self.cmd_out.pop_front().unwrap_or(1);
+            self.dat_level = self.dat_out.pop_front().unwrap_or(0xF);
+        }
+        self.pio.step(ext);
+        self.cycle += 1;
+    }
+
+    fn run_until(&mut self, mut done: impl FnMut(&mut Rig) -> bool) {
+        for _ in 0..2_000_000 {
+            if done(self) {
+                return;
+            }
+            self.step();
+        }
+        panic!("timed out");
+    }
+}
+
+fn bits_of(bytes: &[u8]) -> Vec<u8> {
+    bytes
+        .iter()
+        .flat_map(|&b| (0..8).rev().map(move |i| (b >> i) & 1))
+        .collect()
+}
+
+fn nibbles_of(bytes: &[u8]) -> Vec<u8> {
+    bytes.iter().flat_map(|&b| [b >> 4, b & 0xF]).collect()
+}
+
+fn pattern(n: usize) -> Vec<u8> {
+    (0..n).map(|i| (i * 37 + 11) as u8).collect()
+}
+
+fn command_and_response(divider: u16, launch: Launch, response: &[u8]) {
+    let mut rig = Rig::new(divider, launch);
+    let frame = [0x48, 0x00, 0x00, 0x01, 0xAA, 0x87];
+    for w in sd::cmd_words(&frame, response.len() * 8) {
+        rig.pio.push(CMD_SM, w);
+    }
+    rig.run_until(|r| r.cmd_seen.len() == 48);
+    assert_eq!(rig.cmd_seen, bits_of(&frame), "frame on CMD");
+    // Two clocks of idle (N_CR), then the response.
+    rig.run_until(|r| r.pio.driven().1 & 1 << CMD == 0);
+    rig.cmd_out.extend([1, 1]);
+    rig.cmd_out.extend(bits_of(response));
+    let words = (response.len() * 8 - 1).div_ceil(32);
+    let mut got = Vec::new();
+    rig.run_until(|r| {
+        while let Some(w) = r.pio.pull(CMD_SM) {
+            got.push(w);
+        }
+        got.len() == words
+    });
+    let mut out = vec![0u8; response.len()];
+    sd::cmd_response(&got, response.len() * 8, &mut out);
+    assert_eq!(out, response);
+}
+
+#[test]
+fn plt_050_command_and_short_response_high_speed() {
+    command_and_response(
+        1,
+        Launch::AfterRising(2),
+        &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+    );
+}
+
+#[test]
+fn plt_050_command_and_long_response_high_speed() {
+    let mut r = pattern(17);
+    r[0] = 0x3F;
+    r[16] |= 1;
+    command_and_response(1, Launch::AfterRising(2), &r);
+}
+
+#[test]
+fn plt_051_command_and_response_at_identification_speed() {
+    command_and_response(
+        75,
+        Launch::AfterFalling(2),
+        &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+    );
+}
+
+#[test]
+fn plt_054_command_and_response_default_speed() {
+    command_and_response(
+        3,
+        Launch::AfterFalling(2),
+        &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+    );
+}
+
+fn receive_block(divider: u16, launch: Launch) {
+    let mut rig = Rig::new(divider, launch);
+    rig.start_rx(false);
+    let data = pattern(512 + 8);
+    rig.pio.push(RX_SM, sd::block_nibbles(512) - 1);
+    rig.dat_out.extend([0xF, 0xF, 0xF, 0x0]);
+    rig.dat_out.extend(nibbles_of(&data));
+    rig.dat_out.push_back(0xF);
+    let mut got = Vec::new();
+    rig.run_until(|r| {
+        while let Some(w) = r.pio.pull(RX_SM) {
+            got.push(w);
+        }
+        got.len() == 130
+    });
+    let bytes: Vec<u8> = got.iter().flat_map(|w| w.to_be_bytes()).collect();
+    assert_eq!(bytes, data);
+}
+
+#[test]
+fn plt_050_receives_a_block_high_speed() {
+    receive_block(1, Launch::AfterRising(2));
+}
+
+#[test]
+fn plt_054_receives_a_block_default_speed() {
+    receive_block(3, Launch::AfterFalling(2));
+}
+
+fn send_block(divider: u16, launch: Launch) {
+    let mut rig = Rig::new(divider, launch);
+    rig.start_rx(true);
+    rig.pio.push(RX_SM, 7);
+    // After the end bit: one idle clock, start bit, status 010, end bit,
+    // then busy on DAT0 for 10 clocks.
+    rig.after_tx = [0xF, 0xE, 0xE, 0xF, 0xE, 0xF]
+        .into_iter()
+        .chain([0xE; 10])
+        .collect();
+    let data = pattern(512 + 8);
+    let mut words: VecDeque<u32> = [sd::tx_count(512), sd::TX_LEAD].into_iter().collect();
+    words.extend(
+        data.chunks(4)
+            .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]])),
+    );
+    let mut status = None;
+    rig.run_until(|r| {
+        while r.pio.tx_level(TX_SM) < 4 {
+            match words.pop_front() {
+                Some(w) => _ = r.pio.push(TX_SM, w),
+                None => break,
+            }
+        }
+        status = r.pio.pull(RX_SM);
+        status.is_some()
+    });
+    // The card saw the lead, the start bit, data and CRC, and the end bit.
+    let start = rig.dat_seen.iter().position(|&n| n == 0).unwrap();
+    assert!(rig.dat_seen[..start].iter().all(|&n| n == 0xF));
+    assert_eq!(
+        rig.dat_seen[start + 1..start + 1 + 1040],
+        nibbles_of(&data)[..]
+    );
+    assert_eq!(rig.dat_seen[start + 1040 + 1..], [0xF]);
+    // DAT0 of the nibbles after the status start bit: 0 1 0, end bit 1,
+    // then busy.
+    let s = status.unwrap();
+    let dat0: Vec<u32> = (0..8).map(|i| (s >> (28 - 4 * i)) & 1).collect();
+    assert_eq!(dat0, [0, 1, 0, 1, 0, 0, 0, 0]);
+}
+
+#[test]
+fn plt_050_sends_a_block_and_reads_its_crc_status_high_speed() {
+    send_block(1, Launch::AfterRising(2));
+}
+
+#[test]
+fn plt_054_sends_a_block_and_reads_its_crc_status_default_speed() {
+    send_block(3, Launch::AfterFalling(2));
+}
+
+#[test]
+fn plt_050_programs_fit_one_pio_block() {
+    let len: usize = [sd::cmd(), sd::data_rx(), sd::data_tx()]
+        .iter()
+        .map(|p| p.program.code.len())
+        .sum();
+    assert!(len <= 32, "{len} instructions");
+}
+
+#[test]
+fn plt_050_high_speed_receive_across_the_card_output_delay() {
+    // 7 to 27 ns after the rising edge at 150 MHz.
+    for delay in 1..=4 {
+        receive_block(1, Launch::AfterRising(delay));
+        command_and_response(
+            1,
+            Launch::AfterRising(delay),
+            &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+        );
+    }
+}

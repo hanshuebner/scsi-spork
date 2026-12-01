@@ -17,7 +17,7 @@
 //!   a full RX FIFO.
 //!
 //! State machines run at the system clock divided by an integer. Not
-//! modelled: `exec` destinations, `irq wait`, `mov status`, FIFO joining and
+//! modelled: `exec` destinations, `irq wait`, FIFO joining and
 //! the RP2350 additions (`wait jmppin`, `mov pindirs`, FIFO random access).
 
 use std::collections::VecDeque;
@@ -76,6 +76,11 @@ pub struct SmConfig {
     pub join_tx: bool,
     /// Integer clock divider; 0 and 1 run at the system clock.
     pub clock_divider: u16,
+    /// EXECCTRL STATUS_SEL and STATUS_N: `mov status` reads all ones while
+    /// the TX (or, with `status_rx`, the RX) FIFO holds fewer than
+    /// `status_n` words, zero otherwise.
+    pub status_rx: bool,
+    pub status_n: u8,
 }
 
 /// Where a program was loaded.
@@ -528,6 +533,18 @@ fn execute(
                 1 => sm.x,
                 2 => sm.y,
                 3 => 0,
+                5 => {
+                    let level = if sm.cfg.status_rx {
+                        sm.rx.len()
+                    } else {
+                        sm.tx.len()
+                    };
+                    if level < usize::from(sm.cfg.status_n) {
+                        u32::MAX
+                    } else {
+                        0
+                    }
+                }
                 6 => sm.isr,
                 7 => sm.osr,
                 _ => panic!("reserved IN source"),

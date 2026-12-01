@@ -4,6 +4,7 @@
 
 #![no_std]
 
+pub mod sd;
 pub mod sync;
 pub mod v2_desktop;
 
@@ -53,6 +54,8 @@ pub struct SmProgram {
     pub shift_out: Shift,
     /// The TX FIFO takes the RX FIFO's storage (8 entries).
     pub join_tx: bool,
+    /// First pin and pin count of `set pins` and `set pindirs`.
+    pub set_pins: Option<(u8, u8)>,
 }
 
 /// `instr` with its delay field set to `delay`, for a program whose

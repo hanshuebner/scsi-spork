@@ -1,0 +1,17 @@
+[package]
+name = "spork-sd"
+description = "SD card protocol of scsi-spork: CRCs, commands, card registers and card initialization over a bus trait"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+embassy-futures.workspace = true
+
+[features]
+defmt = ["dep:defmt"]

@@ -1,0 +1,671 @@
+//! The SD card in 4-bit SDIO mode (PLT-050): CLK from PWM slice 5, the
+//! command and data state machines of `spork_pio::sd` on PIO1, and three
+//! DMA channels for data blocks, their CRCs and the receiver's block
+//! counts. Implements `spork_sd::SdBus`; the protocol is in `spork_sd`.
+//!
+//! The driver polls: every call finishes its transfer before it returns,
+//! so it also makes progress under `embassy_futures::block_on`.
+
+use core::sync::atomic::{Ordering, compiler_fence};
+
+use embassy_rp::Peri;
+use embassy_rp::gpio::{Level, Pull};
+use embassy_rp::pac;
+use embassy_rp::pac::dma::vals::{DataSize, TreqSel};
+use embassy_rp::peripherals::{
+    DMA_CH2, DMA_CH3, DMA_CH4, PIN_10, PIN_11, PIN_12, PIN_13, PIN_14, PIN_15, PIO1, PWM_SLICE5,
+};
+use embassy_rp::pio::{
+    Common, Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
+};
+use embassy_rp::pwm::{self, Pwm};
+use embassy_time::{Duration, Instant, Timer};
+use fixed::FixedU32;
+use spork_pio::sd;
+use spork_pio::{Shift, SmProgram};
+use spork_sd::card::{BusError, SdBus};
+use spork_sd::cmd::Resp;
+use spork_sd::crc::crc16x4;
+
+/// DMA channels: data words of a block, its two CRC words, and the block
+/// counts for the receiver.
+const DATA: usize = 2;
+const CRC: usize = 3;
+const COUNT: usize = 4;
+
+/// Most blocks one call moves.
+pub const MAX_BLOCKS: usize = 256;
+
+static mut CRCS: [u32; 2 * MAX_BLOCKS] = [0; 2 * MAX_BLOCKS];
+static mut COUNT_WORD: u32 = 0;
+
+const CMD_SM: usize = 0;
+const RX_SM: usize = 1;
+const TX_SM: usize = 2;
+
+/// A command and its response take at most this long, even at 100 kHz.
+const COMMAND_TIMEOUT: Duration = Duration::from_millis(10);
+/// Read access time limit (SDHC: 100 ms), per block.
+const READ_TIMEOUT: Duration = Duration::from_millis(100);
+/// Busy limit after a written block or a stop command (SDXC: 500 ms).
+const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
+
+pub struct SdPins<'d> {
+    pub clk: Peri<'d, PIN_10>,
+    pub cmd: Peri<'d, PIN_11>,
+    pub d0: Peri<'d, PIN_12>,
+    pub d1: Peri<'d, PIN_13>,
+    pub d2: Peri<'d, PIN_14>,
+    pub d3: Peri<'d, PIN_15>,
+}
+
+pub struct Sdio<'d> {
+    _common: Common<'d, PIO1>,
+    cmd: StateMachine<'d, PIO1, 0>,
+    rx: StateMachine<'d, PIO1, 1>,
+    tx: StateMachine<'d, PIO1, 2>,
+    cmd_cfg: Config<'d, PIO1>,
+    rx_cfg: Config<'d, PIO1>,
+    tx_cfg: Config<'d, PIO1>,
+    rx_origin: u8,
+    pwm: Pwm<'d>,
+    _pins: [Pin<'d, PIO1>; 5],
+    sys_hz: u32,
+    divider: u32,
+    _dma: (Peri<'d, DMA_CH2>, Peri<'d, DMA_CH3>, Peri<'d, DMA_CH4>),
+}
+
+fn shift(s: Shift) -> ShiftConfig {
+    ShiftConfig {
+        threshold: s.threshold,
+        direction: if s.right {
+            ShiftDirection::Right
+        } else {
+            ShiftDirection::Left
+        },
+        auto_fill: s.auto,
+    }
+}
+
+/// The state machine configuration of `p`, with its pins among `pins`
+/// (CMD, DAT0–3) and its load address.
+fn configure<'d>(
+    common: &mut Common<'d, PIO1>,
+    p: &SmProgram,
+    pins: &[Pin<'d, PIO1>; 5],
+) -> (Config<'d, PIO1>, u8) {
+    let loaded = common.load_program(&p.program);
+    let mut cfg = Config::default();
+    cfg.use_program(&loaded, &[]);
+    let at = |gpio: u8| usize::from(gpio - sd::CMD);
+    if let Some((base, count)) = p.out_pins {
+        let refs: [&Pin<'d, PIO1>; 5] = core::array::from_fn(|i| &pins[i]);
+        cfg.set_out_pins(&refs[at(base)..at(base) + usize::from(count)]);
+    }
+    if let Some((base, count)) = p.set_pins {
+        let refs: [&Pin<'d, PIO1>; 5] = core::array::from_fn(|i| &pins[i]);
+        cfg.set_set_pins(&refs[at(base)..at(base) + usize::from(count)]);
+    }
+    let refs: [&Pin<'d, PIO1>; 5] = core::array::from_fn(|i| &pins[i]);
+    cfg.set_in_pins(&refs[at(p.in_base)..]);
+    if let Some(pin) = p.jmp_pin {
+        cfg.set_jmp_pin(&pins[at(pin)]);
+    }
+    cfg.shift_in = shift(p.shift_in);
+    cfg.shift_out = shift(p.shift_out);
+    (cfg, loaded.origin)
+}
+
+fn pio() -> pac::pio::Pio {
+    pac::PIO1
+}
+
+/// `jmp addr`.
+const fn jmp(addr: u8) -> u16 {
+    addr as u16
+}
+
+fn dat0_high() -> bool {
+    pac::SIO.gpio_in(0).read() & 1 << sd::DAT0 != 0
+}
+
+/// Programs channel `ch` for `count` words from `from` to `to`, paced by
+/// `treq`, with byte swapping and chaining to `chain`, and starts it when
+/// `start`.
+#[allow(clippy::too_many_arguments)]
+fn dma_setup(
+    ch: usize,
+    from: u32,
+    to: u32,
+    count: usize,
+    incr_read: bool,
+    incr_write: bool,
+    treq: TreqSel,
+    bswap: bool,
+    chain: usize,
+    start: bool,
+) {
+    let p = pac::DMA.ch(ch);
+    p.read_addr().write_value(from);
+    p.write_addr().write_value(to);
+    #[cfg(feature = "rp2040")]
+    p.trans_count().write(|w| *w = count as u32);
+    #[cfg(feature = "rp2350")]
+    p.trans_count().write(|w| {
+        w.set_mode(0.into());
+        w.set_count(count as u32);
+    });
+    compiler_fence(Ordering::SeqCst);
+    let ctrl = |w: &mut pac::dma::regs::CtrlTrig| {
+        w.set_treq_sel(treq);
+        w.set_data_size(DataSize::SIZE_WORD);
+        w.set_incr_read(incr_read);
+        w.set_incr_write(incr_write);
+        w.set_bswap(bswap);
+        w.set_chain_to(chain as u8);
+        w.set_en(true);
+    };
+    if start {
+        p.ctrl_trig().write(ctrl);
+    } else {
+        p.al1_ctrl().write(|w| {
+            let mut c = pac::dma::regs::CtrlTrig(0);
+            ctrl(&mut c);
+            *w = c.0;
+        });
+    }
+    compiler_fence(Ordering::SeqCst);
+}
+
+fn dma_busy(ch: usize) -> bool {
+    pac::DMA.ch(ch).ctrl_trig().read().busy()
+}
+
+fn dma_abort(mask: u16) {
+    pac::DMA.chan_abort().write(|w| w.set_chan_abort(mask));
+    while (0..16).any(|ch| mask & 1 << ch != 0 && dma_busy(ch)) {}
+}
+
+fn treq_tx(sm: usize) -> TreqSel {
+    TreqSel::from(8 + sm as u8)
+}
+
+fn treq_rx(sm: usize) -> TreqSel {
+    TreqSel::from(12 + sm as u8)
+}
+
+fn timed_out(deadline: Instant) -> bool {
+    Instant::now() > deadline
+}
+
+impl<'d> Sdio<'d> {
+    pub fn new(
+        pio: Pio<'d, PIO1>,
+        slice: Peri<'d, PWM_SLICE5>,
+        p: SdPins<'d>,
+        dma: (Peri<'d, DMA_CH2>, Peri<'d, DMA_CH3>, Peri<'d, DMA_CH4>),
+    ) -> Self {
+        let Pio {
+            mut common,
+            sm0: mut cmd,
+            sm1: rx,
+            sm2: mut tx,
+            ..
+        } = pio;
+        let mut pins = [
+            common.make_pio_pin(p.cmd),
+            common.make_pio_pin(p.d0),
+            common.make_pio_pin(p.d1),
+            common.make_pio_pin(p.d2),
+            common.make_pio_pin(p.d3),
+        ];
+        for pin in pins.iter_mut() {
+            pin.set_pull(Pull::Up);
+        }
+        let mask = 0x1F << sd::CMD;
+        common.set_input_sync_bypass(mask, mask);
+        let (cmd_cfg, _) = configure(&mut common, &sd::cmd(), &pins);
+        let (rx_cfg, rx_origin) = configure(&mut common, &sd::data_rx(), &pins);
+        let (tx_cfg, _) = configure(&mut common, &sd::data_tx(), &pins);
+        cmd.set_config(&cmd_cfg);
+        tx.set_config(&tx_cfg);
+        {
+            let [c, d0, d1, d2, d3] = &pins;
+            cmd.set_pins(Level::High, &[c]);
+            cmd.set_pin_dirs(Direction::In, &[c]);
+            tx.set_pins(Level::High, &[d0, d1, d2, d3]);
+            tx.set_pin_dirs(Direction::In, &[d0, d1, d2, d3]);
+        }
+        let pwm = Pwm::new_output_a(slice, p.clk, pwm::Config::default());
+        // The state machines follow CLK through its pad input. Fast edges
+        // and 8 mA keep CLK, CMD and DAT clean at 25 MHz.
+        for gpio in sd::CLK..=sd::DAT0 + 3 {
+            pac::PADS_BANK0.gpio(usize::from(gpio)).modify(|w| {
+                w.set_ie(true);
+                w.set_slewfast(true);
+                w.set_drive(pac::pads::vals::Drive::_8M_A);
+            });
+        }
+        let mut sdio = Sdio {
+            _common: common,
+            cmd,
+            rx,
+            tx,
+            cmd_cfg,
+            rx_cfg,
+            tx_cfg,
+            rx_origin,
+            pwm,
+            _pins: pins,
+            sys_hz: embassy_rp::clocks::clk_sys_freq(),
+            divider: 1,
+            _dma: dma,
+        };
+        sdio.set_clock(spork_sd::card::IDENT_HZ, false);
+        sdio.cmd.set_enable(true);
+        sdio.tx.set_enable(true);
+        sdio
+    }
+
+    /// The clock divider of all three state machines.
+    fn apply_divider(&mut self) {
+        let d = FixedU32::from_num(self.divider);
+        self.cmd_cfg.clock_divider = d;
+        self.rx_cfg.clock_divider = d;
+        self.tx_cfg.clock_divider = d;
+        for sm in [CMD_SM, RX_SM, TX_SM] {
+            pio().sm(sm).clkdiv().write(|w| {
+                w.set_int(self.divider as u16);
+                w.set_frac(0);
+            });
+        }
+        pio().ctrl().modify(|w| w.set_clkdiv_restart(0b111));
+    }
+
+    /// Puts the command state machine back at its start, CMD released.
+    fn reset_cmd(&mut self) {
+        self.cmd.set_enable(false);
+        self.cmd.restart();
+        self.cmd.clear_fifos();
+        // SAFETY: a jump to the program's own start.
+        unsafe {
+            self.cmd.exec_instr(jmp(self.cmd_cfg_origin()));
+            // set pindirs, 0
+            self.cmd.exec_instr(0xE080);
+        }
+        self.cmd.set_enable(true);
+    }
+
+    fn cmd_cfg_origin(&self) -> u8 {
+        self.cmd_cfg.get_exec().wrap_bottom
+    }
+
+    fn reset_tx(&mut self) {
+        self.tx.set_enable(false);
+        self.tx.restart();
+        self.tx.clear_fifos();
+        let start = self.tx_cfg.get_exec().wrap_bottom;
+        // SAFETY: a jump to the program's start; `set pindirs, 0` releases
+        // DAT0–3.
+        unsafe {
+            self.tx.exec_instr(jmp(start));
+            self.tx.exec_instr(0xE080);
+        }
+        self.tx.set_enable(true);
+    }
+
+    /// Starts the receiver for data blocks or for a CRC status token.
+    fn start_rx(&mut self, status: bool) {
+        self.rx.set_enable(false);
+        let entry = self.rx_origin
+            + if status {
+                sd::RX_STATUS_ENTRY
+            } else {
+                sd::RX_DATA_ENTRY
+            };
+        let mut exec = self.rx_cfg.get_exec();
+        exec.wrap_bottom = entry;
+        // SAFETY: only the wrap bottom changes, to an entry of the program.
+        unsafe { self.rx_cfg.set_exec(exec) };
+        self.rx.set_config(&self.rx_cfg);
+        self.rx.restart();
+        self.rx.clear_fifos();
+        // Clear IRQ 0 of an earlier block.
+        pio().irq().write(|w| w.set_irq(1));
+        // SAFETY: a jump to an entry of the program.
+        unsafe { self.rx.exec_instr(jmp(entry)) };
+        self.rx.set_enable(true);
+    }
+
+    fn stop_rx(&mut self) {
+        self.rx.set_enable(false);
+    }
+
+    fn push(&mut self, sm: usize, w: u32, deadline: Instant) -> Result<(), BusError> {
+        while pio().fstat().read().txfull() & 1 << sm != 0 {
+            if timed_out(deadline) {
+                return Err(BusError::Timeout);
+            }
+        }
+        pio().txf(sm).write_value(w);
+        Ok(())
+    }
+
+    fn pull(&mut self, sm: usize, deadline: Instant) -> Result<u32, BusError> {
+        while pio().fstat().read().rxempty() & 1 << sm != 0 {
+            if timed_out(deadline) {
+                return Err(BusError::Timeout);
+            }
+        }
+        Ok(pio().rxf(sm).read())
+    }
+
+    fn wait_not_busy(&mut self) -> Result<(), BusError> {
+        let deadline = Instant::now() + BUSY_TIMEOUT;
+        while !dat0_high() {
+            if timed_out(deadline) {
+                return Err(BusError::Timeout);
+            }
+        }
+        Ok(())
+    }
+
+    fn command_sync(
+        &mut self,
+        frame: &[u8; 6],
+        resp: Resp,
+        out: &mut [u8; 17],
+    ) -> Result<(), BusError> {
+        let r = self.command_inner(frame, resp, out);
+        if r.is_err() {
+            let levels = pac::SIO.gpio_in(0).read();
+            let mut toggles = 0;
+            let mut last = levels & 1 << sd::CLK;
+            for _ in 0..1000 {
+                let now = pac::SIO.gpio_in(0).read() & 1 << sd::CLK;
+                toggles += u32::from(now != last);
+                last = now;
+            }
+            defmt::debug!(
+                "SD CMD{} timeout: pc {} (origin {}), CLK/CMD/DAT0 {}/{}/{}, {} CLK edges in 1000 reads, divider {}",
+                frame[0] & 0x3F,
+                pio().sm(CMD_SM).addr().read().addr(),
+                self.cmd_cfg_origin(),
+                (levels >> sd::CLK) & 1,
+                (levels >> sd::CMD) & 1,
+                (levels >> sd::DAT0) & 1,
+                toggles,
+                self.divider
+            );
+            self.reset_cmd();
+        }
+        r
+    }
+
+    fn command_inner(
+        &mut self,
+        frame: &[u8; 6],
+        resp: Resp,
+        out: &mut [u8; 17],
+    ) -> Result<(), BusError> {
+        let bits = resp.bits();
+        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        while pio().fstat().read().rxempty() & 1 << CMD_SM == 0 {
+            pio().rxf(CMD_SM).read();
+        }
+        for w in sd::cmd_words(frame, bits) {
+            self.push(CMD_SM, w, deadline)?;
+        }
+        if bits == 0 {
+            // Done when the machine stalls on the next command.
+            while pio().fstat().read().txempty() & 1 << CMD_SM == 0 {
+                if timed_out(deadline) {
+                    return Err(BusError::Timeout);
+                }
+            }
+            pio().fdebug().write(|w| w.set_txstall(1 << CMD_SM));
+            while pio().fdebug().read().txstall() & 1 << CMD_SM == 0 {
+                if timed_out(deadline) {
+                    return Err(BusError::Timeout);
+                }
+            }
+            return Ok(());
+        }
+        let mut words = [0u32; 5];
+        let n = (bits - 1).div_ceil(32);
+        for w in words.iter_mut().take(n) {
+            *w = self.pull(CMD_SM, deadline)?;
+        }
+        sd::cmd_response(&words[..n], bits, out);
+        Ok(())
+    }
+
+    fn read_sync(
+        &mut self,
+        frame: &[u8; 6],
+        out: &mut [u8; 17],
+        buf: &mut [u8],
+        block: usize,
+        stop: Option<(&[u8; 6], &mut [u8; 17])>,
+    ) -> Result<(), BusError> {
+        let blocks = buf.len() / block;
+        assert!(blocks <= MAX_BLOCKS && block % 4 == 0 && buf.len() == blocks * block);
+        let crcs = (&raw mut CRCS).cast::<u32>();
+        self.start_rx(false);
+        // SAFETY: the count word is only read by DMA while this call runs.
+        unsafe { COUNT_WORD = sd::block_nibbles(block) - 1 };
+        let rxf = pio().rxf(RX_SM).as_ptr() as u32;
+        let txf = pio().txf(RX_SM).as_ptr() as u32;
+        dma_setup(
+            COUNT,
+            (&raw const COUNT_WORD) as u32,
+            txf,
+            blocks,
+            false,
+            false,
+            treq_tx(RX_SM),
+            false,
+            COUNT,
+            true,
+        );
+        dma_setup(
+            CRC,
+            rxf,
+            crcs as u32,
+            2,
+            false,
+            true,
+            treq_rx(RX_SM),
+            true,
+            DATA,
+            false,
+        );
+        dma_setup(
+            DATA,
+            rxf,
+            buf.as_mut_ptr() as u32,
+            block / 4,
+            false,
+            true,
+            treq_rx(RX_SM),
+            true,
+            CRC,
+            true,
+        );
+
+        let mut r = self.command_sync(frame, Resp::Short, out);
+        if r.is_ok() {
+            let deadline = Instant::now() + READ_TIMEOUT * (blocks as u32).min(10);
+            let end = crcs as u32 + 8 * blocks as u32;
+            while pac::DMA.ch(CRC).write_addr().read() != end {
+                if timed_out(deadline) {
+                    r = Err(BusError::Timeout);
+                    break;
+                }
+            }
+        }
+        dma_abort(1 << DATA | 1 << CRC | 1 << COUNT);
+        self.stop_rx();
+        if let Some((f, o)) = stop {
+            self.command_sync(f, Resp::Short, o)?;
+            self.wait_not_busy()?;
+        }
+        r?;
+        compiler_fence(Ordering::SeqCst);
+        for (i, data) in buf.chunks(block).enumerate() {
+            // SAFETY: DMA has finished writing the CRC words.
+            let (hi, lo) = unsafe {
+                (
+                    crcs.add(2 * i).read_volatile(),
+                    crcs.add(2 * i + 1).read_volatile(),
+                )
+            };
+            let mut bytes = [0u8; 8];
+            bytes[..4].copy_from_slice(&hi.to_le_bytes());
+            bytes[4..].copy_from_slice(&lo.to_le_bytes());
+            if crc16x4(data) != u64::from_be_bytes(bytes) {
+                return Err(BusError::DataCrc);
+            }
+        }
+        Ok(())
+    }
+
+    fn write_sync(
+        &mut self,
+        frame: &[u8; 6],
+        out: &mut [u8; 17],
+        buf: &[u8],
+        block: usize,
+        stop: Option<(&[u8; 6], &mut [u8; 17])>,
+    ) -> Result<(), BusError> {
+        assert!(block % 4 == 0 && buf.len() % block == 0);
+        self.command_sync(frame, Resp::Short, out)?;
+        let status = u32::from_be_bytes([out[1], out[2], out[3], out[4]]);
+        if status & spork_sd::cmd::status::ERRORS != 0 {
+            return Err(BusError::Timeout);
+        }
+        let mut r = Ok(());
+        for data in buf.chunks(block) {
+            r = self.write_block(data);
+            if r.is_err() {
+                break;
+            }
+        }
+        if let Some((f, o)) = stop {
+            self.command_sync(f, Resp::Short, o)?;
+        }
+        self.wait_not_busy()?;
+        r
+    }
+
+    fn write_block(&mut self, data: &[u8]) -> Result<(), BusError> {
+        let crc = crc16x4(data);
+        self.wait_not_busy()?;
+        self.start_rx(true);
+        let deadline = Instant::now() + COMMAND_TIMEOUT;
+        self.push(RX_SM, 7, deadline)?;
+        self.push(TX_SM, sd::tx_count(data.len()), deadline)?;
+        self.push(TX_SM, sd::TX_LEAD, deadline)?;
+        let txf = pio().txf(TX_SM).as_ptr() as u32;
+        dma_setup(
+            DATA,
+            data.as_ptr() as u32,
+            txf,
+            data.len() / 4,
+            true,
+            false,
+            treq_tx(TX_SM),
+            true,
+            DATA,
+            true,
+        );
+        let mut r = Ok(0);
+        while dma_busy(DATA) {
+            if timed_out(deadline) {
+                r = Err(BusError::Timeout);
+                break;
+            }
+        }
+        if r.is_ok() {
+            r = self
+                .push(TX_SM, (crc >> 32) as u32, deadline)
+                .and_then(|_| self.push(TX_SM, crc as u32, deadline))
+                .and_then(|_| self.pull(RX_SM, deadline));
+        }
+        let word = match r {
+            Ok(w) => w,
+            Err(e) => {
+                dma_abort(1 << DATA);
+                self.stop_rx();
+                self.reset_tx();
+                return Err(e);
+            }
+        };
+        self.stop_rx();
+        let bit = |i: u32| (word >> (28 - 4 * i)) & 1;
+        let token = (bit(0) << 2 | bit(1) << 1 | bit(2)) as u8;
+        if token != 0b010 {
+            return Err(BusError::WriteRejected(token));
+        }
+        Ok(())
+    }
+}
+
+impl SdBus for Sdio<'_> {
+    fn set_clock(&mut self, hz: u32, high_speed: bool) -> u32 {
+        let hz = hz.max(1);
+        // The timing of both modes is described in `spork_pio::sd`.
+        let period = self.sys_hz.div_ceil(hz);
+        let (d, cycles) = if high_speed && period <= 12 {
+            (1, period.max(sd::HIGH_SPEED_CYCLES))
+        } else {
+            let d = self.sys_hz.div_ceil(sd::CYCLES_PER_CLOCK * hz);
+            (
+                d.max((self.sys_hz / 50_000_000).max(1)).min(13_000),
+                sd::CYCLES_PER_CLOCK,
+            )
+        };
+        self.divider = d;
+        let mut cfg = pwm::Config::default();
+        cfg.top = (cycles * d - 1) as u16;
+        cfg.compare_a = (sd::CYCLES_HIGH * d) as u16;
+        self.pwm.set_config(&cfg);
+        self.apply_divider();
+        self.sys_hz / (cycles * d)
+    }
+
+    async fn delay_ms(&mut self, ms: u32) {
+        Timer::after_millis(u64::from(ms)).await;
+    }
+
+    async fn command(
+        &mut self,
+        frame: &[u8; 6],
+        resp: Resp,
+        out: &mut [u8; 17],
+    ) -> Result<(), BusError> {
+        self.command_sync(frame, resp, out)
+    }
+
+    async fn read(
+        &mut self,
+        frame: &[u8; 6],
+        out: &mut [u8; 17],
+        buf: &mut [u8],
+        block: usize,
+        stop: Option<(&[u8; 6], &mut [u8; 17])>,
+    ) -> Result<(), BusError> {
+        self.read_sync(frame, out, buf, block, stop)
+    }
+
+    async fn write(
+        &mut self,
+        frame: &[u8; 6],
+        out: &mut [u8; 17],
+        buf: &[u8],
+        block: usize,
+        stop: Option<(&[u8; 6], &mut [u8; 17])>,
+    ) -> Result<(), BusError> {
+        self.write_sync(frame, out, buf, block, stop)
+    }
+}

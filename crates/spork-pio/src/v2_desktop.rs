@@ -93,6 +93,7 @@ pub mod target {
                 auto: true,
             },
             join_tx: false,
+            set_pins: None,
         }
     }
 
@@ -131,6 +132,7 @@ pub mod target {
                 auto: true,
             },
             join_tx: false,
+            set_pins: None,
         }
     }
 
@@ -164,6 +166,7 @@ pub mod target {
             },
             shift_out: Shift::DEFAULT,
             join_tx: false,
+            set_pins: None,
         }
     }
 
@@ -220,6 +223,7 @@ pub mod target {
                 auto: true,
             },
             join_tx: true,
+            set_pins: None,
         }
     }
 
@@ -249,6 +253,7 @@ pub mod target {
             shift_in: Shift::DEFAULT,
             shift_out: Shift::DEFAULT,
             join_tx: false,
+            set_pins: None,
         }
     }
 }

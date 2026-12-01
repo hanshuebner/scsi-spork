@@ -8,6 +8,7 @@ members = [
     "crates/spork-disk",
     "crates/spork-fs",
     "crates/spork-pio",
+    "crates/spork-sd",
     "crates/spork-tape",
     "firmware",
 ]
@@ -19,6 +20,7 @@ default-members = [
     "crates/spork-disk",
     "crates/spork-fs",
     "crates/spork-pio",
+    "crates/spork-sd",
     "crates/spork-tape",
 ]
 
@@ -34,7 +36,9 @@ scsi-core = { path = "crates/scsi-core" }
 scsi-target = { path = "crates/scsi-target" }
 spork-config = { path = "crates/spork-config" }
 spork-disk = { path = "crates/spork-disk" }
+spork-fs = { path = "crates/spork-fs" }
 spork-pio = { path = "crates/spork-pio" }
+spork-sd = { path = "crates/spork-sd" }
 defmt = "1.0"
 heapless = "0.9"
 embassy-futures = "0.1"

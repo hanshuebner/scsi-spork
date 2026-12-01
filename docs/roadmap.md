@@ -59,8 +59,18 @@ lands.
      order with long names and attributes, files mapped to extents with
      byte-offset reads and writes, discovery's `Fs` and the `ImageStore`s
      for files (read-only attribute, VHD data area) and `RAW:` ranges.
-   - Open: SDIO driver and its `BlockDevice` in the firmware; file
-     creation and deletion in `spork-fs` (image creation CFG-101, kiosk
+     `crates/spork-sd` (host-tested against a simulated card): CRCs,
+     commands, CID/CSD/SSR/CMD6, card initialization (PLT-051) with the
+     high-speed switch (PLT-054), block reads and writes. The 4-bit SDIO
+     programs in `spork-pio` (tested in `pio-sim` against a card model at
+     the pads) and the firmware driver on PIO1 with CLK from PWM: on the
+     v2 board a SanDisk 4 GB class-4 card initializes, switches to high
+     speed at 25 MHz and mounts as exFAT; reads of 32 KiB run at 9.8 MB/s.
+   - Open: high speed above 25 MHz (needs the CMD/DAT launch moved
+     relative to the clock); writes on hardware; the `BlockDevice` behind
+     the disk images and mounting at start-up in place of the RAM disk;
+     PLT-057/058 (no card, hot-plug); file creation and deletion in
+     `spork-fs` (image creation CFG-101, kiosk
      restore CFG-105, removing `CLEAR_ROM` and create command files); the
      CFG-008 settings log, the custom timing file (CFG-140).
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
