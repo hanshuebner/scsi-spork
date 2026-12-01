@@ -6,7 +6,7 @@
 | [block-and-optical.md](block-and-optical.md) | DSK-, CDR- | Disks, removable, MO, floppy, ROM drive, CD-ROM, audio |
 | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | TAP-, PRN-, NET-, TBX- | Tape (incl. Tandberg TDC 3820 and COPY), printer, network, Toolbox |
 | [platform-config-initiator.md](platform-config-initiator.md) | CFG-, PLT-, INI- | Configuration, boards and pin maps, SD, USB, logging, initiator mode |
-| [new-capabilities.md](new-capabilities.md) | BRD-, MIX-, TRC-, DIA-, TST-, WEB- | Mixed initiator/target, tracing, diagnostics, test suite, web server |
+| [new-capabilities.md](new-capabilities.md) | BRD-, MIX-, TRC-, DIA-, TST-, WEB-, SAS-, ACS- | Boards, mixed initiator/target, tracing, diagnostics, test suite, web server, SASI, Atari ACSI |
 | [open-questions.md](open-questions.md) | | Questions raised during implementation |
 
 The first four documents describe the behavior of the existing BlueSCSI

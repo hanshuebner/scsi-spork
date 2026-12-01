@@ -73,6 +73,12 @@ in `mixed-initiator-target.md`.
 - HW-41: WiFi through an RM2 module (CYW43439), wired like the Pico W
   (gSPI on four GPIOs), assembly-optional.
 - HW-42: I²S audio header for CD audio output.
+- HW-43: Atari ACSI through an adapter on the SCSI header: ACSI D0–D7 on the
+  data transceiver, A1, CS, R/W, ACK and RST on control receivers, IRQ and DRQ
+  on open-drain drivers, all at TTL levels with termination and TERMPWR off.
+  The adapter identifies itself to the firmware (strap read through the
+  expander) and is keyed or labeled so it is not mistaken for a SCSI cable.
+  The signal mapping is part of the board design.
 
 ## Power
 
