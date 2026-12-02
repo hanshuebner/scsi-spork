@@ -280,7 +280,8 @@ Questions raised while implementing, with the source that resolved them.
   Measured from the linker output (2026-12-02, RP2040 build with the
   WiFi web interface): static data 173,524 bytes (`.data` 7,196,
   `.bss` 165,304 with the 64 KiB region, `.uninit` 1,024), against
-  163,904 bytes before; the main stack has the remaining 88,620 bytes.
+  163,904 bytes before; with the hot path in RAM (OQ-WEB-15, 48,608
+  bytes) the main stack has the remaining 40,012 bytes.
   Core 1's stack is the 8 KiB of the two scratch banks. Everything of the
   WiFi link that grows with it lives in the region: the driver state, the
   network stack with four sockets, two HTTP workers' buffers (3 KiB
@@ -309,6 +310,19 @@ Questions raised while implementing, with the source that resolved them.
   of WiFi, since the measured RP2040 rates are limited by code running
   from the XIP cache, and measure with core 1 idle first to separate the
   two effects.
+  Implemented (2026-12-02): the RP2040 build runs 48,608 bytes of code
+  from RAM (`memory/rp2040.x`, section `.ram_text`, copied before RAM
+  initialization), with and without WiFi: the PHY's send and receive
+  loops, phase changes, synchronous bursts, parity and reset check; the
+  disk's READ and WRITE data phases; image, file and SD block reads and
+  writes with the SDIO command path and CRC; the DMA, PIO and timer
+  interrupt handlers, the executor's run loop, the timer queue and
+  `memcpy`/`memset`. The command dispatch, MESSAGE OUT and cluster
+  chaining run once per command and stay in the flash. The RAM comes from
+  the main stack's room, which keeps 40,012 bytes, outside the region of
+  BCF-48. TODO with a Pico on the rig: PLT-160 reads and writes of a
+  card image before and after the move, with core 1 idle; and on a Pico
+  W, the same with WiFi on and the page open (WEB-36).
 - OQ-WEB-16 (WEB-38, PLT-152): the CYW43439 gSPI program on PIO 0. The
   SCSI programs use about 23 of the 32 instructions, leaving 9; PIO 1 is
   full with the SDIO programs. TODO: count the exact instruction use of
