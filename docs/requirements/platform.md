@@ -239,15 +239,18 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 
 | Build | Base clock at boot |
 |---|---|
-| RP2040, all builds | 203.2 MHz |
-| Pico 2, Pico 2 W (non-audio) | 155.25 MHz |
+| RP2040, all builds | 200 MHz |
+| Pico 2, Pico 2 W (non-audio) | 150 MHz |
 | Pico 2 S/PDIF | 203.2 MHz |
 | Ultra, Ultra Wide | 155.25 MHz |
 
 - **PLT-041** `SpeedGrade` names are case-insensitive. An unknown name
   logs that it doesn't match any speed grade and uses `Default`. Every
   clock profile the firmware supports shall be selectable by a name. Grades
-  map to system clocks as follows ("–" means no reclock):
+  map to system clocks as follows ("–" means no reclock). Every clock
+  shall be reachable within the PLL limits of the chip's datasheet (reference
+  at least 5 MHz, VCO 750–1600 MHz on the RP2040); the 203.2 MHz entries are
+  open (OQ-PLT-14).
 
 | Grade | RP2040 | RP2350 (Pico 2 builds) | Ultra / Ultra Wide |
 |---|---|---|---|

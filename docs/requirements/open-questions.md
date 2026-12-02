@@ -293,7 +293,7 @@ Questions raised while implementing, with the source that resolved them.
   12 cycles (77 ns) and 256 KiB reads on the 2940UW drop from 12.5 to
   12.2 MB/s, while SD reads gain 3 % (25.9 MHz). At 150 MHz period 18 is
   exactly 11 cycles. Resolved: the RP2350 runs at 150 MHz; the RP2040 runs
-  at PLT-040's 203.2 MHz.
+  at 200 MHz (OQ-PLT-14).
 - OQ-PLT-13 (PLT-100): the USB product ID. The device uses VID 0x1209
   (pid.codes) with PID 0xA711; an application for a PID assigned to
   scsi-spork is pending. Once it is granted, PLT-100 names the assigned
@@ -306,6 +306,14 @@ recommendation is a measurement or a check are resolved by doing that check
 before implementing the affected requirement.
 
 ### OQ-TGT-1: INQUIRY padding to the allocation length
+- OQ-PLT-14 (PLT-040, PLT-041): 203.2 MHz from the 12 MHz crystal needs a
+  4 MHz PLL reference (VCO 1016 MHz, post dividers 5 and 1); the datasheet
+  minimum is 5 MHz, and no legal divider set reaches 203.2 MHz. The RP2040
+  base clock is 200 MHz (reference 12 MHz, VCO 1200 MHz, 1.15 V), measured
+  working on hardware 2026-12-02. Open: what `AudioSPDIF`, `AudioI2S` and
+  `Base203` map to; the audio work decides it from the sample-rate dividers
+  it needs. Recommendation: the nearest legal clock that gives the audio
+  dividers, or 200 MHz with fractional PIO dividers for the audio clock.
 - Document: target-core.md (TGT-98)
 - Question: INQUIRY returns exactly allocation-length bytes, zero-padded beyond the INQUIRY data. SCSI-2 8.2.5 ends the data phase at min(allocation length, available data). No host that needs the padding is known.
 - Options: a) return min(allocation length, data length) as the standard says; b) keep the zero padding for all hosts; c) pad only under a quirk once a host that needs it is identified.
