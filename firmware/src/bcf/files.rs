@@ -200,6 +200,19 @@ pub async fn reset(trigger: &str) -> ! {
 /// `spork-board-reset.done`, then the device restarts), a
 /// `spork-board-import.toml` is imported.
 pub async fn at_init(vol: &Volume, mut dev: SdHandle) {
+    // WEB-130: a save cut short leaves spork.new; without spork.toml it
+    // is the new file, beside one it is a leftover.
+    if cardfile::exists(vol, &mut dev, b"spork.new").await {
+        let r = if cardfile::exists(vol, &mut dev, b"spork.toml").await {
+            cardfile::remove(vol, &mut dev, b"spork.new").await
+        } else {
+            cardfile::rename(vol, &mut dev, b"spork.new", b"spork.toml").await
+        };
+        match r {
+            Ok(()) => log_info!("spork.new from an interrupted save handled"),
+            Err(e) => log_warn!("Handling spork.new failed: {:?}", e),
+        }
+    }
     if cardfile::exists(vol, &mut dev, RESET).await {
         // The file goes first, so the restart does not reset again.
         match cardfile::rename(vol, &mut dev, RESET, RESET_DONE).await {

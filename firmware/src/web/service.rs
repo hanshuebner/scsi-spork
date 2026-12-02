@@ -492,9 +492,16 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         }
         job => {
             let shared = card.shared();
-            let done = on_idle_stack(None, || block_on(card_job(shared, job, mb)));
+            let apply = matches!(job, Job::ConfigSave { apply: true, .. });
+            let answers = targets.ids.iter().fold(0u16, |m, &id| m | 1 << id);
+            let done = on_idle_stack(Some("Web card job"), || {
+                block_on(card_job(shared, job, mb, answers))
+            });
             if !done.error.is_empty() {
                 log_warn!("Web interface: {}", done.error);
+            } else if apply {
+                local().after_reload = Some(done);
+                return true;
             }
             done
         }
@@ -527,7 +534,24 @@ fn failed(error: &'static str) -> Done {
 
 type FsError = spork_fs::Error<<SdHandle as BlockDevice>::Error>;
 
-async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done {
+/// What ID `id` has on the bus, for the card model (WEB-104).
+fn present(id: u8, answers: u16) -> spork_config::card_form::Present<'static> {
+    let l = local();
+    let n = l.images.get(usize::from(id)).unwrap_or(&NO_IMAGE);
+    let ram = crate::bcf::board()
+        .ramdisk(crate::HW)
+        .is_some_and(|r| r.id == id);
+    let answers = answers & 1 << id != 0;
+    spork_config::card_form::Present {
+        answers,
+        path: &n.path,
+        by_name: n.source == Some(Origin::Name),
+        ram,
+        passthrough: answers && !ram && n.source.is_none() && n.path.is_empty(),
+    }
+}
+
+async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers: u16) -> Done {
     let mut dev = SdHandle(shared);
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return failed("no SD card");
@@ -546,6 +570,11 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done 
             Ok(None) => failed("no log.txt on the card"),
             Err(_) => failed("reading log.txt failed"),
         },
+        Job::ConfigGet(ConfigFile::Converted) => {
+            let mut done = super::form::card_converted(&vol, &mut dev, mb).await;
+            done.a = u64::from(exists(&vol, &mut dev, TOML).await) | 2;
+            done
+        }
         Job::ConfigGet(which) => {
             let toml = exists(&vol, &mut dev, TOML).await;
             let ini = exists(&vol, &mut dev, INI).await;
@@ -553,7 +582,7 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done 
                 ConfigFile::Toml => toml.then_some((TOML, 1)),
                 ConfigFile::Ini => ini.then_some((INI, 2)),
                 ConfigFile::Active if toml => Some((TOML, 1)),
-                ConfigFile::Active => ini.then_some((INI, 2)),
+                ConfigFile::Active | ConfigFile::Converted => ini.then_some((INI, 2)),
             };
             let mut done = Done {
                 a: u64::from(toml) | u64::from(ini) << 1,
@@ -563,25 +592,27 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done 
                 match read_tail(&vol, &mut dev, name, Some(0), mb).await {
                     Ok(Some((_, _, n))) => {
                         done.len = n;
-                        done.b = code;
+                        // The revision of spork.toml (WEB-116) above the
+                        // file's code.
+                        let rev = if name == TOML {
+                            super::form::revision(Some(&mb[..n]))
+                        } else {
+                            0
+                        };
+                        done.b = code | u64::from(rev) << 8;
                     }
                     _ => return failed("reading the configuration failed"),
                 }
             }
             done
         }
-        Job::ConfigPut { len } => {
-            match crate::cardfile::write(&vol, &mut dev, TOML, &mb[..len]).await {
-                Ok(()) => {
-                    log_info!("Web interface: spork.toml saved, {} bytes", len);
-                    Done::default()
-                }
-                Err(e) => {
-                    log_warn!("Writing spork.toml failed: {:?}", e);
-                    failed("writing spork.toml failed")
-                }
-            }
+        Job::ConfigCheck { len } => {
+            super::form::card_check(&vol, &mut dev, mb, len, &|id| present(id, answers)).await
         }
+        Job::ConfigSave { len, rev, .. } => {
+            super::form::card_save(&vol, &mut dev, mb, len, rev, &|id| present(id, answers)).await
+        }
+        Job::ConfigConvert => super::form::card_convert(&vol, &mut dev).await,
         Job::ConfigDelete => match vol.remove(&mut dev, TOML).await {
             Ok(()) | Err(spork_fs::Error::NotFound) => {
                 log_info!("Web interface: spork.toml removed");

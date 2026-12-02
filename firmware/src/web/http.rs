@@ -10,7 +10,12 @@
 //! - `GET /api/logfile[?offset=N]` `log.txt` from N, or its last 16 KiB;
 //! - `GET /api/config[?file=spork.toml|bluescsi.ini]` a configuration file,
 //!   the active one by default;
-//! - `PUT /api/config` stores the body as `spork.toml`;
+//! - `PUT /api/config?rev=N[&apply=1]` saves the body as `spork.toml`
+//!   when it has no errors and the file on the card has revision N
+//!   (WEB-116, WEB-128, WEB-130), and applies it;
+//! - `POST /api/config/check` applies operations to a working copy of
+//!   `spork.toml` and checks it (WEB-115, WEB-126);
+//! - `POST /api/config/convert` converts `bluescsi.ini` (SCF-4, WEB-140);
 //! - `DELETE /api/config` removes `spork.toml`;
 //! - `POST /api/reload` applies the configuration on the card;
 //! - `GET /api/board` the board configuration's working copy with its
@@ -657,6 +662,7 @@ async fn serve(
             let file = match query_value(req.query, "file") {
                 Some("spork.toml") => ConfigFile::Toml,
                 Some("bluescsi.ini") => ConfigFile::Ini,
+                Some("converted") => ConfigFile::Converted,
                 _ => ConfigFile::Active,
             };
             let _lock = MAILBOX_LOCK.lock().await;
@@ -672,7 +678,7 @@ async fn serve(
             let mut prefix = String::<160>::new();
             let _ = write!(
                 prefix,
-                "\"source\":\"{}\",\"file\":{},\"toml\":{},\"ini\":{},\"max_bytes\":{},",
+                "\"source\":\"{}\",\"file\":{},\"toml\":{},\"ini\":{},\"max_bytes\":{},\"rev\":{},",
                 if toml {
                     "spork.toml"
                 } else if ini {
@@ -680,53 +686,39 @@ async fn serve(
                 } else {
                     "defaults"
                 },
-                match done.b {
+                match done.b & 0xff {
                     1 => "\"spork.toml\"",
                     2 => "\"bluescsi.ini\"",
                     _ => "null",
                 },
                 toml,
                 ini,
-                MAILBOX_BYTES
+                MAILBOX_BYTES,
+                done.b >> 8
             );
             respond_text(sock, &prefix, &mb[..done.len]).await?;
         }
         ("PUT" | "POST", "/api/config") => {
-            let len = req.content_length;
-            if len > MAILBOX_BYTES {
-                json_error(
-                    sock,
-                    "413 Content Too Large",
-                    "spork.toml is limited to 16 KiB",
-                )
-                .await?;
-                return Ok(what);
-            }
+            let rev = query_value(req.query, "rev")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let apply = query_value(req.query, "apply") == Some("1");
             let _lock = MAILBOX_LOCK.lock().await;
-            // SAFETY: the lock is held and no job is in flight until
-            // `run_job`, after the last use of `mb`.
-            let mb = unsafe { mailbox() };
-            let mut got = body_have.len().min(len);
-            mb[..got].copy_from_slice(&body_have[..got]);
-            while got < len {
-                let n = read(sock, &mut mb[got..len], IO_TIMEOUT).await?;
-                if n == 0 {
-                    return Err("body cut short");
-                }
-                got += n;
-            }
-            let done = run_job(Job::ConfigPut { len }).await;
-            if !done.error.is_empty() {
-                json_error(sock, "500 Internal Server Error", done.error).await?;
-            } else {
-                let mut b = String::<128>::new();
-                let _ = write!(
-                    b,
-                    "{{\"saved\":true,\"bytes\":{len},\"validated\":false,\"diagnostics\":[]}}"
-                );
-                respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
-            }
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::ConfigSave { len, rev, apply }).await;
+            answer_job(sock, done, "409 Conflict").await?;
             let _ = write!(what, " {len} bytes");
+        }
+        ("POST", "/api/config/check") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::ConfigCheck { len }).await;
+            answer_job(sock, done, "400 Bad Request").await?;
+        }
+        ("POST", "/api/config/convert") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::ConfigConvert).await;
+            answer_job(sock, done, "409 Conflict").await?;
         }
         ("DELETE", "/api/config") => {
             let _lock = MAILBOX_LOCK.lock().await;

@@ -250,6 +250,15 @@ impl TrimStart for [u8] {
     }
 }
 
+/// `b` without trailing spaces and NULs.
+pub fn trim_end(b: &[u8]) -> &[u8] {
+    let n = b
+        .iter()
+        .rposition(|&c| c != b' ' && c != 0)
+        .map_or(0, |i| i + 1);
+    &b[..n]
+}
+
 /// The line of the first `key` in `[table]` of `text`.
 pub fn find_line(text: &[u8], table: &[u8], key: &[u8]) -> Option<u32> {
     let mut current: &[u8] = b"";
@@ -306,6 +315,15 @@ pub enum Problem<'a> {
     RamDiskClamped(u32),
     /// The RAM disk and the passthrough have one ID (BCF-46).
     RamDiskPassthroughId(u8),
+    /// One image file at two IDs (WEB-126): the path and the other ID.
+    SameImage(&'a [u8], u8),
+    /// An image for the RAM disk's ID (BCF-33).
+    RamDiskImage(u8),
+    /// A device at the initiator's own ID in initiator mode (WEB-126).
+    InitiatorId(u8),
+    /// An image path, list entry or directory that is not on the card
+    /// (WEB-126).
+    Missing(&'a [u8]),
 }
 
 impl Severity {
@@ -589,6 +607,45 @@ impl<'a> Message<'a> {
                     ": the RAM disk has this ID too; the RAM disk keeps it and the whole card is not presented"
                 );
             }
+            Problem::SameImage(path, other) => {
+                return pieces!(
+                    f,
+                    { At(p.table, p.key) },
+                    ": ",
+                    { Bytes(path) },
+                    " is the image of [device.",
+                    { other },
+                    "] too; one image file serves one ID"
+                );
+            }
+            Problem::RamDiskImage(id) => {
+                return pieces!(
+                    f,
+                    { At(p.table, p.key) },
+                    ": SCSI ID ",
+                    { id },
+                    " is the RAM disk's (board configuration); this image is skipped"
+                );
+            }
+            Problem::InitiatorId(id) => {
+                return pieces!(
+                    f,
+                    "[device.",
+                    { id },
+                    "]: in initiator mode the board itself has SCSI ID ",
+                    { id },
+                    "; this device is not presented"
+                );
+            }
+            Problem::Missing(path) => {
+                return pieces!(
+                    f,
+                    { At(p.table, p.key) },
+                    ": ",
+                    { Bytes(path) },
+                    " is not on the SD card"
+                );
+            }
         };
         use Diagnostic::*;
         match d {
@@ -668,6 +725,7 @@ impl<'a> Message<'a> {
             Problem::SharedRam(_) => (b"wifi", b"ssid"),
             Problem::RamDiskClamped(_) => (b"ramdisk", b"size"),
             Problem::RamDiskPassthroughId(_) => (b"passthrough", b"id"),
+            Problem::InitiatorId(_) => (p.table, b"type"),
             Problem::Diag(Diagnostic::IncompleteStaticAddress) => (b"web", b"wifi-address"),
             Problem::Diag(Diagnostic::Syntax(_) | Diagnostic::UnknownTable { .. }) => (b"", b""),
             _ => (p.table, p.key),
@@ -721,6 +779,73 @@ fn line_of(d: &Diagnostic<'_>, ctx: &Ctx<'_>) -> Option<u32> {
         Diagnostic::InvalidWifiMac(_) => find_line(ctx.text, b"wifi", b"mac-address"),
         _ => None,
     }
+}
+
+// ---------------------------------------------------------------------
+// The card configuration (WEB-126).
+
+/// Checks the card configuration parsed in `doc` (WEB-126): the parser's
+/// messages and the conditions across keys: one image at two IDs, an
+/// image at the RAM disk's ID (BCF-33), a device at the initiator's ID.
+/// `text` is the unparsed text for the messages' places. Returns the
+/// settings; each message goes to `each`.
+pub fn check_card<'a>(
+    doc: &crate::toml::Document<'a>,
+    text: &[u8],
+    board: crate::settings::Board,
+    bcf: &'a BoardConfig,
+    hw: Hw,
+    mut each: impl FnMut(Message<'a>),
+) -> crate::Settings<'a> {
+    let ctx = Ctx {
+        text,
+        board: false,
+        ids: board.ids,
+    };
+    let s = crate::Settings::from_toml_with(doc, board, bcf, hw, |d| {
+        if !matches!(d, Diagnostic::UsingSystemPreset(_)) {
+            each(Message::of(d, &ctx));
+        }
+    });
+    let line_of = |id: u8, key: &[u8]| {
+        let mut t = heapless::String::<12>::new();
+        let _ = pieces!(&mut t, "device.", { id });
+        find_line(text, t.as_bytes(), key)
+    };
+    let image_line = |id: u8| line_of(id, b"image").or_else(|| line_of(id, b"images"));
+    for id in 0..board.ids {
+        let d = &s.devices[usize::from(id)];
+        let Some(first) = d.images[0] else { continue };
+        let Some(line) = image_line(id) else { continue };
+        if let Some(other) = (0..id).find(|&o| s.devices[usize::from(o)].images[0] == Some(first)) {
+            each(Message {
+                severity: Severity::Warning,
+                line,
+                col: 1,
+                diag: Problem::SameImage(first, other),
+            });
+        }
+        if bcf.ramdisk(hw).is_some_and(|r| r.id == id) {
+            each(Message {
+                severity: Severity::Warning,
+                line,
+                col: 1,
+                diag: Problem::RamDiskImage(id),
+            });
+        }
+    }
+    let ini = s.system.initiator;
+    if ini.mode
+        && let Some(line) = line_of(ini.id, b"type").or_else(|| image_line(ini.id))
+    {
+        each(Message {
+            severity: Severity::Warning,
+            line,
+            col: 1,
+            diag: Problem::InitiatorId(ini.id),
+        });
+    }
+    s
 }
 
 // ---------------------------------------------------------------------

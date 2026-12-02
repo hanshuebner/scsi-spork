@@ -182,17 +182,21 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
   <div class="card">
     <div class="fhead">
       <h2>SD card</h2>
-      <span class="state" id="cfgSrc"></span>
+      <span class="state" id="cState"></span>
       <span class="grow" style="flex:1"></span>
-      <button id="cfgShowIni" hidden>Show bluescsi.ini</button>
-      <button id="cfgRevert">Discard</button>
-      <button id="cfgSave">Save</button>
-      <button class="primary" id="cfgApply">Save and apply</button>
+      <button class="link" id="cText">Edit as text</button>
+      <button id="cDiscard">Discard</button>
+      <button id="cSave">Save</button>
+      <button class="primary" id="cApply">Save and apply</button>
     </div>
-    <p class="note">Stored on the SD card as <span class="mono">spork.toml</span>.</p>
-    <p class="note" id="msg"></p>
+    <p class="note">Stored on the SD card as <span class="mono">spork.toml</span>; it describes the devices and the host system.</p>
+    <div id="cResult"></div>
   </div>
-  <textarea id="cfgText" spellcheck="false" autocomplete="off"></textarea>
+  <ul class="msgs" id="cMsgs"></ul>
+  <div id="cForm"></div>
+  <div id="cTextView" hidden>
+    <div class="editor"><pre id="cGutter"></pre><textarea id="cTextArea" spellcheck="false" autocomplete="off"></textarea></div>
+  </div>
 </section>
 
 <section id="log">
@@ -386,6 +390,12 @@ function plain(v) {
   if (v[0] === "'") return v.slice(1, -1);
   return v;
 }
+// A value as its field shows it: lists as comma-separated items.
+function shown(f, v) {
+  if (v == null) return "";
+  if (v[0] === "[") { try { return JSON.parse(v.replace(/'/g, '"')).join(", "); } catch (e) { return v; } }
+  return plain(v);
+}
 // The TOML value text of an input for an operation (WEB-115): strings in
 // quotes, names in lower case, sizes and durations with the unit typed.
 function tomlValue(f, raw) {
@@ -446,10 +456,11 @@ const SRC = {default: "built-in default", board: "board", card: "from the SD car
 function fieldHtml(f, m, opt) {
   const id = "f-" + opt.prefix + f.t + "-" + f.k;
   const set = m && m.v != null;
-  const eff = m ? plain(m.e) : "";
+  const eff = m ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
   let ph = m && m.src === "card" ? `overridden by ${m.cf || "spork.toml"} line ${m.cl}`
-    : m && m.src === "default" ? (eff ? eff + " (built-in default)" : "not set") : "";
-  const val = set ? plain(m.v) : "";
+    : m && m.srcLabel ? (eff ? `${eff} (${m.srcLabel})` : m.srcLabel)
+    : (!m || m.src === "default") ? (eff ? eff + " (built-in default)" : "not set") : "";
+  const val = set ? shown(f, m.v) : "";
   let input;
   const dis = opt.disabled ? " disabled" : "";
   if (f.sec) {
@@ -474,7 +485,7 @@ function fieldHtml(f, m, opt) {
       (f.u && f.u !== "bytes" ? `<span class="dim">${esc(f.u)}</span>` : "");
   }
   const reset = set && !opt.disabled && !f.sec ? `<button class="link" data-unset="${esc(f.t + "." + f.k)}" title="Remove the key; the default applies">reset</button>` : "";
-  const src = m ? (m.src === "card" ? `<span class="badge card">card line ${m.cl}</span>` : set ? `<span class="badge board">set</span>` : `<span class="badge">${esc(SRC[m.src] || m.src)}</span>`) : "";
+  const src = m ? (m.src === "card" ? `<span class="badge card">card line ${m.cl}</span>` : set ? `<span class="badge board">set</span>` : `<span class="badge">${esc(m.srcLabel || SRC[m.src] || m.src)}</span>`) : "";
   const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
   return `<div class="fld${set ? " set" : ""}${(opt.msgs || []).some((x) => x.sev === "e") ? " err" : ""}" data-k="${esc(f.t + "." + f.k)}">
     <label for="${id}">${esc(f.l)}${src}</label><div class="in">${input}${reset}</div>
@@ -621,8 +632,21 @@ function applyGroups(schema, keys) {
   }
   return g;
 }
-const messageList = (msgs, textView) => (msgs || []).map((m) =>
-  `<li class="${m.sev}">${textView && m.line ? `<a data-line="${m.line}" data-col="${m.col}">${esc(m.m)}</a>` : esc(m.m)}</li>`).join("");
+// Messages with their line; unknown keys get actions to rename to the
+// closest known name or remove (WEB-112).
+function messageList(msgs, textView, actions) {
+  return (msgs || []).map((m) => {
+    const text = m.line ? `<a data-line="${m.line}" data-col="${m.col}">${esc(m.m)}</a>` : esc(m.m);
+    let act = "";
+    const unknown = /: unknown key, ignored(?: \(did you mean ([\w-]+)\?\))?$/.exec(m.m);
+    if (actions && unknown && m.k) {
+      const v = (/= (.*)$/.exec((card && card.text.split("\n")[m.line - 1]) || "") || [])[1] || "";
+      if (unknown[1]) act += ` <button class="link" data-rename='${esc(JSON.stringify([m.t, m.k, v.replace(/\s+#.*$/, ""), unknown[1]]))}'>rename to ${esc(unknown[1])}</button>`;
+      act += ` <button class="link" data-remove='${esc(JSON.stringify([m.t, m.k]))}'>remove</button>`;
+    }
+    return `<li class="${m.sev}">${textView || m.line ? text : esc(m.m)}${act}</li>`;
+  }).join("");
+}
 // Line numbers with the lines that have messages marked (WEB-121).
 function gutter(text, msgs) {
   const bad = new Set((msgs || []).map((m) => m.line));
@@ -634,7 +658,7 @@ function gutter(text, msgs) {
 const $ = (id) => document.getElementById(id);
 let tab = "status", logSub = "ram", status = null, bootSeen = null, gen = null, busy = false;
 let connected = false, lastOk = null, misses = 0, base = "", deviceIp = null;
-let logPos = 0, cfgLoaded = false, cfg = null, cfgDirty = false, schema = null;
+let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
 
 // Every request ends after `ms` (WEB-62): a request on a link that is gone
 // gets no answer and no error otherwise.
@@ -685,7 +709,7 @@ function restarted() {
   $("notice").hidden = false;
   $("noticeOk").onclick = () => { $("notice").hidden = true; };
   if (tab === "log") loadLog(true);
-  if (cfgLoaded && !cfgDirty) loadConfig();
+  if (cfgLoaded && !cardDirty()) loadConfig();
   if (!boardDirty()) loadBoard();
 }
 
@@ -710,7 +734,6 @@ function renderStatus(s) {
   $("devs").innerHTML = deviceRows(s);
   $("diag").innerHTML = diagRows(s);
   document.querySelector('nav a[data-tab="card"]').classList.toggle("off", !hasCard());
-  cfgButtons();
 }
 // WEB-75: without a card the SD card tab cannot be selected; its edits
 // stay in the page and are offered again when a card returns.
@@ -720,10 +743,10 @@ function cardChanged(before, s) {
   if (!is) {
     if (tab === "card") {
       location.hash = "#status";
-      note("SD card removed" + (cfgDirty ? "; your unsaved edits of the SD card tab are kept." : "."));
+      note("SD card removed" + (cardDirty() ? "; your unsaved edits of the SD card tab are kept." : "."));
     }
   } else {
-    if (cfgDirty) note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's file.");
+    if (cardDirty()) { cardReinserted = true; note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's file."); }
     else if (cfgLoaded) loadConfig();
   }
   if (tab === "log" && logSub === "file") loadLog(true);
@@ -796,7 +819,7 @@ function show(hash) {
     loadLog(true);
   }
   if (t === "board") { loadSchema().then(() => { if (!board || !boardDirty()) loadBoard(); else renderBoard(); }); }
-  if (t === "card" && !cfgLoaded) loadConfig();
+  if (t === "card") loadSchema().then(() => { if (cardReinserted) compareReinserted(); else if (!cfgLoaded) loadConfig(); else renderCard(); });
   if (t === "status" && connected) loadStatus().catch(fail);
   if (!again) rewatch();
 }
@@ -1057,74 +1080,330 @@ async function readLog(fresh) {
   if ($("follow").checked) pre.scrollTop = pre.scrollHeight;
 }
 
-// ---- SD card tab ----
-const TEMPLATE = `# spork.toml: scsi-spork configuration (SD card root).
-# With this file present, bluescsi.ini is ignored.
+// ---- SD card tab (WEB-103 to WEB-143) ----
+// Sources of card values as the form names them (WEB-107).
+const CSRC = {device: "set", defaults: "from [defaults]", system: "from [system]", "system-preset": "from the system preset",
+  name: "from the file name", board: "board", default: "built-in default"};
+const DEVICE_WORDS = {fixed: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM drive", floppy: "Floppy drive",
+  mo: "Magneto-optical drive", tape: "Tape drive", network: "Network adapter", zip100: "Zip 100",
+  "amiga-network": "Amiga network adapter", printer: "Printer"};
+const STATE_WORDS = {unused: "not used", configured: "configured", name: "found by file name", ram: "RAM disk (board)",
+  passthrough: "whole SD card (passthrough)"};
+const SYSTEM_GROUPS = [["preset", "System preset"], ["bus", "Bus"], ["images", "Image discovery"], ["logging", "Logging"],
+  ["led", "LED"], ["usb", "USB mass storage"], ["speed", "Speed grade"], ["audio", "CD audio"], ["rom", "ROM drive"], ["misc", "Other"]];
+// The model of one scope: key → {v, line, e, src, srcLabel}.
+function scopeModel(model, table, eff, presetName) {
+  const m = {};
+  for (const [t, k, v, line] of model.set || []) {
+    if (t !== table) continue;
+    const key = k === "image" && table !== "system" ? "image" : k;
+    m[key] = {v, line, e: v, src: "device"};
+  }
+  for (const [k, v, src] of eff || []) {
+    if (k === "images" && m.image) continue;
+    const cur = m[k] || {};
+    m[k] = Object.assign({e: v, src, srcLabel: src === "preset" ? "from preset " + presetName : CSRC[src] || src}, cur.v != null ? {v: cur.v, line: cur.line, src: "device"} : {});
+  }
+  return m;
+}
+const deviceFields = (schema) => schema.fields.filter((f) => f.t === "device");
+// Which device fields a panel shows for its effective type (WEB-104).
+const fitsType = (f, type) => !f.dev || f.dev.includes(type);
+// Quirk editor, three states per quirk in a device scope (WEB-110).
+function quirkEditor(schema, scope, setValue, effective, isSystem) {
+  const names = (setValue ? JSON.parse(setValue.replace(/'/g, '"')) : []);
+  const added = new Set(names.filter((n) => n[0] !== "-")), removed = new Set(names.filter((n) => n[0] === "-").map((n) => n.slice(1)));
+  const prof = Object.fromEntries(schema.profiles);
+  const expand = (s) => [...s].flatMap((n) => prof[n] || [n]);
+  const on = new Set(expand(added)), off = new Set(expand(removed));
+  const eff = new Set(effective || []);
+  const rows = schema.profiles.map(([p, qs]) => `<div class="qrow"><b>${esc(p)}</b> ` + qs.map((q) => {
+    const bus = schema.bus.includes(q);
+    if (isSystem) return `<label class="chk"><input type="checkbox" data-quirk="${esc(q)}"${eff.has(q) ? " checked" : ""}> ${esc(q)}</label>`;
+    const st = on.has(q) ? "add" : off.has(q) ? "remove" : "";
+    return `<label class="chk" title="${bus ? "acts on the bus: only in [system]" : ""}">${esc(q)}
+      <select data-quirk="${esc(q)}"${bus ? " disabled" : ""}><option value=""${st ? "" : " selected"}>inherited (${eff.has(q) ? "on" : "off"})</option>
+      <option value="add"${st === "add" ? " selected" : ""}>on</option><option value="remove"${st === "remove" ? " selected" : ""}>off</option></select></label>`;
+  }).join(" ") + "</div>").join("");
+  return `<div class="quirks" data-scope="${esc(scope)}"><div class="help">Effective: ${esc([...eff].join(", ") || "none")}</div>${rows}</div>`;
+}
+// The shortest quirks array for a chosen set (WEB-110): whole profiles by
+// name, the rest by quirk.
+function quirkArray(schema, chosen) {
+  const left = new Set(chosen), out = [];
+  for (const [p, qs] of schema.profiles) if (qs.every((q) => left.has(q))) { out.push(p); qs.forEach((q) => left.delete(q)); }
+  return out.concat([...left]);
+}
+function devicePanel(schema, c, d, ids, dirty) {
+  const table = "device." + d.id;
+  const m = scopeModel(c.model, table, d.eff, d.preset);
+  const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
+  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC};
+  const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table}));
+  const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}));
+  const pick = (g) => fs.filter((f) => f.g === g && !f.adv && fitsType(f, d.type) && f.k !== "quirks").map(one).join("");
+  const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board">RAM disk settings</a></p>'
+    : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + pick("image")
+    : pick("image");
+  const adv = fs.filter((f) => (f.adv || f.g === "advanced") && fitsType(f, d.type)).map(one).join("");
+  const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
+  const head = `ID ${d.id} · ${esc(STATE_WORDS[d.state] || d.state)}${d.state === "unused" ? "" : ` · ${esc(DEVICE_WORDS[d.type] || d.type)}, <span class="mono inq">${reports}</span>${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
+  return `<details class="card dev" data-id="${d.id}"${d.state !== "unused" ? " open" : ""}><summary>${head}</summary>${image}
+    <div class="fields">${pick("type")}${pick("identity")}${pick("removable")}${pick("cdrom")}${pick("tape")}${pick("geometry")}</div>
+    <details><summary>Quirks</summary>${quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false)}</details>
+    ${adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : ""}</details>`;
+}
+function renderCardForm(schema, c, status) {
+  const ids = (status && status.bus && status.bus.ids) || 8;
+  const before = c.before || {};
+  const html = [];
+  if (c.readonly) html.push(`<div class="card alert"><p>This configuration comes from bluescsi.ini. Convert it to spork.toml to edit it.</p>
+    <p><button class="primary" id="cConvert">Convert to spork.toml</button></p></div>`);
+  else if (c.ini) html.push('<p class="note">bluescsi.ini is on the card and is ignored. <button class="link" id="cShowIni">Show it</button></p>');
+  html.push('<h2 class="sect">Devices</h2>');
+  for (const d of c.model.devices || []) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d)));
+  // Defaults for all devices (WEB-105).
+  const dm = scopeModel(c.model, "defaults", [], "");
+  const dfs = deviceFields(schema).filter((f) => f.g !== "image").map((f) => Object.assign({}, f, {t: "defaults"}));
+  const {per} = splitMessages(c.messages, new Set(schema.fields.map((f) => (f.t === "device" ? "defaults" : f.t) + "." + f.k)));
+  const opt = {prefix: "cd", ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC};
+  const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k]}));
+  html.push(`<details class="card"><summary>Defaults for all devices</summary><div class="fields">${dfs.filter((f) => !f.adv && f.k !== "quirks").map(one(dm)).join("")}</div>
+    <details><summary>Quirks</summary>${quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, [], false)}</details>
+    <details><summary>Advanced</summary><div class="fields">${dfs.filter((f) => f.adv).map(one(dm)).join("")}</div></details></details>`);
+  // System (WEB-106) with its quirks (WEB-110).
+  const sm = scopeModel(c.model, "system", c.model.system, c.model.preset);
+  const sfs = schema.fields.filter((f) => f.t === "system" && f.s !== "b");
+  const groups = SYSTEM_GROUPS.map(([g, title]) => {
+    const fs = sfs.filter((f) => f.g === g && f.k !== "quirks");
+    const basic = fs.filter((f) => !f.adv).map(one(sm)).join(""), adv = fs.filter((f) => f.adv).map(one(sm)).join("");
+    return basic || adv ? `<h3>${esc(title)}</h3><div class="fields">${basic}</div>${adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : ""}` : "";
+  }).join("");
+  const sysQuirks = sm.quirks ? JSON.parse(plain(JSON.stringify(sm.quirks.e)) || "[]") : ["apple-identity", "apple-mode-page", "apple-cd-audio", "apple-image-check"];
+  html.push(`<div class="card"><h2>System</h2>${groups}<h3>Quirks</h3>${quirkEditor(schema, "system", null, sysQuirks, true)}</div>`);
+  for (const [t, title] of [["initiator", "Initiator"], ["wifi", "WiFi (used while the board has no network)"], ["timing", "Timing"]]) {
+    const m = scopeModel(c.model, t, [], "");
+    const fs = schema.fields.filter((f) => f.t === t && f.s === "c");
+    html.push(`<details class="card"><summary>${esc(title)}</summary><div class="fields">${fs.map(one(m)).join("")}</div></details>`);
+  }
+  return html.join("");
+}
+// Keys whose value differs between two set lists (WEB-117).
+function changedSet(a, b) {
+  const key = (x) => x[0] + "." + x[1];
+  const va = new Map((a || []).map((x) => [key(x), x[2]])), vb = new Map((b || []).map((x) => [key(x), x[2]]));
+  return [...new Set([...va.keys(), ...vb.keys()])].filter((k) => va.get(k) !== vb.get(k));
+}
 
-[system]
-
-[device.4]
-`;
-function cfgButtons() {
-  const off = !hasCard();
-  ["cfgSave", "cfgApply", "cfgRevert"].forEach((b) => { $(b).disabled = off; });
-  $("nCard").hidden = !cfgDirty; $("nCard").textContent = cfgDirty ? 1 : "";
+let card = null, cardSaved = null, cardTextView = false, cOps = [], cOpsLog = [], cTimer = null, cBusy = Promise.resolve();
+const cardDirty = () => !!card && !!cardSaved && !card.readonly && (card.text !== cardSaved.text || cOps.length > 0);
+function newFileText() {
+  const v = status && status.firmware ? status.firmware.version : "";
+  return `# spork.toml: scsi-spork configuration (SD card root), written by firmware ${v}.\n# With this file present, bluescsi.ini is ignored.\n`;
 }
-function setMsg(t, cls) { $("msg").className = "note " + (cls || ""); $("msg").textContent = t; }
-async function loadConfig(file) {
-  if (!hasCard()) { cfgButtons(); return; }
-  setMsg("Reading from the card…");
-  let j;
-  try { j = await api("/api/config" + (file ? "?file=" + file : "")); } catch (e) { fail(); setMsg("Not connected.", "bad"); return; }
-  if (j.error) { setMsg(j.error, "bad"); return; }
-  cfg = j; cfgLoaded = true; cfgDirty = false; cfgButtons();
-  const cfgText = $("cfgText");
-  const src = `Active: <span class="mono">${esc(j.source)}</span>`;
-  if (j.file === "bluescsi.ini") {
-    $("cfgSrc").innerHTML = src + ` · showing <span class="mono">bluescsi.ini</span> (read-only)`;
-    cfgText.value = j.text; cfgText.readOnly = true;
-    $("cfgShowIni").hidden = false; $("cfgShowIni").textContent = "Edit spork.toml";
-    $("cfgShowIni").onclick = () => newToml();
-    setMsg("The configuration comes from bluescsi.ini. Saving a spork.toml makes it the configuration; bluescsi.ini stays on the card unchanged.");
-  } else if (j.file === "spork.toml") {
-    $("cfgSrc").innerHTML = src + ` · editing <span class="mono">spork.toml</span>`;
-    cfgText.value = j.text; cfgText.readOnly = false;
-    $("cfgShowIni").hidden = !j.ini; $("cfgShowIni").textContent = "Show bluescsi.ini";
-    $("cfgShowIni").onclick = () => loadConfig("bluescsi.ini");
-    setMsg(`${bytes(j.text.length)} read.`);
-  } else { newToml(); }
-}
-function newToml() {
-  $("cfgSrc").innerHTML = `Active: <span class="mono">${esc(cfg.source)}</span> · new <span class="mono">spork.toml</span>`;
-  const cfgText = $("cfgText");
-  cfgText.readOnly = false; cfgText.value = TEMPLATE; cfgDirty = true; cfgButtons();
-  $("cfgShowIni").hidden = !cfg.ini; $("cfgShowIni").textContent = "Show bluescsi.ini";
-  $("cfgShowIni").onclick = () => loadConfig("bluescsi.ini");
-  setMsg("No spork.toml on the card yet; this text is not saved.");
-}
-async function save(apply) {
-  const cfgText = $("cfgText");
-  if (cfgText.readOnly) { setMsg("Switch to spork.toml to edit.", "warn"); return; }
-  const body = enc.encode(cfgText.value);
-  if (body.length > 16384) { setMsg(`${bytes(body.length)} is more than 16 KiB.`, "bad"); return; }
-  ["cfgSave", "cfgApply"].forEach((b) => { $(b).disabled = true; });
+async function loadConfig() {
+  if (!hasCard()) return;
+  $("cState").textContent = "Reading from the card…";
   try {
-    setMsg("Saving…");
-    const j = await api("/api/config", {method: "PUT", body, headers: {"Content-Type": "text/plain"}});
-    if (j.error) { setMsg("Not saved: " + j.error, "bad"); return; }
-    cfgDirty = false;
-    let t = `Saved ${bytes(j.bytes)} to spork.toml.`;
-    if (!j.validated) t += " (This firmware stores the file without checking it; the log shows what the settings parser reports.)";
-    if (apply) {
-      setMsg(t + " Applying…");
-      const r = await api("/api/reload", {method: "POST"}, 30000);
-      t += r.error ? " Applying failed: " + r.error : ` Applied: ${plural(r.targets, "device")} on the bus.`;
+    const j = await api("/api/config");
+    if (j.error) { $("cState").textContent = j.error; return; }
+    let text = j.file === "spork.toml" ? j.text : "", readonly = j.file === "bluescsi.ini";
+    if (readonly) {
+      const k = await api("/api/config?file=converted");
+      text = k.error ? "" : k.text;
+    } else if (!j.toml) text = newFileText();
+    const c = await api("/api/config/check", {method: "POST", body: "\n" + text}, 10000);
+    if (c.error) { $("cState").textContent = c.error; return; }
+    c.text = text; c.rev = j.rev; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
+    c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
+    card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true;
+    renderCard();
+  } catch (e) { fail(); }
+}
+function cardCount() {
+  if (!card || !cardSaved) return 0;
+  return changedSet(cardSaved.model.set, card.model.set).length || (card.text !== cardSaved.text ? 1 : 0);
+}
+function renderCard() {
+  if (!card || !schema) return;
+  const n = cardCount();
+  $("nCard").hidden = !n; $("nCard").textContent = n;
+  const errs = card.errors || 0;
+  $("cState").innerHTML = (card.readonly ? "bluescsi.ini (read-only)" : n ? `<span class="warn">${plural(n, "unsaved change")}</span>` : card.toml ? '<span class="ok">saved</span>' : "no spork.toml yet") +
+    (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "");
+  for (const b of ["cSave", "cApply"]) $(b).disabled = card.readonly || !hasCard() || errs > 0 || !(n || !card.toml);
+  $("cDiscard").disabled = !n;
+  $("cText").textContent = cardTextView ? "Back to the form" : "Edit as text";
+  $("cForm").hidden = cardTextView; $("cTextView").hidden = !cardTextView;
+  const all = new Set(schema.fields.flatMap((f) => f.t === "device"
+    ? ["defaults", ...[...Array(16).keys()].map((i) => "device." + i)].map((t) => t + "." + f.k) : [f.t + "." + f.k]));
+  const {loose} = splitMessages(card.messages, all);
+  $("cMsgs").innerHTML = messageList(cardTextView ? card.messages : loose, cardTextView, !card.readonly);
+  if (cardTextView) {
+    const ta = $("cTextArea");
+    ta.readOnly = card.readonly;
+    if (document.activeElement !== ta) ta.value = card.text;
+    $("cGutter").innerHTML = gutter(ta.value, card.messages);
+  } else {
+    const focus = document.activeElement && document.activeElement.id;
+    const open = [...document.querySelectorAll("#cForm details[open]")].map((d) => d.querySelector("summary").textContent);
+    $("cForm").innerHTML = renderCardForm(schema, card, status);
+    document.querySelectorAll("#cForm details").forEach((d) => { if (open.includes(d.querySelector("summary").textContent)) d.open = true; });
+    if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.setSelectionRange && el.type === "text") el.setSelectionRange(el.value.length, el.value.length); }
+  }
+}
+function cardEdit(op) {
+  if (op) { cOps.push(op); cOpsLog.push(op); }
+  clearTimeout(cTimer);
+  cTimer = setTimeout(() => { cBusy = cBusy.then(cardCheck); }, op ? 50 : 400);
+  $("cState").innerHTML = '<span class="dim">checking…</span>';
+}
+async function cardCheck() {
+  const ops = cOps.splice(0);
+  const text = cardTextView ? $("cTextArea").value : card.text;
+  try {
+    const j = await api("/api/config/check", {method: "POST", body: ops.join("\n") + "\n\n" + text}, 10000);
+    if (j.error) { $("cState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
+    Object.assign(card, {text: applySplice(text, j.splice), messages: j.messages, errors: j.errors, model: j.model});
+    renderCard();
+  } catch (e) { cOps.unshift(...ops); fail(); }
+}
+function cardField(t, k) {
+  const base = t.startsWith("device.") || t === "defaults" ? "device" : t;
+  return schema.fields.find((f) => f.t === base && f.k === k && f.s !== "b");
+}
+function cardInput(el, now) {
+  const fk = el.dataset.f, i = fk.lastIndexOf(".");
+  const [t, k] = [fk.slice(0, i), fk.slice(i + 1)];
+  const f = cardField(t, k);
+  const raw = el.type === "checkbox" ? String(el.checked) : el.value;
+  const box = el.closest(".fld");
+  const err = el.type === "checkbox" ? "" : checkInput(f, raw, (status && status.bus && status.bus.ids) || 8);
+  if (box) { box.querySelector(".fmsg").innerHTML = err ? `<div class="e">${esc(err)}</div>` : ""; box.classList.toggle("err", !!err); }
+  if (err) return;
+  if (!now) { clearTimeout(el._t); el._t = setTimeout(() => cardInput(el, true), 400); return; }
+  let v = raw.trim();
+  if (f.ty === "paths" || f.ty === "nums" || f.ty === "ext") {
+    const items = v.split(",").map((x) => x.trim()).filter(Boolean);
+    v = "[" + items.map((x) => f.ty === "nums" || /^\d+$/.test(x) && f.ty === "ext" ? x : JSON.stringify(x)).join(", ") + "]";
+    cardEdit(items.length ? `set ${t} ${k} ${v}` : `unset ${t} ${k}`);
+    return;
+  }
+  cardEdit(v === "" ? `unset ${t} ${k}` : `set ${t} ${k} ${tomlValue(f, raw)}`);
+}
+function quirkChange(el) {
+  const box = el.closest(".quirks"), scope = box.dataset.scope;
+  if (scope === "system") {
+    const groups = schema.exclusive;
+    if (el.checked) for (const g of groups) if (g.includes(el.dataset.quirk)) g.filter((q) => q !== el.dataset.quirk)
+      .forEach((q) => { const o = box.querySelector(`input[data-quirk="${q}"]`); if (o) o.checked = false; });
+    const chosen = [...box.querySelectorAll("input[data-quirk]")].filter((x) => x.checked).map((x) => x.dataset.quirk);
+    cardEdit(`set system quirks ${JSON.stringify(quirkArray(schema, chosen)).replace(/,/g, ", ")}`);
+    return;
+  }
+  const items = [...box.querySelectorAll("select[data-quirk]")].filter((x) => x.value)
+    .map((x) => (x.value === "remove" ? "-" : "") + x.dataset.quirk);
+  cardEdit(items.length ? `set ${scope} quirks ${JSON.stringify(items).replace(/,/g, ", ")}` : `unset ${scope} quirks`);
+}
+// WEB-131: the changed keys by apply class, before and after saving.
+function cardGroups(keys) {
+  const g = {apply: [], neg: [], restart: []};
+  for (const k of keys) {
+    const i = k.lastIndexOf("."), f = cardField(k.slice(0, i), k.slice(i + 1));
+    g[(f && f.a) || "apply"].push(k);
+  }
+  return g;
+}
+async function cardSave(apply) {
+  await cBusy;
+  if (card.errors || card.readonly) return;
+  const warnings = (card.messages || []).filter((m) => m.sev === "w");
+  if (warnings.length && !confirm("Save with these warnings?\n\n" + warnings.map((m) => m.m).join("\n"))) return;
+  const body = enc.encode(card.text);
+  if (body.length > 16384) { $("cResult").innerHTML = `<p class="bad">${bytes(body.length)} is more than 16 KiB.</p>`; return; }
+  const keys = changedSet(cardSaved.model.set, card.model.set), g = cardGroups(keys);
+  $("cSave").disabled = $("cApply").disabled = true;
+  $("cResult").innerHTML = '<p class="note">Saving…</p>';
+  try {
+    const j = await api(`/api/config?rev=${cardSaved.rev}${apply ? "&apply=1" : ""}`, {method: "PUT", body}, 30000);
+    if (j.conflict) {
+      $("cResult").innerHTML = `<p class="warn">spork.toml on the card changed meanwhile. <button id="cReapply">Load it and apply my ${plural(cOpsLog.length, "change")} again</button></p>`;
+      $("cReapply").onclick = reapply; renderCard(); return;
     }
-    setMsg(t, "ok");
-    const k = await api("/api/config?file=spork.toml"); if (!k.error) cfg = k;
-    $("cfgSrc").innerHTML = `Active: <span class="mono">spork.toml</span> · editing <span class="mono">spork.toml</span>`;
-  } catch (e) { fail(); setMsg("Not connected; the file may not be saved.", "bad"); }
-  finally { cfgButtons(); }
+    if (j.error) { $("cResult").innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; renderCard(); return; }
+    const out = [`Saved ${bytes(j.bytes)} to spork.toml.`];
+    if (apply) {
+      if (g.apply.length) out.push('<span class="ok">Applied.</span>');
+      if (g.neg.length) out.push(`${esc(g.neg.join(", "))}: takes effect when the host negotiates again, usually after its next bus reset.`);
+      if (keys.some((k) => /\.(type|vendor|product|version|block-size|image|images|image-dir)$/.test(k)))
+        out.push("The host reads this at start-up; it may need a rescan or a reboot to see the change.");
+    } else out.push("It applies with “Save and apply” or the next card insertion.");
+    if (g.restart.length) out.push(`<span class="warn">Restart needed</span> for ${esc(g.restart.join(", "))}. <button id="cRestart">Restart</button>`);
+    await loadConfig();
+    $("cResult").innerHTML = `<p class="note">${out.join(" ")}</p>`;
+    if ($("cRestart")) $("cRestart").onclick = restart;
+  } catch (e) { fail(); $("cResult").innerHTML = '<p class="bad">Not connected; the file may not be saved.</p>'; renderCard(); }
+}
+// WEB-116: the card's file with the pending operations applied again.
+async function reapply() {
+  const ops = cOpsLog.slice();
+  await loadConfig();
+  if (!ops.length) return;
+  cOps.push(...ops); cOpsLog.push(...ops);
+  await cardCheck();
+  $("cResult").innerHTML = `<p class="note">The card's file with your ${plural(ops.length, "change")} applied again; check and save.</p>`;
+}
+async function convert() {
+  if (!confirm("Write spork.toml converted from bluescsi.ini? bluescsi.ini stays on the card unchanged.")) return;
+  const j = await api("/api/config/convert", {method: "POST"}, 30000).catch(() => ({error: "not connected"}));
+  if (j.error) { $("cResult").innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
+  $("cResult").innerHTML = '<p class="ok">spork.toml written; the settings are unchanged.</p>';
+  loadConfig();
+}
+function cardEvents() {
+  const form = $("cForm");
+  form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") cardInput(e.target, false); });
+  form.addEventListener("change", (e) => {
+    if (e.target.dataset.quirk) { quirkChange(e.target); return; }
+    if (e.target.dataset.f && (e.target.type === "checkbox" || e.target.tagName === "SELECT")) cardInput(e.target, true);
+  });
+  form.addEventListener("click", (e) => {
+    const u = e.target.dataset.unset;
+    if (u) { const i = u.lastIndexOf("."); cardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+    if (e.target.dataset.adopt) cardEdit(`set device.${e.target.dataset.adopt} image ${JSON.stringify(e.target.dataset.path)}`);
+    if (e.target.id === "cConvert") convert();
+    if (e.target.id === "cShowIni") showIni();
+  });
+  $("cMsgs").onclick = (e) => {
+    const l = e.target.dataset.line, r = e.target.dataset.rename, x = e.target.dataset.remove;
+    if (r) { const [t, k, v, to] = JSON.parse(r); cardEdit(`unset ${t} ${k}`); cardEdit(`set ${t} ${to} ${v}`); return; }
+    if (x) { const [t, k] = JSON.parse(x); cardEdit(`unset ${t} ${k}`); return; }
+    if (!l) return;
+    if (!cardTextView) { cardTextView = true; renderCard(); }
+    const ta = $("cTextArea"), lines = ta.value.split("\n");
+    const at = lines.slice(0, l - 1).join("\n").length + (l > 1 ? 1 : 0) + Math.max(0, (e.target.dataset.col || 1) - 1);
+    ta.focus(); ta.setSelectionRange(at, at);
+  };
+  $("cText").onclick = () => { cardTextView = !cardTextView; if (!cardTextView) cardEdit(); renderCard(); };
+  $("cTextArea").oninput = () => { $("cGutter").innerHTML = gutter($("cTextArea").value, card.messages); cardEdit(); };
+  $("cTextArea").onscroll = () => { $("cGutter").scrollTop = $("cTextArea").scrollTop; };
+  $("cSave").onclick = () => cardSave(false);
+  $("cApply").onclick = () => cardSave(true);
+  $("cDiscard").onclick = () => { if (confirm("Discard your SD card changes?")) loadConfig(); };
+}
+// WEB-75: edits kept across a removal meet the inserted card's file.
+async function compareReinserted() {
+  cardReinserted = false;
+  renderCard();
+  const j = await api("/api/config").catch(() => ({error: "not connected"}));
+  if (j.error || j.rev === cardSaved.rev) return;
+  $("cResult").innerHTML = `<p class="warn">The inserted card's spork.toml differs from the one your edits started from; they cannot be saved as they are.
+    <button id="cReapply">Apply my ${plural(cOpsLog.length, "change")} to the card's file</button> <button id="cDrop">Discard them</button></p>`;
+  $("cReapply").onclick = reapply; $("cDrop").onclick = loadConfig;
+}
+async function showIni() {
+  const j = await api("/api/config?file=bluescsi.ini").catch(() => ({error: "not connected"}));
+  note(j.error ? j.error : "bluescsi.ini (ignored while spork.toml is on the card):\n" + j.text);
 }
 
 function start() {
@@ -1132,12 +1411,9 @@ function start() {
   // Selecting the sub-tab already shown reads its log again (WEB-65).
   $("sub-log").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
   $("follow").onchange = () => { rewatch(); if ($("follow").checked) loadLog(false); };
-  $("cfgText").oninput = () => { cfgDirty = true; cfgButtons(); setMsg(""); };
-  $("cfgRevert").onclick = () => { if (!cfgDirty || confirm("Discard your changes?")) loadConfig(); };
-  $("cfgSave").onclick = () => save(false);
-  $("cfgApply").onclick = () => save(true);
+  cardEvents();
   boardEvents();
-  window.addEventListener("beforeunload", (e) => { if ((cfgDirty && !$("cfgText").readOnly) || boardDirty()) e.preventDefault(); });
+  window.addEventListener("beforeunload", (e) => { if (cardDirty() || boardDirty()) e.preventDefault(); });
   show(location.hash.slice(1));
   events();
   heartbeat();
@@ -1147,7 +1423,7 @@ function start() {
 if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
-    wifiState, wifiSetup, connectDialog, connectOps};
+    wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown};
 } else {
   start();
 }

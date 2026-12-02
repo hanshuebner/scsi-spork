@@ -224,6 +224,73 @@ test("web_156_web_157_connect", () => {
   assert.match(page.connectOps("cafe", "", "wpa2", "", false).ops.join("|"), /unset wifi password/);
 });
 
+test("web_104_web_108_device_panels", () => {
+  const schema = data("schema.json"), c = data("card.json");
+  c.text = ""; c.readonly = false;
+  const html = page.renderCardForm(schema, c, data("status.json"));
+  const t = text(html);
+  // One panel per ID with state and the effective device (WEB-104, WEB-108).
+  assert.match(t, /ID 0 · found by file name · Hard disk, LAB HARDDRIVE 0\.1, HD0_1024\.hda/);
+  assert.match(t, /ID 1 · configured · CD-ROM drive/);
+  assert.match(t, /ID 5 · RAM disk \(board\)/);
+  assert.match(t, /Image source: RAM disk \(board configuration\)/);
+  assert.match(t, /HD0_1024\.hda is used for ID 0 by its name\. Write it as image/);
+  // Keys of the effective type only: CD audio for the CD-ROM, tape keys for the tape.
+  const p1 = html.slice(html.indexOf('data-id="1"'), html.indexOf('data-id="2"'));
+  assert.match(p1, /data-k="device\.1\.cda-volume"/);
+  assert.doesNotMatch(p1, /tape-density/);
+  const p3 = html.slice(html.indexOf('data-id="3"'), html.indexOf('data-id="4"'));
+  assert.match(p3, /data-k="device\.3\.tape-density"/);
+  // Inherited values name their source (WEB-107).
+  assert.match(p3, /placeholder="10 \(from preset tz30\)"/);
+  assert.match(p1, /placeholder="LAB \(from \[defaults\]\)"/);
+  assert.match(html.slice(html.indexOf('data-id="0"')), /placeholder="139 \(from the system preset\)"/);
+  // A value set in the scope is set, with reset (WEB-107).
+  assert.match(p1, /data-unset="device\.1\.block-size"/);
+  // Its message is next to it (WEB-127).
+  assert.match(text(p3), /cd\/a\.iso is the image of \[device\.1\] too/);
+  assert.doesNotMatch(p1, /data-unset="device\.1\.images"/);
+  // Sections (WEB-103).
+  for (const title of ["Devices", "Defaults for all devices", "System", "Initiator", "Timing"]) assert.ok(t.includes(title), title);
+  assert.match(html, /placeholder="next \(from \[system\]\)"|value="next"/);
+});
+
+test("web_110_quirks", () => {
+  const schema = data("schema.json");
+  assert.strictEqual(page.quirkArray(schema, ["apple-identity", "apple-mode-page", "apple-cd-audio", "apple-image-check", "inquiry-254"]).join(","), "apple,vms");
+  assert.strictEqual(page.quirkArray(schema, ["apple-identity", "omti-sense"]).join(","), "apple-identity,omti-sense");
+  const sys = page.quirkEditor(schema, "system", null, ["apple-identity"], true);
+  assert.match(sys, /data-quirk="apple-identity" checked/);
+  const dev = page.quirkEditor(schema, "device.3", '["-apple-cd-audio", "vms"]', ["apple-identity"], false);
+  assert.match(dev, /data-quirk="apple-cd-audio">[^]*?<option value="remove" selected>/);
+  assert.match(dev, /data-quirk="inquiry-254">[^]*?<option value="add" selected>/);
+  // Bus quirks are disabled with the reason in a device scope.
+  assert.match(dev, /title="acts on the bus: only in \[system\]">xebec-selection\s*<select data-quirk="xebec-selection" disabled>/);
+});
+
+test("web_140_bluescsi_ini_read_only", () => {
+  const schema = data("schema.json"), c = data("card.json");
+  c.readonly = true;
+  const t = text(page.renderCardForm(schema, c, null));
+  assert.match(t, /This configuration comes from bluescsi\.ini\. Convert it to spork\.toml to edit it\./);
+  c.readonly = false; c.ini = true;
+  assert.match(text(page.renderCardForm(schema, c, null)), /bluescsi\.ini is on the card and is ignored/);
+});
+
+test("web_117_card_changes", () => {
+  const a = [["system", "debug", "true", 3], ["device.1", "type", '"cdrom"', 7]];
+  const b = [["system", "debug", "false", 3], ["device.1", "type", '"cdrom"', 7], ["device.2", "type", '"mo"', 9]];
+  assert.strictEqual(page.changedSet(a, b).join(","), "system.debug,device.2.type");
+  assert.strictEqual(page.shown({ty: "paths"}, '["a.img", "b.img"]'), "a.img, b.img");
+});
+
+test("web_112_unknown_key_actions", () => {
+  const m = [{sev: "w", line: 2, col: 1, t: "system", k: "selction-delay", m: "line 2: [system] selction-delay: unknown key, ignored (did you mean selection-delay?)"}];
+  const h = page.messageList(m, false, true);
+  assert.match(h, /rename to selection-delay/);
+  assert.match(h, /data-remove=/);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try {

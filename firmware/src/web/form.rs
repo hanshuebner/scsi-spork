@@ -264,3 +264,275 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
         reload,
     )
 }
+
+// ---------------------------------------------------------------------
+// The SD card tab (WEB-101, WEB-115, WEB-116, WEB-126, WEB-130,
+// WEB-140): `spork.toml` up to 16 KiB in two halves of the transfer
+// buffer.
+
+use spork_config::card_form::{self, Present};
+use spork_fs::Volume;
+
+use crate::storage::SdHandle;
+
+const TOML: &[u8] = b"spork.toml";
+const TOML_NEW: &[u8] = b"spork.new";
+const INI: &[u8] = b"bluescsi.ini";
+
+/// Two 16 KiB text buffers in the transfer buffer.
+fn halves() -> (&'static mut [u8], &'static mut [u8]) {
+    // SAFETY: jobs run while the bus is free and no disk runs a command.
+    let all = unsafe { SharedBuffer::transfer_scratch() };
+    all.split_at_mut(all.len() / 2)
+}
+
+/// The revision of a card configuration text (WEB-116): its CRC-32, 0
+/// without a file.
+pub fn revision(text: Option<&[u8]>) -> u32 {
+    text.map_or(0, spork_config::board_flash::crc32)
+}
+
+/// Whether `path` names an image, list entry or directory on the card;
+/// `RAW:` ranges count as present.
+async fn on_card(vol: &Volume, dev: &mut SdHandle, path: &[u8]) -> bool {
+    path.len() >= 4 && path[..4].eq_ignore_ascii_case(b"RAW:")
+        || matches!(vol.lookup(dev, path).await, Ok(Some(_)))
+}
+
+/// Writes `"messages":[…],"errors":N,"model":{…}` for the card text
+/// `text`, parsed in `parse` (WEB-102, WEB-126); `present` tells what
+/// each ID has on the bus. The number of errors.
+async fn card_check_json(
+    w: &mut SliceWriter<'_>,
+    vol: &Volume,
+    dev: &mut SdHandle,
+    text: &[u8],
+    parse: &mut [u8],
+    present: &dyn Fn(u8) -> Present<'static>,
+) -> u32 {
+    let ctx = Ctx {
+        text,
+        board: false,
+        ids: crate::BOARD.ids,
+    };
+    let mut errors = 0;
+    let mut first = true;
+    let _ = w.write_str("\"messages\":[");
+    let mut each = |m: form::Message<'_>, w: &mut SliceWriter<'_>| {
+        if m.severity == Severity::Error {
+            errors += 1;
+        }
+        if !first {
+            let _ = w.write_str(",");
+        }
+        first = false;
+        let _ = m.json(w, &ctx);
+    };
+    let doc = spork_config::toml::Document::parse(parse, |e| {
+        let d = spork_config::Diagnostic::Syntax(e);
+        each(form::Message::of(d, &ctx), w);
+    });
+    let s = form::check_card(&doc, text, crate::BOARD, bcf::board(), crate::HW, |m| {
+        each(m, w)
+    });
+    // WEB-126: paths that are not on the card.
+    for id in 0..crate::BOARD.ids {
+        let d = &s.devices[usize::from(id)];
+        let mut t = heapless::String::<12>::new();
+        let _ = pieces!(&mut t, "device.", { id });
+        for (key, path) in d
+            .images
+            .iter()
+            .flatten()
+            .map(|p| (&b"image"[..], *p))
+            .chain(d.img_dir.map(|p| (&b"image-dir"[..], p)))
+        {
+            if on_card(vol, dev, path).await {
+                continue;
+            }
+            let line = form::find_line(text, t.as_bytes(), key)
+                .or_else(|| form::find_line(text, t.as_bytes(), b"images"));
+            if let Some(line) = line {
+                each(
+                    form::Message {
+                        severity: Severity::Warning,
+                        line,
+                        col: 1,
+                        diag: form::Problem::Missing(path),
+                    },
+                    w,
+                );
+            }
+        }
+    }
+    let _ = pieces!(w, "],\"errors\":", { errors }, ",\"model\":");
+    let board_set =
+        |k: &str| Key::find(b"system", k.as_bytes()).is_some_and(|k| bcf::board().is_set(k));
+    let _ = card_form::card_model(
+        w,
+        text,
+        &s,
+        crate::BOARD,
+        crate::PLATFORM,
+        present,
+        &board_set,
+    );
+    errors
+}
+
+/// `POST /api/config/check`: applies the operations of the request in
+/// the first `len` mailbox bytes to its text (WEB-115) and checks the
+/// result (WEB-126), as the Board tab's check.
+pub async fn card_check(
+    vol: &Volume,
+    dev: &mut SdHandle,
+    mb: &mut [u8],
+    len: usize,
+    present: &dyn Fn(u8) -> Present<'static>,
+) -> Done {
+    let (a, b) = halves();
+    let start = form::text_start(&mb[..len]);
+    let n = len - start;
+    if n > a.len() {
+        return failed(flash!("spork.toml is limited to 16 KiB"));
+    }
+    a[..n].copy_from_slice(&mb[start..len]);
+    let n = match form::apply_ops(&mb[..start], a, n) {
+        Ok(n) => n,
+        Err(OpError::TooLong) => return failed(flash!("spork.toml is limited to 16 KiB")),
+        Err(OpError::Unknown) => return failed(flash!("unknown operation")),
+    };
+    let (s, e, ns, ne) = form::splice(&mb[start..len], &a[..n]);
+    let mut w = SliceWriter { buf: mb, len: 0 };
+    let _ = pieces!(
+        &mut w,
+        "{\"rev\":",
+        { revision(Some(&a[..n])) },
+        ",\"splice\":[",
+        { s },
+        ",",
+        { e },
+        ","
+    );
+    let _ = form::json_bytes(&mut w, &a[ns..ne]);
+    let _ = w.write_str("],");
+    b[..n].copy_from_slice(&a[..n]);
+    card_check_json(&mut w, vol, dev, &a[..n], &mut b[..n], present).await;
+    let _ = w.write_str("}");
+    let len = w.len;
+    if len >= mb.len() {
+        return failed(flash!("the answer does not fit; edit the file as text"));
+    }
+    Done {
+        len,
+        ..Done::default()
+    }
+}
+
+/// `PUT /api/config?rev=N`: saves the text in the first `len` mailbox
+/// bytes as `spork.toml` through `spork.new` (WEB-130) when the file on
+/// the card still has revision `rev` (WEB-116) and the text has no
+/// errors (WEB-128).
+pub async fn card_save(
+    vol: &Volume,
+    dev: &mut SdHandle,
+    mb: &mut [u8],
+    len: usize,
+    rev: u32,
+    present: &dyn Fn(u8) -> Present<'static>,
+) -> Done {
+    let (a, b) = halves();
+    let on_card = match crate::cardfile::read(vol, dev, TOML, b).await {
+        Ok(n) => revision(n.map(|n| &b[..n])),
+        Err(_) => return failed(flash!("reading spork.toml failed")),
+    };
+    if on_card != rev {
+        let mut w = SliceWriter { buf: mb, len: 0 };
+        let _ = pieces!(&mut w, "{\"conflict\":true,\"rev\":", { on_card }, "}");
+        return Done {
+            error: flash!("spork.toml on the card changed meanwhile"),
+            len: w.len,
+            ..Done::default()
+        };
+    }
+    a[..len].copy_from_slice(&mb[..len]);
+    b[..len].copy_from_slice(&mb[..len]);
+    let mut w = SliceWriter { buf: mb, len: 0 };
+    let _ = w.write_str("{");
+    let errors = card_check_json(&mut w, vol, dev, &a[..len], &mut b[..len], present).await;
+    if errors > 0 {
+        let _ = w.write_str("}");
+        return Done {
+            error: flash!("spork.toml has errors"),
+            len: w.len.min(mb.len()),
+            ..Done::default()
+        };
+    }
+    match crate::cardfile::replace(vol, dev, TOML, TOML_NEW, &a[..len]).await {
+        Ok(()) => {
+            crate::textlog::log_info!("Web interface: spork.toml saved, {} bytes", len);
+            let mut w = SliceWriter { buf: mb, len: 0 };
+            let _ = pieces!(
+                &mut w,
+                "{\"saved\":true,\"bytes\":",
+                { len },
+                ",\"rev\":",
+                { revision(Some(&a[..len])) },
+                "}"
+            );
+            Done {
+                len: w.len,
+                ..Done::default()
+            }
+        }
+        Err(e) => {
+            crate::textlog::log_warn!("Writing spork.toml failed: {:?}", e);
+            failed(flash!("writing spork.toml failed"))
+        }
+    }
+}
+
+/// `GET /api/config?file=converted`: `bluescsi.ini` converted to
+/// `spork.toml` text into the mailbox (SCF-30, WEB-140).
+pub async fn card_converted(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> Done {
+    let (_, b) = halves();
+    let n = match crate::cardfile::read(vol, dev, INI, b).await {
+        Ok(Some(n)) => n,
+        Ok(None) => return failed(flash!("no bluescsi.ini on the card")),
+        Err(_) => return failed(flash!("reading bluescsi.ini failed")),
+    };
+    let ini = spork_config::Ini::new(&b[..n]);
+    match spork_config::convert::convert(&ini, mb, true, |_| {}) {
+        Ok(len) => Done {
+            len,
+            ..Done::default()
+        },
+        Err(_) => failed(flash!("the converted file is longer than 16 KiB")),
+    }
+}
+
+/// `POST /api/config/convert`: writes `spork.toml` converted from
+/// `bluescsi.ini` with each key's original line above it (SCF-4,
+/// WEB-140); an existing `spork.toml` stays.
+pub async fn card_convert(vol: &Volume, dev: &mut SdHandle) -> Done {
+    if crate::cardfile::exists(vol, dev, TOML).await {
+        return failed(flash!("spork.toml exists; it is not overwritten"));
+    }
+    let (a, b) = halves();
+    let n = match crate::cardfile::read(vol, dev, INI, b).await {
+        Ok(Some(n)) => n,
+        Ok(None) => return failed(flash!("no bluescsi.ini on the card")),
+        Err(_) => return failed(flash!("reading bluescsi.ini failed")),
+    };
+    let ini = spork_config::Ini::new(&b[..n]);
+    let Ok(len) = spork_config::convert::convert(&ini, a, true, |_| {}) else {
+        return failed(flash!("the converted file is longer than 16 KiB"));
+    };
+    match crate::cardfile::replace(vol, dev, TOML, TOML_NEW, &a[..len]).await {
+        Ok(()) => {
+            crate::textlog::log_info!("Web interface: bluescsi.ini converted to spork.toml");
+            Done::default()
+        }
+        Err(_) => failed(flash!("writing spork.toml failed")),
+    }
+}
