@@ -185,8 +185,8 @@ throughput() {
 
 # The SD card holds HD40_512.hda, 64 MB, served as ID 4 (docs/testing).
 SD_SECTORS=131072
-SD_SDEV=/sys/bus/scsi/devices/0:0:4:0
-SD_SPI=/sys/class/spi_transport/target0:0:4
+SD_SDEV=/sys/bus/scsi/devices/$HOST:0:4:0
+SD_SPI=/sys/class/spi_transport/target$HOST:0:4
 
 sd_image() {
     local dev s e i

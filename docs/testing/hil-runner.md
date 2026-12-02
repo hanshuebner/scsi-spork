@@ -98,7 +98,7 @@ as root from a copy of `hil/pc`:
 |---|---|
 | Packages | `sg3-utils`, `lsscsi`, `e2fsprogs`, `usbutils`, `python3`, `git`, `nodejs` (18, runs the v3 actions in host mode) |
 | User `hil` | groups `dialout`, `plugdev`, `spork`, `adm` (kernel log via the journal) |
-| Group `spork` | owns the emulated disk (`/etc/udev/rules.d/70-spork-disk.rules`: `sd*` at 0:0:3:0 with vendor QUANTUM); members `hil` and `hans` |
+| Group `spork` | owns the emulated disk (`/etc/udev/rules.d/70-spork-disk.rules`: `sd*` at IDs 3 and 4 on the aic7xxx adapter (any host number) with vendor QUANTUM); members `hil` and `hans` |
 | Debug probe access | `/etc/udev/rules.d/69-spork-debugprobe.rules`, group `plugdev` |
 | Privileged helper | `/usr/local/libexec/spork-hil-priv`: delete and scan ID 3, `min_period`, `revalidate`, buffer flush, mount and unmount of the emulated disk at `/run/spork-hil/mnt` |
 | sudo | `/etc/sudoers.d/spork-hil`: `hil` may run only the helper |

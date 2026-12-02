@@ -1,12 +1,14 @@
 #!/bin/sh
 # Privileged operations of the HIL scripts. Installed root-owned to
 # /usr/local/libexec/spork-hil-priv and run by the hil user through sudo.
-# Every subcommand acts on an emulated disk on host0 (the AHA-2940UW): the
+# Every subcommand acts on an emulated disk on the AHA-2940UW: the
 # RAM disk at SCSI ID 3, or with --id 4 the SD card image at ID 4. Mounting
 # is for ID 3 only.
 set -eu
 
-HOST=0
+# The adapter's SCSI host number, found by its driver.
+HOST=$(grep -l '^aic7xxx$' /sys/class/scsi_host/host*/proc_name | head -1 | sed 's|.*/host\([0-9]*\)/.*|\1|')
+[ -n "$HOST" ] || { echo "no aic7xxx adapter" >&2; exit 1; }
 ID=3
 if [ "${1:-}" = --id ]; then
     case "${2:-}" in 3|4) ID=$2 ;; *) echo "only IDs 3 and 4" >&2; exit 64 ;; esac
@@ -22,9 +24,9 @@ usage() {
 }
 
 disk() {
-    # The block device of 0:0:$ID:0, when it is an emulated disk.
+    # The block device of $HOST:0:$ID:0, when it is an emulated disk.
     vendor=$(tr -d ' ' < "$SDEV/vendor")
-    [ "$vendor" = QUANTUM ] || { echo "0:0:$ID:0 is not the emulated disk" >&2; exit 1; }
+    [ "$vendor" = QUANTUM ] || { echo "$HOST:0:$ID:0 is not the emulated disk" >&2; exit 1; }
     ls "$SDEV/block"
 }
 
@@ -49,9 +51,8 @@ umount)
     if mountpoint -q "$MNT"; then umount "$MNT"; fi ;;
 reset-host)
     # Reloads the AHA-2940UW driver: resets an adapter that stopped
-    # starting commands, and the bus with it. host0 carries only the
+    # starting commands, and the bus with it. The adapter carries only the
     # emulated disks.
-    [ "$(cat /sys/class/scsi_host/host$HOST/proc_name)" = aic7xxx ] || exit 1
     modprobe -r aic7xxx && modprobe aic7xxx && sleep 8 ;;
 *)
     usage ;;

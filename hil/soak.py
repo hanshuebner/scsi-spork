@@ -26,7 +26,21 @@ import subprocess
 import sys
 import time
 
-HOST = "/sys/class/scsi_host/host0"
+
+
+def adapter():
+    """SCSI host number of the AHA-2940UW (driver aic7xxx)."""
+    for name in sorted(os.listdir("/sys/class/scsi_host")):
+        try:
+            if open(f"/sys/class/scsi_host/{name}/proc_name").read().strip() == "aic7xxx":
+                return int(name[4:])
+        except OSError:
+            pass
+    sys.exit("no aic7xxx adapter")
+
+
+H = adapter()
+HOST = f"/sys/class/scsi_host/host{H}"
 
 
 def dev_of(addr):
@@ -56,14 +70,14 @@ def sudo(*args, data=None, timeout=60):
 
 
 def scan(target):
-    addr = f"0:0:{target}:0"
+    addr = f"{H}:0:{target}:0"
     if not os.path.exists(f"/sys/bus/scsi/devices/{addr}"):
         sudo("tee", f"{HOST}/scan", data=f"0 {target} 0".encode())
     return addr
 
 
 def set_rate(target, ns):
-    spi = f"/sys/class/spi_transport/target0:0:{target}"
+    spi = f"/sys/class/spi_transport/target{H}:0:{target}"
     if not os.path.exists(spi):
         return
     if ns == 0:
@@ -211,7 +225,7 @@ class Soak:
         mt("rewind")
 
     def alive(self, target):
-        sg = sg_of(f"0:0:{target}:0")
+        sg = sg_of(f"{H}:0:{target}:0")
         if not sg:
             return False
         r = sudo("sg_turs", sg, timeout=30)

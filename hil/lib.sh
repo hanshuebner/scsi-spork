@@ -18,9 +18,21 @@ CHIP=${CHIP:-RP235x}
 export NO_COLOR=1
 PRIV="sudo -n /usr/local/libexec/spork-hil-priv"
 
-SCSI_ADDR=0:0:3:0
-SDEV=/sys/bus/scsi/devices/$SCSI_ADDR
-SPI=/sys/class/spi_transport/target0:0:3
+# adapter_paths: sets HOST to the SCSI host number of the AHA-2940UW (driver
+# aic7xxx; the number follows the order in which drivers come up at boot and
+# changes when the driver is reloaded) and the sysfs paths of ID 3 on it.
+# Empty HOST when the adapter is missing.
+adapter_paths() {
+    local h
+    HOST=
+    for h in /sys/class/scsi_host/host*; do
+        [ "$(cat "$h/proc_name" 2>/dev/null)" = aic7xxx ] && HOST=${h##*host} && break
+    done
+    SCSI_ADDR=$HOST:0:3:0
+    SDEV=/sys/bus/scsi/devices/$SCSI_ADDR
+    SPI=/sys/class/spi_transport/target$HOST:0:3
+}
+adapter_paths
 EXPECT_VENDOR=QUANTUM
 EXPECT_SECTORS=${EXPECT_SECTORS:-256}
 

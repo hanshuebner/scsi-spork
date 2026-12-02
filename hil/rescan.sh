@@ -5,8 +5,7 @@
 set -u
 . "$(dirname "$0")/lib.sh"
 
-[ "$(cat /sys/class/scsi_host/host0/proc_name 2>/dev/null)" = aic7xxx ] \
-    || rig_fail "host0 is not the aic7xxx adapter"
+[ -n "$HOST" ] || rig_fail "no aic7xxx adapter"
 
 hil_lock
 $PRIV delete || rig_fail "cannot delete $SCSI_ADDR"
@@ -23,6 +22,7 @@ if [ -z "$dev" ]; then
     # A wedged adapter starts no commands at all; resetting it clears that.
     log "ID 3 does not answer; resetting the adapter and scanning again"
     $PRIV reset-host || rig_fail "cannot reset the adapter"
+    adapter_paths
     $PRIV delete; sleep 1
     timeout 120 $PRIV scan || log "scan of ID 3 ended with an error"
     for _ in $(seq 1 20); do

@@ -1,5 +1,6 @@
-# The emulated disks (SCSI 0:0:3:0, the RAM disk, and 0:0:4:0, the SD card
-# image, on the AHA-2940UW, vendor QUANTUM) and their partitions belong to
-# group spork, so the HIL scripts read and write them without root.
-SUBSYSTEM=="block", KERNEL=="sd*", KERNELS=="0:0:3:0", ATTRS{vendor}=="QUANTUM*", GROUP="spork", MODE="0660"
-SUBSYSTEM=="block", KERNEL=="sd*", KERNELS=="0:0:4:0", ATTRS{vendor}=="QUANTUM*", GROUP="spork", MODE="0660"
+# The emulated disks (SCSI ID 3, the RAM disk, and ID 4, the SD card image,
+# vendor QUANTUM, on the AHA-2940UW under any host number) and their
+# partitions belong to group spork, so the HIL scripts read and write them
+# without root.
+SUBSYSTEM=="block", KERNEL=="sd*", KERNELS=="*:0:3:0", ATTRS{vendor}=="QUANTUM*", DRIVERS=="sd", GROUP="spork", MODE="0660"
+SUBSYSTEM=="block", KERNEL=="sd*", KERNELS=="*:0:4:0", ATTRS{vendor}=="QUANTUM*", DRIVERS=="sd", GROUP="spork", MODE="0660"
