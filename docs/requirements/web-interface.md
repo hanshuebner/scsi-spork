@@ -12,12 +12,14 @@ configuration (`board-configuration.md`).
   - RP2350 (Pico 2, Pico 2 W, the scsi-spork board, Ultra): the USB
     network link (§3) and, on modules with WiFi (Pico 2 W, Ultra with an
     RM2), WiFi (§4).
-  - RP2040 on a Pico W: WiFi only (§4), with the reduced resources of
-    §4.1. USB on the RP2040 stays the console and the read-only generated
-    drive (USB-1 to USB-51); the RP2040 has no USB network link.
-  - RP2040 on a Pico without WiFi: no web interface; the USB console with
-    the board configuration commands (BCF-80 to BCF-83), the generated
-    drive, USB mass storage and the card-reader fallback (WEB-50, WEB-51).
+  - RP2040 (Pico, Pico W): one link at a time, the USB network link (§3)
+    or, on a Pico W, WiFi (§4), with the reduced resources of §4.1. Both
+    take their RAM from the 64 KiB region of BCF-48, which the board
+    configuration gives at boot to the RAM disk, WiFi or the USB network
+    link (WEB-25). The USB network link is the default on a Pico and on a
+    Pico W without a WiFi network. With the region given to the RAM disk
+    the RP2040 has no web interface; the USB console with the board
+    configuration commands (BCF-80 to BCF-83) configures it.
 
   The page and the API are the same on both chips (WEB-10, WEB-11).
 - WEB-2: The web interface shall offer status, configuration editing, image
@@ -73,8 +75,10 @@ configuration (`board-configuration.md`).
 
 ## 3. USB network link
 
-- WEB-20: On RP2350 boards the USB device shall add a CDC-NCM network
-  interface to the composite device of PLT-100, beside the CDC ACM console.
+- WEB-20: The USB device shall add a CDC-NCM network interface to the
+  composite device of PLT-100, beside the CDC ACM console: on RP2350
+  boards always, on the RP2040 while the USB network link holds the
+  region of BCF-48 (WEB-25).
   The interface needs no driver installation on macOS, Linux and
   Windows 10/11 (measured on macOS and Windows 11,
   `docs/research/usb-network-spike.md`).
@@ -90,6 +94,30 @@ configuration (`board-configuration.md`).
   finding the device.
 - WEB-24: The USB link needs no password: whoever can plug in the cable
   has the SD card in reach.
+- WEB-25: On the RP2040 the RAM disk, WiFi and the USB network link share
+  the 64 KiB region of BCF-48, and the board configuration gives it to one
+  of them at boot:
+  - WiFi when the board configuration has `[wifi] ssid` (BCF-52);
+  - the RAM disk when `[ramdisk] id` is set (BCF-40); BCF-48 and BCF-49
+    settle a board with both;
+  - otherwise the USB network link, unless `[web] usb` or `[web] enabled`
+    is `false`, which leave the region unused.
+
+  A change of these keys that gives the region to another use takes
+  effect after a restart. The console's answer to the change and the log
+  say `The 64 KiB RAM region goes to <use> after a restart; <use> holds
+  it now`, and the status view says it (WEB-80). On the USB link the
+  WiFi chip stays off, so "Find networks" (WEB-155) answers that WiFi
+  starts after a restart and the network is entered by name.
+- WEB-26: RAM of the USB network link on the RP2040: the NCM packet
+  buffers, the network stack with its sockets (two HTTP workers by
+  WEB-16, the DHCP server, mDNS), the HTTP workers' buffers, the mDNS and
+  DHCP buffers, the core-0 mailbox (WEB-56) and the futures of these tasks
+  live in the region of BCF-48. Core 1 runs them beside the console on a
+  16 KiB stack at the end of the region, which the start-up's SD
+  measurement leaves alone: a poll of the network stack takes more than
+  5 KiB of stack, and the USB interrupt and its executor come on top. The
+  measured figures go into OQ-WEB-13.
 
 ## 4. WiFi link
 
@@ -112,7 +140,8 @@ configuration (`board-configuration.md`).
 ### 4.1 WiFi on the RP2040 (Pico W)
 
 The RP2040 build serves the page over the CYW43439 of the Pico W. Its WiFi
-shares a 64 KiB RAM region with the RAM disk (BCF-48), and its core 1
+shares a 64 KiB RAM region with the RAM disk and the USB network link
+(BCF-48, WEB-25), and its core 1
 shares the XIP cache and PIO 0 with the SCSI path.
 
 - WEB-34: The RP2040 joins the network of the board's `[wifi] ssid` at
@@ -219,7 +248,7 @@ response closes its connection, and core 0 serves requests that need the
 card or the parser between SCSI commands on its idle stack through one
 mailbox from core 1:
 
-| | RP2350 | RP2040 (Pico W) |
+| | RP2350 | RP2040 (USB link or WiFi) |
 |---|---|---|
 | HTTP workers (WEB-16) | four now, eight asked | two |
 | Event requests held (WEB-73) | half the workers | one |
@@ -346,7 +375,12 @@ Hence:
   - RAM disk and Passthrough: on with ID and size, or off, each with a
     badge naming the value's source (default, board, card; BCF-34);
   - Board settings: stored or factory defaults, messages of the load
-    (BCF-91), and a link to the Board tab (`#board`).
+    (BCF-91), and a link to the Board tab (`#board`);
+  - Network: the links that serve the page (USB, WiFi), and for a link
+    that is off the reason in words: on the RP2040 the use that holds the
+    region of BCF-48 or the key that turns the link off (WEB-25), with
+    "after a restart" when the saved board configuration gives the region
+    to another use.
   The card configuration line links to the SD card tab (`#card`).
 - WEB-81: The table "Devices on the SCSI bus" has one row per SCSI ID the
   board answers, in ascending ID order. Columns:

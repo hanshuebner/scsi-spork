@@ -81,9 +81,9 @@ devices and the host system.
 ## 3. Keys and factory defaults
 
 - BCF-20: Factory defaults are the built-in default of every key: no RAM
-  disk, passthrough off, the web interface on over the USB link
-  (RP2350 builds), no WiFi network, export on change on. On the RP2040
-  neither the RAM disk nor WiFi holds the shared region of BCF-48.
+  disk, passthrough off, the web interface on over the USB link, no WiFi
+  network, export on change on. On the RP2040 the USB network link holds
+  the shared region of BCF-48 by factory default (WEB-25).
 - BCF-21: Board-only keys:
 
   | Table | Key | Type | Default | Meaning |
@@ -96,7 +96,7 @@ devices and the host system.
   | `[passthrough]` | `id` | int 0 to N−1 | 1 (SCA model: connector ID) | SCSI ID of the whole-card disk |
   | `[passthrough]` | `read-only` | bool | `false` | The whole-card disk refuses writes (`7/27/00`) |
   | `[web]` | `enabled` | bool | `true` | Web interface on (WEB-1) |
-  | `[web]` | `usb` | bool | `true` | USB network link (WEB-20); RP2350 only |
+  | `[web]` | `usb` | bool | `true` | USB network link (WEB-20, WEB-25) |
   | `[web]` | `hostname` | string ≤ 32, letters, digits, `-` | `"spork"` | mDNS and DHCP host name (WEB-30, WEB-40) |
   | `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` | Device address on the USB link (WEB-23) |
   | `[web]` | `password` | string ≤ 64 | empty | Web interface password over WiFi; empty turns the WiFi server off (WEB-32) |
@@ -149,7 +149,8 @@ devices and the host system.
   test and diagnostic device: a disk without the SD card, for measuring
   the bus apart from the card and for the HIL suite (TST-7).
 - BCF-41: The buffer is 128 KiB on the RP2350 and 64 KiB on the RP2040.
-  On boards with WiFi it is the region RAM disk and WiFi share (BCF-48). A
+  On boards with WiFi and on every RP2040 it is the shared region of
+  BCF-48. A
   larger `size` is reported and the buffer size used; a size that the
   block size does not divide is rounded down to a whole number of blocks.
 - BCF-42: The contents start as zeros at power-up. They are kept across
@@ -163,17 +164,21 @@ devices and the host system.
 - BCF-44: The RAM disk works on RP2040 and RP2350 builds and needs no
   network: on boards without the web interface it is set with the console
   (§10) or by import (§8).
-- BCF-48: On boards with WiFi the RAM disk and WiFi exclude each other.
-  They share the RAM disk buffer (64 KiB on the RP2040, 128 KiB on the
-  RP2350), and the board configuration decides at boot which one gets it:
-  the RAM disk when `[ramdisk] id` is set, WiFi when `[wifi] ssid` is
-  set, neither by factory default (BCF-20). With both set (by import or
-  an older configuration) the RAM disk gets it and the log says that WiFi
-  is off and why (OQ-WEB-19). Only the
-  board's own `[wifi] ssid` enables WiFi on the RP2040; the card's WiFi
-  keys (BCF-32) are reported with the hint to store them on the board
-  (`:wifi-from-card`), which BCF-49 then checks. A change of either key
-  takes effect after a restart.
+- BCF-48: The RAM disk buffer (64 KiB on the RP2040, 128 KiB on the
+  RP2350) is a region the RAM disk shares: on boards with WiFi with WiFi,
+  and on the RP2040 also with the USB network link (WEB-25). The board
+  configuration decides at boot which use gets it: the RAM disk when
+  `[ramdisk] id` is set, WiFi when `[wifi] ssid` is set; otherwise on the
+  RP2040 the USB network link (BCF-20, WEB-25), and on an RP2350 module
+  with WiFi the WiFi link with its chip off until a network is set or
+  looked for (WEB-155). With both keys set (by import or an older
+  configuration) the RAM disk gets it and the log says that WiFi is off
+  and why (OQ-WEB-19). Only the board's own `[wifi] ssid` enables WiFi on
+  the RP2040; the card's WiFi keys (BCF-32) are reported with the hint to
+  store them on the board (`:wifi-from-card`), which BCF-49 then checks.
+  A change that gives the region to another use takes effect after a
+  restart; the console, the log and the status view say so (WEB-25,
+  WEB-80).
 - BCF-49: On a module with WiFi (PLT-010), setting `[ramdisk] id` while
   `[wifi] ssid` is set, or `[wifi] ssid` while `[ramdisk] id` is set, is
   rejected and the key keeps its board value. The message names the
@@ -189,7 +194,9 @@ devices and the host system.
   (WEB-126, WEB-150), and in the import report (BCF-65). An import that
   sets both keys keeps the one already set on the board and rejects the
   other; with neither set on the board, `[wifi] ssid` is applied and
-  `[ramdisk] id` is rejected.
+  `[ramdisk] id` is rejected. The USB network link takes the region only
+  when neither key is set (WEB-25), so `[web] usb` conflicts with
+  neither.
 
 ## 6. SD card passthrough
 

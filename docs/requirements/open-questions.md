@@ -215,8 +215,9 @@ Questions raised while implementing, with the source that resolved them.
   yet measured. The launch drive (WEB-45) and the numeric address reach
   the device without mDNS.
 - OQ-WEB-5 (WEB-20, PLT-100): resolved: all builds use one VID/PID with
-  the network interface added on RP2350 boards (PLT-100); the PID itself
-  is OQ-PLT-13.
+  the network interface added on RP2350 boards and on RP2040 boards while
+  the USB network link runs (PLT-100, WEB-25); the PID itself is
+  OQ-PLT-13.
 - OQ-WEB-7 (WEB-42): browsers upgrade a bare `spork.local` typed into the
   address bar to HTTPS. The device refuses port 443 at once, and Firefox
   on macOS still shows "can't connect" instead of falling back to HTTP;

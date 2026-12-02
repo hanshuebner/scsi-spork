@@ -24,8 +24,10 @@ prerequisites for mixed initiator/target operation are in
 - BRD-3: Each feature shall declare the board capabilities it needs
   (arbitration, ATN output, RST output, passive receivers, PSRAM, WiFi). A
   feature the board cannot support shall be reported in the log and the web
-  interface and shall stay disabled. The USB network link is absent from
-  RP2040 builds (WEB-1).
+  interface and shall stay disabled. On the RP2040 the RAM disk, WiFi and
+  the USB network link share one RAM region and one of them runs (WEB-25,
+  BCF-48); the log, the console and the web interface name the one that
+  runs and why the others are off.
 
 - **PLT-001** The firmware shall support the following builds. The
   firmware name prefix is the leading part of the update image file name
@@ -593,8 +595,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - MSC bulk-only, string `scsi-spork drive`; EP 0x03 OUT / 0x83 IN,
     64 bytes: the generated drive (USB-1 to USB-51), or the card's LUNs
     in card-reader mode (PLT-103).
-  - The CDC-NCM network interface of WEB-20 (RP2350 boards): interface
-    string `scsi-spork network`.
+  - The CDC-NCM network interface of WEB-20 (RP2350 boards; RP2040
+    boards while the USB network link holds the region, WEB-25):
+    interface string `scsi-spork network`.
   - Manufacturer and product strings `scsi-spork`; the serial string is
     the chip's 64-bit unique ID as 16 upper-case hex digits.
   - Bus-powered, 100 mA.
@@ -682,8 +685,11 @@ one (WEB-45).
 #### Device and volume
 
 - USB-1: The composite device of PLT-100 carries the drive on every build:
-  - RP2040: interfaces 0/1 CDC ACM console, interface 2 the drive (MSC
-    bulk-only, string `scsi-spork drive`).
+  - RP2040: interfaces 0/1 CDC-NCM network while the USB network link
+    holds the region (WEB-25), then the CDC ACM console (interfaces 2/3,
+    or 0/1 without the network), then the drive (MSC bulk-only, string
+    `scsi-spork drive`). The RP2040 build carries the drive once USB-5
+    to USB-51 are implemented there.
   - RP2350: interfaces 0/1 CDC-NCM network (WEB-20), interfaces 2/3 CDC
     ACM console, interface 4 the drive.
   In card-reader mode (PLT-103) the MSC interface serves the card's LUNs
