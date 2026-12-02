@@ -273,7 +273,9 @@ impl Card {
         self.shared
     }
 
-    /// A card answers in the slot.
+    /// A card answers in the slot. Out of line, so it runs from the flash
+    /// with the rest of this module (`memory/rp2350.x`).
+    #[inline(never)]
     pub fn present(&self) -> bool {
         matches!(&*self.shared.borrow(), CardState::Ready(_))
     }

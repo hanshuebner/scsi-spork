@@ -351,15 +351,10 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
         l.messages,
         l.no_images
     );
-    // Ascending ID order (WEB-81).
-    let mut order: heapless::Vec<(u8, usize), 8> = targets
-        .ids
-        .iter()
-        .enumerate()
-        .map(|(i, &id)| (id, i))
-        .collect();
-    order.sort_unstable();
-    for (n, &(id, i)) in order.iter().enumerate() {
+    // Ascending ID order (WEB-81): each ID with the index of its target.
+    let order =
+        (0..16u8).filter_map(|id| targets.ids.iter().position(|&x| x == id).map(|i| (id, i)));
+    for (n, (id, i)) in order.clone().enumerate() {
         if n > 0 {
             let _ = s.push_str(",");
         }
@@ -370,7 +365,7 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
     let generation = l.generation.observe(s.as_bytes());
     let now = Instant::now().as_millis();
     let _ = s.push_str(",\"activity\":[");
-    for (n, &(id, i)) in order.iter().enumerate() {
+    for (n, (id, i)) in order.enumerate() {
         if n > 0 {
             let _ = s.push_str(",");
         }
