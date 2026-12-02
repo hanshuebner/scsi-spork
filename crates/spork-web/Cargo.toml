@@ -1,0 +1,10 @@
+[package]
+name = "spork-web"
+description = "Web interface of scsi-spork without hardware: the status JSON, the state generation and the long-poll rules of the event request"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

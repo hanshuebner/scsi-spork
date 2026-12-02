@@ -14,6 +14,7 @@
 | `crates/spork-sd` | `no_std`, host and MCU | SD card protocol: CRC7 and the 4-line CRC16, command frames and responses, card registers, initialization and block reads and writes over the `SdBus` trait |
 | `crates/spork-tape` | `no_std`, host and MCU | Sequential-access personality: raw tapes (single file or folder of tape files), SIMH TAP and TPC record images, the Tandberg TDC 3820 personality, COPY between the tape and a disk of the same device |
 | `crates/spork-pio` | `no_std`, host and MCU | PIO programs of the bus PHYs and the 4-bit SD bus with their state machine settings, and the board pin tables |
+| `crates/spork-web` | `no_std`, host and MCU | Web interface without hardware: the status JSON of the targets, media, activity and board configuration, the state generation, and the rules of the waiting event request |
 | `crates/spork-fuzz` | host | Seeded random-input testing: PRNG, byte mutators, iteration driver with hang watchdog (`docs/testing/random-input.md`) |
 | `crates/pio-sim` | host | Cycle-level PIO simulator; the tests of `spork-pio` run the programs in it against a simulated initiator |
 | `firmware` | RP2040 (`thumbv6m-none-eabi`), RP2350 (`thumbv8m.main-none-eabihf`) | Board support, PIO bus PHY, SD card, USB, WiFi, the executors on both cores |
@@ -64,12 +65,15 @@ On the RP2350 the web interface (`firmware/src/web/`) follows this split.
 Core 1 runs the USB device task in an interrupt executor and the network
 stack, DHCP, mDNS, console, launch drive and HTTP workers in a thread
 executor; their code runs from the flash through the XIP cache. Core 1
-never touches the SD card or the log ring: core 0 publishes a status
-snapshot under a critical section after start-up, every slot check and
-every reload, and serves jobs from core 1 (log, `log.txt`, `spork.toml`
-read, write and remove, reload) through a channel and a 16 KiB mailbox at
-the moments the main loop checks the slot, while the bus is free. Lines
-for the text log reach core 0 through a second channel.
+never touches the SD card and reads the log ring only in critical
+sections: core 0 publishes a status snapshot under a critical section
+after start-up, every slot check (each second) and every reload, with a
+state generation that moves when the snapshot's state part changes, and
+serves jobs from core 1 (`log.txt`, `spork.toml` read, write and remove,
+reload) through a channel and a 16 KiB mailbox at the moments the main
+loop checks the slot, while the bus is free. The page's event request
+waits on core 1 for the generation or the log end to move. Lines for the
+text log reach core 0 through a second channel.
 
 The board configuration (`docs/requirements/board-configuration.md`) lives
 in the last two sectors of the flash (BCF-1). Core 0 reads it at start-up

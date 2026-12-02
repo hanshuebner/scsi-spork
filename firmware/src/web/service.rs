@@ -10,13 +10,28 @@ use core::task::Poll;
 use embassy_futures::block_on;
 use embassy_time::Instant;
 use heapless::String;
-use scsi_target::LogicalUnit;
+use portable_atomic::AtomicU32;
+use scsi_target::{LogicalUnit, Target};
+use spork_config::DeviceType;
+use spork_config::board::{self, Key};
+use spork_config::discovery::{Slot, Source};
+use spork_disk::ImageStore;
 use spork_fs::{BlockDevice, File, Volume};
+use spork_tape::TapeFolder;
+use spork_web::events::Generation;
+use spork_web::json;
+use spork_web::status::{
+    self, ActivityClock, ActivityInfo, Agreement, BoardInfo, Capacity, Device, KeySource, Medium,
+    Origin, RamDiskInfo, TargetInfo,
+};
 
-use super::{ConfigFile, DONE, Done, JOBS, Job, MAILBOX_BYTES, NOTES, SNAPSHOT, SNAPSHOT_BYTES};
+use super::{
+    ConfigFile, DONE, Done, GENERATION, JOBS, Job, MAILBOX_BYTES, NOTES, SNAPSHOT, SNAPSHOT_BYTES,
+};
+use crate::bcf::LoadState;
 use crate::boot::{Card, SPORK_SLOT_STATS, Targets, on_idle_stack};
-use crate::storage::{CardState, SdHandle, SharedCard};
-use crate::textlog::{self, log_info, log_warn};
+use crate::storage::{CardState, Image, SdHandle, SharedCard};
+use crate::textlog::{log_info, log_warn};
 use crate::unit::Unit;
 
 const TOML: &[u8] = b"spork.toml";
@@ -26,21 +41,44 @@ const LOG: &[u8] = b"log.txt";
 /// Longest image path shown.
 const PATH_BYTES: usize = 64;
 
+/// The image of an ID as loaded: its path and how it was found.
+struct Noted {
+    path: heapless::Vec<u8, PATH_BYTES>,
+    source: Option<Origin>,
+}
+
 /// State only the main task (core 0) uses.
 struct Local {
-    /// The image path of each ID, as loaded.
-    paths: [heapless::Vec<u8, PATH_BYTES>; 8],
+    images: [Noted; 8],
     /// The card part of the snapshot and the slot events it reflects.
     card: String<512>,
     card_events: Option<u32>,
     reloads: u32,
+    /// Configuration messages of the last load (SCF-10).
+    messages: u32,
+    /// The last load found no images and passthrough is off (CFG-110).
+    no_images: bool,
+    /// Initiator IDs seen selecting since power-up (WEB-80).
+    hosts: u16,
+    generation: Generation,
+    clock: ActivityClock,
 }
 
 static mut LOCAL: Local = Local {
-    paths: [const { heapless::Vec::new() }; 8],
+    images: [const {
+        Noted {
+            path: heapless::Vec::new(),
+            source: None,
+        }
+    }; 8],
     card: String::new(),
     card_events: None,
     reloads: 0,
+    messages: 0,
+    no_images: false,
+    hosts: 0,
+    generation: Generation::new(),
+    clock: ActivityClock::new(),
 };
 
 fn local() -> &'static mut Local {
@@ -50,44 +88,124 @@ fn local() -> &'static mut Local {
     unsafe { &mut *p }
 }
 
-/// Records the image path of `id` when its image is loaded.
-pub fn note_image(id: u8, path: &[u8]) {
-    if let Some(p) = local().paths.get_mut(usize::from(id)) {
-        p.clear();
-        let _ = p.extend_from_slice(&path[..path.len().min(PATH_BYTES)]);
-    }
+/// Runs of the main loop's bus reset procedure, the start-up cycle of
+/// TGT-34 included.
+static BUS_RESETS: AtomicU32 = AtomicU32::new(0);
+
+/// The main loop ran its bus reset procedure (TGT-32, TGT-34).
+pub fn bus_reset() {
+    BUS_RESETS.fetch_add(1, Ordering::Relaxed);
 }
 
-/// `"` and `\` escaped, control characters and non-ASCII as `?`.
-fn json_str(out: &mut impl core::fmt::Write, bytes: &[u8]) {
-    let _ = out.write_char('"');
-    for &b in bytes {
-        let _ = match b {
-            b'"' => out.write_str("\\\""),
-            b'\\' => out.write_str("\\\\"),
-            0x20..=0x7e => out.write_char(char::from(b)),
-            _ => out.write_char('?'),
+/// Records the image of `id` when it is loaded.
+pub fn note_image(id: u8, slot: &Slot) {
+    if let Some(n) = local().images.get_mut(usize::from(id)) {
+        n.path.clear();
+        let _ = n
+            .path
+            .extend_from_slice(&slot.path[..slot.path.len().min(PATH_BYTES)]);
+        n.source = match slot.source {
+            Source::List(index) => Some(Origin::Configured { index }),
+            Source::Directory(_) => Some(Origin::Directory),
+            Source::Scan => Some(Origin::Name),
+            Source::RawFallback => None,
         };
     }
-    let _ = out.write_char('"');
 }
 
-/// Trailing spaces of an INQUIRY field dropped.
-fn trimmed(b: &[u8]) -> &[u8] {
-    let end = b
-        .iter()
-        .rposition(|&c| c != b' ' && c != 0)
-        .map_or(0, |i| i + 1);
-    &b[..end]
+/// Records the outcome of a load of the card configuration: its
+/// messages (SCF-10) and whether the card stays off the bus for lack of
+/// images (CFG-110).
+pub fn note_load(messages: u32, no_images: bool) {
+    let l = local();
+    l.messages = messages;
+    l.no_images = no_images;
 }
 
-fn device_type_name(t: u8) -> &'static str {
+fn device(t: DeviceType) -> Device {
     match t {
-        0x00 => "disk",
-        0x01 => "tape",
-        0x05 => "cdrom",
-        0x07 => "optical",
-        _ => "other",
+        DeviceType::Fixed => Device::Fixed,
+        DeviceType::Removable => Device::Removable,
+        DeviceType::Optical => Device::CdRom,
+        DeviceType::Floppy => Device::Floppy,
+        DeviceType::MagnetoOptical => Device::MagnetoOptical,
+        DeviceType::Tape => Device::Tape,
+        DeviceType::Zip100 => Device::Zip100,
+        DeviceType::Network | DeviceType::AmigaNetwork => Device::Network,
+        DeviceType::Printer => Device::Printer,
+    }
+}
+
+fn file_medium<'a>(noted: &'a Noted, read_only: bool) -> Medium<'a> {
+    Medium::File {
+        path: &noted.path,
+        origin: noted.source.unwrap_or(Origin::Name),
+        read_only,
+    }
+}
+
+/// The row of `target` (WEB-81 to WEB-83).
+fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a> {
+    let unit = target.unit();
+    let inq = unit.inquiry();
+    let (device, medium, capacity) = match unit {
+        Unit::Disk(d) => {
+            let medium = match d.image() {
+                _ if d.is_ejected() => Medium::Ejected,
+                None => Medium::Ejected,
+                Some(Image::Ram(_)) => Medium::Ram,
+                Some(img @ Image::Raw(store, _)) if noted.source.is_some() => {
+                    let (first, sectors) = store.range();
+                    Medium::Sectors {
+                        first,
+                        last: (first + sectors).saturating_sub(1),
+                        read_only: img.read_only(),
+                    }
+                }
+                Some(img @ Image::Raw(..)) => Medium::Passthrough {
+                    read_only: img.read_only(),
+                },
+                Some(img @ Image::File(_)) => file_medium(noted, img.read_only()),
+            };
+            let capacity = Capacity::Blocks {
+                blocks: d.capacity(),
+                block_size: d.block_size(),
+            };
+            (device(d.config().device_type), medium, capacity)
+        }
+        Unit::Tape(t) => {
+            let bytes = match (t.record_image(), t.raw_folder()) {
+                (Some(f), _) => Some(f.size()),
+                (None, Some(f)) => Some((0..f.count()).map(|i| f.size(i)).sum()),
+                (None, None) => None,
+            };
+            let medium = if t.is_ejected() {
+                Medium::Ejected
+            } else {
+                file_medium(noted, false)
+            };
+            let capacity = Capacity::Tape {
+                bytes,
+                limit_mb: t.config().capacity_mb,
+            };
+            (Device::Tape, medium, capacity)
+        }
+    };
+    let (period, offset, width) = target.transfer_mode();
+    TargetInfo {
+        id: target.id(),
+        device,
+        vendor: inq.vendor,
+        product: inq.product,
+        revision: inq.revision,
+        medium,
+        capacity,
+        agreement: Agreement {
+            period,
+            offset,
+            width,
+            by: target.agreed_by(),
+        },
     }
 }
 
@@ -125,7 +243,7 @@ async fn card_part(shared: &'static SharedCard, out: &mut String<512>) {
         return;
     };
     let _ = write!(out, "\"card\":{{\"present\":true,\"name\":");
-    json_str(out, &i.cid.name);
+    json::string(out, &i.cid.name);
     let _ = write!(
         out,
         ",\"manufacturer\":{},\"bytes\":{},\"speed_class\":{},\"uhs_grade\":{},\
@@ -175,58 +293,124 @@ async fn exists(vol: &Volume, dev: &mut SdHandle, name: &[u8]) -> bool {
     matches!(vol.lookup(dev, name).await, Ok(Some(e)) if !e.attributes.is_dir())
 }
 
-fn targets_part(
-    targets: &Targets,
-    paths: &[heapless::Vec<u8, PATH_BYTES>],
-    out: &mut String<SNAPSHOT_BYTES>,
-) {
-    let _ = out.push_str("\"targets\":[");
-    for (n, (&id, target)) in targets.ids.iter().zip(targets.targets.iter()).enumerate() {
-        if n > 0 {
-            let _ = out.push_str(",");
-        }
-        let unit = target.unit();
-        let inq = unit.inquiry();
-        let (period, offset, width) = target.transfer_mode();
-        let _ = write!(
-            out,
-            "{{\"id\":{},\"type\":\"{}\",\"removable\":{},\"vendor\":",
-            id,
-            device_type_name(inq.device_type),
-            inq.removable
-        );
-        json_str(out, trimmed(inq.vendor));
-        let _ = out.push_str(",\"product\":");
-        json_str(out, trimmed(inq.product));
-        let _ = out.push_str(",\"revision\":");
-        json_str(out, trimmed(inq.revision));
-        let _ = out.push_str(",\"image\":");
-        if Some(id) == targets.ram_id() {
-            json_str(out, b"RAM disk");
-        } else {
-            json_str(out, paths.get(usize::from(id)).map_or(&[], |p| p));
-        }
-        match unit {
-            Unit::Disk(d) => {
-                let _ = write!(
-                    out,
-                    ",\"block_size\":{},\"bytes\":{}",
-                    d.block_size(),
-                    d.capacity() * u64::from(d.block_size())
-                );
-            }
-            Unit::Tape(_) => {}
-        }
-        let _ = write!(
-            out,
-            ",\"sync\":{{\"period\":{period},\"offset\":{offset},\"width\":{width}}}}}"
-        );
+fn key_source(k: Key) -> KeySource {
+    let card = crate::bcf::card().map(|c| &c.lines);
+    match board::source(k, crate::bcf::board(), card) {
+        board::Source::Default => KeySource::Default,
+        board::Source::Board => KeySource::Board,
+        board::Source::Card(_) => KeySource::Card,
     }
-    let _ = out.push_str("]");
 }
 
-/// Publishes the status snapshot. The card part is read again when the
-/// slot saw a removal or reinit, or after a reload.
+/// The board configuration in effect (WEB-80, BCF-91).
+fn board_part(out: &mut String<SNAPSHOT_BYTES>) {
+    let b = crate::bcf::status();
+    let (loaded, messages) = match b.load {
+        LoadState::Loaded { messages } => (true, messages),
+        LoadState::Empty | LoadState::Invalid(_) => (false, 0),
+    };
+    let _ = out.push_str("\"board\":");
+    status::board(
+        out,
+        &BoardInfo {
+            loaded,
+            messages,
+            saves: b.saves,
+            pending: b.pending,
+            ramdisk: b.ramdisk.map(|r| RamDiskInfo {
+                id: r.id,
+                bytes: r.bytes,
+                block_size: r.block_size,
+                removable: r.removable,
+            }),
+            ramdisk_source: key_source(Key::RamdiskId),
+            passthrough: b.passthrough.enabled,
+            passthrough_id: b.passthrough.id,
+            passthrough_read_only: b.passthrough.read_only,
+            passthrough_source: key_source(Key::PassthroughEnabled),
+        },
+    );
+}
+
+/// Writes the snapshot into `s`: first its state part, whose changes
+/// move the generation (WEB-70), then activity counters and diagnostics.
+fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
+    let _ = s.push_str(&l.card);
+    let _ = s.push_str(",");
+    board_part(s);
+    for t in targets.targets.iter() {
+        l.hosts |= t.activity().initiators;
+    }
+    let _ = write!(
+        s,
+        ",\"bus\":{{\"ids\":{},\"hosts\":{},\"resets\":{}}},\
+         \"load\":{{\"messages\":{},\"no_images\":{}}},\"targets\":[",
+        crate::BOARD.ids,
+        l.hosts,
+        BUS_RESETS.load(Ordering::Relaxed).saturating_sub(1),
+        l.messages,
+        l.no_images
+    );
+    // Ascending ID order (WEB-81).
+    let mut order: heapless::Vec<(u8, usize), 8> = targets
+        .ids
+        .iter()
+        .enumerate()
+        .map(|(i, &id)| (id, i))
+        .collect();
+    order.sort_unstable();
+    for (n, &(id, i)) in order.iter().enumerate() {
+        if n > 0 {
+            let _ = s.push_str(",");
+        }
+        let noted = l.images.get(usize::from(id)).unwrap_or(&NO_IMAGE);
+        status::target(s, &target_info(&targets.targets[i], noted));
+    }
+    let _ = s.push_str("]");
+    let generation = l.generation.observe(s.as_bytes());
+    let now = Instant::now().as_millis();
+    let _ = s.push_str(",\"activity\":[");
+    for (n, &(id, i)) in order.iter().enumerate() {
+        if n > 0 {
+            let _ = s.push_str(",");
+        }
+        let a = targets.targets[i].activity();
+        status::activity(
+            s,
+            &ActivityInfo {
+                id,
+                commands: a.commands,
+                checks: a.checks,
+                last_opcode: a.last_opcode,
+                at_ms: l.clock.observe(id, a.commands, now),
+                bytes_in: a.bytes_in,
+                bytes_out: a.bytes_out,
+            },
+        );
+    }
+    let st = &SPORK_SLOT_STATS;
+    let _ = write!(
+        s,
+        "],\"slot\":{{\"checks\":{},\"removals\":{},\"reinits\":{}}},\
+         \"main_stack_unused\":{},\"published_ms\":{},\"reloads\":{},\"gen\":{}",
+        st[0].load(Ordering::Relaxed),
+        st[3].load(Ordering::Relaxed),
+        st[4].load(Ordering::Relaxed),
+        crate::stack::unused(),
+        now,
+        l.reloads,
+        generation
+    );
+}
+
+/// An ID without a recorded image.
+static NO_IMAGE: Noted = Noted {
+    path: heapless::Vec::new(),
+    source: None,
+};
+
+/// Publishes the status snapshot and its generation. The card part is
+/// read again when the slot saw a removal or reinit, or after a reload.
 #[inline(never)]
 pub fn publish(card: &Card, targets: &Targets) {
     let events = SPORK_SLOT_STATS[3].load(Ordering::Relaxed)
@@ -240,25 +424,12 @@ pub fn publish(card: &Card, targets: &Targets) {
             l.card_events = Some(events);
         }
         let mut s = String::<SNAPSHOT_BYTES>::new();
-        let _ = s.push_str(&l.card);
-        let _ = s.push_str(",");
-        targets_part(targets, &l.paths, &mut s);
-        let st = &SPORK_SLOT_STATS;
-        let _ = write!(
-            s,
-            ",\"slot\":{{\"checks\":{},\"removals\":{},\"reinits\":{}}},\
-             \"main_stack_unused\":{},\"published_ms\":{},\"reloads\":{}",
-            st[0].load(Ordering::Relaxed),
-            st[3].load(Ordering::Relaxed),
-            st[4].load(Ordering::Relaxed),
-            crate::stack::unused(),
-            Instant::now().as_millis(),
-            l.reloads
-        );
+        snapshot(l, targets, &mut s);
         SNAPSHOT.with(|snap| {
             snap.clear();
             let _ = snap.push_str(&s);
         });
+        GENERATION.store(l.generation.value(), Ordering::Release);
     });
 }
 
@@ -299,15 +470,6 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         Job::Reload => {
             log_info!("Web interface: reloading the configuration");
             return true;
-        }
-        Job::Log { from } => {
-            let (start, n) = textlog::read_ring(from, mb);
-            Done {
-                len: n,
-                a: start,
-                b: start + n as u64,
-                ..Done::default()
-            }
         }
         job => {
             let shared = card.shared();
@@ -410,7 +572,7 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done 
                 failed("removing spork.toml failed")
             }
         },
-        Job::Log { .. } | Job::Reload => failed("not a card job"),
+        Job::Reload => failed("not a card job"),
     }
 }
 

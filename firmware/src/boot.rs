@@ -273,6 +273,11 @@ impl Card {
         self.shared
     }
 
+    /// A card answers in the slot.
+    pub fn present(&self) -> bool {
+        matches!(&*self.shared.borrow(), CardState::Ready(_))
+    }
+
     /// Loads the settings and the images on the card again, as after a
     /// card insertion (PLT-057), for a changed configuration.
     pub async fn reload(&mut self, targets: &mut Targets) {
@@ -361,6 +366,8 @@ struct Plan {
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
     raw: bool,
+    /// The card is not presented for lack of images (CFG-110).
+    no_images: bool,
     ram: Option<(RamDisk, DiskConfig, TargetConfig)>,
     images: heapless::Vec<(u8, Slot, UnitConfig, TargetConfig), 8>,
 }
@@ -397,6 +404,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     // SAFETY: no disk runs a command while this runs, and the settings
     // that borrow the text end with `plan`.
     let scratch = unsafe { SharedBuffer::scratch() };
+    CONFIG_MESSAGES.store(0, core::sync::atomic::Ordering::Relaxed);
     let (text, rest) = scratch.split_at_mut(CONFIG_BYTES);
     let (ini, stack) = rest.split_at_mut(INI_BYTES);
     let config = match vol {
@@ -424,13 +432,18 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     targets.as400 = plan.as400;
     spork_log::configure(plan.debug.0, plan.debug.1);
     crate::bcf::set_raw(plan.raw);
+    #[cfg(feature = "rp2350")]
+    crate::web::note_load(
+        CONFIG_MESSAGES.load(core::sync::atomic::Ordering::Relaxed),
+        plan.no_images,
+    );
     targets.set_ramdisk(plan.ram);
     if let Some(vol) = vol {
         textlog::attach(vol, handle, plan.raw);
     }
     for (id, slot, config, target) in plan.images {
         #[cfg(feature = "rp2350")]
-        crate::web::note_image(id, &slot.path);
+        crate::web::note_image(id, &slot);
         log_info!(
             "SCSI ID {}: {}, {:?}, {}-byte blocks",
             id,
@@ -577,6 +590,7 @@ fn plan(
         as400,
         debug: (system.debug, system.debug_log_mask),
         raw: false,
+        no_images: false,
         ram: None,
         images: heapless::Vec::new(),
     };
@@ -610,6 +624,7 @@ fn plan(
             let (found, no_images) = discover(vol, handle, &settings, hw, opts);
             if no_images {
                 log_not_presented(&settings, config);
+                plan.no_images = true;
             }
             found
         }
@@ -768,11 +783,16 @@ async fn read_file(
 /// Most configuration messages logged per load.
 const MAX_REPORTS: u32 = 32;
 
+/// Configuration messages of the last load, for the status page (SCF-10,
+/// WEB-80).
+static CONFIG_MESSAGES: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
+
 /// Logs a configuration message (SCF-10). For a converted `bluescsi.ini`
 /// the message names the original line, which conversion keeps as a
 /// comment in `text`.
 fn report(converted: bool, text: Option<&[u8]>, count: &mut u32, d: &Diagnostic<'_>) {
     *count += 1;
+    CONFIG_MESSAGES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
     if *count > MAX_REPORTS {
         if *count == MAX_REPORTS + 1 {
             log_info!("Further configuration messages left out");

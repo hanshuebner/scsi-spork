@@ -50,4 +50,14 @@ fn main() {
     println!("cargo:rustc-env=SPORK_BUILD_DATE={date}");
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
+
+    // The web page, gzipped, for the flash (WEB-10).
+    if chip == "rp2350" {
+        use std::io::Write as _;
+        let page = fs::read("src/web/index.html").unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(&page).unwrap();
+        fs::write(out.join("index.html.gz"), gz.finish().unwrap()).unwrap();
+        println!("cargo:rerun-if-changed=src/web/index.html");
+    }
 }

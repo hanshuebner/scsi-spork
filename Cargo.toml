@@ -14,6 +14,7 @@ members = [
     "crates/spork-pio",
     "crates/spork-sd",
     "crates/spork-tape",
+    "crates/spork-web",
     "firmware",
 ]
 default-members = [
@@ -30,6 +31,7 @@ default-members = [
     "crates/spork-pio",
     "crates/spork-sd",
     "crates/spork-tape",
+    "crates/spork-web",
 ]
 
 [workspace.package]
@@ -50,6 +52,7 @@ spork-log = { path = "crates/spork-log" }
 spork-pio = { path = "crates/spork-pio" }
 spork-sd = { path = "crates/spork-sd" }
 spork-tape = { path = "crates/spork-tape" }
+spork-web = { path = "crates/spork-web" }
 defmt = "1.0"
 heapless = "0.9"
 embassy-futures = "0.1"

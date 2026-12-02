@@ -426,8 +426,8 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     after retry`.
 - **PLT-058** Hot-plug:
   - While the bus is free, the firmware shall check card presence every
-    5 s. On SDIO it reads the card status; a failure must repeat twice in a
-    row.
+    second (OQ-WEB-9). On SDIO it reads the card status; a failure must
+    repeat twice in a row.
   - On removal it shall log `SD card removed, trying to reinit`, close all
     images, and retry the mount every 5 s, showing blink code 5. Exception:
     with a ROM drive or RAM disk active, it keeps serving them without

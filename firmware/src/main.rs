@@ -57,8 +57,11 @@ const SD_MAX_HZ: u32 = 50_000_000;
 
 static IMAGE: ConstStaticCell<[u8; RAMDISK_BYTES]> = ConstStaticCell::new([0; RAMDISK_BYTES]);
 
-/// How often the card slot is checked (PLT-058).
-const SLOT_CHECK: embassy_time::Duration = embassy_time::Duration::from_secs(5);
+/// How often the card slot is checked while the bus is free (PLT-058,
+/// OQ-WEB-9): a status read each second while a card answers, a mount
+/// attempt every 5 s while none does.
+const SLOT_CHECK: embassy_time::Duration = embassy_time::Duration::from_secs(1);
+const SLOT_RETRY: embassy_time::Duration = embassy_time::Duration::from_secs(5);
 
 /// The v2 board: 8 IDs, narrow bus (PLT-).
 const BOARD: Board = Board {
@@ -264,6 +267,8 @@ async fn main(_spawner: Spawner) {
     let mut bus_idle_since = Instant::now();
     loop {
         if reset {
+            #[cfg(feature = "rp2350")]
+            web::bus_reset();
             for t in targets.targets.iter_mut() {
                 t.bus_reset();
             }
@@ -272,13 +277,18 @@ async fn main(_spawner: Spawner) {
             Timer::after_millis(2).await;
             reset = false;
         }
-        // The card slot is checked every 5 s, at the next moment the bus
+        // The card slot is checked at the next moment the bus
         // is free, also while commands keep arriving (PLT-058).
         if Instant::now() >= next_check {
             card.poll(&mut targets).await;
             #[cfg(feature = "rp2350")]
             web::publish(&card, &targets);
-            next_check = Instant::now() + SLOT_CHECK;
+            next_check = Instant::now()
+                + if card.present() {
+                    SLOT_CHECK
+                } else {
+                    SLOT_RETRY
+                };
         }
         // Requests of the web interface (core 1) and line commands of
         // the console are served while the bus is free (WEB-3, BCF-80);

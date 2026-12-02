@@ -8,8 +8,10 @@
 //!
 //! - It publishes a status snapshot (card, targets, configuration source)
 //!   after start-up, after every slot check and after every reload; core 1
-//!   copies it under a critical section ([`SNAPSHOT`]).
-//! - Requests that need the card or the log ring go to core 0 as a [`Job`]
+//!   copies it under a critical section ([`SNAPSHOT`]). The snapshot's
+//!   state generation ([`GENERATION`]) ends the event requests that wait
+//!   on core 1 (WEB-70, WEB-71).
+//! - Requests that need the card go to core 0 as a [`Job`]
 //!   through [`JOBS`], with their data in the [`mailbox`]. The main loop
 //!   serves them while the bus is free, at the moments it checks the slot
 //!   (`service`), and answers through [`DONE`].
@@ -29,6 +31,7 @@ pub mod service;
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
 use core::net::{Ipv4Addr, Ipv6Addr};
+use core::sync::atomic::Ordering;
 
 use embassy_rp::Peri;
 use embassy_rp::peripherals::{CORE1, USB, WATCHDOG};
@@ -37,8 +40,9 @@ use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
 use embassy_sync::signal::Signal;
 use heapless::String;
+use portable_atomic::AtomicU32;
 
-pub use service::{note_image, publish, reloaded, serve, wait};
+pub use service::{bus_reset, note_image, note_load, publish, reloaded, serve, wait};
 
 /// A value both cores use, each access inside a critical section, which
 /// on the RP2350 also holds the cross-core spinlock.
@@ -60,11 +64,18 @@ impl<T> CsCell<T> {
 }
 
 /// Bytes of the status snapshot core 0 publishes.
-pub const SNAPSHOT_BYTES: usize = 3072;
+pub const SNAPSHOT_BYTES: usize = 4096;
 
 /// The status snapshot: JSON members (`"card":…,"targets":…`) without the
 /// enclosing braces.
 pub static SNAPSHOT: CsCell<String<SNAPSHOT_BYTES>> = CsCell::new(String::new());
+
+/// The state generation of the last snapshot (WEB-70).
+pub static GENERATION: AtomicU32 = AtomicU32::new(0);
+
+/// Differs on every power-up and restart (WEB-71): random bits of the
+/// ring oscillator, drawn at start-up.
+pub static BOOT_ID: AtomicU32 = AtomicU32::new(0);
 
 /// Largest `spork.toml` (SCF-5) and largest piece of a log moved at once.
 pub const MAILBOX_BYTES: usize = 16 * 1024;
@@ -103,8 +114,6 @@ pub enum ConfigFile {
 
 /// Work core 0 does for the web interface between SCSI commands.
 pub enum Job {
-    /// The log ring from position `from` into the mailbox.
-    Log { from: u64 },
     /// `log.txt` from `offset` (the last mailbox-full when `None`).
     LogFile { offset: Option<u64> },
     /// A configuration file into the mailbox.
@@ -124,8 +133,8 @@ pub struct Done {
     pub error: &'static str,
     /// Mailbox bytes of the reply.
     pub len: usize,
-    /// Job-specific values: the ring start and end, the file offset and
-    /// size, the configuration flags.
+    /// Job-specific values: the file offset and size, the configuration
+    /// flags.
     pub a: u64,
     pub b: u64,
 }
@@ -162,5 +171,6 @@ pub fn start(
     usb: Peri<'static, USB>,
     watchdog: Peri<'static, WATCHDOG>,
 ) {
+    BOOT_ID.store(embassy_rp::clocks::RoscRng.next_u32(), Ordering::Relaxed);
     net::start(core1, usb, watchdog);
 }

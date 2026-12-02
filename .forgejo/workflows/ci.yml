@@ -37,6 +37,15 @@ jobs:
       - name: Test
         run: cargo test --locked
 
+      # The web page's script against the recorded status JSON.
+      - name: Web page
+        run: |
+          if command -v node >/dev/null 2>&1; then
+            node firmware/src/web/page-test.cjs
+          else
+            echo "node is not installed on this runner; the page check is skipped"
+          fi
+
       - name: Clippy
         run: |
           cargo clippy --locked --all-targets -- -D warnings

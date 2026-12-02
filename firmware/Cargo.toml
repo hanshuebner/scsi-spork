@@ -28,6 +28,7 @@ rp2350 = [
     "dep:edge-dhcp",
     "dep:edge-mdns",
     "dep:rand_core",
+    "dep:spork-web",
 ]
 
 [dependencies]
@@ -40,6 +41,7 @@ spork-fs = { workspace = true, features = ["defmt"] }
 spork-log.workspace = true
 spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }
+spork-web = { workspace = true, optional = true }
 embassy-rp = { version = "0.10", features = ["defmt", "time-driver", "critical-section-impl", "unstable-pac"] }
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "executor-interrupt", "defmt"] }
 embassy-time = { version = "0.5", features = ["defmt", "defmt-timestamp-uptime"] }
@@ -62,3 +64,7 @@ edge-nal-embassy = { version = "0.9", optional = true, default-features = false,
 edge-dhcp = { version = "0.8", optional = true, features = ["defmt"] }
 edge-mdns = { version = "0.9", optional = true, features = ["defmt"] }
 rand_core = { version = "0.10", optional = true, default-features = false }
+
+[build-dependencies]
+# The page is served gzipped (WEB-10).
+flate2 = "1.1"

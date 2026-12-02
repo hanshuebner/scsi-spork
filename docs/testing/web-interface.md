@@ -37,22 +37,41 @@ OQ-WEB-7):
 
 ## What the page shows
 
-- **Status**: firmware version and commit, chip and clock, uptime, the
-  SD card (name, size, speed class, clock, file system), the
-  configuration source (`spork.toml`, `bluescsi.ini` or defaults), the
-  SCSI targets (ID, type, image, size, block size, vendor and product,
-  the synchronous transfer agreement), the USB link, and the free stack
-  of both cores. Card and target data refresh every 5 s while the bus is
-  free.
-- **Log**: the RAM log, following new lines every 2 s, and the last
-  16 KiB of `log.txt` on the card.
+The header line names the board (`spork-XXXX`), the firmware version and
+the connection state; the tab bar below it stays at the top while the
+content scrolls. The selected tab is in the URL (`#status`, `#log`,
+`#config`). When the link drops, the header says `reconnecting…` with the
+time of the last update, the content stays visible, dimmed, and the page
+retries every 2 s; after a restart of the board it says so.
+
+- **Status**:
+  - *This board*: which SCSI IDs it answers, the hosts seen selecting,
+    bus resets since power-up, the card configuration source with the
+    number of messages of the last load, and the board configuration
+    (RAM disk, SD card passthrough, where each comes from).
+  - *SD card*: name, size, file system, speed; "No SD card" without one.
+  - When the card has no images and passthrough is off, a panel says
+    that the card is not on the bus and what names the board looks for.
+  - *Devices on the SCSI bus*: one row per ID with the device in words,
+    the INQUIRY identity, the medium (path, or RAM disk, card sectors,
+    whole card, ejected; read-only tag; where it came from), capacity,
+    the synchronous agreement and the initiator that made it, and the
+    last command with its age and the command, byte and CHECK CONDITION
+    counts. Below it the IDs not used, host IDs marked.
+  - *Details* (collapsed): chip and clock, free stack of both cores, slot
+    checks, request counts, addresses, board configuration saves.
+  Changes show within a second; the activity refreshes every 2 s while
+  the Status tab is visible.
+- **Log**: the RAM log, new lines as they are written, and the last
+  16 KiB of `log.txt` on the card (with a card).
 - **Configuration**: `spork.toml` in a text editor. *Save* writes the file
   to the card; *Save and apply* also reloads the settings and the images
   between SCSI commands, as a card insertion does. With only
   `bluescsi.ini` on the card, the page shows it read-only and starts a
   new `spork.toml`. The firmware stores the file without checking it;
   the log shows what the settings parser reports when it is applied.
-  Files up to 16 KiB.
+  Files up to 16 KiB. Without a card the buttons are off and the edits
+  stay in the page.
 
 ## JSON API
 
@@ -60,7 +79,8 @@ The page uses these endpoints; every response closes the connection.
 
 | Request | Answer |
 |---|---|
-| `GET /api/status` | `firmware`, `chip`, `clock_khz`, `uptime_ms`, `network`, `core1_stack_unused`, and core 0's snapshot: `card`, `config`, `targets`, `slot`, `main_stack_unused`, `published_ms`, `reloads` |
+| `GET /api/status` | `firmware`, `boot`, `chip`, `clock_khz`, `uptime_ms`, `network`, `core1_stack_unused`, and core 0's snapshot: `card`, `config`, `board`, `bus` (`ids`, `hosts` as a bit mask, `resets`), `load` (`messages`, `no_images`), `targets`, `activity`, `slot`, `main_stack_unused`, `published_ms`, `reloads`, `gen` |
+| `GET /api/events?gen=N&log=P` | Waits up to 20 s until the state generation differs from N or the RAM log end passes P; `{"gen","log","boot","busy"}`. Without `gen` it answers at once; without `log` log lines do not end the wait. With two requests waiting already it answers at once with `"busy":true` |
 | `GET /api/log?from=N` | `{"start","end","text"}`: the RAM log from position N; pass `end` as the next N |
 | `GET /api/logfile[?offset=N]` | `{"offset","size","text"}`: `log.txt` from N, by default its last 16 KiB |
 | `GET /api/config[?file=spork.toml\|bluescsi.ini]` | `{"source","file","toml","ini","max_bytes","text"}`: the active file by default |
@@ -68,9 +88,21 @@ The page uses these endpoints; every response closes the connection.
 | `DELETE /api/config` | Removes `spork.toml` |
 | `POST /api/reload` | Reloads settings and images; `{"reloaded","targets"}` |
 
-Requests that read or write the card or the log ring run on core 0 when
-the SCSI bus is free; the HTTP server and the network stack run on
-core 1 (WEB-3).
+A target's `medium.kind` is `file` (with `path`, `from`: `config`,
+`dir` or `name`, and `index`), `sectors` (`first`, `last`),
+`passthrough`, `ram` or `ejected`; `ro` marks a read-only medium. `sync`
+holds the period factor, offset and width exponent, and `by`, the
+initiator that negotiated them (`null` before any negotiation). Each
+`activity` entry holds the command count `n`, the CHECK CONDITION count
+`chk`, the last operation code `op`, the uptime `at` of the snapshot that
+saw the last command, and the bytes read (`rd`) and written (`wr`).
+
+The page's script is checked with `node firmware/src/web/page-test.cjs`
+against the recorded status in `crates/spork-web/testdata`.
+
+Requests that read or write the card run on core 0 when the SCSI bus is
+free; the HTTP server, the network stack, the RAM log reads and the
+waiting event requests run on core 1 (WEB-3, WEB-72).
 
 ## Example session (Linux)
 

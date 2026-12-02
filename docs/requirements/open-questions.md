@@ -233,11 +233,13 @@ Questions raised while implementing, with the source that resolved them.
   (`[ramdisk]`, BCF-40 to BCF-44), off by default, with the card's device
   keys for its ID applying to it (BCF-33). The hardware-in-the-loop rig
   writes it at ID 3 over the debug probe (TST-7).
-- OQ-WEB-9 (WEB-74, PLT-058): the card slot is checked every 5 s while
-  the bus is free, so the page learns of a removal up to 5 s late. A
-  status read (CMD13) takes well under a millisecond. Recommended: check
-  every 1 s while the bus is free on every build; the two-failure rule of
-  PLT-058 stays. Boards with a card-detect switch (HW-31) use it.
+- OQ-WEB-9 (WEB-74, PLT-058): resolved: while a card answers, the slot
+  is checked every second while the bus is free on every build (a status
+  read, CMD13, takes well under a millisecond); the two-failure rule of
+  PLT-058 stays. While no card answers, the mount attempt stays at every
+  5 s: an attempt on an empty slot takes about 100 ms of command
+  timeouts, which every second would hold off a host using the RAM disk.
+  Boards with a card-detect switch (HW-31) use it.
 - OQ-WEB-10 (WEB-83, TGT-35 to TGT-44): the target engine keeps one
   synchronous agreement per target, while SCSI-2 (6.6.21) makes each
   agreement one per initiator and target pair. With two hosts on the bus,
@@ -255,6 +257,14 @@ Questions raised while implementing, with the source that resolved them.
   copy carries the WebAssembly build behind the same interface the page
   uses for the firmware's check and model, so both give the same
   messages.
+- OQ-WEB-12 (WEB-84, WEB-80): the activity counters and the hosts seen
+  are counted "since power-up", but the target core keeps them per
+  target, and applying a configuration or inserting a card sets the
+  card's targets up anew. Recommended: the hosts seen stay since
+  power-up (the status keeps their union); the counters of a target that
+  is set up again start at zero, and the page says so only through the
+  counts. Counting across reloads would need a per-ID store outside the
+  targets, which the status view does not need.
 
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while

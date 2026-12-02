@@ -723,3 +723,52 @@ fn tgt_73_tgt_75_unknown_opcode_reports_not_ready_first() {
     let sense = &ini.sent(Phase::DataIn)[0];
     assert_eq!((sense[2] & 0x0F, sense[12]), (0x02, 0x3A));
 }
+
+#[test]
+fn web_84_activity_counts_commands_checks_and_data() {
+    let mut t = target();
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x08, 0, 0, 0, 2, 0]),
+    );
+    // READ(6) past the end ends in CHECK CONDITION.
+    select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x08, 0, 0, 15, 2, 0]),
+    );
+    let a = t.activity();
+    assert_eq!(a.commands, 3);
+    assert_eq!(a.checks, 1);
+    assert_eq!(a.last_opcode, 0x08);
+    assert_eq!(a.bytes_in, 1024);
+    assert_eq!(a.bytes_out, 0);
+    // The activity outlives a bus reset.
+    t.bus_reset();
+    assert_eq!(t.activity().commands, 3);
+}
+
+#[test]
+fn web_80_initiators_seen() {
+    let mut t = target();
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(t.activity().initiators, 1 << 7);
+}
+
+#[test]
+fn web_83_agreement_names_its_initiator() {
+    let mut t = target();
+    select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(t.agreed_by(), None);
+    select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, true)])
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(t.agreed_by(), Some(7));
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+    t.bus_reset();
+    assert_eq!(t.agreed_by(), None);
+}

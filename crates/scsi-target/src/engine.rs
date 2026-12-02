@@ -64,6 +64,24 @@ struct Reservation {
     third_party: bool,
 }
 
+/// What a target has done since it was set up, for the status view
+/// (WEB-80, WEB-84). Each command updates it once; data bytes are counted
+/// as the logical unit moves them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Activity {
+    pub commands: u32,
+    /// Commands that ended with CHECK CONDITION.
+    pub checks: u32,
+    /// Operation code of the last command.
+    pub last_opcode: u8,
+    /// Bytes sent to the initiators in DATA IN.
+    pub bytes_in: u64,
+    /// Bytes received from the initiators in DATA OUT.
+    pub bytes_out: u64,
+    /// One bit per initiator ID that selected the target.
+    pub initiators: u16,
+}
+
 /// One emulated target with its logical unit and per-initiator state.
 pub struct Target<L> {
     config: TargetConfig,
@@ -79,6 +97,12 @@ pub struct Target<L> {
     width: u8,
     /// The last MESSAGE IN was an SDTR reply not yet accepted (TGT-40).
     sdtr_reply_pending: bool,
+    /// The initiator slot whose SDTR or WDTR set the transfer mode
+    /// (OQ-WEB-10); `None` before any negotiation.
+    agreed_by: Option<u8>,
+    /// The initiator slot of the current connection.
+    connection: u8,
+    activity: Activity,
     mode: HostMode,
     /// VMS quirk (`Quirks = 8`): INQUIRY allocation length 255 is served
     /// as 254 (TGT-99, TGT-123).
@@ -101,6 +125,9 @@ impl<L: LogicalUnit> Target<L> {
             offset: 0,
             width: 0,
             sdtr_reply_pending: false,
+            agreed_by: None,
+            connection: UNIDENTIFIED as u8,
+            activity: Activity::default(),
             mode: HostMode::Scsi1,
             vms: false,
             as400: false,
@@ -134,6 +161,18 @@ impl<L: LogicalUnit> Target<L> {
         (self.period, self.offset, self.width)
     }
 
+    /// The initiator that negotiated the transfer mode: its ID, or 16 for
+    /// a selection without an initiator ID; `None` while the target runs
+    /// asynchronous without negotiation (WEB-83, OQ-WEB-10).
+    pub fn agreed_by(&self) -> Option<u8> {
+        self.agreed_by
+    }
+
+    /// The command counters and the initiators seen (WEB-80, WEB-84).
+    pub fn activity(&self) -> &Activity {
+        &self.activity
+    }
+
     /// RST was asserted on the bus (TGT-32, TGT-86).
     pub fn bus_reset(&mut self) {
         self.hard_reset(asc::SCSI_BUS_RESET_OCCURRED);
@@ -156,6 +195,7 @@ impl<L: LogicalUnit> Target<L> {
         self.offset = 0;
         self.width = 0;
         self.sdtr_reply_pending = false;
+        self.agreed_by = None;
         self.unit.reset();
         self.unit.device_reset();
     }
@@ -182,6 +222,10 @@ impl<L: LogicalUnit> Target<L> {
         let slot = sel
             .initiator
             .map_or(UNIDENTIFIED, |i| usize::from(i & 0x0F));
+        self.connection = slot as u8;
+        if slot != UNIDENTIFIED {
+            self.activity.initiators |= 1 << slot;
+        }
         self.mode = if sel.atn && self.config.scsi2 {
             HostMode::Scsi2
         } else {
@@ -251,7 +295,11 @@ impl<L: LogicalUnit> Target<L> {
                     return Err(e);
                 }
             };
+            let a = &mut self.activity;
+            a.commands = a.commands.wrapping_add(1);
+            a.last_opcode = buf[0];
             if status == Status::CheckCondition {
+                a.checks = a.checks.wrapping_add(1);
                 trace!(
                     "ID {}: CHECK CONDITION, sense {}",
                     self.config.id, self.sense[slot]
@@ -338,6 +386,7 @@ impl<L: LogicalUnit> Target<L> {
                 Message::Simple(code::MESSAGE_REJECT) => {
                     if sdtr_reply_was_pending {
                         self.set_sync(0, 0, phy);
+                        self.agreed_by = Some(self.connection);
                     }
                 }
                 Message::SynchronousDataTransferRequest { period, offset } => {
@@ -347,6 +396,7 @@ impl<L: LogicalUnit> Target<L> {
                         self.config.id, period, offset, p, o
                     );
                     self.set_sync(p, o, phy);
+                    self.agreed_by = Some(self.connection);
                     phy.send(Phase::MessageIn, &message::sdtr(p, o)).await?;
                     self.sdtr_reply_pending = true;
                 }
@@ -354,6 +404,7 @@ impl<L: LogicalUnit> Target<L> {
                     let max = self.config.sync.map_or(0, |s| s.max_width_exponent);
                     self.width = width_exponent.min(max);
                     self.set_sync(0, 0, phy);
+                    self.agreed_by = Some(self.connection);
                     phy.send(Phase::MessageIn, &message::wdtr(self.width))
                         .await?;
                 }
@@ -433,7 +484,10 @@ impl<L: LogicalUnit> Target<L> {
             initiator: (slot != UNIDENTIFIED).then_some(slot as u8),
             mode: self.mode,
         };
-        let mut data = PhyData { phy };
+        let mut data = PhyData {
+            phy,
+            activity: &mut self.activity,
+        };
         match self.unit.execute(&ctx, cdb, &mut data).await {
             Err(CommandError::Unsupported) => {}
             done => return done,
@@ -719,15 +773,20 @@ async fn report_luns<P: TargetPhy>(phy: &mut P, cdb: &Cdb<'_>) -> Result<(), Com
 /// Data phases of the current command, passed to the logical unit.
 struct PhyData<'a, P> {
     phy: &'a mut P,
+    activity: &'a mut Activity,
 }
 
 impl<P: TargetPhy> DataPhase for PhyData<'_, P> {
     async fn data_in(&mut self, data: &[u8]) -> Result<(), BusError> {
-        self.phy.send(Phase::DataIn, data).await
+        self.phy.send(Phase::DataIn, data).await?;
+        self.activity.bytes_in += data.len() as u64;
+        Ok(())
     }
 
     async fn data_out(&mut self, buf: &mut [u8]) -> Result<(), BusError> {
-        self.phy.receive(Phase::DataOut, buf).await
+        self.phy.receive(Phase::DataOut, buf).await?;
+        self.activity.bytes_out += buf.len() as u64;
+        Ok(())
     }
 
     fn expect_data_out(&mut self, bytes: usize) {

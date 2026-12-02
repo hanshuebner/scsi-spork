@@ -2,8 +2,10 @@
 //! WEB-11).
 //!
 //! Routes:
-//! - `GET /` the application (`index.html`);
+//! - `GET /` the application (`index.html`, gzipped);
 //! - `GET /api/status` firmware, chip, network, card, targets;
+//! - `GET /api/events?gen=N&log=P` waits up to 20 s for a change of the
+//!   state generation or the log end (WEB-71);
 //! - `GET /api/log?from=N` the RAM log from position N;
 //! - `GET /api/logfile[?offset=N]` `log.txt` from N, or its last 16 KiB;
 //! - `GET /api/config[?file=spork.toml|bluescsi.ini]` a configuration file,
@@ -22,16 +24,20 @@ use core::fmt::Write as _;
 use core::sync::atomic::Ordering;
 
 use embassy_net::Stack;
+use embassy_net::tcp::State;
 use embassy_net::tcp::TcpSocket;
-use embassy_time::{Duration, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
+use spork_web::events::{self, Known, Waiters};
 use static_cell::ConstStaticCell;
 
 use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, core1_stack_unused};
 use super::{
-    ConfigFile, DONE, Done, Identity, JOBS, Job, MAILBOX_BYTES, MAILBOX_LOCK, SNAPSHOT, mailbox,
+    BOOT_ID, ConfigFile, DONE, Done, GENERATION, Identity, JOBS, Job, MAILBOX_BYTES, MAILBOX_LOCK,
+    SNAPSHOT, mailbox,
 };
 use crate::say;
+use crate::textlog;
 use crate::usb::{USB_CONFIGURED_MS, now_ms};
 
 /// Listening sockets; each holds one connection.
@@ -47,9 +53,14 @@ const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest wait for the peer to acknowledge the close.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The application, in the flash (`.flash_rodata`, `memory/rp2350.x`).
+/// The application, gzipped by `build.rs`, in the flash (`.flash_rodata`,
+/// `memory/rp2350.x`).
 #[unsafe(link_section = ".flash_rodata.web_index")]
-static INDEX: [u8; include_bytes!("index.html").len()] = *include_bytes!("index.html");
+static INDEX: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz")).len()] =
+    *include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz"));
+
+/// The event requests that wait (WEB-73).
+static WAITERS: Waiters = Waiters::new(events::wait_limit(WORKERS));
 
 /// Per-worker buffers: socket windows and the request header.
 pub struct Buffers {
@@ -139,10 +150,22 @@ async fn write_all(sock: &mut TcpSocket<'_>, mut data: &[u8]) -> Result<()> {
 }
 
 async fn head(sock: &mut TcpSocket<'_>, status: &str, ctype: &str, len: usize) -> Result<()> {
-    let mut h = String::<200>::new();
+    head_with(sock, status, ctype, "", len).await
+}
+
+/// The response header; `extra` holds further header lines, each ending
+/// in CRLF.
+async fn head_with(
+    sock: &mut TcpSocket<'_>,
+    status: &str,
+    ctype: &str,
+    extra: &str,
+    len: usize,
+) -> Result<()> {
+    let mut h = String::<240>::new();
     let _ = write!(
         h,
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n\
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n{extra}\
          Cache-Control: no-store\r\nConnection: close\r\n\r\n"
     );
     write_all(sock, h.as_bytes()).await
@@ -284,13 +307,14 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
     let _ = write!(
         w,
         "{{\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
-         \"chip\":\"RP2350\",\"clock_khz\":{},\"uptime_ms\":{},\
+         \"boot\":\"{:08x}\",\"chip\":\"RP2350\",\"clock_khz\":{},\"uptime_ms\":{},\
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
          \"core1_stack_unused\":{},",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
+        BOOT_ID.load(Ordering::Relaxed),
         embassy_rp::clocks::clk_sys_freq() / 1000,
         now_ms(),
         id.hostname,
@@ -319,6 +343,24 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
     }
     let _ = w.write_str("}");
     w.len
+}
+
+/// Waits until the state differs from what the page knows, for at most
+/// 20 s, while the page stays connected (WEB-71). `true` when the request
+/// may not wait because half the workers hold waiting requests (WEB-73).
+async fn wait_for_change(sock: &TcpSocket<'_>, known: Known) -> bool {
+    let changed = || known.changed(GENERATION.load(Ordering::Acquire), textlog::shared_end());
+    if changed() {
+        return false;
+    }
+    let Some(_place) = WAITERS.enter() else {
+        return true;
+    };
+    let end = Instant::now() + Duration::from_millis(events::WAIT_MS);
+    while Instant::now() < end && sock.state() == State::Established && !changed() {
+        Timer::after_millis(events::CHECK_MS).await;
+    }
+    false
 }
 
 /// Serves one request; returns a short description for the log.
@@ -353,7 +395,15 @@ async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Re
 
     match (req.method, req.path) {
         ("GET", "/" | "/index.html") => {
-            respond(sock, "200 OK", "text/html; charset=utf-8", &INDEX).await?;
+            head_with(
+                sock,
+                "200 OK",
+                "text/html; charset=utf-8",
+                "Content-Encoding: gzip\r\n",
+                INDEX.len(),
+            )
+            .await?;
+            write_all(sock, &INDEX).await?;
         }
         ("GET", "/api/status") => {
             let _lock = MAILBOX_LOCK.lock().await;
@@ -362,17 +412,30 @@ async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Re
             let n = status_json(id, mb);
             respond(sock, "200 OK", "application/json", &mb[..n]).await?;
         }
+        ("GET", "/api/events") => {
+            let known = Known::parse(req.query);
+            let busy = wait_for_change(sock, known).await;
+            let mut b = String::<96>::new();
+            events::answer(
+                &mut b,
+                GENERATION.load(Ordering::Acquire),
+                textlog::shared_end(),
+                BOOT_ID.load(Ordering::Relaxed),
+                busy,
+            );
+            respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
+        }
         ("GET", "/api/log") => {
             let from = query_value(req.query, "from")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0);
             let _lock = MAILBOX_LOCK.lock().await;
-            let done = run_job(Job::Log { from }).await;
-            // SAFETY: the job is done and the lock is held.
+            // SAFETY: the lock is held and no job is in flight.
             let mb = unsafe { mailbox() };
+            let (start, n) = textlog::console_read(from, mb);
             let mut prefix = String::<64>::new();
-            let _ = write!(prefix, "\"start\":{},\"end\":{},", done.a, done.b);
-            respond_text(sock, &prefix, &mb[..done.len]).await?;
+            let _ = write!(prefix, "\"start\":{},\"end\":{},", start, start + n as u64);
+            respond_text(sock, &prefix, &mb[..n]).await?;
         }
         ("GET", "/api/logfile") => {
             let offset = query_value(req.query, "offset").and_then(|v| v.parse().ok());

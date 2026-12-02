@@ -113,14 +113,6 @@ pub fn spork_log(level: Level, args: Arguments<'_>) {
     log(level, args, false);
 }
 
-/// Copies the ring from position `from` (or the oldest byte it holds)
-/// into `out`: the position of the first byte copied and the count.
-#[cfg(feature = "rp2350")]
-pub fn read_ring(from: u64, out: &mut [u8]) -> (u64, usize) {
-    let r = ring();
-    (r.since(from).start, r.read(from, out))
-}
-
 /// Copies the ring from position `from` into `out`, for the USB console
 /// on core 1: the position of the first byte copied and the count. A
 /// position the ring no longer holds continues at a line start (PLT-075).
@@ -130,6 +122,12 @@ pub fn console_read(from: u64, out: &mut [u8]) -> (u64, usize) {
         let at = r.resume(from);
         (at, r.read(at, out))
     })
+}
+
+/// The ring's end position, for the web interface on core 1 (WEB-71).
+#[cfg(feature = "rp2350")]
+pub fn shared_end() -> u64 {
+    critical_section::with(|_| ring_end())
 }
 
 /// `log.txt` while it is open.

@@ -65,7 +65,7 @@ pub mod mode;
 mod phy;
 mod unit;
 
-pub use engine::{HostMode, SyncLimits, Target, TargetConfig};
+pub use engine::{Activity, HostMode, SyncLimits, Target, TargetConfig};
 pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, selection_delay_us,
 };

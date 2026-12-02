@@ -1,0 +1,10 @@
+//! The web interface's logic that needs no hardware (WEB-): the JSON of
+//! the status snapshot, the state generation the page waits on, and the
+//! rules of the event request. The firmware fills in the data; the page
+//! turns it into words (WEB-55).
+
+#![no_std]
+
+pub mod events;
+pub mod json;
+pub mod status;
