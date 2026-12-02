@@ -1,4 +1,4 @@
-//! Settings from spork.toml (docs/requirements/new-capabilities.md,
+//! Settings from spork.toml (docs/requirements/configuration-files.md,
 //! SCF-10 to SCF-25).
 
 use spork_config::quirks::{Quirk, QuirkSet};

@@ -1,5 +1,5 @@
 //! What an entry name in a scanned directory means (CFG-070 to CFG-079,
-//! CFG-100, DSK-13 to DSK-17, DSK-22).
+//! CFG-100).
 
 /// Device types, numbered as the `Type` key (CFG-030, DSK-1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,7 +82,7 @@ pub const BLOCK_SIZES: core::ops::RangeInclusive<u32> = 64..=8192;
 pub enum NameKind<'a> {
     /// An image name with a device prefix.
     Image(ImageName),
-    /// `CLEAR_ROM`: erase the ROM drive header (CFG-071, DSK-23).
+    /// `CLEAR_ROM`: erase the ROM drive header (CFG-071).
     ClearRom,
     /// `create…`: create an empty image (CFG-100).
     Create(Result<CreateCommand<'a>, CreateError>),
@@ -144,7 +144,7 @@ fn has_extension(name: &[u8], list: &[&[u8]]) -> bool {
     extension(name).is_some_and(|e| list.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
-/// Names that are never images (CFG-076, DSK-17): not starting with a
+/// Names that are never images (CFG-076): not starting with a
 /// letter or digit, or with an ignored or archive extension.
 pub fn excluded(name: &[u8]) -> bool {
     !name.first().is_some_and(u8::is_ascii_alphanumeric)
@@ -196,7 +196,7 @@ pub fn image_name(name: &[u8], wide: bool) -> Option<ImageName> {
     })
 }
 
-/// The SCSI ID from the third character (CFG-073, DSK-14).
+/// The SCSI ID from the third character (CFG-073).
 fn id_char(name: &[u8], wide: bool) -> Option<u8> {
     let c = *name.get(2)?;
     let max = if wide { 15 } else { 7 };
@@ -232,7 +232,7 @@ fn block_size(name: &[u8]) -> Option<u32> {
     (has_digits && BLOCK_SIZES.contains(&n)).then_some(n)
 }
 
-/// An image creation command (CFG-100, DSK-22).
+/// An image creation command (CFG-100).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CreateCommand<'a> {
     pub size: u64,
@@ -374,7 +374,7 @@ mod tests {
     }
 
     #[test]
-    fn cfg_073_dsk_14_wide_ids() {
+    fn cfg_073_wide_ids() {
         assert_eq!(img_wide("HD9.img").id, Some(9));
         assert_eq!(img_wide("HDA0").id, Some(10));
         assert_eq!(img_wide("HDA").id, Some(10));

@@ -57,8 +57,8 @@ lands.
      configuration; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
      20 (TGT-37), which come with the configuration.
 2. **SD card and configuration.** SDIO driver, FAT access, `spork.toml`
-   (SCF-) and `bluescsi.ini` (CFG-), image discovery and naming (DSK-12 to
-   DSK-47), logging.
+   (SCF-) and `bluescsi.ini` (CFG-), image discovery and naming (CFG-060 to
+   CFG-110, DSK-21 to DSK-47), logging.
    - In place (`crates/spork-config`, host-tested): `spork.toml`
      (`docs/configuration.md`): a `no_std` TOML reader without an allocator
      (SCF-40) with line and column in its errors, the tables and keys of

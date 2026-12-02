@@ -1,8 +1,7 @@
 //! Configuration of the emulator: `spork.toml` (SCF-) and `bluescsi.ini`
 //! (CFG-), the settings they produce after presets and precedence rules,
 //! image file naming and image discovery
-//! (`docs/requirements/platform-config-initiator.md`, section 1;
-//! `docs/requirements/new-capabilities.md`, SCF-).
+//! (`docs/requirements/configuration-files.md`, CFG- and SCF-).
 
 #![cfg_attr(not(test), no_std)]
 

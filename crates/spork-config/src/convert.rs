@@ -600,7 +600,7 @@ fn dirs(ini: &Ini<'_>, section: &[u8], o: &mut Out<'_>) -> bool {
 
 /// `images`: `IMG0` to `IMG9` in order; an empty first entry when `IMG0`
 /// is missing, so an image directory keeps its own first image (CFG-090,
-/// DSK-30). A slot missing in `section` comes from `fallback`: the list of
+/// CFG-091). A slot missing in `section` comes from `fallback`: the list of
 /// a `[device.<id>]` table replaces the one of `[defaults]`, while in
 /// `bluescsi.ini` each `[SCSIn] IMGn` key overrides only its `[SCSI]`
 /// counterpart.

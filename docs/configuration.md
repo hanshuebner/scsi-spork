@@ -4,7 +4,7 @@ The firmware reads `spork.toml` from the SD root (SCF-1, TOML v1.0 without
 date and time values). Without it, it reads `bluescsi.ini` and converts it
 in RAM; without either, it uses the built-in defaults (SCF-2). It never
 writes `bluescsi.ini` (SCF-3). The keys mean what their `bluescsi.ini`
-equivalents in `requirements/platform-config-initiator.md` mean; this page
+equivalents in `requirements/configuration-files.md` mean; this page
 lists the `spork.toml` names, value types and the mapping (SCF-30).
 
 ## Tables

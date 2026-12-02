@@ -1,4 +1,4 @@
-//! The TOML reader of `spork.toml` (docs/requirements/new-capabilities.md,
+//! The TOML reader of `spork.toml` (docs/requirements/configuration-files.md,
 //! SCF-1, SCF-5, SCF-40).
 
 use spork_config::toml::{Document, Error, ErrorKind, Value};

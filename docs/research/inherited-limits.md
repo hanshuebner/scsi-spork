@@ -1,7 +1,8 @@
 # Inherited limits in the requirements
 
 The requirement documents in `docs/requirements/` (target-core,
-block-and-optical, tape-printer-network-toolbox, platform-config-initiator)
+block-and-optical, tape-printer-network-toolbox, configuration-files,
+platform, front-panel, initiator)
 were written from the observed behavior of the existing firmware. Where that
 firmware stops, the requirements stop too, often without saying why. This
 document lists every requirement that restricts functionality, gives the
@@ -27,7 +28,7 @@ notes say so.
 | Req | Limit | Class | Evidence |
 |---|---|---|---|
 | TGT-1 | 8 IDs narrow, 16 on Ultra Wide | c | SCSI-2 5.2: 8-bit bus carries 8 IDs, 16-bit bus 16 |
-| TGT-2, TGT-101, TGT-112, DSK-15, CFG-075 | Exactly one LUN (LUN 0); other LUNs report `7Fh` / `5/25/00` | a | No reason given. SCSI-2 8.1.1 allows LUNs 0–7 per target. SCF-11 (`[device.<id>.lun.<n>]`), SAS-4 and ACS-2 already plan LUNs |
+| TGT-2, TGT-101, TGT-112, CFG-074, CFG-075 | Exactly one LUN (LUN 0); other LUNs report `7Fh` / `5/25/00` | a | No reason given. SCSI-2 8.1.1 allows LUNs 0–7 per target. SCF-11 (`[device.<id>.lun.<n>]`), SAS-4 and ACS-2 already plan LUNs |
 | TGT-4 | One response when the selection carries several configured IDs | c | SCSI-2 6.1.3: a selection addresses one target |
 | TGT-7, TGT-53, TGT-61 | Never arbitrate, disconnect or reselect; disconnect privilege recorded, unused; never sends SAVE DATA POINTER, DISCONNECT, IDENTIFY | b on v2 and Ultra; d on the new board | `docs/hardware/mixed-initiator-target.md`: asserting BSY flips the v2 role, the data transceiver cannot drive one bit alone, capability matrix "Reselection: no". MIX-3 requires it on the new board |
 | TGT-17 | Host compatibility mode (SCSI-1/SCSI-2) is global, not per initiator | a | No reason given. Matters on buses with two initiators of different generations |
@@ -67,12 +68,12 @@ notes say so.
 
 | Req | Limit | Class | Evidence |
 |---|---|---|---|
-| DSK-12, CFG-060 | Scan dirs `Dir`, `Dir1`–`Dir9` | a | Lifted in `spork.toml` (SCF-13 `image-dir`, lists) |
-| DSK-14, CFG-073 | ID from name position 3; ID 0–7 narrow, 0–F wide | a, c | Naming is the existing format; ID range per TGT-1 |
-| DSK-17, CFG-076 | Fixed list of ignored extensions | a | Harmless |
+| CFG-060 | Scan dirs `Dir`, `Dir1`–`Dir9` | a | Lifted in `spork.toml` (SCF-13 `image-dir`, lists) |
+| CFG-073 | ID from name position 3; ID 0–7 narrow, 0–F wide | a, c | Naming is the existing format; ID range per TGT-1 |
+| CFG-076 | Fixed list of ignored extensions | a | Harmless |
 | DSK-21 | Trailing partial block inaccessible | c | Capacity is whole blocks |
-| DSK-22 | `create` names of 5 characters or fewer skipped | a | No reason recorded |
-| DSK-27, CFG-095 | `IMG0`–`IMG9`: at most 10 images per ID | a | `spork.toml` `images = [...]` has no cap (SCF-13) |
+| CFG-100 | `create` names of 5 characters or fewer skipped | a | No reason recorded |
+| CFG-095 | `IMG0`–`IMG9`: at most 10 images per ID | a | `spork.toml` `images = [...]` has no cap (SCF-13) |
 | DSK-35, DSK-36, CFG-078 | VHD only fixed type, 512-byte blocks, ≤ 4 TiB | a | Dynamic and differencing VHDs need block allocation on write |
 | DSK-44, DSK-45 | One ROM drive, size = flash − 352 KiB − 4 KiB | b | Flash size per module |
 | DSK-61, DSK-72 | Floppy 10 ms per access; SEEK 10 ms for floppies and SCSI-1 hosts | a | Imitates mechanical timing; no host named |
@@ -134,7 +135,7 @@ notes say so.
 | TBX-12, TBX-14 | Transfers ≤ 64 KiB | b, c | Shared buffer; capability flags in TBX-20 |
 | TBX-20 | Working directory ≤ 63 characters | c | 64-byte GET_WORKING_DIR reply |
 
-## 7. Initiator mode (platform-config-initiator)
+## 7. Initiator mode (initiator)
 
 | Req | Limit | Class | Evidence |
 |---|---|---|---|
@@ -168,7 +169,7 @@ and a recommendation. Priority 1 is highest.
 
 ### Priority 1: lift now
 
-1. **Several LUNs per ID** (TGT-2, TGT-101, TGT-112, DSK-15, INI-030).
+1. **Several LUNs per ID** (TGT-2, TGT-101, TGT-112, CFG-074, INI-030).
    Take: per-ID LUN table, sense/unit attention/reservation state per LUN
    (SCSI-2 7.6), REPORT LUNS listing the configured LUNs, INQUIRY `7Fh` only
    for unconfigured LUNs, image naming with the LUN digit (CFG-075 already
@@ -245,7 +246,7 @@ and a recommendation. Priority 1 is highest.
   delays): lenient, and no host is known to need more.
 - DSK-35/36 (fixed VHD only): dynamic VHDs need allocation on write and
   fragment the card; users convert them on a computer.
-- DSK-22, DSK-17, DSK-27, DSK-12, CFG-003/006: naming and file limits of the
+- CFG-100, CFG-076, CFG-095, CFG-060, CFG-003/006: naming and file limits of the
   `bluescsi.ini` format; `spork.toml` (SCF-) replaces them.
 - TAP-16/TAP-17 (no page 0Fh, disk pages on tapes): add page 0Fh with
   compression off when a trace shows a SCSI-3 host querying it; drop pages

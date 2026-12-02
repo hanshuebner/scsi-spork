@@ -604,7 +604,7 @@ Conventions:
   | Page | Content after the 4-byte header |
   |---|---|
   | 00h | length 4: `00 80 81 82` |
-  | 80h | length 16: the 16-character serial number (TGT-150) |
+  | 80h | length 16: the 16-character serial number (CFG-032) |
   | 81h | length 3: `03 03 03` (SCSI-2 operating definition current/default/supported) |
   | 82h | length 7: `06` + `SCSI-2` |
   | other | CHECK CONDITION `5/24/00` |
@@ -697,7 +697,7 @@ Conventions:
 In `bluescsi.ini` the quirk mode is a single value for all targets, set by
 `[SCSI] Quirks` (numeric) or by a system preset; values are exclusive (not a
 bit mask). In `spork.toml` each requirement below is a named quirk that can
-be selected on its own and per device (new-capabilities SCF-20 to SCF-25).
+be selected on its own and per device (SCF-20 to SCF-25).
 
 | Value | Name |
 |---|---|
@@ -716,7 +716,7 @@ be selected on its own and per device (new-capabilities SCF-20 to SCF-25).
 
 ### Apple (1)
 
-- TGT-114: Default INQUIRY identities for Apple hosts (TGT-153).
+- TGT-114: Default INQUIRY identities for Apple hosts (CFG-050).
 - TGT-115: MODE SENSE shall add the Apple vendor page 30h (TGT-136); optical
   devices report medium type 00h and density 00h in MODE SENSE.
 - TGT-116: Optical devices interpret D8h/D9h as 12-byte Apple CD audio
@@ -891,93 +891,35 @@ be selected on its own and per device (new-capabilities SCF-20 to SCF-25).
 
 ## 15. Configuration keys affecting the target core
 
-### System presets (`[SCSI] System`)
+System presets (CFG-040), the keys with their defaults (CFG-020, CFG-030),
+identity strings (CFG-013, CFG-031, CFG-032), device presets (CFG-045) and
+the default identities (CFG-050) are specified in `configuration-files.md`.
+This section states what the protocol keys do in the target core.
 
-- TGT-145: Preset names are case-insensitive. An unknown name logs a message
-  and behaves as no preset. Preset values are defaults; explicit keys in
-  the file override them.
+- TGT-146: Protocol keys of `[SCSI]` and the requirements they act on:
 
-  | Preset | Settings |
+  | Key | Effect |
   |---|---|
-  | (none) | defaults below (quirk Apple) |
-  | `Mac` | Quirks = Apple |
-  | `MacPlus` | Quirks = Apple, EnableSelLatch = Yes, EnableSCSI2 = No, SelectionDelay = 0, debug logging forced off (timing) |
-  | `MPC3000` | InitPreDelay = 700 (quirk stays Apple) |
-  | `MegaSTE` | Quirks = None, MapLunsToIDs = Yes, EnableParity = No |
-  | `X68000`, `X68000-SCSI` | Quirks = X68000, SelectionDelay = 0, EnableSCSI2 = No, MaxSyncSpeed = 5 |
-  | `X68000-SASI` | as X68000 plus EnableParity = No |
-  | `NeXT` | Quirks = None, default SectorsPerTrack = 139, HeadsPerCylinder = 4 |
-  | `PC-9801-55` | Quirks = PC-9801-55, EnableSCSI2 = No, default SectorsPerTrack = 25, HeadsPerCylinder = 8, default Vendor `NECBLUE` (the host requires a vendor beginning with `NEC`) |
-  | `Generic` | Quirks = None |
-  | `AS400` | Quirks = AS/400, EnableUnitAttention = Yes, EnableSCSI2 = Yes, Toolbox default off |
-
-### Protocol keys (`[SCSI]`)
-
-- TGT-146:
-
-  | Key | Default | Effect |
-  |---|---|---|
-  | `Quirks` | 1 (Apple) | Quirk mode, Section 13 |
-  | `SelectionDelay` | 255 (auto) | TGT-13 |
-  | `MaxSyncSpeed` | 20 (10 on Pico 2 DaynaPORT builds) | <5 async only; 5-9 Fast-5; 10-19 Fast-10; ≥20 Fast-20 (TGT-37) |
-  | `MaxBusWidth` | board maximum (1 on Ultra Wide, else 0) | TGT-43, clamped with a log message |
-  | `EnableParity` | Yes | Check parity on COMMAND and DATA OUT bytes; parity is always generated (odd) on bytes sent |
-  | `EnableUnitAttention` | No | TGT-87, mode page 00h |
-  | `EnableSCSI2` | Yes | TGT-19, INQUIRY version |
-  | `EnableSelLatch` | No | Accepted; selection is always latched on these boards (TGT-12) |
-  | `MapLunsToIDs` | No | TGT-68 |
-  | `PhaseChangeDelay` | 0 (auto) | µs, TGT-23 |
-  | `DataPhaseDelay` | 0 (auto) | µs, TGT-24 |
-  | `BusFreeDelay` | 0 (auto) | µs, TGT-8 |
-  | `InitPreDelay`, `InitPostDelay` | 0 | ms, TGT-34 |
-  | `PhyMode` | 0 | Read and logged, no effect |
-  | `EnableToolbox` | Yes (No under AS400 preset) | TGT-64, TGT-73, page 31h |
+  | `Quirks` | Quirk mode, Section 13 |
+  | `SelectionDelay` | TGT-13 |
+  | `MaxSyncSpeed` | <5 async only; 5-9 Fast-5; 10-19 Fast-10; ≥20 Fast-20 (TGT-37) |
+  | `MaxBusWidth` | TGT-43; a value above the board maximum is clamped with a log message |
+  | `EnableParity` | Check parity on COMMAND and DATA OUT bytes (TGT-147); parity is always generated (odd) on bytes sent |
+  | `EnableUnitAttention` | TGT-87, mode page 00h |
+  | `EnableSCSI2` | TGT-19, INQUIRY version |
+  | `EnableSelLatch` | Accepted; selection is always latched (TGT-12) |
+  | `MapLunsToIDs` | TGT-68 |
+  | `PhaseChangeDelay` | µs, TGT-23 |
+  | `DataPhaseDelay` | µs, TGT-24 |
+  | `BusFreeDelay` | µs, TGT-8 |
+  | `InitPreDelay`, `InitPostDelay` | ms, TGT-34 |
+  | `PhyMode` | Read and logged, no effect |
+  | `EnableToolbox` | TGT-64, TGT-73, page 31h |
 
 - TGT-147: Parity checking applies to COMMAND and DATA OUT; a DATA OUT parity
   error ends the command with CHECK CONDITION `B/47/00` (device handlers
   writing media check before committing data).
-
-### Identity keys (`[SCSI]` and `[SCSIn]`)
-
-- TGT-148: `Vendor` (8), `Product` (16), `Version` (4), `Serial` (16):
-  longer values are truncated. `[SCSIn]` overrides `[SCSI]`, which overrides
-  the device-type default (TGT-153). Exception: for network device types the
-  device-type default overrides `[SCSI]` Vendor/Product/Version (but not
-  `[SCSI]` Serial, and `[SCSIn]` still overrides).
-- TGT-149: Field formatting: characters outside 20h-7Eh become spaces; fields
-  are space-padded. Vendor, Product and Version are left-aligned (spaces
-  preserved), or right-aligned (trailing spaces trimmed, leading space
-  padding) when `RightAlignStrings` = Yes. Serial is always right-aligned.
-- TGT-150: When no serial is configured, the serial shall be the SD card's
-  32-bit product serial number as 8 uppercase hex digits, right-aligned in
-  16 characters.
-- TGT-151: `TypeModifier` (0-255, default 0) is INQUIRY byte 1 (TGT-97).
-- TGT-152: `[SCSIn] Device = ST32430N` (device preset): vendor `SEAGATE`,
-  product `ST32430N`, version = board revision, fixed disk, SD sectors
-  0..4397055. Other per-device keys (`Type`, `NameFromImage`, geometry,
-  `BlockSize`, `VendorExtensions`) are in the block/optical and platform
-  documents.
-
-### Default INQUIRY identities
-
-- TGT-153: Board revision strings: Pico `2.0`, Pico 2 `2.3A`, Ultra `2.3B`,
-  Ultra Wide `2.3W`, BlueSCSI v2 `1.0`, generic RP2040 `2.0`.
-
-  | Device type | Generic (vendor / product / version / serial) | Apple quirk |
-  |---|---|---|
-  | fixed | `BLUESCSI` / `HARDDRIVE` / revision / SD | `QUANTUM` / `BlueSCSI Pico` (`BlueSCSI Ultra`, `BlueSCSI UltraW` on Ultra / Ultra Wide) / revision / `1.0` |
-  | removable | `BLUESCSI` / `REMOVABLE` / revision / SD | `IOMEGA` / `BETA230` / revision / `2.02` |
-  | optical | `BLUESCSI` / `CDROM` / revision / SD | `BlueSCSI` / `CD-ROM CDU-55S` / `1.9a` / SD |
-  | floppy | `BLUESCSI` / `FLOPPY` / revision / SD | `IOMEGA` / `Io20S         *F` / `PP33` / SD |
-  | MO | `BLUESCSI` / `MO_DRIVE` / revision / SD | `MOST` / `RMD-5200` / revision / `1.0` |
-  | tape | `BLUESCSI` / `TAPE` / revision / SD | `BlueSCSI` / `APPLE_TAPE` / revision / SD |
-  | network | `Dayna` / `SCSI/Link` / `2.0f` / SD | same |
-  | Amiga network | `AmigaNET` / `SCSI/Link` / `1.0f` / SD | same |
-  | Zip 100 | `IOMEGA` / `ZIP 100` / `D.13` / SD | same |
-  | printer | `APPLE` / `PERSONAL LASER` / `1.00` / SD | same |
-  | optical, AS/400 quirk | `IBM` / `CDRM00203` / revision / SD | — |
-
-  "SD" means the SD-derived serial (TGT-150).
+- TGT-151: `TypeModifier` (CFG-030) is INQUIRY byte 1 (TGT-97).
 
 ## 16. IBM AS/400 support
 

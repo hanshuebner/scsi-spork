@@ -1,5 +1,5 @@
 //! FAT12, FAT16, FAT32 and exFAT volumes on a 512-byte-sector block device
-//! (`docs/requirements/platform-config-initiator.md`, PLT-055, PLT-056,
+//! (`docs/requirements/platform.md`, PLT-055, PLT-056,
 //! CFG-062, CFG-080, CFG-081).
 //!
 //! - [`BlockDevice`]: the card, implemented by the firmware's SD driver.

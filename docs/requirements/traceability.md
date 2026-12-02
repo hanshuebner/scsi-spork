@@ -1,0 +1,78 @@
+# Traceability
+
+Requirement IDs are stable. A requirement keeps its ID when it moves
+between documents; the tables below say where each prefix lives and which
+IDs were merged into another requirement. `tools/check-req-ids.py` checks
+that every ID cited in the repository (documents, code comments, test
+names) is defined exactly once in `docs/requirements/`, and, with
+`--baseline <rev>`, that every ID defined at that revision is still defined
+or listed here.
+
+## Prefixes
+
+| Prefix | Document | Section |
+|---|---|---|
+| TGT- | [target-core.md](target-core.md) | whole document |
+| DSK- | [block-and-optical.md](block-and-optical.md) | §1 to §8 |
+| CDR- | [block-and-optical.md](block-and-optical.md) | §9 |
+| TAP- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §1 |
+| PRN- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §2 |
+| NET- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §3 |
+| TBX- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §4 |
+| SAS- | [sasi-acsi.md](sasi-acsi.md) | §1 |
+| ACS- | [sasi-acsi.md](sasi-acsi.md) | §2 |
+| CFG- | [configuration-files.md](configuration-files.md) | §1 to §14 |
+| SCF- | [configuration-files.md](configuration-files.md) | §15 |
+| BRD- | [platform.md](platform.md) | §1 |
+| PLT- | [platform.md](platform.md) | §1 to §16 |
+| PNL- | [front-panel.md](front-panel.md) | whole document |
+| INI- | [initiator.md](initiator.md) | §1 to §8 |
+| MIX- | [initiator.md](initiator.md) | §9 |
+| WEB- | [web-interface.md](web-interface.md) | whole document |
+| TRC- | [tracing-and-testing.md](tracing-and-testing.md) | §1 |
+| DIA- | [tracing-and-testing.md](tracing-and-testing.md) | §2 |
+| TST- | [tracing-and-testing.md](tracing-and-testing.md) | §3 |
+| OQ- | [open-questions.md](open-questions.md) | whole document |
+
+Section numbers of the former `platform-config-initiator.md` map as
+follows: §1.n is `configuration-files.md` §n, §2.17.n is `front-panel.md`
+§n, §2.n is `platform.md` §n, §3.n is `initiator.md` §n. The requirements
+of the former `new-capabilities.md` keep their IDs in the documents listed
+above.
+
+## Merged IDs
+
+Each of these IDs duplicated another requirement; its content is part of
+the requirement it was merged into, and citations in code, tests and
+documents name that requirement.
+
+| ID | Merged into | Content |
+|---|---|---|
+| TGT-145 | CFG-040 | System presets |
+| TGT-148 | CFG-013, CFG-031 | Identity key lengths and precedence |
+| TGT-149 | CFG-031 | Identity field formatting |
+| TGT-150 | CFG-032 | Serial number from the SD card |
+| TGT-152 | CFG-045 | Device preset `ST32430N` |
+| TGT-153 | CFG-050, PLT-001 | Default INQUIRY identities; revision strings per build |
+| DSK-12 | CFG-060 | Scan directories |
+| DSK-13 | CFG-072 | Image name prefixes |
+| DSK-14 | CFG-073 | ID character |
+| DSK-15 | CFG-074 | LUN digit |
+| DSK-16 | CFG-012, CFG-075 | Block size from the name and the keys |
+| DSK-17 | CFG-076 | Ignored names and extensions |
+| DSK-18 | CFG-070 | Folders as images |
+| DSK-19 | CFG-063 | ID already in use |
+| DSK-20 | CFG-011 | `Type` overrides the prefix |
+| DSK-22 | CFG-100, CFG-101 | Image creation |
+| DSK-23 | CFG-071 | `CLEAR_ROM` |
+| DSK-24 | CFG-110 | RAW fallback |
+| DSK-26 | CFG-105 | Kiosk restore |
+| DSK-27 | CFG-095 | Image lists `IMG0` to `IMG9` |
+| DSK-28 | CFG-090 | Image directories |
+| DSK-29 | CFG-091 | Candidates in an image directory |
+| DSK-30 | CFG-091 | Order in an image directory |
+| DSK-31 | CFG-096 | Image set of a prefix-matched name |
+| DSK-32 | CFG-092, CFG-095 | Next image on eject |
+| DSK-33 | CFG-092 | Empty image directory |
+| DSK-40 | CFG-085 | `RAW:` image paths |
+| CFG-131 | DSK-47 | Mac image checks |

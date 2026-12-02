@@ -57,7 +57,7 @@ const FIRMWARE_ID_MAX: usize = 63;
 /// Configuration of one CD-ROM target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CdConfig {
-    /// Block size at mount time (DSK-16; 2048 by default).
+    /// Block size at mount time (CFG-012; 2048 by default).
     pub block_size: u32,
     /// `TypeModifier` (DSK-2).
     pub type_modifier: u8,
@@ -90,7 +90,7 @@ pub struct CdConfig {
 
 impl CdConfig {
     /// The configuration from the settings of one target. `block_size` is
-    /// the mount-time block size from discovery (DSK-16); `audio_output`
+    /// the mount-time block size from discovery (CFG-012); `audio_output`
     /// tells whether the build has an audio output.
     pub fn from_settings(
         system: &SystemSettings<'_>,
@@ -613,7 +613,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         &self.config
     }
 
-    /// The live block size (DSK-16, changed by MODE SELECT).
+    /// The live block size (CFG-012, changed by MODE SELECT).
     pub fn block_size(&self) -> u32 {
         self.block_size
     }

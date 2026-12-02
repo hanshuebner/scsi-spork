@@ -69,7 +69,7 @@ const ZIP_INQUIRY_TAIL: [u8; 86] = {
 pub struct DiskConfig {
     /// Fixed, removable, floppy, magneto-optical or Zip 100 (DSK-1).
     pub device_type: DeviceType,
-    /// Block size at mount time (DSK-16).
+    /// Block size at mount time (CFG-012).
     pub block_size: u32,
     /// `TypeModifier` (DSK-2).
     pub type_modifier: u8,
@@ -100,7 +100,7 @@ pub struct DiskConfig {
 
 impl DiskConfig {
     /// The configuration from the settings of one target. `block_size` is
-    /// the mount-time block size from discovery (DSK-16).
+    /// the mount-time block size from discovery (CFG-012).
     pub fn from_settings(
         system: &SystemSettings<'_>,
         device: &DeviceSettings<'_>,
@@ -409,7 +409,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         &self.config
     }
 
-    /// The live block size (DSK-16, changed by MODE SELECT).
+    /// The live block size (CFG-012, changed by MODE SELECT).
     pub fn block_size(&self) -> u32 {
         self.block_size
     }

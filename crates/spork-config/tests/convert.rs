@@ -1,5 +1,5 @@
 //! Conversion of bluescsi.ini to spork.toml (docs/requirements/
-//! new-capabilities.md, SCF-4, SCF-30, SCF-31).
+//! configuration-files.md, SCF-4, SCF-30, SCF-31).
 
 use spork_config::convert::{self, KEYS, Kind, NoteKind, Scope};
 use spork_config::toml::Document;

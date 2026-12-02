@@ -2,7 +2,7 @@
 
 Questions raised while implementing, with the source that resolved them.
 
-- OQ-ACSI-1 (new-capabilities ACS-): The Atari ACSI/DMA Integration Guide
+- OQ-ACSI-1 (sasi-acsi ACS-): The Atari ACSI/DMA Integration Guide
   and the SH204/Megafile and SLM804 technical documentation are not on
   bitsavers. Sources needed for ACSI timing (CS/ACK pulse widths, IRQ
   response time) and the SLM printer protocol.
@@ -19,7 +19,7 @@ Questions raised while implementing, with the source that resolved them.
   request and the floor, so hosts with coarser period steps (the 2940UW's
   next step below 100 ns is 72 ns or faster) get their own fastest step
   that the floor allows.
-- OQ-PLT-8 (platform-config-initiator PLT-160, target-core TGT-38): PLT-160
+- OQ-PLT-8 (platform PLT-160, target-core TGT-38): PLT-160
   asks for at least 10.2 MB/s on an RP2040 v2 board at 125 MHz, but the
   TGT-38 Fast-20 floor for that board is period 30 (120 ns), and one SDTR
   agreement covers both directions, so an 8-bit bus tops out at 8.3 MB/s.
@@ -161,35 +161,35 @@ Questions raised while implementing, with the source that resolved them.
   lengths. The TDC 3820 INQUIRY is 51 bytes. Check with a VMS host whether
   odd-length data phases (INQUIRY, REQUEST SENSE of 29 or 51 bytes) work.
 
-- OQ-CFG-1 (new-capabilities SCF-1): resolved: `spork.toml` is TOML v1.0
+- OQ-CFG-1 (configuration-files SCF-1): resolved: `spork.toml` is TOML v1.0
   without date and time values, for typed values, arrays for quirks and
   image lists, nested tables for devices and LUNs, comments, and a format
   many users and editors know. The reader in `spork-config` (`toml`) is
   `no_std` without an allocator and decodes escaped strings in the file's
   buffer. Format-preserving edits (SCF-41) come with the web interface.
-- OQ-CFG-2 (new-capabilities SCF-21, SCF-22): resolved: `[system] quirks`
+- OQ-CFG-2 (configuration-files SCF-21, SCF-22): resolved: `[system] quirks`
   is the complete set for the system and replaces the preset's profile;
   `quirks` in `[defaults]` and then `[device.<id>]` add to and remove from
   the set they inherit. A quirk added in a device table replaces an
   inherited quirk of the same status or sense format without a log line;
   within one array the replacement is logged (SCF-23).
-- OQ-CFG-3 (new-capabilities SCF-10): resolved: a key given twice in one
+- OQ-CFG-3 (configuration-files SCF-10): resolved: a key given twice in one
   table is logged and its first value is used, as in `bluescsi.ini`
   (CFG-003); a table header given twice continues the table. A syntax
   error skips its statement (to the end of the line it is found on); a
   table header with an error skips the keys up to the next header.
-- OQ-CFG-4 (new-capabilities SCF-12): resolved: durations and sizes as
+- OQ-CFG-4 (configuration-files SCF-12): resolved: durations and sizes as
   strings are whole numbers of the key's unit (`tape-capacity` in MiB,
   `tape-early-warning` in KiB, `selection-delay` in ms); for the delays
   whose CFG- value 0 is automatic (`phase-change-delay`,
   `data-phase-delay`, `bus-free-delay`) both `0` and `"auto"` are
   automatic, and `selection-delay = "auto"` is the CFG- value 255. An empty
   string leaves a key unset; an empty first entry of `images` keeps an
-  image directory's own first image (CFG-090, DSK-30).
-- OQ-CFG-5 (new-capabilities SCF-11, TGT-2): resolved:
+  image directory's own first image (CFG-090, CFG-091).
+- OQ-CFG-5 (configuration-files SCF-11, TGT-2): resolved:
   `[device.<id>.lun.0]` is the device table of that ID; tables of other
   LUNs are logged and ignored, since only LUN 0 is served.
-- OQ-WEB-1 (new-capabilities WEB-20): resolved by the USB network spike
+- OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10
   (the oldest build with the in-box NCM driver) and Linux are checked
@@ -260,7 +260,7 @@ Questions raised while implementing, with the source that resolved them.
   uses for the firmware's check and model, so both give the same
   messages.
 
-- OQ-PLT-9 (platform-config-initiator PLT-073): log flushing happens once
+- OQ-PLT-9 (platform PLT-073): log flushing happens once
   the bus is free after a command, not during the STATUS phase: the target
   engine sends STATUS and MESSAGE IN back to back, and an SD write between
   them would stretch the command. Resolved: flush after the command, which
@@ -293,7 +293,7 @@ before implementing the affected requirement.
 - Decision (adopted recommendation): a), and add c) when a host turns out to depend on the padding.
 
 ### OQ-DSK-1: Supported block size range
-- Document: block-and-optical.md (DSK-16, DSK-94), tape-printer-network-toolbox.md (TAP-13), platform-config-initiator.md (CFG-075, `BlockSize`)
+- Document: block-and-optical.md (DSK-94), tape-printer-network-toolbox.md (TAP-13), configuration-files.md (CFG-012, CFG-075, `BlockSize`)
 - Question: Block sizes from file names are accepted from 8 to 65536 bytes, MODE SELECT accepts 64 to 8192, and the data path must handle whatever is accepted. Which single range applies to file names, the `BlockSize` key and MODE SELECT?
 - Options: a) 64–8192 everywhere; b) 256–8192 everywhere; c) 64–32768 or larger, if a host needs blocks above 8 KiB.
 - Decision (adopted recommendation): a), one range for all three sources, widened only for a host that needs it.
@@ -323,41 +323,41 @@ before implementing the affected requirement.
 - Decision (adopted recommendation): a) if the client sources or a bus trace of a multi-chunk upload show absolute offsets (or offsets of 0 for sequential chunks, which work either way); verify before implementing.
 
 ### OQ-PLT-1: First ID for image names without an ID character
-- Document: platform-config-initiator.md (CFG-073)
+- Document: configuration-files.md (CFG-073)
 - Question: Image names whose third character is not a valid ID character get IDs from a counter starting at 0, while a bare two-character name gets ID 1. ID 0 often collides with a host's internal disk.
 - Options: a) keep the counter at 0; b) start the counter at 1; c) assign the lowest ID not yet claimed by any image.
 - Decision (adopted recommendation): c), so unnamed images never displace explicitly numbered ones; keep the log line naming the chosen ID.
 
 ### OQ-PLT-2: Front panel SPI chip-select framing and header-to-data gap
-- Document: platform-config-initiator.md (PNL-020, PNL-022)
+- Document: front-panel.md (PNL-020, PNL-022)
 - Question: Does the panel assert CS once per transaction or once per phase (header, data), and how long does it wait between the header and the data phase, i.e. how much time does the board have to arm the data-phase DMA?
 - Options: a) measure the pinned panel firmware v0.5.0 on a logic analyzer; b) define the framing in the protocol and change the panel firmware to match.
 - Decision (adopted recommendation): a), then specify the board to accept both framings and state the minimum gap it needs.
 
 ### OQ-PLT-3: Ultra Wide front panel SPI pins
-- Document: platform-config-initiator.md (PLT-030, PNL-020)
+- Document: platform.md (PLT-030), front-panel.md (PNL-020)
 - Question: The panel CS is on GPIO41 while RX/SCK/TX are on 44/46/47, and GPIO44 is also listed as reserved for a future eject button. Which wiring does the Ultra Wide board actually have?
 - Options: a) confirm GPIO41/44/46/47 from the board schematic and drop the eject-button reservation of GPIO44; b) move one of the functions if the schematic differs.
 - Decision (adopted recommendation): a), check the Ultra Wide schematic in `hardware/` and update the pin table to match it.
 
 ### OQ-PLT-4: I2C front panel during initiator commands
-- Document: platform-config-initiator.md (PNL-018, PNL-100)
+- Document: front-panel.md (PNL-018, PNL-100)
 - Question: The I2C panel interrupt is suspended from selection to bus free in initiator mode (the panel sees NACKs), while the SPI panel stays active at about 1 % throughput cost. Should I2C stay active too?
 - Options: a) keep suspending I2C during initiator commands; b) keep it active like SPI.
 - Decision (adopted recommendation): a) until a measurement on RP2040 shows the I2C interrupt does not disturb initiator transfer timing.
 
 ### OQ-PLT-5: RST output in initiator mode on v2 boards (resolved)
-- Document: platform-config-initiator.md (INI-018, PLT-020)
+- Document: initiator.md (INI-018), platform.md (PLT-020)
 - Resolution: the v2 Desktop netlist has no RST driver. The bus RST line connects only to the reset switch and the RST receiver; GPIO 22 drives the I/O driver input and receives the I/O receiver. A v2 board cannot assert RST. In initiator mode on v2 the firmware logs that it cannot reset the bus and recovers from a hung target by releasing all its signals and waiting for bus free; boards with an RST driver (Ultra, the new board) pulse RST.
 
 ### OQ-PLT-6: File offset for InitiatorStartSector
-- Document: platform-config-initiator.md (INI-055, INI-070)
+- Document: initiator.md (INI-055, INI-070)
 - Question: With `InitiatorStartSector` = s, should the data of LBA s land at file offset 0 (a partial dump) or at offset s × sector size (an image with the same layout as the disk, usable to resume an interrupted copy)?
 - Options: a) file offset 0, file shorter than the disk; b) file offset s × sector size, the preceding range left as zeros or as already present in an existing file.
 - Decision (adopted recommendation): b), and make it resume into an existing file of that name instead of creating a numbered copy (INI-042).
 
 ### OQ-PLT-7: Repeated failure to create an initiator output file
-- Document: platform-config-initiator.md (INI-044)
+- Document: initiator.md (INI-044)
 - Question: When the output file cannot be created, the target is retried on every pass without limit. Should it be skipped after repeated failures?
 - Options: a) retry forever, logging each failure; b) retry forever but log only the first failure per target; c) skip the target (panel skip reason) after a fixed number of consecutive failures.
 - Decision (adopted recommendation): b), because the cause (write-protected or full card) can be fixed by the user without a reboot.

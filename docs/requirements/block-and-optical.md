@@ -76,101 +76,20 @@ Conventions:
   `(c) Copyright IOMEGA 1995 ` at offset 96; additional length shall be 75 and
   byte 7 shall be 00 (no sync, no linked commands).
 
-## 2. Image discovery and naming
+## 2. Images
 
-- DSK-12: At startup the firmware shall scan the directory given by `[SCSI]
-  Dir` (default `/`) and then `Dir1` … `Dir9` when present, non-recursively.
-- DSK-13: A file or folder shall be an image candidate when its name starts
-  (case-insensitively) with one of these prefixes: `HD` fixed, `CD` CD-ROM,
-  `FD` floppy, `MO` magneto-optical, `RE` removable, `ZP` Zip 100, plus the
-  tape (`TP`), printer (`PR`) and network (`NE`, `AM`) prefixes specified
-  elsewhere.
-- DSK-14: The character at name position 3 (index 2) shall be the SCSI ID:
-  `0`–`9`, or `A`–`F`/`a`–`f` for IDs 10–15 on wide boards. A letter counts
-  as an ID only when it is followed by a LUN digit, a non-alphanumeric
-  character or the end of the name (`HDA_512.img`, `CDb.iso`), so that names
-  such as `HDfoo.img` or `CDaudio.iso` carry no ID. An ID outside the board's
-  range, or a name without an ID character, shall assign IDs from a counter
-  starting at 0 for each such file.
-- DSK-15: The character at position 4 is a LUN digit; only LUN 0 is supported
-  and any other value shall be treated as LUN 0.
-- DSK-16: A block size shall be taken from the decimal number following the
-  first `_` in the file name when it lies in 8–65536 (e.g. `HD10_512.hda`,
-  `CD3_2048.iso`); otherwise the per-target `BlockSize` key applies, and when
-  that is 0 the default shall be 2048 for CD-ROM and 512 for everything else.
-  The supported block size range is open question OQ-DSK-1.
-- DSK-17: A file shall be ignored when its name does not start with a letter or
-  digit, when it is hidden, or when its extension (case-insensitive) is one of
-  `.rom_loaded .cue .txt .rtf .md .nfo .pdf .doc .ini .mid .midi .aiff .mp3
-  .m4a .ori`, or an archive/media extension `.tar .tgz .gz .bz2 .tbz2 .xz .zst
-  .z .zip .zipx .rar .lzh .lha .lzo .lz4 .arj .dmg .hqx .cpt .7z .s7z .wav
-  .mar` (the latter logged as "compressed file ignored").
-- DSK-18: A folder shall be an image candidate only when it contains a `.cue`
-  file (multi-file CD-ROM, CDR-60) or matches the tape or printer folder
-  conventions.
-- DSK-19: When a SCSI ID is already in use by an earlier image (including
-  images configured by `IMGn` or image directories, DSK-27), later files for
-  that ID shall be ignored with a log message.
-- DSK-20: The per-target `Type` key shall override the type derived from the
-  prefix.
-- DSK-21: An image file of size 0 shall be rejected for block and optical
-  types. An image shall be usable when the file opens; the capacity is the
-  file size divided by the block size, rounded down (trailing partial blocks
-  are inaccessible).
-- DSK-22: A file whose name starts with `create` (case-insensitive) shall
-  create a new image: syntax `create[sep]<size>[unit][sep]<name>`, separators
-  space, `-` or `_`; units `k`, `m`, `g` (optionally followed by `i` and/or
-  `b`), base 1024, no unit meaning MiB. A trailing `.txt` shall be removed
-  from the target name and `.bin` appended when the name has no extension.
-  The image shall be created zero-filled (preallocated contiguously when
-  possible), the command file deleted, and the new image used in its place.
-  Creation shall be skipped when the target exists or the name is 5
-  characters or shorter.
-- DSK-23: A file named `CLEAR_ROM` shall erase the ROM drive header (DSK-45)
-  and be deleted.
-- DSK-24: When no image at all is configured (and initiator mode is off), the
-  whole SD card shall be presented as a fixed disk on ID 1 with 512-byte
-  blocks (raw fallback). On Ultra Wide SCA boards the SCA-selected ID shall be
-  used instead.
+Image discovery, image names, image lists and directories, image creation,
+kiosk restore and the RAW fallback are specified in `configuration-files.md`
+§8 to §10 (CFG-060 to CFG-111). This section adds the rules specific to
+block devices.
+
+- DSK-21: The capacity of an image shall be the file size divided by the
+  block size, rounded down; a trailing partial block is inaccessible. Empty
+  image files are rejected by CFG-079.
 - DSK-25: `[SCSI] UseFATAllocSize=1` shall make a contiguous image report its
   FAT cluster-allocated size instead of the file size.
-- DSK-26: At every boot, each `<name>.ori` file in the root directory shall be
-  copied over `<name>` (created or recreated when missing or of different
-  size), restoring kiosk installations to a pristine state before images are
-  opened.
 
-### 2.1 Per-target image lists and directories
-
-- DSK-27: Keys `IMG0` … `IMG9` in `[SCSIn]` shall list image paths for that
-  target (absolute or relative to the root, including `RAW:` paths, DSK-40).
-  The first non-empty entry starting at `IMG0` shall be mounted at startup;
-  the device type comes from the `Type` key (fixed disk when absent).
-- DSK-28: `ImgDir=<path>` in `[SCSIn]` shall make the target use the files in
-  that directory as its image set. Without `ImgDir`, the existence of a root
-  directory named `HD<id>`, `CD<id>`, `RE<id>`, `MO<id>`, `TP<id>`, `FD<id>`
-  or `ZP<id>` (ID per DSK-14) shall do the same and set the device type; when
-  several exist, the first in that order wins.
-- DSK-29: In an image directory, candidates shall be non-hidden files passing
-  DSK-17, plus subfolders that contain a `.cue` file. For a CD-ROM directory
-  that contains any `.cue` file, `.bin` files shall be skipped and `.cue`
-  files shall be candidates.
-- DSK-30: Images in a directory shall be ordered by case-insensitive name; the
-  initial image is the first. When `Img0` is set in `[SCSIn]` together with an
-  image directory, that entry shall be used.
-- DSK-31: For root-level images whose name carries a valid ID (prefix
-  matching), the image set for media switching shall be all valid root files
-  whose first three characters match the mounted image's first three
-  characters case-insensitively (e.g. `CD3-a.iso`, `cd3_b.bin`).
-- DSK-32: The next image (on eject, DSK-80) shall be, in directory and prefix
-  mode, the entry sorting directly after the currently mounted entry,
-  wrapping to the first; the currently mounted entry is the image file, the
-  `.cue` file or the cue folder as listed in the image set (never the image
-  directory itself). In `IMGn` mode, it is the next non-empty `IMGn` key,
-  wrapping to `IMG0` after the first empty key.
-- DSK-33: An empty image directory shall disable directory mode for the target
-  with a log message.
-
-### 2.2 Image formats
+### 2.1 Image formats
 
 - DSK-34: A raw image (any accepted extension, e.g. `.hda`, `.img`, `.iso`,
   `.bin`) shall map LBA n to byte offset n × block size.
@@ -194,10 +113,6 @@ Conventions:
   shall be used when both are non-zero.
 - DSK-39: A VHD's serial number shall be the first 8 bytes of its UUID (offset
   68) as 16 lower-case hex characters, overriding any configured serial.
-- DSK-40: An image path of the form `RAW:<first>:<last>` (numbers in decimal
-  or `0x` hex) shall map the image to SD card sectors first…last inclusive,
-  clamped to the card's sector count. The block size must be a multiple of
-  512, otherwise the image is rejected.
 - DSK-41: In hardware-configured direct mode (DIP switches), the target shall
   use `RAW:` with the target's `SectorSDBegin`/`SectorSDEnd`, or the whole card
   when both are 0.
@@ -207,13 +122,13 @@ Conventions:
   unaligned (non-512-multiple) offsets, e.g. from 256-byte blocks, shall be
   handled correctly.
 
-### 2.3 ROM drive
+### 2.2 ROM drive
 
 - DSK-44: On boards with a ROM drive, an image file with extension `.rom`
-  and a valid prefix shall be programmed into microcontroller flash with its
-  ID, block size and type, then renamed to `<name>_loaded`. Images larger than
-  the available flash (flash size minus 352 KiB firmware area minus one 4 KiB
-  header page) shall be refused.
+  and a valid prefix (CFG-077) shall be programmed into the ROM drive region
+  of the flash (PLT-120, format PLT-121) with its ID, block size and type,
+  then renamed to `<name>_loaded`. An image larger than the region minus
+  its 4 KiB header page shall be refused with a log line.
 - DSK-45: After the SD scan, a programmed ROM drive shall be activated as a
   read-only image unless `[SCSI] DisableROMDrive=1`, or its ID is already in
   use. `[SCSI] ROMDriveSCSIID` shall override the stored ID. Both the stored
@@ -223,13 +138,21 @@ Conventions:
   activated (log message).
 - DSK-46: The ROM drive shall be available without an SD card inserted.
 
-### 2.4 Mac image checks
+### 2.3 Mac image checks
 
-- DSK-47: With the Apple quirk and unless `DisableMacSanityCheck=1`, a fixed
-  disk image shall be checked and warnings logged when it is a bare HFS volume
-  (`BD` at byte offset 1024) or contains the LIDO driver (`CMS_` at offset 24
-  of the driver block named by the partition map's block 0). A warning shall
-  also be logged when ID 7 is used. Mounting shall proceed regardless.
+- DSK-47: With the Apple quirk (`apple-image-check`, SCF-20), at image open,
+  the firmware shall check each fixed-disk image unless
+  `DisableMacSanityCheck` is set:
+  - If the image is a bare HFS volume (bytes `0x42 0x44` at offset 1024),
+    it shall log `---- ERROR: This is a bare HFS Volume. Use DiskJockey to
+    convert it to a Device image.`
+  - If the driver partition named in the driver descriptor contains the
+    signature `CMS_` at offset 24 (the LIDO driver), it shall log a warning
+    recommending DiskJockey.
+  - If the ID is 7, it shall warn
+    `---- WARNING: Quirks set to Apple so can not use SCSI ID 7!`.
+
+  These are warnings only; the image is still used.
 
 ## 3. Geometry
 
@@ -384,7 +307,7 @@ fallback for CD-ROM commands not handled in section 9.
 - DSK-80: Ejecting shall mark the medium ejected, blink the status LED
   `EjectBlinkTimes` times (default 20) with period `EjectBlinkPeriod` ms
   (default 50), and immediately mount the next image of the target's image set
-  (DSK-32), if any, so that the next close presents it.
+  (CFG-092), if any, so that the next close presents it.
 - DSK-81: Closing the tray of an ejected medium shall clear the ejected state
   and, when `EnableUnitAttention=1`, post unit attention `06/2800`
   (NOT READY TO READY CHANGE, MEDIUM MAY HAVE CHANGED).
@@ -507,7 +430,7 @@ fallback for CD-ROM commands not handled in section 9.
   directory shall be used when present and valid; otherwise the `.bin` shall be
   used as a plain image.
 - CDR-3: A folder containing a `.cue` file (or a `.cue` selected from a CD
-  image directory, DSK-29) shall be a CD whose cue sheet may reference several
+  image directory, CFG-091) shall be a CD whose cue sheet may reference several
   data files in the same folder by name. The first valid `.cue` in a folder
   shall be used; a folder without a valid one is rejected.
 - CDR-4: Cue sheet parsing (case-insensitive keywords, one statement per line,

@@ -31,6 +31,9 @@ jobs:
       - name: Format
         run: cargo fmt --all --check
 
+      - name: Requirement IDs
+        run: python3 tools/check-req-ids.py
+
       - name: Test
         run: cargo test --locked
 

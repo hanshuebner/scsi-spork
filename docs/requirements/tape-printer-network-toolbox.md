@@ -16,7 +16,7 @@ Conventions:
   plumbing, unit attention, reservation, parity, LUN checks, `[SCSIn]` keys
   such as `Vendor`, `Product`, `Version`, `BlockSize`, `Type`, `Quirks`) lives
   in `target-core.md`, `block-and-optical.md` and
-  `platform-config-initiator.md`. This document states only what is specific
+  `configuration-files.md`. This document states only what is specific
   to the device classes below, or where they differ.
 - Questions that the standards cannot settle are listed in
   `open-questions.md` and referenced as "open question OQ-TAP-n" or
@@ -623,7 +623,7 @@ labels and continue on the next one (SCSI-2 10.1.2, 10.2.14, 10.2.15).
 ### 1.10 Initiator-side tape imaging
 
 - TAP-95: Imaging real tape drives in initiator mode is specified in
-  `platform-config-initiator.md` (INI-090). It produces SIMH TAP images
+  `initiator.md` (INI-090). It produces SIMH TAP images
   (TAP-40): record lengths, filemarks and end of data survive, and the
   image plays back as the tape it came from.
 
@@ -661,7 +661,7 @@ follows the generic tape requirements of this section.
 
   Bytes 32–35 default to `=00:` and are replaced by the `Version` key;
   bytes 36–37 default to `00`; bytes 45–50 hold the firmware build date.
-  `Vendor` and `Product` keys replace bytes 8–31 as usual (TGT-148).
+  `Vendor` and `Product` keys replace bytes 8–31 as usual (CFG-031).
 - TAP-102: Density: MODE SENSE shall report the density of the loaded
   cartridge, which is `TapeDensity` (default 11h, QIC-525; 10h selects a
   QIC-150 cartridge, 0Fh QIC-120). MODE SELECT accepts density codes 00h
@@ -986,7 +986,7 @@ DOS, etc.) for file exchange, CD image switching and device discovery.
   directory if missing; on failure → CHECK CONDITION `ILLEGAL REQUEST`
   (ASC 0). LIST_CDS and COUNT_CDS shall not create directories.
 - TBX-6: The CD directory of a target is its image directory when it has one
-  (`ImgDir`, or the `CDn` directory found at startup, DSK-28); otherwise
+  (`ImgDir`, or the `CDn` directory found at startup, CFG-090); otherwise
   `CDn` (relative to the SD root, n = the addressed target's ID character
   `0`–`9`/`A`–`F`).
 
@@ -995,7 +995,7 @@ DOS, etc.) for file exchange, CD image switching and device discovery.
 - TBX-7: Directory entries are enumerated in directory order. A shared-dir
   listing includes files and sub-directories; it excludes empty names and
   names starting with `.`. A CD listing excludes directories and names failing
-  the generic image filename filter (DSK-17), and names starting with `.`.
+  the generic image filename filter (CFG-076), and names starting with `.`.
 - TBX-8: Names longer than 32 characters shall be truncated to 32 characters.
   Validation shall be applied to the truncated name, identically in counting,
   listing and index lookup, so that index k means the same file in COUNT,
@@ -1077,6 +1077,6 @@ key 05h with ASC 00h unless stated.
 - TBX-21: A file named `BlueSCSI_update.zip` (or a `BlueSCSI_v*.zip` package)
   uploaded to the SD root (via SET_WORKING_DIR `/`) is applied as a firmware
   update at the next boot (see the firmware-update requirements in
-  `platform-config-initiator.md`).
+  `platform.md`, PLT-110 to PLT-118).
 - TBX-22: Any file upload or image switch shall invalidate read caches that
   might hold stale data of the affected file.

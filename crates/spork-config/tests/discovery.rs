@@ -1,5 +1,5 @@
 //! Image discovery against an in-memory card
-//! (docs/requirements/platform-config-initiator.md, sections 1.8 to 1.10).
+//! (docs/requirements/configuration-files.md, sections 8 to 10).
 
 use std::collections::BTreeMap;
 

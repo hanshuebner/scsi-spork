@@ -1,0 +1,710 @@
+# Configuration files (CFG-, SCF-)
+
+Configuration the firmware reads from the SD card. `spork.toml` (§15,
+SCF-) is the configuration file of the firmware; `bluescsi.ini` (§1) is
+read when `spork.toml` is absent. Sections 1 to 14 specify the keys,
+presets, image discovery and processing rules in `bluescsi.ini` syntax;
+their `spork.toml` equivalents (SCF-30) have the same meaning.
+
+## 1. Configuration file format and loading
+
+Informative: the firmware's own configuration file is `spork.toml`
+(SCF-). This section specifies `bluescsi.ini`, which the
+firmware reads only when `spork.toml` is absent (SCF-2) and never writes
+(SCF-3). The keys, presets and processing rules here are also the meaning of
+their `spork.toml` equivalents (SCF-30).
+
+- **CFG-001** The firmware shall read its configuration from `bluescsi.ini`
+  in the SD root when `spork.toml` is absent (SCF-2).
+- **CFG-002** If neither `spork.toml` nor `bluescsi.ini` is present, the
+  firmware shall log
+  `bluescsi.ini not found, using defaults` and use built-in defaults. If
+  `bluescsi.ini.txt` or `bluescsi.ini.rtf` exists instead, it shall log a
+  warning that the config file has the wrong extension. In both cases it
+  shall still use the defaults.
+- **CFG-003** File syntax:
+  - Sections are `[Name]`.
+  - Entries are `Key=Value`, or `Key:Value` as the alternative separator.
+  - Section and key names are case-insensitive.
+  - Leading and trailing whitespace around keys and values is ignored.
+  - `;` and `#` start a comment, either on a whole line or after a value,
+    unless they are inside double quotes.
+  - A value in double quotes has the quotes removed.
+  - Lines may end in LF or CRLF.
+  - Lines up to 512 characters shall be supported.
+- **CFG-004** Integer values shall be decimal. A value whose second
+  character is `x` or `X` (for example `0x1F`) shall be read as
+  hexadecimal. A missing or empty key shall give the default.
+- **CFG-005** Boolean values shall be true if the first character is `1`,
+  `y`, `Y`, `t` or `T`. They shall be false if it is `0`, `n`, `N`, `f` or
+  `F`. Anything else shall give the default.
+- **CFG-006** The firmware should cache a configuration file of up to
+  4096 bytes in RAM. It shall read the file again after every SD card
+  (re)mount, so edits made while the card was out take effect on the next
+  mount.
+- **CFG-007** Configuration shall be read again in full whenever the SD
+  card is remounted (hot-plug, PLT-SD) and after leaving USB mass-storage
+  mode (PLT-USB). Changes made over USB take effect without a power cycle.
+- **CFG-008** After applying configuration, the firmware shall log every
+  system and per-device setting whose value differs from its post-preset
+  default. The format is `-- Key = Value`, under a `[SCSIn]` header for
+  per-device settings. `WiFiPassword` is logged only as `[set]`.
+
+## 2. Processing order and precedence
+
+- **CFG-010** Settings shall be applied in this order. A later step
+  overrides an earlier one.
+  1. Built-in defaults (§3, §4).
+  2. The system preset named by `[SCSI] System` (§5).
+  3. Global keys in `[SCSI]`. These include the device defaults that apply
+     to every ID.
+  4. For each SCSI ID n, a copy of the device defaults from step 3.
+  5. The device preset named by `[SCSIn] Device` (§6). If none is named,
+     the default drive identity for the device type (§7), which depends
+     on the quirks setting.
+  6. Keys in `[SCSIn]`.
+  7. Values encoded in the image file name. These are the block size (§8)
+     and, where no `Type` key is present, the device type.
+  8. Values taken from the image file itself. These are VHD geometry and
+     serial number (DSK-) and CUE sheets (CDR-).
+- **CFG-011** The device type shall come from the image file name prefix
+  (§8). If `[SCSIn] Type` is set, it shall override the prefix.
+- **CFG-012** The block size shall be resolved in this order: the number
+  after the first `_` in the image file name (§8); else `[SCSIn]
+  BlockSize`; else `[SCSI] BlockSize`; else 2048 for optical devices and
+  512 for everything else.
+- **CFG-013** If `[SCSI] Vendor`, `Product` or `Version` is set, it shall
+  replace the type-specific default identity string for every device
+  except network devices. Network devices always use their own defaults
+  unless `[SCSIn]` sets the string.
+- **CFG-014** On Ultra and Ultra Wide, the hardware switches (§12) shall
+  be ORed with the ini settings. `Debug`, `InitiatorMode` and
+  `InitiatorMSC` are on if either the ini file or the switch turns them on.
+  A switch cannot turn off something the ini file turned on.
+
+## 3. Global keys, section `[SCSI]`
+
+- **CFG-020** The firmware shall support the following global keys with the
+  defaults and meaning given.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `System` | string | empty | System preset (§5). Unknown name: log `Unknown System preset name <x>, using default settings`. |
+| `Quirks` | int | 1 (Apple) | Host quirks profile (§13). The Apple default serves classic Macintosh hosts, the largest user group (CFG-130). |
+| `SelectionDelay` | int ms | 255 | Delay after selection before responding. 255 = automatic: 1 ms when the host has not shown SCSI-2 behavior, otherwise 0. 0 = none. Any other value = that many ms. The XEBEC quirk always uses 1 ms. |
+| `MaxSyncSpeed` | int MB/s | 20 | Highest synchronous rate offered. <5: asynchronous only; <10: Fast-5 cap; <20: Fast-10 cap; ≥20: Fast-20. |
+| `PhyMode` | int | 0 | Accepted and logged so existing configuration files load without error. Has no effect. |
+| `InitPreDelay` | int ms | 0 | Delay after SD mount and reclock, before SCSI initialization. |
+| `InitPostDelay` | int ms | 0 | Delay after SCSI initialization. |
+| `EnableUnitAttention` | bool | No | Report UNIT ATTENTION after reset and medium change (TGT-). |
+| `EnableSCSI2` | bool | Yes | Enable SCSI-2 features: sync/wide negotiation and SCSI-2 INQUIRY (TGT-). |
+| `EnableSelLatch` | bool | No | Latch a selection seen during a busy period (Mac Plus style hosts). |
+| `MapLunsToIDs` | bool | No | Map LUN n of the selected ID to SCSI ID n (Atari Mega STE style). |
+| `EnableParity` | bool | Yes | Check parity on data received from the host. |
+| `UseFATAllocSize` | bool | No | Report capacity from the contiguous FAT allocation instead of the file length. Compatibility with images made by very old firmware. |
+| `EnableCDAudio` | bool | RP2040: No, except Yes on S/PDIF builds; RP2350: Yes | Enable CD audio playback output. |
+| `MaxVolume` | int 0–100 | 100 | Master audio volume in percent. Applied on top of the per-device CD volume. |
+| `EnableUSBMassStorage` | bool | Yes | Allow USB card-reader mode at boot (PLT-USB). |
+| `USBMassStorageWaitPeriod` | int ms | 1000 | How long to wait for USB enumeration before giving up on card-reader mode. |
+| `USBMassStoragePresentImages` | bool | No | In card-reader mode, present the configured images as USB LUNs instead of the raw SD card. |
+| `InvertStatusLED` | bool | No | Invert the status LED polarity. |
+| `DisableStatusLED` | bool | No | Turn the status LED off permanently. Logs `-- DisableStatusLED = Yes`. |
+| `SpeedGrade` | string | `Default` | MCU clock profile (PLT-041). |
+| `MaxBusWidth` | int | Ultra Wide: 1; others: 0 | 0 = 8-bit; 1 = 16-bit. Values above what the board supports are clamped with a log line. |
+| `PhaseChangeDelay` | int µs | 0 | Extra delay on every bus phase change. 0 = automatic: 100 µs when the host has not shown SCSI-2 behavior. |
+| `DataPhaseDelay` | int µs | 0 | Delay before entering DATA IN or DATA OUT. 0 = automatic: 400 µs when the host has not shown SCSI-2 behavior. |
+| `BusFreeDelay` | int µs | 0 | Delay when going to BUS FREE. 0 = automatic: 2 µs when the host has not shown SCSI-2 behavior. |
+| `Dir` | path | `/` | Main directory to scan for image files. |
+| `Dir1` … `Dir9` | path | none | Extra directories to scan after `Dir`. |
+| `Debug` | bool | No | Enable debug logging (PLT-LOG). Forced off by the `MacPlus` preset. |
+| `DebugLogMask` | int bitmask | all IDs | With debug on, only log debug messages for selected targets whose bit is set. Masked to N bits. |
+| `DebugIgnoreBusyFree` | bool | No | With debug on, suppress BUS_FREE/BUS_BUSY trace lines. |
+| `DisableROMDrive` | bool | No | Do not activate a programmed ROM drive (DSK-). |
+| `ROMDriveSCSIID` | int 0 to N−1 | from ROM header | Override the ROM drive SCSI ID. A value outside the board's ID range is logged and ignored. |
+| `EnableToolbox` | bool | Yes (No under the `AS400` preset) | Enable the BlueSCSI Toolbox vendor commands (TBX-). |
+| `ToolBoxSharedDir` | path | `/shared` | Toolbox shared-file directory (TBX-). |
+| `WiFiSSID` | string ≤ 32 | empty | Wi-Fi network (NET-). Logged. |
+| `WiFiPassword` | string ≤ 64 | empty | Wi-Fi passphrase of 8–63 characters, or a 64-hex-digit PSK (NET-). Logged as `[set]`. |
+| `WiFiSecurity` | `WPA2`, `WPA2AES`, `WPA3`, `WPA3WPA2` | `WPA2` | Wi-Fi security mode (NET-). Unknown values log a message and use WPA2. |
+| `WiFiMACAddress` | `xx:xx:xx:xx:xx:xx` | chip default | MAC address override (NET-). A malformed value logs `Invalid WiFiMACAddress format` and is ignored. |
+| `SCAModelLEDEnable` | bool | No | Ultra Wide SCA model only: drive the activity LED through the SCA connector's LED line (§12). |
+| `DisableI2C` | bool | No | v2 boards from 2023_09a on: turn off the I2C bus on GPIO16/17 and use those pins as two plain buttons (PLT-BTN). Ignored when initiator mode is active. |
+| `InitiatorMode` | bool | No | Start in initiator mode (INI-, `initiator.md`). |
+| `InitiatorID` | int 0 to N−1 | 7 | Own SCSI ID in initiator mode. |
+| `InitiatorMaxRetry` | int | 5 | Read retries per failed block before skipping a sector. |
+| `InitiatorUseRead10` | bool | auto-detect | Force READ(10) on (Yes) or off (No). Leaving the key out means auto-detect. |
+| `InitiatorIdentify` | bool | Yes | Select with ATN and send IDENTIFY. |
+| `InitiatorVHD` | bool | No | Write fixed-VHD images (INI-, `initiator.md` §5). |
+| `InitiatorImageHandling` | int 0–2 | 1 | What to do when the output file exists: 0 skip, 1 new numbered copy, 2 overwrite. |
+| `InitiatorParity` | bool | Yes | Check parity on data from the target (INI-015). |
+| `InitiatorBusWidth` | int 0–1 | Ultra Wide: 1 | Requested bus width in initiator mode. Setting the key explicitly makes it mandatory (INI-034). |
+| `InitiatorMSC` | bool | No | Expose the targets on the bus as USB mass storage (INI-, `initiator.md` §6). |
+| `InitiatorMSCInitDelay` | int ms | 300 | Delay before entering USB MSC initiator mode. |
+| `InitiatorMSCDisablePrefetch` | bool | No | Turn off read-ahead in MSC initiator mode. |
+| `InitiatorMSCPrefetchSectors` | int | 32 | Read-ahead depth in sectors. Bounded by the 64 KiB buffer. |
+| `InitiatorMSCStatusInterval` | int ms | 5000 | Throughput log interval in MSC initiator mode. 0 = off. |
+| `InitiatorMSCReadOnly` | bool | No | Refuse host writes in MSC initiator mode. |
+
+- **CFG-021** All device keys of §4 shall also be accepted in `[SCSI]`.
+  There they set the default for every ID.
+- **CFG-022** Builds with front panel support add `EnableFrontPanel` (bool;
+  default Yes on Ultra and Ultra Wide, No on v2 boards) (PNL-003). Initiator
+  mode adds `AudioMode`, `AudioFrameSize` and `InitiatorMaxNullFrames`
+  (INI-091) and `Density` (INI-090).
+
+## 4. Per-device keys, section `[SCSIn]`
+
+n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
+
+- **CFG-030** The firmware shall support the following per-device keys.
+  Each one may also appear in `[SCSI]` (CFG-021).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `Type` | int | from file name | Device type: 0 fixed disk, 1 removable disk, 2 optical, 3 floppy 1.44 MB, 4 magneto-optical, 5 tape, 6 network (DaynaPORT), 7 Iomega ZIP 100, 8 Amiga Wi-Fi network, 9 printer. |
+| `TypeModifier` | int | 0 | Byte 1 of the INQUIRY data (DSK-). |
+| `Device` | string | empty | Device preset (§6). |
+| `Vendor` | string ≤ 8 | per type (§7) | INQUIRY vendor. |
+| `Product` | string ≤ 16 | per type | INQUIRY product. |
+| `Version` | string ≤ 4 | per type | INQUIRY revision. |
+| `Serial` | string ≤ 16 | SD card serial | Unit serial number. |
+| `RightAlignStrings` | bool | No | Right-align Vendor, Product and Version in their fields. |
+| `NameFromImage` | bool | No | Take Vendor from the first 8 characters of the image base name and Product from the next 8. |
+| `BlockSize` | int | 512 (2048 optical) | Logical block size. The supported range is open question OQ-DSK-1 in `open-questions.md`. |
+| `SectorsPerTrack` | int | auto | Geometry reported in MODE SENSE (DSK-). |
+| `HeadsPerCylinder` | int | auto | Geometry reported in MODE SENSE. |
+| `PrefetchBytes` | int | 8192 | Read prefetch buffer size. 0 = off; logs `---- Read prefetch disabled`. |
+| `ImgDir` | path | none | Image directory for this ID (§8.4). |
+| `IMG0` … `IMG9` | path | none | Ordered list of images for this ID (§8.5). |
+| `EjectButton` | int bitmask | 0 | Physical button(s) that eject this device: 1 = button 1, 2 = button 2, 3 = either (PLT-BTN). |
+| `EjectBlinkTimes` | int | 20 | Number of LED blinks shown on eject. |
+| `EjectBlinkPeriod` | int ms | 50 | LED blink period on eject. |
+| `CDAVolume` | int 0–255 | 63 (0x3F) | Initial CD audio volume, both channels. |
+| `ReinsertCDOnInquiry` | bool | Yes | Close an ejected tray when the host sends INQUIRY (CDR-, DSK-). |
+| `ReinsertAfterEject` | bool | Yes | Reinsert media automatically after eject. |
+| `StartEjected` | bool | No | Optical devices start with the tray open. |
+| `DisableMacSanityCheck` | bool | No | Skip the Apple-image sanity warnings (DSK-47). |
+| `SectorSDBegin` | int | 0 | Raw SD start sector for the device preset raw mapping (§6). |
+| `SectorSDEnd` | int | 0 | Raw SD end sector for the same mapping. |
+| `VendorExtensions` | int bitmask | 0 | Bit 0: Plextor 0xD8 CD-DA read command (CDR-). |
+| `TapeCapacityMB` | int | 0 | Tape capacity limit in MB. 0 = unlimited (TAP-). |
+| `TapeEarlyWarningKB` | int | 1 MiB or 1 % of the capacity, at most half of it | Early-warning zone before the capacity limit, in KiB, at most the capacity (TAP-8, TAP-96). |
+| `TapeCreateVolumes` | bool | Yes | Unloading a full last tape volume creates and loads the next one (TAP-98). |
+| `MaxSyncSpeed` | int MB/s | system `MaxSyncSpeed` | The highest synchronous rate this ID offers, with the system key's steps. Below 5 the ID answers SDTR with offset 0 (asynchronous). For hosts whose synchronous transfers fail with one device: VMS 7.3 through an InfoServer 1000 negotiates SDTR (200 ns, offset 15) with tapes only and its synchronous DATA IN to them stalls. |
+| `TapeDensity` | int | 0x13 | Density code reported until the host selects one (TAP-). |
+| `InitiatorStartSector` | int (decimal) | 0 | Initiator mode only: start imaging ID n at this LBA (INI-055). |
+
+- **CFG-031** Before use, Vendor (8), Product (16), Version (4) and Serial
+  (16) shall each be converted to their fixed field width:
+  - Longer values are truncated.
+  - Bytes outside 0x20–0x7E are replaced by space.
+  - Fields are left-aligned and space-padded, or right-aligned when
+    `RightAlignStrings` is set.
+  - Serial is always right-aligned and space-padded, with leading and
+    trailing spaces trimmed first.
+- **CFG-032** If no serial number is configured, the serial shall be the
+  SD card's 32-bit product serial number from its CID register, as 8
+  upper-case hex digits, right-aligned in its 16-character field. A card
+  whose CID can't be read gives `00000000`.
+
+## 5. System presets (`[SCSI] System`)
+
+- **CFG-040** Preset names shall be matched case-insensitively. Each preset
+  changes defaults before ini keys are applied, as follows. Settings not
+  listed keep the built-in default.
+
+| Preset | Changes |
+|---|---|
+| (empty) | none |
+| `Mac` | Quirks = Apple |
+| `MacPlus` | Quirks = Apple; EnableSelLatch = Yes; EnableSCSI2 = No; SelectionDelay = 0. Debug is forced off, logging `Debug can not be enabled on the MacPlus preset.` |
+| `MPC3000` | InitPreDelay = 700 (Quirks stay Apple) |
+| `MegaSTE` | Quirks = None; MapLunsToIDs = Yes; EnableParity = No |
+| `X68000` or `X68000-SCSI` | SelectionDelay = 0; Quirks = X68000; EnableSCSI2 = No; MaxSyncSpeed = 5 |
+| `X68000-SASI` | as X68000, plus EnableParity = No |
+| `NeXT` | Quirks = None; SectorsPerTrack = 139; HeadsPerCylinder = 4 |
+| `PC-9801-55` | Quirks = PC-9801-55; EnableSCSI2 = No; SectorsPerTrack = 25; HeadsPerCylinder = 8; default Vendor = `NECBLUE` (the host requires Vendor to start with `NEC`) |
+| `Generic` | Quirks = None |
+| `AS400` | Quirks = AS/400; EnableUnitAttention = Yes; EnableSCSI2 = Yes; EnableToolbox = No (IBM AS/400 hosts, TGT- Section 16) |
+
+- **CFG-041** When a non-empty known preset is active, the firmware shall
+  log `Using system preset "<name>"`.
+
+## 6. Device presets (`[SCSIn] Device`)
+
+- **CFG-045** Supported device presets:
+  - Empty: no preset.
+  - `ST32430N`: Vendor `SEAGATE`, Product `ST32430N`, Version = platform
+    revision (PLT-001), Type fixed disk, SectorSDBegin 0, SectorSDEnd
+    4397055 (2147 MB).
+  - `TDC3820`: the Tandberg TDC 3820 tape personality (TAP-100).
+  - `TZ30`, `TZK10`, `TLZ04`, `TZ85`, `TZ86`, `TZ87`: DEC tape drives,
+    with identity, `TapeCapacityMB` and `TapeDensity` per TAP-97.
+
+  An unknown name shall log
+  `Unknown Device preset name <x>, using default settings`. When a preset
+  is used for an image, the firmware shall log
+  `---- Using device preset: <name>`.
+
+## 7. Default drive identity
+
+- **CFG-050** With no Vendor, Product or Version configured, the defaults
+  shall depend on device type and quirks. Rev = the platform revision
+  string (PLT-001). The board name in the Apple fixed-disk product depends
+  on the board: `BlueSCSI Pico` on v2, `BlueSCSI Ultra` on Ultra and
+  `BlueSCSI UltraW` on Ultra Wide.
+
+| Type | Quirks ≠ Apple: Vendor / Product / Version / Serial | Quirks = Apple |
+|---|---|---|
+| Fixed | `BLUESCSI` / `HARDDRIVE` / Rev / – | `QUANTUM` / `BlueSCSI Pico` / Rev / `1.0` |
+| Removable | `BLUESCSI` / `REMOVABLE` / Rev / – | `IOMEGA` / `BETA230` / Rev / `2.02` |
+| Optical | `BLUESCSI` / `CDROM` / Rev / – | `BlueSCSI` / `CD-ROM CDU-55S` / `1.9a` / – |
+| Floppy | `BLUESCSI` / `FLOPPY` / Rev / – | `IOMEGA` / `Io20S         *F` / `PP33` / – |
+| MO | `BLUESCSI` / `MO_DRIVE` / Rev / – | `MOST` / `RMD-5200` / Rev / `1.0` |
+| Network | `Dayna` / `SCSI/Link` / `2.0f` / – | same |
+| Amiga Wi-Fi | `AmigaNET` / `SCSI/Link` / `1.0f` / – | same |
+| Tape | `BLUESCSI` / `TAPE` / Rev / – | `BlueSCSI` / `APPLE_TAPE` / Rev / – |
+| ZIP 100 | `IOMEGA` / `ZIP 100` / `D.13` / – | same |
+| Printer | `APPLE` / `PERSONAL LASER` / `1.00` / – | same |
+| Optical, AS/400 quirk | `IBM` / `CDRM00203` / Rev / – | – |
+
+  "–" means no default; the SD serial is used (CFG-032).
+
+## 8. Image discovery
+
+### 8.1 Order of discovery
+
+- **CFG-060** At every (re)initialization the firmware shall configure
+  images in this order:
+  1. For each ID 0 to N−1: image directories and image lists configured
+     for that ID (§8.4, §8.5). Each opens that ID's first image.
+  2. A scan of `[SCSI] Dir` (default `/`), then `Dir1` to `Dir9` in order,
+     skipping missing keys. Each file found is treated as described in
+     §8.2.
+  3. ROM drive activation (DSK-). The ROM drive is skipped when its ID is
+     already in use.
+  4. If no device was configured and initiator mode is not requested: the
+     RAW fallback (§10).
+- **CFG-061** A directory that cannot be opened shall be logged
+  (`Could not open directory: <dir>`) and skipped.
+- **CFG-062** Within a directory, entries shall be processed in on-card
+  directory order. Entries are not sorted.
+- **CFG-063** An image whose ID is already taken shall be skipped with
+  `-- Ignoring <path>, SCSI ID <n> is already in use!`. The first claim
+  wins, in discovery order.
+- **CFG-064** Full image paths, directory plus name, shall be supported up
+  to 64 characters. The firmware should support longer names.
+
+### 8.2 Image file names in scanned directories
+
+- **CFG-070** In a scanned directory, these entries shall be considered:
+  - regular files;
+  - directories that contain a `.cue` file (multi-file CD, CDR-);
+  - tape folders: names longer than 3 characters starting with `TP` plus
+    an ID character, e.g. `TP0 - tape 01` (TAP-);
+  - printer folders: names starting with `PR` plus an ID character (PRN-).
+
+  Other directories shall be ignored.
+- **CFG-071** Special names, checked first and case-insensitively:
+  - `CLEAR_ROM`: erase the ROM drive header, then delete the file (DSK-).
+  - Names starting with `create`: image creation command (§9).
+  - `SCA_HD.hda` on the Ultra Wide SCA model: a fixed disk at the SCSI ID
+    given by the SCA connector (§12), block size 512. It is processed in
+    addition to the prefix rules.
+- **CFG-072** A file shall be used as an image only if its name starts
+  with one of these two-letter prefixes, case-insensitive:
+
+| Prefix | Device type |
+|---|---|
+| `HD` | fixed disk |
+| `CD` | optical |
+| `FD` | floppy 1.44 MB |
+| `MO` | magneto-optical |
+| `RE` | removable disk |
+| `TP` | tape |
+| `ZP` | Iomega ZIP 100 |
+| `PR` | printer |
+| `NE` | network (DaynaPORT); network builds only |
+| `AM` | Amiga Wi-Fi network; network builds only |
+
+  On builds or boards without Wi-Fi hardware, `NE`/`AM` images shall be
+  skipped with `-- Ignoring <path>, networking is not supported on this
+  hardware`.
+- **CFG-073** The character after the prefix shall be the SCSI ID
+  character. On narrow builds only `0`–`7` are valid. On Ultra Wide
+  `0`–`9` and `A`–`F` are valid. `HD10` is ID 1, LUN 0; ID 10 is written
+  `HDA0` or `HDA`. A letter `A`–`F` counts as an ID character only when it
+  is followed by a digit, a non-alphanumeric character or the end of the
+  name, so `HDfoo.img` and `CDaudio.iso` carry no ID.
+  - If the name has more than 2 characters but the third is not a valid ID
+    character, the firmware shall assign IDs from a counter that starts at
+    0 and goes up by one per such file (open question OQ-PLT-1). It then
+    logs `Some images did not specify a SCSI ID. Last file will be used at
+    ID <n>`.
+  - If the name has exactly 2 characters, the ID shall be 1.
+- **CFG-074** The fourth character, when it is a digit, is the LUN digit.
+  Only LUN 0 is supported (TGT-2). A non-zero LUN digit shall be treated as
+  LUN 0 and logged as `-- LUN <d> in <name> is not supported, using LUN 0`.
+- **CFG-075** Block size: if the name contains `_`, the decimal number
+  right after the first `_` shall be the block size, provided it lies in
+  the supported block size range (open question OQ-DSK-1
+  in `open-questions.md`). Example: `HD10_512.hda` gives ID 1, LUN 0, 512
+  bytes. Otherwise CFG-012 applies.
+- **CFG-076** Files with these extensions shall be ignored silently:
+  `.rom_loaded`, `.cue`, `.txt`, `.rtf`, `.md`, `.nfo`, `.pdf`, `.doc`,
+  `.ini`, `.mid`, `.midi`, `.aiff`, `.mp3`, `.m4a`, `.ori`. Files with
+  these archive extensions shall be ignored and logged as
+  `-- Ignoring compressed file <name>`: `.tar`, `.tgz`, `.gz`, `.bz2`,
+  `.tbz2`, `.xz`, `.zst`, `.z`, `.zip`, `.zipx`, `.rar`, `.lzh`, `.lha`,
+  `.lzo`, `.lz4`, `.arj`, `.dmg`, `.hqx`, `.cpt`, `.7z`, `.s7z`, `.wav`,
+  `.mar`. Names that do not start with a letter or digit, and hidden
+  entries, shall be ignored.
+  The `.cue` rule does not apply when a directory is treated as a CD image
+  set (CDR-).
+- **CFG-077** A matching file with extension `.rom` shall be programmed
+  into the ROM drive instead of being opened from the SD card. The ROM
+  drive uses that file's ID, block size and type (DSK-).
+- **CFG-078** A `.vhd` image shall be accepted only as a fixed disk with
+  block size 512. Other cases shall be rejected with a log line (DSK-).
+- **CFG-079** An empty (0-byte) image file shall be rejected with
+  `---- Error: image file <name> is empty`. Tape, network and printer
+  devices are exempt.
+- **CFG-080** An image file with the FAT read-only attribute shall be
+  opened read-only, logging `---- Image file is read-only, writes disabled`.
+  Writes to it shall fail (DSK-).
+- **CFG-081** For each opened image, the firmware shall log:
+  - `== Opening <path> for ID:<n> LUN:<l>`;
+  - the device type configured;
+  - whether the file is contiguous (with its SD sector range) or
+    fragmented (with its fragment count);
+  - on failure, `---- Failed to load image`.
+
+### 8.3 Special image names
+
+- **CFG-085** An image path of the form `RAW:<first>:<last>` shall map the
+  device directly onto SD card sectors first to last inclusive. The numbers
+  may be decimal or `0x` hex. `last` shall be clamped to the card size,
+  with a log line. The block size must be a multiple of 512. These names
+  may be used in `IMGn` keys.
+- **CFG-086** An image path starting with `ROM:` shall refer to the ROM
+  drive (DSK-).
+
+### 8.4 Image directories
+
+- **CFG-090** If `[SCSIn] ImgDir` is set, ID n shall take its images from
+  that directory. The firmware logs `SCSI<n> using image directory '<dir>'`.
+  - If it is not set, the firmware shall look for directories named
+    `HDn`, `CDn`, `REn`, `MOn`, `TPn`, `FDn`, `ZPn` in the current working
+    directory, which is the SD root, where n is the ID character. The first
+    of these found, in that order, sets the device type and makes that
+    directory the image directory. A second match logs
+    `-- Already found an image directory, skipping '<dir>'`.
+- **CFG-091** In an image directory:
+  - If `[SCSIn] Img0` is set, that name shall be the first image.
+  - Otherwise the first image shall be the entry whose name sorts first
+    case-insensitively.
+  - Candidates follow CFG-076, and hidden entries are skipped with a log
+    line.
+  - Subdirectories count only if they contain a `.cue` file. In a tape
+    image directory other than `/`, every subdirectory counts as a folder
+    tape.
+  - For optical IDs, if the directory contains any `.cue` file, `.cue`
+    files shall be the candidates and `.bin` files shall be skipped.
+- **CFG-092** Moving to the next image, on eject (PLT-BTN, DSK-, CDR-) or a
+  Toolbox or panel request, shall select the entry that sorts next after
+  the current one, case-insensitively. After the last entry it wraps to the
+  first. The current entry is the image file, the `.cue` file or the cue
+  folder as listed in the directory, never the image directory itself.
+  - An empty directory logs `Image directory '<dir>' was empty`.
+  - A missing default directory turns image-directory mode off for that ID.
+
+### 8.5 Image lists
+
+- **CFG-095** If `[SCSIn] IMG0` … `IMG9` are set and no image directory
+  applies, ID n shall start with the first non-empty entry. Each eject
+  advances to the next non-empty entry and wraps after the last.
+  - Device type comes from `[SCSIn] Type`, fixed disk when absent.
+  - Block size comes from the file name or the configuration.
+- **CFG-096** For an image found by prefix in a scanned directory, where the
+  name has a valid ID character, eject shall cycle through all files in the
+  SD root whose first three characters match, case-insensitively, using
+  the order of CFG-092. Example: `CD3-a.iso` → `cd3-b.bin` → `CD3-a.iso`.
+
+## 9. Image creation and kiosk restore
+
+- **CFG-100** A file in a scanned directory whose name starts with `create`
+  (case-insensitive) shall be treated as a command to create an empty image.
+  - Grammar: `create`, optional separators (space, `-`, `_`), a decimal
+    size, an optional unit, optional separators, then the target file name.
+  - Units, case-insensitive: `k`, `m`, `g`, optionally followed by `i`
+    and/or `b`. They are powers of 1024. With no unit, the size is in MiB.
+  - A trailing `.txt` is removed from the target name.
+  - If the target name then has no extension, `.bin` is added.
+  - Example: `Create_1024M_HD40.txt` creates `HD40.bin` of 1 GiB.
+- **CFG-101** The new file shall be filled with zeros. The firmware first
+  tries to preallocate it contiguously; if that fails it logs a message and
+  continues.
+  - During creation the LED shall toggle every 128 ms, and the watchdog
+    shall be fed.
+  - On success it shall log the write speed in kB/s and delete the command
+    file. The new file is then processed as a normal image name in the same
+    scan.
+  - The command shall be refused, with a log line, if the target exists,
+    the target name is 5 characters or fewer, or the size can't be parsed.
+- **CFG-105** Kiosk restore: at every boot, before images are configured,
+  every file `<name>.ori` in the SD root shall be copied to `<name>`.
+  - The target is first checked: if it exists with the same size it is
+    reused; otherwise it is deleted and recreated, preallocated where
+    possible.
+  - Progress shall be logged every 10 MB, and the LED shall show a pattern
+    while copying.
+  - A failed read shall be retried, falling back to 512-byte reads with a
+    100 ms delay, giving up after 10 errors.
+  - Each restore shall log success or failure, with time taken and kB/s.
+  - `.ori` files are never treated as images.
+
+## 10. RAW fallback
+
+- **CFG-110** If no image is configured after discovery and initiator mode
+  is not requested, the firmware shall present the whole SD card as a fixed
+  disk at ID 1 with 512-byte blocks (`RAW:0:0xFFFFFFFF`). On the SCA model
+  it uses the SCA connector ID instead. It shall log
+  `No images found, enabling RAW fallback partition` and show blink code 3
+  (PLT-LED).
+- **CFG-111** While any RAW mapping is active, the firmware shall not open
+  or write `log.txt` or `err.txt`, so the host's view of the card is not
+  disturbed.
+
+## 11. Network
+
+- **CFG-115** When an `NE` or `AM` image is configured and the board has
+  Wi-Fi hardware, the firmware shall start Wi-Fi with the configured MAC
+  address. If an SSID is configured it shall join it; otherwise it logs a
+  hint to configure Wi-Fi with the Toolbox desk accessory.
+- **CFG-116** When an SSID is configured but no network device is,
+  the firmware shall log that no SCSI ID is assigned to a network device,
+  suggest creating `NEx.hda`, and shut the Wi-Fi hardware down.
+
+## 12. Hardware switches (Ultra, Ultra Wide)
+
+- **CFG-120** Ultra and Ultra Wide have an 8-bit I2C I/O expander at 7-bit
+  address 0x20 on I2C1 at 100 kHz (PLT pin maps). Its bits mean:
+
+| Bit | Dir | Meaning |
+|---|---|---|
+| 0 | out | SD card power: 1 = on |
+| 1 | out | SD signalling voltage: 1 = 3.3 V, 0 = 1.8 V |
+| 2 | out | Initiator output enable, active low (INI-HW) |
+| 3 | in | DEBUG switch, active low |
+| 4 | ext | Expander A, external |
+| 5 | ext | Expander B, external |
+| 6 | in | INITIATOR switch, active low |
+| 7 | in | USB INITIATOR switch, active low |
+
+- **CFG-121** If `Debug` is off in the ini file, the DEBUG switch shall turn
+  debug logging on. If `InitiatorMode` is off, the INITIATOR switch shall
+  turn initiator mode on. If `InitiatorMSC` is off, the USB INITIATOR switch
+  shall turn MSC initiator mode on. A failed expander read counts as
+  "switch off".
+- **CFG-122** Ultra Wide SCA model detection:
+  - At boot the firmware shall probe I2C1 address 0x22 with a 1-byte read
+    (production model).
+  - Failing that, it shall probe address 0x21 by writing command byte 0x00
+    and then reading one byte (prototype).
+  - A response marks the board as the SCA model. The firmware logs
+    `SCA Model Detected, Assigned SCSI ID: <n>`.
+- **CFG-123** On the SCA model, bits 0–3 of the SCA expander input are the
+  SCSI ID from the backplane, inverted (ID = bitwise NOT of bits 0–3). Bit
+  4 is the SCA LED output, active low. The prototype uses register access:
+  command 0x00 for input, 0x01 for output, 0x02 for configuration.
+- **CFG-124** v2 boards have no firmware-readable configuration switches.
+  Termination is set by a hardware jumper or switch, and the firmware
+  neither reads nor controls it.
+
+## 13. Quirks selection
+
+- **CFG-130** `Quirks` shall select one host compatibility profile for all
+  devices. In `spork.toml`, profiles are sets of individual quirks that can
+  be combined, trimmed and set per device (SCF-20 to SCF-25). The profile's behavior is specified in TGT-, DSK-, TAP-. The
+  default is Apple (1), because classic Macintosh hosts are the most common
+  hosts and need the Apple INQUIRY identities and mode page 30h; other
+  hosts select their profile with `Quirks` or `System`.
+
+| Value | Name |
+|---|---|
+| 0 | None |
+| 1 | Apple (default) |
+| 2 | OMTI |
+| 4 | XEBEC |
+| 8 | VMS |
+| 16 | X68000 |
+| 32 | EWSD |
+| 64 | PC-9801-55 |
+| 128 | AS/400 (TGT- Section 16) |
+
+## 14. Custom timing file
+
+- **CFG-140** With `SpeedGrade = Custom`, the firmware shall read
+  `bluescsi_timings.ini` from the SD root, unless that file is missing or
+  `[settings] disable` is true. In either of those cases it logs that the
+  file was not found or is disabled, and does not reclock.
+- **CFG-141** `bluescsi_timings.ini` keys (cc = system clock cycles):
+  - `[settings]`:
+    - `extends_speed_grade`: base grade name, default `Default`;
+    - `boot_with_sync_value`: 0–255; 0 means don't force;
+    - `boot_with_offset_value`: 0–15, default 15;
+    - `clk_hz`: 1 to 252000000.
+  - `[pll]`: `refdiv` 1–63, `vco_freq_hz`, `pd1` 1–7, `pd2` 1–7.
+    vco/pd1/pd2 must equal `clk_hz` exactly and must be ≤ 252 MHz.
+  - `[scsi]`: `clk_period_ps`, `req_delay_cc` 2–31, `delay_100ns_cycles`.
+    The default for `delay_100ns_cycles` is the clock in units of 10 MHz,
+    rounded.
+  - `[scsi_20]`, `[scsi_10]`, `[scsi_5]`: `delay0_cc`, `delay1_cc`,
+    `total_period_adjust_cc` (−128 to 127), `max_sync`, `read_delay1_cc`,
+    `read_total_period_adjust_cc`.
+  - `[sdio]`: `clk_div_pio`, `clk_div_1mhz`, `delay0`, `delay1`.
+  - `[audio]`: `clk_div_pio`, `clk_for_audio` (bool).
+
+  A value out of range shall log `Invalid value for [<sec>] <key> in
+  bluescsi_timings.ini: <v> (expected <min>..<max>)`, and the whole file
+  shall be rejected.
+- **CFG-142** A non-zero `boot_with_sync_value` shall force that sync
+  period, and `boot_with_offset_value` that offset, for every negotiation.
+  The period shall be raised to the nearest value the PHY can sustain,
+  with a log line.
+- **CFG-143** The firmware shall accept the file and all its keys and
+  apply `clk_hz`, the PLL values, the forced sync settings and the
+  `[scsi_20]`, `[scsi_10]` and `[scsi_5]` `max_sync` floors. The cycle-count
+  keys (`req_delay_cc`, `delay0_cc`, `delay1_cc`, the `*_adjust_cc` keys,
+  `read_delay1_cc`, `delay_100ns_cycles`, `clk_period_ps`) and the `[sdio]`
+  and `[audio]` divider keys describe PIO programs of a particular PHY
+  design; the firmware shall apply those its PHY has an equivalent for and
+  log each key it ignores as `-- bluescsi_timings.ini: <key> ignored`.
+
+## 15. `spork.toml` (SCF-)
+
+The firmware has its own configuration file, `spork.toml`. `bluescsi.ini`
+(CFG-) is read only when `spork.toml` is absent, and the firmware never
+writes it.
+
+### 15.1 File and import
+
+- SCF-1: The configuration file is `spork.toml` in the SD root. Its format
+  is TOML (v1.0) without date and time values (OQ-CFG-1).
+- SCF-2: Source selection at every (re)initialization (CFG-007):
+  - `spork.toml` present: it is the only configuration. If `bluescsi.ini`
+    exists too, the log says `bluescsi.ini ignored, spork.toml is used`.
+  - Only `bluescsi.ini` present: the firmware reads it by the CFG- rules and
+    converts it in RAM by SCF-30, and the log says so. Nothing is written to
+    the card.
+  - Neither present: built-in defaults (CFG-002 log line).
+- SCF-3: The firmware never creates, changes or deletes `bluescsi.ini` or
+  `bluescsi_timings.ini`.
+- SCF-4: Conversion to a file happens only on request: the web interface
+  and the console command `c` write `spork.toml` converted from
+  `bluescsi.ini` (SCF-30), with each converted key's original line as a
+  comment above it. An existing `spork.toml` is never overwritten by a
+  conversion.
+- SCF-5: Files up to 16 KiB shall be supported. Lines end in LF or CRLF; a
+  UTF-8 byte-order mark is ignored.
+
+### 15.2 Structure
+
+- SCF-10: Keys are lower case with `-` between words (`selection-delay`).
+  An unknown key, table or value is reported in the log and the web
+  interface with the line number and the closest known name, and is
+  otherwise ignored; the rest of the file still applies.
+- SCF-11: Tables:
+
+| Table | Content | CFG- equivalent |
+|---|---|---|
+| `[system]` | System preset, host quirks, bus settings, delays, logging, LED, USB, image directories | `[SCSI]` global keys |
+| `[defaults]` | Device keys that apply to every ID | device keys in `[SCSI]` |
+| `[device.<id>]` | One SCSI ID, `<id>` decimal 0–15 | `[SCSIn]` |
+| `[device.<id>.lun.<n>]` | One LUN of that ID | LUN digit in image names |
+| `[wifi]` | Network, passphrase, security, MAC address | `WiFi*` keys |
+| `[web]` | Host name, password, USB link address, static WiFi address (WEB-) | – |
+| `[initiator]` | Initiator mode | `Initiator*` keys |
+| `[timing]` | Custom speed grade | `bluescsi_timings.ini` |
+
+- SCF-12: Value types:
+  - Enumerations are names, not numbers: `type = "cdrom"`,
+    `system = "mac-plus"`. Names are matched case-insensitively.
+  - Durations are an integer in the key's base unit or a string with a
+    unit: `"400us"`, `"1ms"`, `"2s"`. `"auto"` where the CFG- key had an
+    automatic value.
+  - Sizes are an integer in bytes or a string with `K`, `M`, `G` (powers of
+    1024): `"650M"`.
+  - Sync rates are MB/s or the names `"async"`, `"fast-5"`, `"fast-10"`,
+    `"fast-20"`.
+  - Bit masks of the CFG- format become arrays of names or numbers
+    (`eject-buttons = [1, 2]`, `debug-ids = [0, 3]`).
+- SCF-13: Images for an ID: `image = "path"` for one image, `images = [...]`
+  for an ordered list (CFG-095), `image-dir = "path"` for a directory
+  (CFG-090), `image = "RAM:"` for the RAM disk (WEB-150). Image discovery by file name (CFG-060 to CFG-081) stays on
+  and fills IDs without a `[device.<id>]` image; `[system] scan = false`
+  turns it off.
+- SCF-14: Precedence follows CFG-010 with `[system]` for `[SCSI]`,
+  `[defaults]` for the device defaults and `[device.<id>]` for `[SCSIn]`.
+
+### 15.3 Host quirks
+
+- SCF-20: A quirk is one named host-compatibility behavior. Each quirk
+  requirement in TGT-, DSK-, CDR- and TAP- has a stable name; the profiles
+  of CFG-130 are named sets of quirks:
+
+| Profile | Quirks |
+|---|---|
+| `apple` | `apple-identity` (TGT-114), `apple-mode-page` (TGT-115), `apple-cd-audio` (TGT-116), `apple-image-check` (DSK-47) |
+| `omti` | `omti-status-id` (TGT-117), `omti-link` (TGT-118), `omti-sense` (TGT-119) |
+| `xebec` | `xebec-selection` (TGT-120), `xebec-status` (TGT-121), `xebec-sense` (TGT-122) |
+| `vms` | `inquiry-254` (TGT-123) |
+| `x68000` | `x68000-tur` (TGT-124) |
+| `ewsd` | `ewsd-status-delay` (TGT-125), `ewsd-unit-attention` (TGT-126), `sense-22` (TGT-127) |
+| `pc-9801-55` | `pc98-mode-pages` (TGT-128), `pc98-block-count` (TGT-129), `pc98-format-page` (TGT-130) |
+| `as400` | `as400` (TGT- Section 16) |
+
+- SCF-21: `quirks` is an array of profile and quirk names. A name
+  prefixed with `-` removes that quirk or profile:
+  `quirks = ["apple", "-apple-cd-audio"]`.
+- SCF-22: Scope: `[system] quirks` applies to every device;
+  `[device.<id>] quirks` adds to or removes from it for that ID. Quirks
+  that act on the bus (`xebec-selection`, `ewsd-status-delay`) are
+  accepted only in `[system]`; in a device table they are reported and
+  ignored.
+- SCF-23: Quirks that answer the same question differently (status byte
+  format: `omti-status-id`, `xebec-status`; sense format: `omti-sense`,
+  `xebec-sense`, `sense-22`) cannot be combined in one scope; the later
+  name in the array wins and the conflict is reported.
+- SCF-24: Without a `quirks` key the system preset decides, as in CFG-040;
+  without a preset the set is `["apple"]` (TGT-113).
+- SCF-25: The effective quirk set per ID is logged at startup (CFG-008)
+  and shown in the web interface.
+
+### 15.4 Conversion from bluescsi.ini
+
+- SCF-30: Every CFG- key has a `spork.toml` equivalent. Conversion rules:
+  - `[SCSI]` global keys go to `[system]` (or `[wifi]`, `[initiator]` for
+    their prefixes), device keys in `[SCSI]` to `[defaults]`, `[SCSIn]` to
+    `[device.<n>]`, `bluescsi_timings.ini` to `[timing]`.
+  - Key names: CamelCase becomes kebab-case (`SelectionDelay` →
+    `selection-delay`); prefixes that the table names already carry are
+    dropped (`WiFiSSID` → `[wifi] ssid`, `InitiatorMaxRetry` →
+    `[initiator] max-retry`).
+  - Numeric enumerations become names (`Type = 2` → `type = "cdrom"`,
+    `Quirks = 64` → `quirks = ["pc-9801-55"]`); bit masks become arrays;
+    the 255 and 0 "automatic" values become `"auto"`; `IMG0`…`IMG9` become
+    `images`.
+  - The full mapping is a table in the configuration documentation and is
+    checked by a test that converts every CFG- key.
+- SCF-31: Conversion preserves meaning: the converted configuration
+  produces the same effective settings per ID as `bluescsi.ini` (tested
+  per key and on sample files).
+
+### 15.5 Parser
+
+- SCF-40: The parser is `no_std` without an allocator, in `spork-config`,
+  and reports errors with line and column.
+- SCF-41: The parser supports format-preserving edits: changing, adding or
+  removing a key keeps comments, blank lines, key order and the formatting
+  of untouched lines. The web interface edits through it (WEB-12).

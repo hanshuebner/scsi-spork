@@ -17,7 +17,7 @@ pub enum Quirk {
     AppleModePage,
     /// TGT-116.
     AppleCdAudio,
-    /// CFG-131.
+    /// DSK-47.
     AppleImageCheck,
     /// TGT-117.
     OmtiStatusId,

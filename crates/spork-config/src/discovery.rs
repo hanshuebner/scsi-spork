@@ -1,4 +1,4 @@
-//! Image discovery (CFG-060 to CFG-096, CFG-110, DSK-12 to DSK-33): which
+//! Image discovery (CFG-060 to CFG-096, CFG-110): which
 //! image each SCSI ID uses, from image directories, image lists and the
 //! scanned directories.
 //!
@@ -398,7 +398,7 @@ fn image_directory<F: Fs>(
     };
     event(Event::ImageDirectory { id, dir: &dir });
     let device_type = device.device_type.or(dir_type).unwrap_or(DeviceType::Fixed);
-    // With IMG0 set, that entry of the directory comes first (DSK-30).
+    // With IMG0 set, that entry of the directory comes first (CFG-091).
     let first = match device.images[0] {
         Some(img0) => Name::from_slice(img0).ok(),
         None => directory_image(fs, &dir, device_type, None, event),
@@ -447,7 +447,7 @@ fn default_image_directory<F: Fs>(
 }
 
 /// Whether `name` is an image candidate in an image directory (CFG-091,
-/// DSK-29): files passing DSK-17, only `.cue` files in an optical directory
+/// CFG-091): files passing CFG-076, only `.cue` files in an optical directory
 /// with cue sheets, subdirectories with a cue sheet, and every
 /// subdirectory of a tape directory other than `/`.
 fn directory_candidate<F: Fs>(
@@ -518,7 +518,7 @@ fn directory_image<F: Fs>(
     best
 }
 
-/// The first non-empty `IMGn` entry (CFG-095, DSK-27).
+/// The first non-empty `IMGn` entry (CFG-095).
 fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
     let device = &settings.devices[usize::from(id)];
     let (index, img) = device

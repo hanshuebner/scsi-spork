@@ -1,5 +1,5 @@
-//! Settings from bluescsi.ini (docs/requirements/platform-config-initiator.md,
-//! sections 1.2 to 1.6 and 1.13).
+//! Settings from bluescsi.ini (docs/requirements/configuration-files.md,
+//! sections 2 to 6 and 13).
 
 use spork_config::settings::{DevicePreset, Quirks, SystemPreset, WifiSecurity};
 use spork_config::{Board, DeviceType, Diagnostic, Ini, Settings};
