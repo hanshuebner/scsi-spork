@@ -4,6 +4,10 @@ The RP2350 firmware (Pico 2 on the BlueSCSI v2 Desktop board) serves a
 status, log and configuration page over a USB network link (WEB-1). RP2040
 builds have no web interface yet (WEB-1).
 
+Without a board, `cargo run -p spork-websim` serves the same page and
+API from a simulated board at `http://127.0.0.1:8080/`, for working on
+the page in a desktop browser: `docs/testing/web-simulator.md`.
+
 ## Setup
 
 1. Flash the RP2350 firmware: the CI artifact `firmware` holds
@@ -106,7 +110,9 @@ initiator that negotiated them (`null` before any negotiation). Each
 saw the last command, and the bytes read (`rd`) and written (`wr`).
 
 The page's script is checked with `node firmware/src/web/page-test.cjs`
-against the recorded status in `crates/spork-web/testdata`.
+against the recorded status in `crates/spork-web/testdata`, and with
+`node crates/spork-websim/page-sim-test.cjs` against the web simulator's
+answers.
 
 Requests that read or write the card run on core 0 when the SCSI bus is
 free; the HTTP server, the network stack, the RAM log reads and the

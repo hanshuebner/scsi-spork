@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scsi-spork simulator</title>
+<style>
+:root { --bg: #f6f6f4; --fg: #1d1d1b; --dim: #6b6b66; --line: #d8d8d2; --card: #fff; --accent: #2b5fd9; --bad: #b3261e; --ok: #1e7b34; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #18181a; --fg: #e8e8e4; --dim: #9a9a94; --line: #34343a; --card: #222226; --accent: #7aa2ff; --bad: #ff8a80; --ok: #7bd88f; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
+main { max-width: 980px; margin: 0 auto; padding: 16px; }
+h1 { font-size: 18px; margin: 0 0 4px; }
+h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .04em; color: var(--dim); margin: 0 0 8px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 12px; margin-top: 12px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+button { font: inherit; padding: 4px 10px; margin: 0 4px 6px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); cursor: pointer; }
+button:hover { border-color: var(--accent); }
+button.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+select, input { font: inherit; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+input[type=number] { width: 7em; }
+.state { font: 12px/1.5 ui-monospace, monospace; color: var(--dim); white-space: pre-wrap; }
+.row { margin-bottom: 6px; }
+.note { color: var(--dim); font-size: 12px; }
+#msg { min-height: 1.4em; color: var(--bad); }
+a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+<h1>scsi-spork web simulator</h1>
+<p class="note">Drives the simulated board behind <a href="/" target="_blank">the page</a>. Each button is a <code>POST /sim/…</code>; <code>GET /sim/state</code> shows the state.</p>
+<div id="msg"></div>
+<div class="grid">
+  <section class="card"><h2>SD card</h2>
+    <div class="row"><select id="scenario"></select> <button data-go="scenario">Insert</button></div>
+    <div class="note" id="scenarioWhat"></div>
+    <div class="row"><button data-post="/sim/card?present=0">Pull card</button><button data-post="/sim/card?present=1">Insert again</button></div>
+  </section>
+  <section class="card"><h2>Board</h2>
+    <div class="row">RAM disk <button data-post="/sim/ramdisk?id=5">on at ID 5</button><button data-post="/sim/ramdisk?id=off">off</button></div>
+    <div class="row">Passthrough <button data-post="/sim/passthrough?on=1">on</button><button data-post="/sim/passthrough?on=0">off</button></div>
+    <div class="row"><input id="bkey" placeholder="web.password" size="14"> = <input id="bval" placeholder='"secret12"' size="12"> <button data-go="board">Set</button></div>
+    <div class="row"><button data-post="/sim/restart">Restart</button><button data-post="/sim/bus-reset">Bus reset</button></div>
+  </section>
+  <section class="card"><h2>WiFi</h2>
+    <div class="row"><button data-post="/sim/wifi?do=join">Join</button><button data-post="/sim/wifi?do=joined">Joined</button><button data-post="/sim/wifi?do=off">Off</button></div>
+    <div class="row">Fail: <select id="why">
+      <option value="0">network not found</option><option value="1">authentication failed</option>
+      <option value="2">connection failed</option><option value="3">no answer within 30 s</option>
+      <option value="4">password length</option></select> <button data-go="fail">now</button><button data-go="outcome">every join</button><button data-post="/sim/wifi?do=outcome">joins succeed</button></div>
+    <div class="row"><button data-post="/sim/wifi?do=fault&why=5">Chip fault</button></div>
+    <div class="row">Scan finds <button data-post="/sim/wifi/networks?set=default">7 networks</button><button data-post="/sim/wifi/networks?set=many">24</button><button data-post="/sim/wifi/networks?set=none">none</button></div>
+  </section>
+  <section class="card"><h2>Bus and log</h2>
+    <div class="row"><button data-toggle="activity">Activity</button><button data-toggle="chatter">Log chatter</button></div>
+    <div class="row"><button data-post="/sim/log?n=5">Add 5 log lines</button></div>
+    <div class="row">Eject or insert ID <select id="ejectId"></select> <button data-go="eject">Toggle</button></div>
+  </section>
+  <section class="card"><h2>Link</h2>
+    <div class="row"><button data-toggle="unplugged">Unplugged</button></div>
+    <div class="row">Slow answers <input type="number" id="slow" min="0" step="250"> ms <button data-go="slow">Set</button></div>
+    <div class="row">Drop <input type="number" id="drop" min="0" max="100" step="10"> % <button data-go="drop">Set</button></div>
+    <div class="row">Busy bus <input type="number" id="busy" min="0" step="250"> ms <button data-go="busy">Set</button></div>
+    <p class="note">Busy bus delays the requests core 0 serves; the heartbeat, events and log stay quick.</p>
+  </section>
+  <section class="card"><h2>State</h2><div class="state" id="state"></div></section>
+</div>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+let st = null;
+async function post(url) {
+  const r = await fetch(url, {method: "POST"});
+  const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
+  $("msg").textContent = j.error || "";
+  if (!j.error) show(j);
+}
+function show(s) {
+  st = s;
+  const sel = $("scenario");
+  if (!sel.options.length) {
+    for (const x of s.scenarios) sel.add(new Option(x.name, x.name));
+    sel.onchange = () => { $("scenarioWhat").textContent = (s.scenarios.find((x) => x.name === sel.value) || {}).what || ""; };
+  }
+  if (document.activeElement !== sel) { sel.value = s.scenario; sel.onchange(); }
+  const ej = $("ejectId"), ids = s.targets.filter((t) => t.removable).map((t) => String(t.id));
+  if ([...ej.options].map((o) => o.value).join() !== ids.join()) { ej.innerHTML = ""; for (const id of ids) ej.add(new Option(id, id)); }
+  for (const b of document.querySelectorAll("[data-toggle]")) b.classList.toggle("on", !!s[b.dataset.toggle]);
+  for (const k of ["slow", "drop", "busy"]) if (document.activeElement !== $(k)) $(k).value = s[k === "slow" ? "slow_ms" : k === "busy" ? "busy_ms" : "drop_percent"];
+  const w = ["off", "joining", "joined", "failed, retrying", "on, no network", "chip fault"][s.wifi.state];
+  $("state").textContent =
+    `${s.chip}, ${s.wifi_chip ? "with" : "without"} WiFi chip, ${s.link} link, ${s.workers} workers\n` +
+    `boot ${s.boot}, up ${(s.uptime_ms / 1000).toFixed(0)} s, gen ${s.gen}, log ${s.log}\n` +
+    `card: ${s.card ? s.scenario : "none"}\n` +
+    `region: ${s.region.now}${s.region.next !== s.region.now ? " → " + s.region.next + " after a restart" : ""}\n` +
+    `RAM disk: ${s.ramdisk == null ? "off" : "ID " + s.ramdisk}, passthrough ${s.passthrough ? "on" : "off"}\n` +
+    `WiFi: ${w}${s.wifi.ssid ? " “" + s.wifi.ssid + "”" : ""}${s.wifi.fail != null ? ", joins fail (" + s.wifi.fail + ")" : ""}, ready ${s.wifi.ready}\n` +
+    `targets: ${s.targets.map((t) => t.id + " " + t.device + (t.ejected ? " (ejected)" : "")).join(", ") || "none"}\n` +
+    `link: ${s.down ? "down" : "up"}`;
+}
+document.addEventListener("click", (e) => {
+  const d = e.target.dataset;
+  if (d.post) post(d.post);
+  if (d.toggle) post(`/sim/${d.toggle === "unplugged" ? "link?unplugged" : d.toggle + "?on"}=${st && st[d.toggle] ? 0 : 1}`);
+  const q = encodeURIComponent;
+  switch (d.go) {
+    case "scenario": post("/sim/scenario?name=" + q($("scenario").value)); break;
+    case "board": post("/sim/board?key=" + q($("bkey").value) + ($("bval").value ? "&value=" + q($("bval").value) : "")); break;
+    case "fail": post("/sim/wifi?do=fail&why=" + $("why").value); break;
+    case "outcome": post("/sim/wifi?do=outcome&why=" + $("why").value); break;
+    case "eject": post("/sim/eject?id=" + $("ejectId").value); break;
+    case "slow": post("/sim/link?slow=" + ($("slow").value || 0)); break;
+    case "drop": post("/sim/link?drop=" + ($("drop").value || 0)); break;
+    case "busy": post("/sim/link?busy=" + ($("busy").value || 0)); break;
+  }
+});
+async function poll() {
+  try { show(await (await fetch("/sim/state")).json()); } catch (e) { $("msg").textContent = "The simulator does not answer."; }
+  setTimeout(poll, 1000);
+}
+poll();
+</script>
+</body>
+</html>

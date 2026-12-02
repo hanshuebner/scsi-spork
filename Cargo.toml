@@ -15,6 +15,7 @@ members = [
     "crates/spork-sd",
     "crates/spork-tape",
     "crates/spork-web",
+    "crates/spork-websim",
     "firmware",
 ]
 exclude = ["vendor"]
@@ -33,6 +34,7 @@ default-members = [
     "crates/spork-sd",
     "crates/spork-tape",
     "crates/spork-web",
+    "crates/spork-websim",
 ]
 
 [workspace.package]
