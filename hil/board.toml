@@ -1,0 +1,7 @@
+# Board configuration of the HIL rig (TST-7): the RAM disk at SCSI ID 3,
+# a fixed disk of the board's full buffer (128 KiB on the RP2350, 64 KiB
+# on the RP2040). spork-board turns it into the flash image that smoke.sh
+# writes into the board configuration region before each run.
+[ramdisk]
+id = 3
+type = "fixed"

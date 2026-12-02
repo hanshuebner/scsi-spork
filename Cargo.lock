@@ -1615,6 +1615,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "spork-cli"
+version = "0.1.0"
+dependencies = [
+ "spork-config",
+]
+
+[[package]]
 name = "spork-config"
 version = "0.1.0"
 dependencies = [

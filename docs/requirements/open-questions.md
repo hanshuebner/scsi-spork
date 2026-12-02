@@ -232,7 +232,7 @@ Questions raised while implementing, with the source that resolved them.
   the product owner (2026-12-02): the RAM disk is board configuration
   (`[ramdisk]`, BCF-40 to BCF-44), off by default, with the card's device
   keys for its ID applying to it (BCF-33). The hardware-in-the-loop rig
-  sets it at ID 3 through the USB console (TST-7).
+  writes it at ID 3 over the debug probe (TST-7).
 - OQ-WEB-9 (WEB-74, PLT-058): the card slot is checked every 5 s while
   the bus is free, so the page learns of a removal up to 5 s late. A
   status read (CMD13) takes well under a millisecond. Recommended: check

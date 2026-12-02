@@ -1,0 +1,16 @@
+[package]
+name = "spork-cli"
+description = "Host tools for scsi-spork boards: board configuration flash images"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[[bin]]
+name = "spork-board"
+path = "src/main.rs"
+
+[dependencies]
+spork-config.workspace = true

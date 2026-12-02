@@ -1,7 +1,8 @@
 #!/bin/bash
-# smoke.sh ELF OUTDIR: the smoke suite against the emulated disk on ID 3.
+# smoke.sh ELF|FWDIR OUTDIR: the smoke suite against the emulated disk on ID 3.
 #
-# Holds the board lock for the whole run: flashes ELF, captures RTT, rescans
+# Holds the board lock for the whole run: writes the board configuration
+# (hil/board.toml, the RAM disk at ID 3; TST-7) and flashes ELF, captures RTT, rescans
 # ID 3, then checks INQUIRY and READ CAPACITY, data integrity at min_period
 # 50, 100 and 200 ns, an ext2 round trip and throughput, and scans the
 # kernel log for SCSI errors. Writes summary.md, rtt.log, kernel.log,
@@ -103,7 +104,21 @@ fi
 [ -n "$elf" ] && [ -r "$elf" ] || rig_fail "no $CHIP firmware in $fw"
 log "board controller: $CHIP, RAM disk $EXPECT_SECTORS sectors"
 
-"$HIL_DIR/flash.sh" "$elf" || exit 2
+# The board configuration image: board-config.bin from FWDIR (the build
+# job makes it from hil/board.toml), $BOARD_CONFIG_BIN, or made here with
+# spork-board when cargo is at hand.
+board=${BOARD_CONFIG_BIN:-}
+if [ -z "$board" ] && [ -d "$fw" ]; then
+    board=$(find "$fw" -name board-config.bin -type f | head -1)
+fi
+if [ -z "$board" ] && command -v cargo > /dev/null; then
+    board=$work/board-config.bin
+    (cd "$HIL_DIR/.." && cargo run -q --locked -p spork-cli --bin spork-board -- image hil/board.toml "$board") \
+        || rig_fail "spork-board failed"
+fi
+[ -n "$board" ] && [ -r "$board" ] || rig_fail "no board configuration image (board-config.bin)"
+
+"$HIL_DIR/flash.sh" "$elf" "$board" || exit 2
 "$HIL_DIR/rtt.sh" start "$elf" "$work/rtt.log" "$rttpid" || exit 2
 sleep 2
 

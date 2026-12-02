@@ -10,10 +10,12 @@ plan replaces them as the test groups grow.
 
 `.forgejo/workflows/hil.yml`, on push to `main` and `workflow_dispatch`:
 
-1. `build` on `[self-hosted, netzhansa, amd64]`: `cargo fw-rp2350`, ELF
+1. `build` on `[self-hosted, netzhansa, amd64]`: `cargo fw-rp2040` and
+   `cargo fw-rp2350`, and `spork-board image hil/board.toml
+   target/board-config.bin`; both ELFs and the board configuration image
    uploaded as artifact `hil-firmware`.
-2. `smoke` on `hil-scsi` (the lab PC, host mode): downloads the ELF and runs
-   `hil/smoke.sh fw/spork hil-out`; uploads `hil-out` as artifact
+2. `smoke` on `hil-scsi` (the lab PC, host mode): downloads them and runs
+   `hil/smoke.sh fw hil-out`; uploads `hil-out` as artifact
    `hil-results`, also when the suite fails.
 
 The concurrency group `hil-rig` queues runs; a running job always finishes.
@@ -27,6 +29,28 @@ board loses power when the cable is unplugged: the probe can still write
 the flash, fed through the bus and probe lines, but the firmware does not
 run, and the suite reports that ID 3 does not answer. The USB port is used
 for the serial console and, on the RP2350, the web interface.
+
+## Board configuration (TST-7)
+
+The RAM disk at ID 3 is board configuration (BCF-40), off on a board
+with factory defaults. The rig does not connect the controller's USB
+port, so the suite writes the configuration over the debug probe before
+each run:
+
+- `hil/board.toml` holds the rig's settings: `[ramdisk] id = 3`, a fixed
+  disk of the board's full buffer.
+- `spork-board image hil/board.toml board-config.bin` (crate
+  `spork-cli`) checks the text with the firmware's parser and writes the
+  8 KiB region image with the firmware's format code: the copy with save
+  number 1 in the first sector, the second sector erased.
+- `flash.sh ELF BOARD_BIN` writes the image with `probe-rs download
+  --binary-format bin --base-address` to the last 8 KiB of the flash
+  (0x101FE000 on the RP2040, 0x103FE000 on the RP2350; `spork-board
+  address rp2040|rp2350` prints them), then the firmware, then resets.
+  The firmware logs `Board configuration: 2 keys, save 1` at start-up.
+
+`smoke.sh` takes the image from FWDIR (`board-config.bin`), from
+`$BOARD_CONFIG_BIN`, or builds it with cargo when the PC has it.
 
 ## Smoke suite
 
@@ -42,7 +66,7 @@ flashes the given ELF. The suite then:
 | Step | Script | Checks |
 |---|---|---|
 | Rig health | `smoke.sh` | tools present, probe on USB, probe not in use, sudo for the helper, host0 is `aic7xxx` |
-| Flash | `flash.sh` | `probe-rs download` and `reset` |
+| Flash | `flash.sh` | board configuration image, firmware (`probe-rs download`), `reset` |
 | Log | `rtt.sh` | defmt over RTT (`probe-rs attach`) into `rtt.log`, stopped at the end |
 | Attach | `rescan.sh` | ID 3 removed and rescanned; vendor QUANTUM, the RAM disk size of the chip |
 | INQUIRY, READ CAPACITY | `sg_inq`, `sg_readcap` | vendor, last LBA 511, 512-byte blocks |
@@ -58,9 +82,10 @@ probe-rs version, negotiated period and offset).
 
 The SD card in the board is a scratch card with one exFAT partition holding
 `HD40_512.hda`, a 64 MB file (131072 sectors). The SD check overwrites its
-contents on every run. To set the card up again, let the firmware expose
-the blank card through the RAW fallback (no images on it) as ID 1 and, on
-the PC, partition it (`sfdisk`, one type-7 partition from sector 2048),
+contents on every run. To set the card up again, turn SD card passthrough on in
+`hil/board.toml` (`[passthrough] enabled = true`), let the firmware
+expose the blank card through the RAW fallback (no images on it) as ID 1
+and, on the PC, partition it (`sfdisk`, one type-7 partition from sector 2048),
 `mkfs.exfat` it, and copy a 64 MB file of that name onto it.
 
 When ID 3 does not answer the scan, `rescan.sh` resets the adapter
@@ -142,7 +167,8 @@ provisioning registers only when `/home/hil/runner/.runner` is missing.
   `hil-results` holds all outputs. `cilog hanshuebner/scsi-spork` shows
   failed jobs.
 - By hand on the PC, with an ELF at hand:
-  `hil/smoke.sh spork.elf out` (as `hans` or `hil`), or the single steps
-  `hil/flash.sh`, `hil/rescan.sh`.
+  `BOARD_CONFIG_BIN=board-config.bin hil/smoke.sh spork.elf out` (as
+  `hans` or `hil`), or the single steps `hil/flash.sh ELF BOARD_BIN`,
+  `hil/rescan.sh`.
 - Runner state: `systemctl status forgejo-runner-hil`,
   `journalctl -u forgejo-runner-hil`.
