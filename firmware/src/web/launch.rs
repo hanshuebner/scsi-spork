@@ -63,6 +63,7 @@ impl File {
 
 /// The generated volume.
 pub struct Volume {
+    id: &'static Identity,
     volume_id: u32,
     root: [u8; SECTOR],
     files: [File; 2],
@@ -131,7 +132,7 @@ fn lfn_entries(dir: &mut [u8], long: &str, short: &[u8; 11]) -> usize {
 }
 
 impl Volume {
-    fn new(id: &Identity, html: &'static [u8], readme: &'static [u8]) -> Self {
+    fn new(id: &'static Identity, html: &'static [u8], readme: &'static [u8]) -> Self {
         let html_file = File {
             data: html,
             first_cluster: FIRST_CLUSTER,
@@ -141,6 +142,7 @@ impl Volume {
             first_cluster: FIRST_CLUSTER + html_file.clusters(),
         };
         let mut v = Volume {
+            id,
             volume_id: id.chip_id as u32,
             root: [0; SECTOR],
             files: [html_file, readme_file],
@@ -234,10 +236,18 @@ impl Volume {
             ROOT_LBA => b.copy_from_slice(&self.root),
             l => {
                 let cluster = (l - DATA_LBA) as usize + FIRST_CLUSTER as usize;
-                for f in &self.files {
+                for (i, f) in self.files.iter().enumerate() {
                     let first = f.first_cluster as usize;
                     if (first..first + f.clusters() as usize).contains(&cluster) {
-                        let data = &f.data[(cluster - first) * SECTOR..];
+                        // README is written when it is read, so it lists
+                        // the WiFi URLs once the link has an address.
+                        let readme;
+                        let data = if i == 1 {
+                            readme = readme_text(self.id);
+                            &readme.as_bytes()[(cluster - first) * SECTOR..]
+                        } else {
+                            &f.data[(cluster - first) * SECTOR..]
+                        };
                         let n = data.len().min(SECTOR);
                         b[..n].copy_from_slice(&data[..n]);
                     }
@@ -264,7 +274,11 @@ fn html_text(id: &Identity) -> String<1024> {
     s
 }
 
-fn readme_text(id: &Identity) -> String<512> {
+/// Bytes of `README.TXT`: the text, padded with blank lines, so its size
+/// stays when the WiFi URLs appear (USB-10).
+const README_BYTES: usize = 1024;
+
+fn readme_text(id: &Identity) -> String<README_BYTES> {
     let mut s = String::new();
     let _ = write!(
         s,
@@ -278,6 +292,16 @@ fn readme_text(id: &Identity) -> String<512> {
         id.unique_name.as_str(),
         id.hostname,
     );
+    let mut wifi = String::<160>::new();
+    if crate::wifi::report::urls(&mut wifi, id.unique_name.as_str(), "\r\n  ") {
+        let _ = write!(s, "\r\nOver WiFi:\r\n\r\n  {}\r\n", wifi.as_str());
+    }
+    while s.len() + 2 <= README_BYTES {
+        let _ = s.push_str("\r\n");
+    }
+    if s.len() < README_BYTES {
+        let _ = s.push(' ');
+    }
     s
 }
 
@@ -342,9 +366,9 @@ pub struct LaunchDrive {
 impl LaunchDrive {
     /// Adds the mass-storage interface to the composite device and builds
     /// the volume for `id`.
-    pub fn new(builder: &mut Builder<'static, UsbDriver>, id: &Identity) -> Self {
+    pub fn new(builder: &mut Builder<'static, UsbDriver>, id: &'static Identity) -> Self {
         static HTML: StaticCell<String<1024>> = StaticCell::new();
-        static README: StaticCell<String<512>> = StaticCell::new();
+        static README: StaticCell<String<README_BYTES>> = StaticCell::new();
         static VOLUME: StaticCell<Volume> = StaticCell::new();
         static CONTROL: StaticCell<Control> = StaticCell::new();
 

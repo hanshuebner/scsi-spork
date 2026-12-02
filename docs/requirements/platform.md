@@ -733,8 +733,9 @@ absent is left out of the snapshot.
 - USB-10: `README.TXT` states:
   - what the board is: scsi-spork, a SCSI device emulator, with the
     firmware version (PLT-001) and the board's unique name (WEB-41);
-  - how to reach it: on boards with the USB network link, and on an
-    RP2040 that has joined its WiFi network, the URLs of WEB-42
+  - how to reach it: on boards with the USB network link, and on a
+    board that has joined its WiFi network, the URLs of WEB-42 (the WiFi
+    URLs as soon as the link has its address)
     (`http://`) and `OPEN-SPORK.html`; on every board the serial
     console (the port name per operating system: `/dev/cu.usbmodem…` on
     macOS, `COMn` on Windows, `/dev/ttyACMn` on Linux), its key `h` and

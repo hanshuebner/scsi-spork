@@ -197,6 +197,8 @@ test("web_154_wifi_state_in_words", () => {
   assert.match(text(page.wifiState({state: 2, ip: "192.168.1.20"}, model)), /Joined “lab”, address 192\.168\.1\.20 · http:\/\/192\.168\.1\.20\//);
   assert.match(text(page.wifiState({state: 3, why: 1}, model)), /wrong password/);
   assert.match(text(page.wifiState({state: 1}, model)), /Joining “lab”/);
+  assert.match(text(page.wifiState({state: 3, why: 4}, model)), /8 to 63 characters/);
+  assert.match(text(page.wifiState({state: 5, why: 5}, model)), /WiFi is off: the WiFi chip does not answer; it stays off until the board restarts/);
   assert.match(text(page.wifiState({state: 0}, {})), /no network set/);
   assert.match(text(page.wifiState({state: 0}, {"wifi.ssid": {v: '"lab"'}})), /needs a web password/);
   assert.match(text(page.wifiSetup({module: false}, {}, null)), /no WiFi chip/);
@@ -209,6 +211,12 @@ test("web_155_networks_by_signal", () => {
   assert.match(t, /lab configured ▂▄▆█protected channel 6/);
   assert.match(t, /café ▂open channel 11/);
   assert.match(t, /Other network…/);
+  const typed = {networks: [{ssid: "a", rssi: -50, ch: 1, protected: true, security: "wpa3-wpa2"},
+    {ssid: "b", rssi: -60, ch: 6, protected: true, security: "wpa"}]};
+  const t2 = text(page.wifiSetup({module: true, ready: true}, {}, typed));
+  assert.match(t2, /WPA2\/WPA3 channel 1/);
+  assert.match(t2, /WPA channel 6/);
+  assert.match(page.connectDialog({ssid: "a", protected: true, security: "wpa3"}, {}), /<option selected>wpa3<\/option>/);
 });
 
 test("web_156_web_157_connect", () => {

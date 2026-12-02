@@ -312,7 +312,7 @@ static SCHEMA: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/schema.json.gz")).
 const SCAN_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// The networks of the last scan (WEB-155): `{"networks":[{"ssid",
-/// "rssi","ch","protected"}]}`.
+/// "rssi","ch","protected","security"}]}`.
 fn networks_json(buf: &mut [u8]) -> usize {
     let mut w = SliceWriter { buf, len: 0 };
     let _ = w.write_str("{\"networks\":[");
@@ -322,8 +322,11 @@ fn networks_json(buf: &mut [u8]) -> usize {
             spork_web::json::string(&mut w, &f.ssid[..usize::from(f.len)]);
             let _ = write!(
                 w,
-                ",\"rssi\":{},\"ch\":{},\"protected\":{}}}",
-                f.rssi, f.channel, f.protected
+                ",\"rssi\":{},\"ch\":{},\"protected\":{},\"security\":\"{}\"}}",
+                f.rssi,
+                f.channel,
+                f.protected,
+                f.security.name()
             );
         }
     });
@@ -411,7 +414,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
-         \"core1_stack_unused\":{},\"wifi\":{{\"module\":{},\"ready\":{},\"serving\":{},\"state\":{},\"why\":{},\"ip\":\"{}\"}},",
+         \"core1_stack_unused\":{},\"wifi\":",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -428,13 +431,9 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
         HTTP_REQUESTS.load(Ordering::Relaxed),
         MDNS_ANSWERS.load(Ordering::Relaxed),
         core1_stack_unused(),
-        crate::wifi::MODULE.load(Ordering::Relaxed),
-        crate::wifi::READY.load(Ordering::Relaxed),
-        crate::wifi::SERVING.load(Ordering::Relaxed),
-        crate::wifi::STATE.load(Ordering::Relaxed),
-        crate::wifi::WHY.load(Ordering::Relaxed),
-        core::net::Ipv4Addr::from(crate::wifi::ADDRESS.load(Ordering::Relaxed)),
     );
+    crate::wifi::report::status_json(&mut w, id.unique_name.as_str());
+    let _ = w.write_str(",");
     let at = w.len;
     let n = SNAPSHOT.with(|s| {
         let n = s.len().min(w.buf.len() - at - 1);

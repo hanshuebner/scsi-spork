@@ -529,6 +529,36 @@ impl BoardConfig {
         matches!(self.get(Key::WifiSsid), Some(Val::Str(s)) if !s.is_empty())
     }
 
+    /// The WiFi network in effect (BCF-32): the board's, else the card's
+    /// WiFi keys with the board's web interface settings; `None` without
+    /// an SSID on either.
+    pub fn wifi_or_card<'a>(&'a self, card: Option<&'a CardWifi>, hw: Hw) -> Option<WifiLink<'a>> {
+        if let Some(l) = self.wifi(hw) {
+            return Some(l);
+        }
+        let card = card.filter(|c| !c.ssid.is_empty())?;
+        Some(WifiLink {
+            ssid: &card.ssid,
+            passphrase: &card.password,
+            security: card
+                .security
+                .and_then(|i| WifiSecurity::TOML_NAMES.get(usize::from(i)))
+                .map_or(WifiSecurity::Wpa2, |n| n.1),
+            mac: card.mac,
+            hostname: self.str(Key::WebHostname, hw),
+            web_password: self.str(Key::WebPassword, hw),
+            web_enabled: self.bool(Key::WebEnabled, hw),
+            static_address: match (
+                self.get(Key::WebWifiAddress),
+                self.get(Key::WebWifiNetmask),
+                self.get(Key::WebWifiGateway),
+            ) {
+                (Some(Val::Ip(a)), Some(Val::Ip(m)), Some(Val::Ip(g))) => Some([a, m, g]),
+                _ => None,
+            },
+        })
+    }
+
     /// The board's WiFi network and the web interface's settings on it
     /// (BCF-50, BCF-52, WEB-30, WEB-32), `None` without `[wifi] ssid`.
     pub fn wifi(&self, hw: Hw) -> Option<WifiLink<'_>> {
@@ -1474,6 +1504,27 @@ mod tests {
 
         let (c, _) = parse("[wifi]\nssid = \"lab\"\n[web]\nenabled = false\npassword = \"pw\"\n");
         assert!(!c.wifi(HW).unwrap().serves_web());
+    }
+
+    #[test]
+    fn bcf_32_card_wifi_while_the_board_has_none() {
+        let mut card =
+            b"[wifi]\nssid = \"card-net\"\npassword = \"cardpass\"\nsecurity = \"wpa3\"\n".to_vec();
+        let doc = Document::parse(&mut card, |_| {});
+        let w = CardWifi::from_doc(&doc, HW);
+        let (c, _) = parse("[web]\nhostname = \"lab-2\"\npassword = \"pw\"\n");
+        let l = c.wifi_or_card(Some(&w), HW).unwrap();
+        assert_eq!(l.ssid, b"card-net");
+        assert_eq!(l.passphrase, b"cardpass");
+        assert_eq!(l.security, WifiSecurity::Wpa3);
+        assert_eq!(l.hostname, b"lab-2");
+        assert!(l.serves_web());
+        assert_eq!(c.wifi_or_card(None, HW), None);
+        assert_eq!(c.wifi_or_card(Some(&CardWifi::default()), HW), None);
+
+        // Once the board has a network, the card's keys are ignored.
+        let (c, _) = parse("[wifi]\nssid = \"board-net\"\n");
+        assert_eq!(c.wifi_or_card(Some(&w), HW).unwrap().ssid, b"board-net");
     }
 
     #[test]

@@ -149,6 +149,16 @@ shares the XIP cache and PIO 0 with the SCSI path.
   enabled, the firmware logs `WiFi enabled while powered from the SCSI
   bus (TERMPWR); transmit peaks draw about 300 mA`, on boards that can
   tell their supply (OQ-WEB-17). Applies to the Pico 2 W as well.
+- WEB-39a: A fault of the WiFi chip leaves the rest of the board running.
+  When the chip does not answer on its bus, its firmware does not load or
+  its configuration fails, the firmware logs `WiFi off: <reason>; the chip
+  is powered down until the next restart`, powers the chip down and
+  reports the state in the status (WEB-80, WEB-154); the USB link, the
+  console and the SCSI bus keep working. An error the chip answers to a
+  command later is counted (`ioctl_errors` in the status) and ends that
+  command only. A join that fails is retried as WEB-33 says, and each
+  failure is logged with its reason (NET-13); a `[wifi] password` the
+  chip would refuse (NET-6) is reported without an attempt.
 
 ## 5. Finding the device
 
@@ -168,7 +178,9 @@ shares the XIP cache and PIO 0 with the SCSI path.
   browsers upgrade a bare name typed into the address bar to HTTPS, and
   the device serves HTTP only (OQ-WEB-7).
 - WEB-43: The console command `i` prints the network status and URLs
-  (extends PLT-102).
+  (extends PLT-102); for WiFi the state, the network, the address with
+  the signal strength in dBm and the URLs, or why WiFi is off or not
+  joined.
 - WEB-44: The device has an IPv6 link-local address on each link (modified
   EUI-64 from its MAC address) and answers mDNS AAAA queries with it, so
   that hosts resolving `.local` names for both address families get both
@@ -633,13 +645,15 @@ Hence:
   says so and offers to switch the board to WiFi: it removes `[ramdisk]
   id`, saves and restarts.
 - WEB-155: "Find networks" scans with the WiFi chip and lists the
-  networks by signal strength: name, signal bars, open or protected, and
-  channel, the configured network marked. "Other network…" takes a typed
+  networks by signal strength: name, signal bars, the security (open,
+  WEP, WPA, WPA2, WPA2/WPA3, WPA3 or enterprise, from the key management
+  the network announces), and channel, the configured network marked. "Other network…" takes a typed
   name for a network that hides it. The scan runs on a module with WiFi
   whose buffer is free; it powers the chip when no network is set yet.
 - WEB-156: Selecting a network asks for its password in a masked field
   with a show button, the security setting (`[wifi] security`) preset
-  to WPA2 for a protected network. "Connect" saves `[wifi] ssid`,
+  from the scanned security: WPA3 or WPA3/WPA2 as announced, otherwise
+  WPA2 for a protected network. "Connect" saves `[wifi] ssid`,
   `password` and `security` (BCF-21). While the board serves the page
   over WiFi with its web password from start-up, the board then joins
   the new network at once; otherwise it restarts with WiFi on and the

@@ -25,6 +25,8 @@ mod link;
 mod mdns;
 #[cfg(feature = "rp2350")]
 mod region;
+#[cfg(feature = "rp2350")]
+pub mod report;
 
 use embassy_rp::Peri;
 use embassy_rp::adc::{self, Adc};
@@ -80,7 +82,7 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
         return false;
     }
     match link {
-        None => log_info!("WiFi waits for [wifi] ssid; chip off"),
+        None => log_info!("WiFi: no [wifi] ssid on the board"),
         Some(l) if !l.serves_web() => log_info!("WiFi waits for [web] password; chip off"),
         Some(_) => {}
     }
@@ -100,23 +102,33 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
 }
 
 #[cfg(feature = "rp2350")]
-pub use link::{ADDRESS, SCAN, SCANNED, SERVING, START, STATE, WHY, with_networks};
+pub use link::{SCAN, SCANNED, SERVING, START, with_networks};
 
 /// The module has a WiFi chip (PLT-010).
 pub static MODULE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// The WiFi link's host name (WEB-30, WEB-40).
+#[cfg(feature = "rp2350")]
+pub static HOSTNAME: crate::web::CsCell<heapless::String<32>> =
+    crate::web::CsCell::new(heapless::String::new());
 
 /// WiFi has its buffer and the chip on PIO 0 at hand (WEB-154).
 #[cfg(feature = "rp2350")]
 pub static READY: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
 
-/// The board's WiFi settings for the link, also without a network:
-/// the chip then waits for the Board tab (WEB-155).
+/// The WiFi settings for the link: the board's network, else the
+/// card's WiFi keys (BCF-32); also without a network, when the chip waits
+/// for the Board tab (WEB-155).
 #[cfg(feature = "rp2350")]
 #[inline(never)]
 pub fn link(board: &BoardConfig, hw: Hw) -> spork_config::board::WifiLink<'_> {
     use spork_config::board::{Key, Val, WifiLink};
     use spork_config::settings::WifiSecurity;
-    board.wifi(hw).unwrap_or_else(|| {
+    let card = crate::bcf::card().map(|c| &c.wifi);
+    if board.wifi(hw).is_none() && card.is_some_and(|c| !c.ssid.is_empty()) {
+        log_info!("WiFi: the network comes from the SD card's [wifi] keys (BCF-32)");
+    }
+    board.wifi_or_card(card, hw).unwrap_or_else(|| {
         let s = |k| match board.value(k, hw) {
             Some(Val::Str(s)) => s,
             _ => &b""[..],
@@ -205,6 +217,8 @@ mod radio {
         pub web_password: String<64>,
         /// Address, netmask, gateway (WEB-30).
         pub static_address: Option<[Ipv4Addr; 3]>,
+        /// `[wifi] mac-address`; `None` keeps the chip's own (NET-8).
+        pub mac: Option<[u8; 6]>,
     }
 
     /// What core 0 hands to core 1.
@@ -247,6 +261,7 @@ mod radio {
             static_address: link
                 .static_address
                 .map(|a| a.map(|[a, b, c, d]| Ipv4Addr::new(a, b, c, d))),
+            mac: link.mac,
         });
         let pwr = Output::new(parts.pwr, Level::Low);
         let cs = Output::new(parts.cs, Level::High);
@@ -261,6 +276,7 @@ mod radio {
             parts.dma,
         );
         let region = Region::new(buffer);
+        super::HOSTNAME.with(|h| h.clone_from(&settings.hostname));
         super::READY.store(true, core::sync::atomic::Ordering::Relaxed);
         log_info!(
             "WiFi: CYW43439 on PIO 0 state machine 3, network \"{}\"",

@@ -17,6 +17,7 @@ members = [
     "crates/spork-web",
     "firmware",
 ]
+exclude = ["vendor"]
 default-members = [
     "crates/pio-sim",
     "crates/scsi-core",
@@ -56,6 +57,10 @@ spork-web = { path = "crates/spork-web" }
 defmt = "1.0"
 heapless = "0.9"
 embassy-futures = "0.1"
+
+# The CYW43439 driver with the changes listed in vendor/cyw43/PATCHES.md.
+[patch.crates-io]
+cyw43 = { path = "vendor/cyw43" }
 
 [profile.release]
 codegen-units = 1

@@ -325,6 +325,12 @@ Questions raised while implementing, with the source that resolved them.
   Desktop board treat "no VBUS" as "powered from the bus" once its
   schematic (`hardware/`) confirms there is no other supply input, and
   log the WEB-39 warning then; on the scsi-spork board use HW-22.
+  Finding (2026-12-02): the v2 Desktop schematic has two supply inputs
+  besides TERMPWR, the Berg floppy connector J3 and EPWR J8, joined to
+  +5V through diodes, and nothing that tells which one is live; the HIL
+  rig runs from the floppy connector. "No VBUS" therefore does not mean
+  TERMPWR, and the v2 Desktop board logs no WEB-39 warning. Open for
+  the scsi-spork board (HW-22).
 - OQ-WEB-18 (WEB-32): how a request carries the WiFi password. Resolved
   (2026-12-02): HTTP Basic authentication (RFC 7617). Over WiFi every
   request without the password of `[web] password` gets `401

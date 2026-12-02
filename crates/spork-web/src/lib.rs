@@ -9,3 +9,4 @@ pub mod auth;
 pub mod events;
 pub mod json;
 pub mod status;
+pub mod wifi;

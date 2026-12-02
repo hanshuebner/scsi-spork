@@ -13,7 +13,7 @@ use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS};
 use crate::usb::USB_CONFIGURED_MS;
 use crate::usb::console::{self, Acm, Keys};
 
-fn status_text(id: &Identity) -> String<600> {
+fn status_text(id: &Identity) -> String<900> {
     let mut s = String::new();
     let leased = DHCP_LEASED.load(Ordering::Relaxed);
     let configured = USB_CONFIGURED_MS.load(Ordering::Relaxed);
@@ -25,7 +25,7 @@ fn status_text(id: &Identity) -> String<600> {
          host (DHCP)  {} offered, last lease {}\r\n\
          USB          {}\r\n\
          HTTP         {} requests, mDNS {} answers\r\n\
-         URLs         http://{}/  http://{}.local/  http://{}.local/\r\n\r\n",
+         URLs         http://{}/  http://{}.local/  http://{}.local/\r\n",
         id.hostname,
         id.unique_name.as_str(),
         id.device_ip,
@@ -43,6 +43,8 @@ fn status_text(id: &Identity) -> String<600> {
         id.hostname,
         id.unique_name.as_str(),
     );
+    crate::wifi::report::console_text(&mut s, id.unique_name.as_str());
+    let _ = s.push_str("\r\n");
     s
 }
 
@@ -50,14 +52,14 @@ fn status_text(id: &Identity) -> String<600> {
 struct NetKeys(&'static Identity);
 
 impl Keys for NetKeys {
-    type Text = String<600>;
+    type Text = String<900>;
     const HELP: &'static str = "  i  network status and URLs\r\n";
 
-    fn key(&self, c: u8) -> Option<String<600>> {
+    fn key(&self, c: u8) -> Option<String<900>> {
         (c == b'i').then(|| status_text(self.0))
     }
 
-    fn greeting(&self) -> Option<String<600>> {
+    fn greeting(&self) -> Option<String<900>> {
         Some(status_text(self.0))
     }
 }

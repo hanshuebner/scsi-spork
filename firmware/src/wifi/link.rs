@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 use core::future::Future;
 use core::net::Ipv4Addr;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use cyw43::{
     A4, Aligned, Control, JoinAuth, JoinError, JoinOptions, PowerManagementMode, ScanOptions,
@@ -62,8 +62,20 @@ pub static ADDRESS: AtomicU32 = AtomicU32::new(0);
 
 /// The station link for the status page (WEB-80, WEB-154): 0 off, 1
 /// joining, 2 joined, 3 the last attempt failed for [`WHY`] and the next
-/// one waits, 4 on without a network.
+/// one waits, 4 on without a network, 5 off after a fault of the chip
+/// named by [`WHY`].
 pub static STATE: AtomicU8 = AtomicU8::new(0);
+/// Signal strength of the joined network in dBm, 0 while not joined.
+pub static RSSI: AtomicI32 = AtomicI32::new(0);
+/// The network joined or being joined.
+pub static CURRENT: CsCell<String<32>> = CsCell::new(String::new());
+/// Ends the driver's task after a failed start, which powers the chip
+/// down (WEB-39).
+static STOP: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Longest start of the chip: firmware load, CLM and configuration.
+const START_TIMEOUT: Duration = Duration::from_secs(10);
+/// How often the signal strength of the joined network is read.
+const RSSI_EVERY: Duration = Duration::from_secs(5);
 /// The web interface listens on WiFi (WEB-32).
 pub static SERVING: AtomicBool = AtomicBool::new(false);
 
@@ -124,6 +136,8 @@ pub struct Found {
     pub channel: u8,
     /// The network asks for a password.
     pub protected: bool,
+    /// Its key management, from the information elements.
+    pub security: spork_web::wifi::Security,
 }
 
 /// The networks of the last scan, strongest first; the list lives in the
@@ -139,13 +153,20 @@ pub fn with_networks<R>(f: impl FnOnce(&Networks) -> R) -> Option<R> {
 /// Why the last attempt failed: an index into [`WHYS`].
 pub static WHY: AtomicU8 = AtomicU8::new(0);
 
-/// The reasons a join fails (NET-13).
-pub const WHYS: [&str; 4] = [
+/// The reasons a join fails (NET-13), then the chip faults that turn
+/// WiFi off (state 5).
+pub const WHYS: [&str; 7] = [
     "network not found",
     "authentication failed; check [wifi] password and [wifi] security",
     "connection failed",
     "no answer within 30 s; check [wifi] security",
+    "the password must have 8 to 63 characters or be a 64-digit hexadecimal key",
+    "the WiFi chip did not answer",
+    "the WiFi chip did not start (firmware or configuration)",
 ];
+const WHY_PASSPHRASE: u8 = 4;
+const WHY_NO_ANSWER: u8 = 5;
+const WHY_NO_START: u8 = 6;
 
 /// A future of the WiFi link, placed in the region and pinned there.
 type Job = Pin<&'static mut dyn Future<Output = ()>>;
@@ -230,19 +251,46 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         START.wait().await;
     }
     let started = Instant::now();
+    cyw43::set_ie_summary(spork_web::wifi::ie_summary);
     let state = region.take(cyw43::State::new);
-    let (device, mut control, runner) = cyw43::new(state, pwr, spi, &FW, &NVRAM).await;
+    // A chip that does not answer or start leaves WiFi off; dropping the
+    // driver returns WL_ON to its reset state, input with pull-down, which
+    // powers the chip down (WEB-39).
+    let (device, mut control, runner) =
+        match with_timeout(START_TIMEOUT, cyw43::new(state, pwr, spi, &FW, &NVRAM)).await {
+            Ok(Ok(parts)) => parts,
+            Ok(Err(())) => return chip_fault(WHY_NO_START),
+            Err(_) => return chip_fault(WHY_NO_ANSWER),
+        };
     spawn_job(spawner, &mut region, || async move {
-        runner.run().await;
+        let _ = select(runner.run(), STOP.wait()).await;
     });
-    control.init(&CLM[..]).await;
-    control
-        .set_power_management(PowerManagementMode::PowerSave)
-        .await;
-    let mac = control.address().await;
-    for m in multicast(mac) {
-        let _ = control.add_multicast_address(m).await;
-    }
+    let configured = with_timeout(START_TIMEOUT, async {
+        control.init(&CLM[..]).await?;
+        if let Some(mac) = settings.mac {
+            control.set_address(mac).await;
+        }
+        control
+            .set_power_management(PowerManagementMode::PowerSave)
+            .await;
+        let mac = control.address().await;
+        for m in multicast(mac) {
+            let _ = control.add_multicast_address(m).await;
+        }
+        Ok::<_, ()>(mac)
+    })
+    .await;
+    let mac = match configured {
+        Ok(Ok(mac)) => mac,
+        Ok(Err(())) => {
+            STOP.signal(());
+            return chip_fault(WHY_NO_START);
+        }
+        Err(_) => {
+            STOP.signal(());
+            return chip_fault(WHY_NO_ANSWER);
+        }
+    };
     log!(
         "WiFi: CYW43439 up in {} ms, MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         started.elapsed().as_millis(),
@@ -312,6 +360,17 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     station(control, stack, id, settings).await
 }
 
+/// Logs a fault of the chip and leaves WiFi off; the USB link and the
+/// console keep running.
+fn chip_fault(why: u8) {
+    WHY.store(why, Ordering::Relaxed);
+    STATE.store(5, Ordering::Relaxed);
+    log!(
+        "WiFi off: {}; the chip is powered down until the next restart",
+        WHYS[usize::from(why)]
+    );
+}
+
 fn prefix_len(netmask: Ipv4Addr) -> u8 {
     u32::from(netmask).leading_ones() as u8
 }
@@ -341,52 +400,58 @@ async fn station(
             continue;
         }
         let ssid = net.ssid.clone();
-        say!("WiFi: joining \"{}\"", ssid.as_str());
-        STATE.store(1, Ordering::Relaxed);
-        let joined = with_timeout(
-            JOIN_TIMEOUT,
-            control.join(ssid.as_str(), join_options(&net)),
-        )
-        .await;
-        let why = match joined {
-            Ok(Ok(())) => {
-                retry = RETRY_FIRST;
-                log!("WiFi: joined \"{}\"", ssid.as_str());
-                STATE.store(2, Ordering::Relaxed);
-                let mut last = None;
-                loop {
-                    match select3(
-                        while_joined(stack, id, s, &mut last),
-                        SCAN.wait(),
-                        JOIN.wait(),
-                    )
-                    .await
-                    {
-                        Either3::First(()) => break,
-                        Either3::Second(()) => scan(&mut control).await,
-                        Either3::Third(()) => {
-                            control.leave().await;
-                            ADDRESS.store(0, Ordering::Relaxed);
-                            net = next_network();
-                            continue 'join;
-                        }
+        CURRENT.with(|c| c.clone_from(&ssid));
+        let why = if spork_web::wifi::passphrase_problem(net.passphrase.as_bytes()).is_some() {
+            // The chip would refuse it; no attempt is made.
+            WHY_PASSPHRASE
+        } else {
+            say!("WiFi: joining \"{}\"", ssid.as_str());
+            STATE.store(1, Ordering::Relaxed);
+            join_once(&mut control, &net, &ssid).await
+        };
+        if why == JOINED {
+            retry = RETRY_FIRST;
+            log!("WiFi: joined \"{}\"", ssid.as_str());
+            STATE.store(2, Ordering::Relaxed);
+            let mut last = None;
+            let joined = Instant::now();
+            let mut warned = false;
+            let mut rssi_at = Instant::now();
+            loop {
+                if Instant::now() >= rssi_at {
+                    RSSI.store(control.get_rssi().await, Ordering::Relaxed);
+                    rssi_at = Instant::now() + RSSI_EVERY;
+                }
+                match select3(
+                    with_timeout(
+                        RSSI_EVERY,
+                        while_joined(stack, id, s, &mut last, joined, &mut warned),
+                    ),
+                    SCAN.wait(),
+                    JOIN.wait(),
+                )
+                .await
+                {
+                    Either3::First(Ok(())) => break,
+                    Either3::First(Err(_)) => {}
+                    Either3::Second(()) => scan(&mut control).await,
+                    Either3::Third(()) => {
+                        control.leave().await;
+                        ADDRESS.store(0, Ordering::Relaxed);
+                        RSSI.store(0, Ordering::Relaxed);
+                        net = next_network();
+                        continue 'join;
                     }
                 }
-                log!(
-                    "WiFi: connection to \"{}\" lost, joining again",
-                    ssid.as_str()
-                );
-                ADDRESS.store(0, Ordering::Relaxed);
-                continue;
             }
-            Ok(Err(JoinError::NetworkNotFound)) => 0,
-            Ok(Err(JoinError::AuthenticationFailure)) => 1,
-            Ok(Err(JoinError::JoinFailure(_))) => 2,
-            Err(_) => {
-                control.leave().await;
-                3
-            }
-        };
+            log!(
+                "WiFi: connection to \"{}\" lost, joining again",
+                ssid.as_str()
+            );
+            ADDRESS.store(0, Ordering::Relaxed);
+            RSSI.store(0, Ordering::Relaxed);
+            continue;
+        }
         WHY.store(why, Ordering::Relaxed);
         STATE.store(3, Ordering::Relaxed);
         log!(
@@ -406,6 +471,23 @@ async fn station(
     }
 }
 
+/// [`join_once`] joined the network.
+const JOINED: u8 = u8::MAX;
+
+/// One attempt to join `net`: [`JOINED`] or the reason of [`WHYS`].
+async fn join_once(control: &mut Control<'static>, net: &Join, ssid: &str) -> u8 {
+    match with_timeout(JOIN_TIMEOUT, control.join(ssid, join_options(net))).await {
+        Ok(Ok(())) => JOINED,
+        Ok(Err(JoinError::NetworkNotFound)) => 0,
+        Ok(Err(JoinError::AuthenticationFailure)) => 1,
+        Ok(Err(JoinError::JoinFailure(_))) => 2,
+        Err(_) => {
+            control.leave().await;
+            3
+        }
+    }
+}
+
 /// Scans for networks (WEB-155): each network once, with its strongest
 /// signal, strongest first; networks that hide their name are left out.
 async fn scan(control: &mut Control<'static>) {
@@ -413,7 +495,7 @@ async fn scan(control: &mut Control<'static>) {
     let mut opts = ScanOptions::default();
     opts.scan_type = ScanType::Active;
     let mut scanner = control.scan(opts).await;
-    while let Some(b) = scanner.next().await {
+    while let Some((b, ies)) = scanner.next_with_summary().await {
         let len = usize::from(b.ssid_len).min(32);
         if len == 0 || b.ssid[..len].iter().all(|&c| c == 0) {
             continue;
@@ -424,6 +506,7 @@ async fn scan(control: &mut Control<'static>) {
             rssi: b.rssi,
             channel: (b.chanspec & 0xff) as u8,
             protected: b.capability & 0x0010 != 0,
+            security: spork_web::wifi::Security::of(ies, b.capability & 0x0010 != 0),
         };
         NETWORKS.with(|n| {
             let Some(list) = n.as_deref_mut() else { return };
@@ -467,9 +550,9 @@ async fn while_joined(
     id: &Identity,
     s: &Settings,
     last: &mut Option<Ipv4Cidr>,
+    joined: Instant,
+    warned: &mut bool,
 ) {
-    let joined = Instant::now();
-    let mut warned = false;
     while stack.is_link_up() {
         let now = stack.config_v4().map(|c| c.address);
         if now != *last {
@@ -494,8 +577,8 @@ async fn while_joined(
                 announce_urls(a.address(), id, s);
             }
         }
-        if now.is_none() && !warned && joined.elapsed() > DHCP_TIMEOUT {
-            warned = true;
+        if now.is_none() && !*warned && joined.elapsed() > DHCP_TIMEOUT {
+            *warned = true;
             log!("WiFi: connected, but no address from DHCP after 30 s");
         }
         Timer::after_millis(500).await;

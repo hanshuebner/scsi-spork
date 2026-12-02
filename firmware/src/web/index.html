@@ -559,7 +559,11 @@ function renderBoardForm(schema, b, status) {
 }
 // The WiFi link's live state (WEB-80).
 const WHYS = ["network not found", "wrong password, or the security setting does not match the network",
-  "connection failed", "no answer from the network; check the security setting"];
+  "connection failed", "no answer from the network; check the security setting",
+  "the password must have 8 to 63 characters, or be 64 hexadecimal digits",
+  "the WiFi chip does not answer", "the WiFi chip did not start"];
+// Security of a scanned network (WEB-155) as the list names it.
+const SEC_NAMES = {open: "open", wep: "WEP", wpa: "WPA", wpa2: "WPA2", "wpa3-wpa2": "WPA2/WPA3", wpa3: "WPA3", enterprise: "enterprise"};
 function wifiState(w, model) {
   const ssid = model["wifi.ssid"] && model["wifi.ssid"].v != null ? plain(model["wifi.ssid"].v) : "";
   const pw = model["web.password"] && model["web.password"].v != null;
@@ -569,6 +573,7 @@ function wifiState(w, model) {
     if (model["ramdisk.id"] && model["ramdisk.id"].v != null) return "WiFi is off: the RAM disk holds the buffer WiFi needs.";
     return "WiFi is off; saved changes take effect after a restart.";
   }
+  if (w.state === 5) return `<span class="bad">WiFi is off</span>: ${esc(WHYS[w.why] || "the WiFi chip failed")}; it stays off until the board restarts.`;
   if (w.state === 1) return `Joining “${esc(ssid)}”…`;
   if (w.state === 2) return w.ip && w.ip !== "0.0.0.0" ? `<span class="ok">Joined</span> “${esc(ssid)}”, address <span class="mono">${esc(w.ip)}</span>` +
     ` · <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}/</a>` : `Joined “${esc(ssid)}”, waiting for an address (DHCP)…`;
@@ -591,14 +596,14 @@ function wifiSetup(w, model, scan) {
   else if (scan && scan.networks) {
     list = scan.networks.length ? `<table class="nets"><tbody>${scan.networks.map((n, i) => `<tr data-net="${i}" style="cursor:pointer">
       <td><b>${esc(n.ssid)}</b>${n.ssid === conf ? ' <span class="badge board">configured</span>' : ""}</td>
-      <td class="mono" title="${n.rssi} dBm">${bars(n.rssi)}</td><td>${n.protected ? "protected" : "open"}</td>
+      <td class="mono" title="${n.rssi} dBm">${bars(n.rssi)}</td><td>${n.security ? SEC_NAMES[n.security] || n.security : n.protected ? "protected" : "open"}</td>
       <td class="dim">channel ${n.ch}</td></tr>`).join("")}</tbody></table>` : '<p class="note">No networks found.</p>';
   }
   return `<p><button id="wifiFind">Find networks</button> <button class="link" id="wifiOther">Other network…</button></p>${list}`;
 }
 function connectDialog(net, model) {
   const needWeb = !(model["web.password"] && model["web.password"].v != null);
-  const sec = net.protected ? "wpa2" : "";
+  const sec = ["wpa3", "wpa3-wpa2"].includes(net.security) ? net.security : net.protected ? "wpa2" : "";
   return `<div class="card" style="margin-top:10px"><h2>Connect to a network</h2><div class="fields">
     <div class="fld"><label for="cSsid">Network</label><div class="in"><input type="text" id="cSsid" value="${esc(net.ssid)}"${net.ssid ? " readonly" : ""} maxlength="32"></div></div>
     <div class="fld"><label for="cPass">Password</label><div class="in"><input type="password" id="cPass" autocomplete="new-password"${net.ssid && !net.protected ? ' placeholder="open network, no password"' : ""}><button class="link" data-show="cPass">show</button></div>
