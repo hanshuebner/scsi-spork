@@ -894,10 +894,11 @@ pub async fn open(vol: Option<&Volume>, mut card: SdHandle, slot: &Slot) -> Opti
     if slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:") {
         let (first, last) = discovery::parse_raw(&slot.path).unwrap_or((0, card.sectors() - 1));
         let store = RawStore::new(card, first, last);
+        let (first, sectors) = store.range();
         log_info!(
             "---- Raw sectors {} to {}{}",
-            store.range().0,
-            store.range().1,
+            first,
+            (first + sectors).saturating_sub(1),
             if store.clamped() {
                 " (clamped to the card)"
             } else {

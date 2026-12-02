@@ -12,7 +12,11 @@
 //!   the active one by default;
 //! - `PUT /api/config` stores the body as `spork.toml`;
 //! - `DELETE /api/config` removes `spork.toml`;
-//! - `POST /api/reload` applies the configuration on the card.
+//! - `POST /api/reload` applies the configuration on the card;
+//! - `GET /api/board` the board settings with their sources (BCF-34).
+//!
+//! API responses allow every origin, so a page loaded under a name can
+//! reach the device by its address when the name stops resolving.
 //!
 //! One request per connection (`Connection: close`). Each worker holds one
 //! listening socket. A connection that sends no complete header within
@@ -162,11 +166,11 @@ async fn head_with(
     extra: &str,
     len: usize,
 ) -> Result<()> {
-    let mut h = String::<240>::new();
+    let mut h = String::<280>::new();
     let _ = write!(
         h,
         "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n{extra}\
-         Cache-Control: no-store\r\nConnection: close\r\n\r\n"
+         Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
     );
     write_all(sock, h.as_bytes()).await
 }
@@ -348,7 +352,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
 /// Waits until the state differs from what the page knows, for at most
 /// 20 s, while the page stays connected (WEB-71). `true` when the request
 /// may not wait because half the workers hold waiting requests (WEB-73).
-async fn wait_for_change(sock: &TcpSocket<'_>, known: Known) -> bool {
+async fn wait_for_change(sock: &mut TcpSocket<'_>, known: Known) -> bool {
     let changed = || known.changed(GENERATION.load(Ordering::Acquire), textlog::shared_end());
     if changed() {
         return false;
@@ -356,10 +360,14 @@ async fn wait_for_change(sock: &TcpSocket<'_>, known: Known) -> bool {
     let Some(_place) = WAITERS.enter() else {
         return true;
     };
+    // The page sends nothing while it waits; the idle timeout of the
+    // other requests would end the connection, so the wait has none.
+    sock.set_timeout(None);
     let end = Instant::now() + Duration::from_millis(events::WAIT_MS);
     while Instant::now() < end && sock.state() == State::Established && !changed() {
         Timer::after_millis(events::CHECK_MS).await;
     }
+    sock.set_timeout(Some(IO_TIMEOUT));
     false
 }
 
@@ -424,6 +432,25 @@ async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Re
                 busy,
             );
             respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
+        }
+        ("GET", "/api/board") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::Board).await;
+            // SAFETY: the job is done and the lock is held.
+            let mb = unsafe { mailbox() };
+            respond(sock, "200 OK", "application/json", &mb[..done.len]).await?;
+        }
+        ("OPTIONS", _) => {
+            head_with(
+                sock,
+                "204 No Content",
+                "text/plain",
+                "Access-Control-Allow-Methods: GET, PUT, POST, DELETE\r\n\
+                 Access-Control-Allow-Headers: Content-Type\r\n\
+                 Access-Control-Allow-Private-Network: true\r\n",
+                0,
+            )
+            .await?;
         }
         ("GET", "/api/log") => {
             let from = query_value(req.query, "from")

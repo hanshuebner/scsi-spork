@@ -13,7 +13,7 @@ use heapless::String;
 use portable_atomic::AtomicU32;
 use scsi_target::{LogicalUnit, Target};
 use spork_config::DeviceType;
-use spork_config::board::{self, Key};
+use spork_config::board::{self, Key, Toml, Val};
 use spork_config::discovery::{Slot, Source};
 use spork_disk::ImageStore;
 use spork_fs::{BlockDevice, File, Volume};
@@ -466,6 +466,7 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             log_info!("Web interface: reloading the configuration");
             return true;
         }
+        Job::Board => on_idle_stack(None, || board_settings(mb)),
         job => {
             let shared = card.shared();
             let done = on_idle_stack(None, || block_on(card_job(shared, job, mb)));
@@ -480,6 +481,48 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
     local().card_events = None;
     publish(card, targets);
     false
+}
+
+/// The board settings with their sources for the Configuration tab
+/// (WEB-151): `{"file","saves","settings":[…]}`, secrets as `[set]`.
+fn board_settings(mb: &mut [u8]) -> Done {
+    let mut w = crate::bcf::SliceWriter { buf: mb, len: 0 };
+    let _ = w.write_str("{\"file\":");
+    match crate::bcf::card_file() {
+        Some(f) => json::string(&mut w, f.as_bytes()),
+        None => {
+            let _ = w.write_str("null");
+        }
+    }
+    let _ = write!(w, ",\"saves\":{},\"settings\":[", crate::bcf::saves());
+    let mut first = true;
+    crate::bcf::for_each_setting(|k, v, src| {
+        if !first {
+            let _ = w.write_str(",");
+        }
+        first = false;
+        let d = k.def();
+        let mut text = String::<96>::new();
+        let value = match v {
+            Some(Val::Str(s)) if d.secret && !s.is_empty() => Some("[set]"),
+            Some(v) => {
+                let _ = write!(text, "{}", Toml(k, v));
+                Some(text.as_str())
+            }
+            None => None,
+        };
+        let (source, line) = match src {
+            board::Source::Default => (KeySource::Default, None),
+            board::Source::Board => (KeySource::Board, None),
+            board::Source::Card(l) => (KeySource::Card, Some(l)),
+        };
+        status::board_setting(&mut w, d.name, value, source, line);
+    });
+    let _ = w.write_str("]}");
+    Done {
+        len: w.len,
+        ..Done::default()
+    }
 }
 
 /// Ends the reload job [`serve`] handed to the main loop.
@@ -567,7 +610,7 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done 
                 failed("removing spork.toml failed")
             }
         },
-        Job::Reload => failed("not a card job"),
+        Job::Reload | Job::Board => failed("not a card job"),
     }
 }
 

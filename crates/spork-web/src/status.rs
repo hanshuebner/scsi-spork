@@ -196,6 +196,32 @@ pub fn board(out: &mut impl Write, b: &BoardInfo) {
     );
 }
 
+/// One board setting of `GET /api/board` (BCF-34): its `table.key`
+/// name, its value in TOML syntax (`None` without one), and its source;
+/// `line` is the card configuration's line for a card source.
+pub fn board_setting(
+    out: &mut impl Write,
+    name: &str,
+    value: Option<&str>,
+    source: KeySource,
+    line: Option<u32>,
+) {
+    let _ = out.write_str("{\"key\":");
+    json::string(out, name.as_bytes());
+    let _ = out.write_str(",\"value\":");
+    match value {
+        Some(v) => json::string(out, v.as_bytes()),
+        None => {
+            let _ = out.write_str("null");
+        }
+    }
+    let _ = write!(out, ",\"src\":\"{}\"", source.code());
+    if let Some(l) = line {
+        let _ = write!(out, ",\"line\":{l}");
+    }
+    let _ = out.write_str("}");
+}
+
 fn medium(out: &mut impl Write, m: &Medium<'_>) {
     let _ = match *m {
         Medium::File {
@@ -446,6 +472,28 @@ mod tests {
              \"ramdisk\":{\"id\":5,\"bytes\":262144,\"block_size\":512,\"removable\":false},\
              \"ramdisk_src\":\"board\",\"passthrough\":{\"on\":false,\"id\":1,\"ro\":false},\
              \"passthrough_src\":\"default\"}"
+        );
+    }
+
+    #[test]
+    fn web_151_board_setting_rows() {
+        let mut s = String::new();
+        board_setting(
+            &mut s,
+            "ramdisk.size",
+            Some("\"256K\""),
+            KeySource::Board,
+            None,
+        );
+        assert_eq!(
+            s,
+            "{\"key\":\"ramdisk.size\",\"value\":\"\\\"256K\\\"\",\"src\":\"board\"}"
+        );
+        s.clear();
+        board_setting(&mut s, "system.debug", None, KeySource::Card, Some(4));
+        assert_eq!(
+            s,
+            "{\"key\":\"system.debug\",\"value\":null,\"src\":\"card\",\"line\":4}"
         );
     }
 

@@ -15,27 +15,26 @@
     --line: #34332f; --accent: #e07a52; --ok: #6cc070; --warn: #e0a040; --bad: #ef6b60; }
 }
 * { box-sizing: border-box; }
-html, body { overflow-x: hidden; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--accent); }
-header { display: flex; align-items: baseline; gap: 6px 14px; flex-wrap: wrap;
-  padding: 12px 20px; background: var(--panel); }
+.top { position: sticky; top: 0; z-index: 5; max-width: 1100px; margin: 0 auto; padding: 0 20px; background: var(--bg); }
+.bar-top { background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; }
+header { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; padding: 10px 16px 8px; }
 header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
 header h1 span { color: var(--accent); }
 header .sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 #conn { margin-left: auto; font-size: 13px; display: inline-flex; gap: 6px; align-items: baseline; }
 #conn::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); align-self: center; }
 #conn.ok::before { background: var(--ok); } #conn.bad::before { background: var(--bad); }
-nav { position: sticky; top: 0; z-index: 5; display: flex; background: var(--panel);
-  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-nav a { flex: 1; text-align: center; padding: 9px 6px; color: var(--muted); text-decoration: none;
+nav { display: flex; border-top: 1px solid var(--line); }
+nav a { flex: 1; text-align: center; padding: 8px 6px; color: var(--muted); text-decoration: none;
   border-bottom: 2px solid transparent; }
 nav a.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
 main { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; transition: opacity .2s; }
 body.offline main { opacity: .45; }
 section { display: none; } section.on { display: block; }
-#notice { max-width: 1100px; margin: 12px auto 0; padding: 0 20px; }
+#notice { margin: 0 0 12px; }
 #notice div { background: var(--panel); border: 1px solid var(--warn); border-radius: 8px; padding: 8px 12px;
   display: flex; gap: 10px; align-items: baseline; }
 #notice button { margin-left: auto; }
@@ -57,14 +56,17 @@ td { overflow-wrap: anywhere; }
 .dim, .note { color: var(--muted); }
 .note { font-size: 13px; margin: 8px 0 0; }
 .sub2 { display: block; color: var(--muted); font-size: 12.5px; }
-.pill { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+.pill, .badge { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
+.badge { margin-left: 6px; vertical-align: 1px; }
+.badge.board { border-color: var(--accent); color: var(--accent); }
+.badge.card { border-color: var(--ok); color: var(--ok); }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 details > summary { cursor: pointer; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
 details[open] > summary { margin-bottom: 10px; }
 pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto;
   background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-textarea { width: 100%; min-height: 55vh; resize: vertical; padding: 12px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink); tab-size: 4; }
+textarea { width: 100%; min-height: 50vh; resize: vertical; padding: 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--bg); color: var(--ink); tab-size: 4; }
 textarea[readonly] { opacity: .8; }
 .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
 .bar .grow { flex: 1; }
@@ -75,7 +77,7 @@ button:disabled { opacity: .5; cursor: default; }
 #msg { min-height: 1.4em; }
 label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
 @media (max-width: 700px) {
-  header { padding: 10px 16px; } main { padding: 12px 16px 32px; } #notice { padding: 0 16px; }
+  .top { padding: 0 16px; } main { padding: 12px 16px 32px; }
   #conn { margin-left: 0; width: 100%; }
   table.rows thead { display: none; }
   table.rows tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
@@ -86,21 +88,23 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
 </style>
 </head>
 <body>
-<header>
-  <h1>scsi<span>-</span>spork</h1>
-  <div class="sub" id="hdr"></div>
-  <div id="conn">connecting…</div>
-</header>
-<nav>
-  <a href="#status" data-tab="status">Status</a>
-  <a href="#log" data-tab="log">Log</a>
-  <a href="#config" data-tab="config">Configuration</a>
-</nav>
-<div id="notice" hidden></div>
+<div class="top"><div class="bar-top">
+  <header>
+    <h1>scsi<span>-</span>spork</h1>
+    <div class="sub" id="hdr"></div>
+    <div id="conn">connecting…</div>
+  </header>
+  <nav>
+    <a href="#status" data-tab="status">Status</a>
+    <a href="#log" data-tab="log">Log</a>
+    <a href="#config" data-tab="config">Configuration</a>
+  </nav>
+</div></div>
 <main>
+<div id="notice" hidden></div>
 <section id="status">
   <div class="grid">
-    <div class="card"><h2>This board</h2><div id="board"></div></div>
+    <div class="card"><h2>This board</h2><dl id="board"></dl></div>
     <div class="card"><h2>SD card</h2><div id="sd"></div></div>
   </div>
   <div id="noimg"></div>
@@ -108,7 +112,6 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
     <h2>Devices on the SCSI bus</h2>
     <table class="rows"><thead><tr><th>ID</th><th>Device</th><th>Reports as</th><th>Medium</th><th>Capacity</th><th>Transfer</th><th>Activity</th></tr></thead>
     <tbody id="devs"></tbody></table>
-    <p class="note" id="unused"></p>
   </div>
   <details class="card" id="details"><summary>Details</summary><dl id="diag"></dl></details>
 </section>
@@ -126,21 +129,26 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
 </section>
 
 <section id="config">
-  <p class="card alert" id="cfgNoCard" hidden>No SD card: the card configuration is stored on the card.</p>
-  <div class="bar">
-    <span id="cfgSrc"></span>
-    <span class="grow"></span>
-    <button id="cfgShowIni" hidden>Show bluescsi.ini</button>
-    <button id="cfgRevert">Reload from card</button>
-    <button id="cfgSave">Save</button>
-    <button class="primary" id="cfgApply">Save and apply</button>
+  <div class="card" id="cfgBoard">
+    <h2>Board (stored on this board)</h2>
+    <table><tbody id="boardSettings"></tbody></table>
+    <p class="note">Change board settings on the USB console: <span class="mono">:set ramdisk.id 3</span> sets a
+    key, <span class="mono">:unset ramdisk.id</span> returns it to its default, <span class="mono">:board</span> lists them.</p>
   </div>
-  <textarea id="cfgText" spellcheck="false" autocomplete="off"></textarea>
-  <p class="note" id="msg"></p>
-  <p class="note">The editor works on <span class="mono">spork.toml</span> in the root of the SD card.
-  Saving writes the file; applying reloads the settings and the images between SCSI
-  commands, the same way as inserting the card. Settings that act on the bus may need a
-  bus reset or a power cycle. Up to 16 KiB.</p>
+  <div class="card">
+    <h2>SD card (spork.toml)</h2>
+    <p class="warn" id="cfgNoCard" hidden>No SD card: the card configuration is stored on the card.</p>
+    <div class="bar">
+      <span id="cfgSrc"></span>
+      <span class="grow"></span>
+      <button id="cfgShowIni" hidden>Show bluescsi.ini</button>
+      <button id="cfgRevert">Reload from card</button>
+      <button id="cfgSave">Save</button>
+      <button class="primary" id="cfgApply">Save and apply</button>
+    </div>
+    <textarea id="cfgText" spellcheck="false" autocomplete="off"></textarea>
+    <p class="note" id="msg"></p>
+  </div>
 </section>
 </main>
 <script>
@@ -161,7 +169,6 @@ const dur = (ms) => {
 };
 const ago = (ms) => ms < 1500 ? "just now" : ms < 90000 ? Math.round(ms / 1000) + " s ago"
   : ms < 5400000 ? Math.round(ms / 60000) + " min ago" : Math.round(ms / 3600000) + " h ago";
-const list = (a) => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 const plural = (n, one, many) => num(n) + " " + (n === 1 ? one : many || one + "s");
 const ids = (mask) => [...Array(16).keys()].filter((i) => mask & (1 << i));
 const dl = (rows) => rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
@@ -249,55 +256,43 @@ function deviceRows(s) {
     <td data-l="Capacity">${capacity(t)}</td>
     <td data-l="Transfer">${transfer(t.sync)}</td>
     <td data-l="Activity">${activity(acts[t.id], t, s.uptime_ms)}</td></tr>`);
-  if (rows.length) return rows.join("");
-  const why = !s.card || !s.card.present ? "The board answers no SCSI ID until a card is inserted."
-    : "No devices on the SCSI bus.";
-  return `<tr><td colspan="7" class="dim">${why}</td></tr>`;
+  return rows.join("") || '<tr><td colspan="7" class="dim">No devices</td></tr>';
 }
-// WEB-85: the IDs the board does not answer, host IDs marked.
-function unusedLine(s) {
-  const n = s.bus ? s.bus.ids : 8, used = new Set((s.targets || []).map((t) => t.id));
-  const hosts = new Set(ids(s.bus ? s.bus.hosts : 0));
-  const free = [...Array(n).keys()].filter((i) => !used.has(i));
-  if (!free.length) return "";
-  const plain = free.filter((i) => !hosts.has(i)), marked = free.filter((i) => hosts.has(i));
-  return "Not used: " + plain.join(", ") + (marked.length ? (plain.length ? " " : "") + "(" + marked.map((i) => i + ": host").join(", ") + ")" : "");
-}
-function boardText(s) {
-  const p = [];
+// Where a board value comes from (BCF-34), as a small badge.
+const BADGE = {board: "board", card: "card", default: "default"};
+const badge = (src, line) => src ? `<span class="badge ${esc(src)}">${esc(BADGE[src] || src)}${line ? " line " + line : ""}</span>` : "";
+// WEB-80: the board at a glance.
+function boardRows(s) {
+  const rows = [];
   const answered = (s.targets || []).map((t) => t.id).sort((a, b) => a - b);
-  if (answered.length) p.push(`Emulates SCSI devices. Answers SCSI ${answered.length > 1 ? "IDs" : "ID"} ${list(answered)}.`);
-  else if (!s.card || !s.card.present) p.push("Emulates SCSI devices. The board answers no SCSI ID until a card is inserted.");
-  else p.push("Emulates SCSI devices. Answers no SCSI ID.");
+  rows.push(["Role", "target, emulates SCSI devices"]);
+  rows.push(["SCSI IDs", answered.length ? answered.join(", ") : "none"]);
   const h = ids(s.bus ? s.bus.hosts : 0);
-  p.push(h.length ? `Hosts seen on the bus: ${h.length > 1 ? "IDs" : "ID"} ${list(h)}.` : "No host has selected the board since power-up.");
-  const r = s.bus ? s.bus.resets : 0;
-  p.push(r ? `${plural(r, "bus reset")} since power-up.` : "No bus reset since power-up.");
+  rows.push(["Hosts seen", h.length ? h.map((i) => "ID " + i).join(", ") : "none"]);
+  rows.push(["Bus resets", num(s.bus ? s.bus.resets : 0)]);
   if (s.card && s.card.present) {
     const src = s.config ? s.config.source : "defaults";
     const what = src === "spork.toml" ? '<span class="mono">spork.toml</span>'
-      : src === "bluescsi.ini" ? '<span class="mono">bluescsi.ini</span>, converted in RAM' : "built-in defaults";
+      : src === "bluescsi.ini" ? '<span class="mono">bluescsi.ini</span> (converted)' : "built-in defaults";
     const m = s.load ? s.load.messages : 0;
-    p.push(`Card configuration: ${what}; ${m ? `<span class="warn">${plural(m, "message")}</span> at the last load (see the Log)` : "no messages at the last load"}. <a href="#config">Configuration</a>`);
+    rows.push(["Card configuration", what + (m ? ` <a class="warn" href="#log">⚠ ${plural(m, "message")}</a>` : ' <span class="ok">✓</span>')]);
   }
-  p.push(boardConfigText(s));
-  return p.filter(Boolean).map((t) => `<p>${t}</p>`).join("");
-}
-const SOURCE = {board: "set on this board", card: "set in the card configuration", default: "default"};
-function boardConfigText(s) {
   const b = s.board;
-  if (!b) return "";
-  const ram = b.ramdisk ? `on at ID ${b.ramdisk.id}, ${bytes(b.ramdisk.bytes)}` : "off";
-  const pt = b.passthrough.on ? `on at ID ${b.passthrough.id}${b.passthrough.ro ? ", read-only" : ""}` : "off";
-  const src = (x) => x && SOURCE[x] ? `, ${SOURCE[x]}` : "";
-  const msg = b.messages ? `<span class="warn">${plural(b.messages, "message")}</span> at start-up` : "";
-  return `Board configuration: RAM disk ${ram}${src(b.ramdisk_src)}; SD card passthrough ${pt}${src(b.passthrough_src)}` +
-    (b.loaded === false ? '; <span class="warn">factory defaults</span>' : "") + (msg ? "; " + msg : "") + ". <a href=\"#config\">Board settings</a>";
+  if (b) {
+    const ram = b.ramdisk ? `on · ID ${b.ramdisk.id} · ${bytes(b.ramdisk.bytes)}` : "off";
+    const pt = b.passthrough.on ? `on · ID ${b.passthrough.id}${b.passthrough.ro ? " · read-only" : ""}` : "off";
+    rows.push(["RAM disk", ram + badge(b.ramdisk_src)]);
+    rows.push(["Passthrough", pt + badge(b.passthrough_src)]);
+    const st = b.loaded ? "stored on the board" : '<span class="warn">factory defaults</span>';
+    const m = b.messages ? ` <span class="warn">⚠ ${plural(b.messages, "message")}</span>` : "";
+    rows.push(["Board settings", `${st}${m} · <a href="#board">show</a>`]);
+  }
+  return dl(rows);
 }
 function cardText(s) {
   const c = s.card || {};
   if (s.starting) return "<p>Starting…</p>";
-  if (!c.present) return '<p class="warn">No SD card</p><p class="dim">Insert a card with image files; the board finds it within a few seconds.</p>';
+  if (!c.present) return '<p class="warn">No SD card</p><p class="dim">The board finds an inserted card within a few seconds.</p>';
   const fs = c.fs ? `${esc(c.fs)}, ${bytes(c.fs_bytes)}` : '<span class="bad">no file system the board can read</span>';
   return dl([
     ["Card", `${esc(c.name)}, ${bytes(c.bytes)}`],
@@ -313,7 +308,7 @@ function noImagesPanel(s) {
     <p class="dim">The board looks for files named HD, CD, RE, MO, TP, FD or ZP followed by an ID from 0 to ${last}
     (for example <span class="mono">HD1.hda</span>) in the card root and the scan directories, and in image
     directories <span class="mono">HD0</span> to <span class="mono">ZP${last}</span>.</p>
-    <p><a href="#config">SD card passthrough setting</a></p></div>`;
+    <p><a href="#board">Passthrough setting</a></p></div>`;
 }
 function diagRows(s) {
   const n = s.network || {}, sl = s.slot || {};
@@ -332,16 +327,26 @@ function diagRows(s) {
   rows.push(["State", `generation ${s.gen ?? "–"}, boot <span class="mono">${esc(s.boot)}</span>`]);
   return dl(rows);
 }
+// WEB-151 until the form exists: the board settings, read-only.
+function boardSettingRows(b) {
+  const rows = (b.settings || []).map((x) => `<tr><td class="mono">${esc(x.key)}</td>
+    <td class="mono">${x.value == null ? '<span class="dim">not set</span>' : esc(x.value)}</td>
+    <td>${badge(x.src, x.src === "card" ? x.line : null)}</td></tr>`);
+  return rows.join("") || '<tr><td class="dim">No board settings.</td></tr>';
+}
 
 // ---- Page ----
 const $ = (id) => document.getElementById(id);
 let tab = "status", status = null, bootSeen = null, gen = null, busy = false;
-let connected = false, lastOk = null, logMode = "ram", logPos = 0, cfgLoaded = false, cfg = null, cfgDirty = false;
+let connected = false, lastOk = null, downSince = null, base = "", deviceIp = null;
+let logMode = "ram", logPos = 0, cfgLoaded = false, cfg = null, cfgDirty = false;
 
+// Every request ends after `ms` (WEB-62): a request on a link that is gone
+// gets no answer and no error otherwise.
 async function api(path, opts, ms, ctl) {
   ctl = ctl || new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms || 10000);
-  const r = await fetch(path, Object.assign({cache: "no-store", signal: ctl.signal}, opts)).finally(() => clearTimeout(t));
+  const t = setTimeout(() => ctl.abort(), ms || 5000);
+  const r = await fetch(base + path, Object.assign({cache: "no-store", signal: ctl.signal}, opts)).finally(() => clearTimeout(t));
   const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
   if (!r.ok && !j.error) j.error = "HTTP " + r.status;
   return j;
@@ -349,23 +354,30 @@ async function api(path, opts, ms, ctl) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hhmmss = (d) => d.toTimeString().slice(0, 8);
 
-// Connection state (WEB-62).
+// Connection state (WEB-62). A failed request is retried at once; the
+// page dims only when the device stays unreachable for 3 s. While it is
+// unreachable, requests alternate between the page's own host name and
+// the device's address, for a name that no longer resolves.
+const DOWN_MS = 3000;
 function online(boot) {
   if (bootSeen && boot && boot !== bootSeen) restarted();
   if (boot) bootSeen = boot;
-  lastOk = new Date();
-  if (!connected) { connected = true; document.body.classList.remove("offline"); showConn(); }
-}
-function offline() {
-  if (connected || $("conn").textContent === "connecting…") {
-    connected = false; document.body.classList.add("offline");
-  }
+  lastOk = new Date(); downSince = null;
+  if (!connected) { connected = true; document.body.classList.remove("offline"); }
   showConn();
 }
+function fail() {
+  if (downSince == null) { downSince = Date.now(); setTimeout(showConn, DOWN_MS + 50); }
+  if (deviceIp && location.hostname !== deviceIp) base = base ? "" : "http://" + deviceIp;
+  showConn();
+}
+function down() { return downSince != null && Date.now() - downSince >= DOWN_MS; }
 function showConn() {
+  if (down() || (!connected && downSince != null)) { connected = false; document.body.classList.add("offline"); }
   const c = $("conn");
-  c.className = connected ? "ok" : "bad";
-  c.textContent = connected ? "connected" : "reconnecting…" + (lastOk ? ` (last update ${hhmmss(lastOk)})` : "");
+  if (connected) { c.className = "ok"; c.textContent = "connected"; return; }
+  c.className = "bad";
+  c.textContent = lastOk ? `reconnecting… (last update ${hhmmss(lastOk)})` : "connecting…";
 }
 function restarted() {
   gen = null; logPos = 0;
@@ -382,6 +394,7 @@ async function loadStatus() {
   online(s.boot);
   const before = status;
   status = s;
+  if (s.network && s.network.ip) deviceIp = s.network.ip;
   if (s.gen != null) gen = s.gen;
   renderStatus(s);
   cardChanged(before, s);
@@ -389,11 +402,10 @@ async function loadStatus() {
 function renderStatus(s) {
   const n = s.network || {};
   $("hdr").textContent = `${n.unique_name || ""} · firmware ${s.firmware ? s.firmware.version : "?"}`;
-  $("board").innerHTML = boardText(s);
+  $("board").innerHTML = boardRows(s);
   $("sd").innerHTML = cardText(s);
   $("noimg").innerHTML = noImagesPanel(s);
   $("devs").innerHTML = deviceRows(s);
-  $("unused").textContent = unusedLine(s);
   $("diag").innerHTML = diagRows(s);
   $("logFile").disabled = !(s.card && s.card.present);
   $("cfgNoCard").hidden = !!(s.card && s.card.present);
@@ -426,14 +438,17 @@ async function events() {
       online(ev.boot);
       busy = !!ev.busy;
       if (busy) { await sleep(2000); continue; }
-      if (ev.gen !== gen) await loadStatus();
+      if (ev.gen !== gen) {
+        await loadStatus();
+        if (tab === "config") loadBoard();
+      }
       if (watchLog() && ev.log > logPos) await loadLog(false);
     } catch (e) {
       const kicked = evCtl && evCtl.kicked;
       evCtl = null;
       if (kicked) continue;
-      offline();
-      await sleep(2000);
+      fail();
+      await sleep(down() ? 2000 : 300);
       gen = null;
     }
   }
@@ -441,20 +456,27 @@ async function events() {
 // WEB-76: activity counters every 2 s while the Status tab is visible.
 function activityTimer() {
   setInterval(() => {
-    if (tab === "status" && connected && !busy && document.visibilityState === "visible") loadStatus().catch(() => {});
+    if (tab === "status" && connected && !busy && document.visibilityState === "visible") loadStatus().catch(fail);
   }, 2000);
 }
 
-// Tabs (WEB-61).
+// Tabs (WEB-61); `#board` is the board section of the Configuration tab.
 function show(t) {
-  if (!["status", "log", "config"].includes(t)) t = "status";
-  tab = t;
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === t));
-  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === t));
-  if (t === "log") loadLog(true);
-  if (t === "config" && !cfgLoaded) loadConfig();
+  const section = t === "board" ? "config" : ["status", "log", "config"].includes(t) ? t : "status";
+  tab = section;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === section));
+  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === section));
+  if (section === "log") loadLog(true);
+  if (section === "config") { loadBoard(); if (!cfgLoaded) loadConfig(); }
+  if (t === "board") $("cfgBoard").scrollIntoView({block: "start"});
+  if (section === "status" && connected) loadStatus().catch(fail);
   rewatch();
-  if (t === "status" && connected) loadStatus().catch(() => {});
+}
+async function loadBoard() {
+  try {
+    const b = await api("/api/board");
+    if (!b.error) $("boardSettings").innerHTML = boardSettingRows(b);
+  } catch (e) { fail(); }
 }
 
 // Log: one read at a time, each from where the last ended.
@@ -486,7 +508,7 @@ async function readLog(fresh) {
       pre.textContent = (j.offset ? "[… " + j.offset + " earlier bytes …]\n" : "") + j.text;
       $("logNote").textContent = `log.txt, ${bytes(j.size)}; showing the last ${bytes(j.text.length)}.`;
     }
-  } catch (e) { offline(); return; }
+  } catch (e) { fail(); return; }
   if ((fresh || atEnd) && $("follow").checked) pre.scrollTop = pre.scrollHeight;
 }
 
@@ -508,7 +530,7 @@ async function loadConfig(file) {
   if (!hasCard()) { cfgButtons(); if (!cfgLoaded) setMsg(""); return; }
   setMsg("Reading from the card…");
   let j;
-  try { j = await api("/api/config" + (file ? "?file=" + file : "")); } catch (e) { offline(); setMsg("Not connected.", "bad"); return; }
+  try { j = await api("/api/config" + (file ? "?file=" + file : "")); } catch (e) { fail(); setMsg("Not connected.", "bad"); return; }
   if (j.error) { setMsg(j.error, "bad"); return; }
   cfg = j; cfgLoaded = true; cfgDirty = false;
   const cfgText = $("cfgText");
@@ -556,7 +578,7 @@ async function save(apply) {
     setMsg(t, "ok");
     const k = await api("/api/config?file=spork.toml"); if (!k.error) cfg = k;
     $("cfgSrc").innerHTML = `Active: <span class="mono">spork.toml</span> · editing <span class="mono">spork.toml</span>`;
-  } catch (e) { offline(); setMsg("Not connected; the file may not be saved.", "bad"); }
+  } catch (e) { fail(); setMsg("Not connected; the file may not be saved.", "bad"); }
   finally { cfgButtons(); }
 }
 
@@ -576,7 +598,7 @@ function start() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, unusedLine, boardText, cardText, noImagesPanel, diagRows, opName};
+  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName, boardSettingRows};
 } else {
   start();
 }

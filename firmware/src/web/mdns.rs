@@ -2,7 +2,9 @@
 //!
 //! Answers A queries for `spork.local` and the unique `spork-XXXX.local`,
 //! and DNS-SD queries for an `_http._tcp` service on port 80. Each answered
-//! query is counted and logged.
+//! query is counted and logged. The records are announced unsolicited at
+//! start and whenever [`ANNOUNCE`] is signalled (the link came up), so a
+//! computer that plugs the device in again resolves the names at once.
 
 use core::sync::atomic::Ordering;
 
@@ -17,13 +19,16 @@ use edge_mdns::{
 use edge_nal::UdpSplit;
 use edge_nal_embassy::{Udp, UdpBuffers};
 use embassy_net::Stack;
-use embassy_sync::blocking_mutex::raw::NoopRawMutex;
+use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
 use embassy_sync::signal::Signal;
 use static_cell::StaticCell;
 
 use super::Identity;
 use super::net::MDNS_ANSWERS;
 use crate::say;
+
+/// Sends the unsolicited announcement of the records.
+pub static ANNOUNCE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Seeded from the chip ID; mDNS uses it only to spread its reply delays.
 struct XorShift(u64);
@@ -136,8 +141,7 @@ pub async fn mdns_task(stack: Stack<'static>, id: &'static Identity) -> ! {
 
     let recv_buf = VecBufAccess::<NoopRawMutex, 1500>::new();
     let send_buf = VecBufAccess::<NoopRawMutex, 1500>::new();
-    let signal = Signal::<NoopRawMutex, ()>::new();
-    let mdns = Mdns::<_, _, _, _, _, NoopRawMutex>::new(
+    let mdns = Mdns::<_, _, _, _, _, CriticalSectionRawMutex>::new(
         Some(id.device_ip),
         Some(0),
         recv,
@@ -145,7 +149,7 @@ pub async fn mdns_task(stack: Stack<'static>, id: &'static Identity) -> ! {
         &recv_buf,
         &send_buf,
         XorShift(id.chip_id | 1),
-        &signal,
+        &ANNOUNCE,
     );
 
     say!(

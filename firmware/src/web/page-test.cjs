@@ -18,14 +18,19 @@ const text = (h) => h.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/\s
 const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
-test("web_80_board_in_sentences", () => {
-  const t = text(page.boardText(data("status.json")));
-  assert.match(t, /Emulates SCSI devices\. Answers SCSI IDs 0, 3, 4, 5 and 6\./);
-  assert.match(t, /Hosts seen on the bus: ID 7\./);
-  assert.match(t, /2 bus resets since power-up\./);
-  assert.match(t, /Card configuration: spork\.toml; 1 message at the last load/);
-  assert.match(t, /Board configuration: RAM disk on at ID 5, 256 KiB, set on this board; SD card passthrough off, default\./);
-  assert.match(text(page.boardText(data("status-nocard.json"))), /RAM disk off, default; SD card passthrough off, default; factory defaults\./);
+test("web_80_board_at_a_glance", () => {
+  const t = text(page.boardRows(data("status.json")));
+  assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);
+  assert.match(t, /Hosts seenID 7/);
+  assert.match(t, /Bus resets2/);
+  assert.match(t, /Card configurationspork\.toml ⚠ 1 message/);
+  assert.match(t, /RAM diskon · ID 5 · 256 KiBboard/);
+  assert.match(t, /Passthroughoffdefault/);
+  const n = text(page.boardRows(data("status-nocard.json")));
+  assert.match(n, /SCSI IDsnone/);
+  assert.match(n, /Hosts seennone/);
+  assert.doesNotMatch(n, /Card configuration|card/i);
+  assert.match(n, /Board settingsfactory defaults/);
 });
 
 test("web_81_rows_in_id_order_with_words", () => {
@@ -80,20 +85,29 @@ test("web_84_activity", () => {
   assert.strictEqual(page.opName(0xc5, "fixed"), "operation C5h");
 });
 
-test("web_85_unused_ids_with_hosts", () => {
-  assert.strictEqual(page.unusedLine(data("status.json")), "Not used: 1, 2 (7: host)");
-  assert.strictEqual(page.unusedLine(data("status-nocard.json")), "Not used: 0, 1, 2, 3, 4, 5, 6, 7");
+test("web_85_no_images_panel", () => {
   assert.match(text(page.noImagesPanel(data("status-noimages.json"))),
     /No images found on the SD card\. The card is not presented on the SCSI bus because SD card passthrough is off\./);
   assert.strictEqual(page.noImagesPanel(data("status.json")), "");
 });
 
-test("web_75_no_card", () => {
+test("web_75_no_card_said_once", () => {
   const s = data("status-nocard.json");
   assert.match(text(page.cardText(s)), /^No SD card/);
-  assert.match(text(page.boardText(s)), /The board answers no SCSI ID until a card is inserted\./);
-  assert.match(text(page.deviceRows(s)), /The board answers no SCSI ID until a card is inserted\./);
-  assert.match(text(page.deviceRows(data("status-noimages.json"))), /No devices on the SCSI bus\./);
+  assert.strictEqual(text(page.deviceRows(s)), "No devices");
+  assert.doesNotMatch(text(page.boardRows(s)), /SD card/);
+  assert.strictEqual(text(page.deviceRows(data("status-noimages.json"))), "No devices");
+});
+
+test("web_151_board_settings_read_only", () => {
+  const t = page.boardSettingRows({settings: [
+    {key: "ramdisk.id", value: "5", src: "board"},
+    {key: "system.debug", value: null, src: "card", line: 4},
+    {key: "passthrough.enabled", value: "false", src: "default"},
+  ]});
+  assert.match(text(t), /ramdisk\.id 5 board/);
+  assert.match(text(t), /system\.debug not set card line 4/);
+  assert.match(text(t), /passthrough\.enabled false default/);
 });
 
 test("web_86_details", () => {

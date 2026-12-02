@@ -15,7 +15,7 @@ use embassy_rp::multicore::{Stack as CoreStack, spawn_core1};
 use embassy_rp::peripherals::{CORE1, USB, WATCHDOG};
 use embassy_rp::usb::{Driver, InterruptHandler};
 use embassy_rp::{bind_interrupts, interrupt};
-use embassy_time::Timer;
+use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::class::cdc_acm::{self, CdcAcmClass};
 use embassy_usb::class::cdc_ncm::embassy_net::{Device, Runner, State as NetState};
 use embassy_usb::class::cdc_ncm::{self, CdcNcmClass};
@@ -251,15 +251,32 @@ pub fn announce_urls(id: &Identity) {
     );
 }
 
-/// Logs link state changes of the network interface.
+/// Logs link state changes of the network interface. When the link comes
+/// up, mDNS announces the names three times, 1 s and 2 s apart (RFC 6762
+/// 8.3), so the computer resolves them without asking first.
 async fn link_watch(stack: Stack<'static>, id: &Identity) -> ! {
     let mut up = false;
+    let mut announce_at: [Option<Instant>; 3] = [None; 3];
     loop {
         if stack.is_link_up() != up {
             up = !up;
             say!("USB network link {}", if up { "up" } else { "down" });
             if up {
                 announce_urls(id);
+                let now = Instant::now();
+                announce_at = [
+                    Some(now),
+                    Some(now + Duration::from_secs(1)),
+                    Some(now + Duration::from_secs(3)),
+                ];
+            } else {
+                announce_at = [None; 3];
+            }
+        }
+        for at in announce_at.iter_mut() {
+            if at.is_some_and(|t| Instant::now() >= t) {
+                *at = None;
+                mdns::ANNOUNCE.signal(());
             }
         }
         Timer::after_millis(200).await;

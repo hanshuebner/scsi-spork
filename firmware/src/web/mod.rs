@@ -124,6 +124,8 @@ pub enum Job {
     ConfigDelete,
     /// Reloads settings and images as after a card insertion.
     Reload,
+    /// The board settings with their sources as JSON into the mailbox.
+    Board,
 }
 
 /// Core 0's answer to a [`Job`].

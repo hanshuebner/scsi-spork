@@ -38,17 +38,19 @@ OQ-WEB-7):
 ## What the page shows
 
 The header line names the board (`spork-XXXX`), the firmware version and
-the connection state; the tab bar below it stays at the top while the
-content scrolls. The selected tab is in the URL (`#status`, `#log`,
-`#config`). When the link drops, the header says `reconnecting…` with the
-time of the last update, the content stays visible, dimmed, and the page
-retries every 2 s; after a restart of the board it says so.
+the connection state; it and the tab bar below it have the content's
+width and stay at the top while the content scrolls. The selected tab is in the URL (`#status`, `#log`,
+`#config`, `#board`). When the device has not answered for 3 s, the
+header says `reconnecting…` with the time of the last update and the
+content stays visible, dimmed; the page retries by itself, also by the
+device address when `spork.local` no longer resolves, and after a
+restart of the board it says so.
 
 - **Status**:
-  - *This board*: which SCSI IDs it answers, the hosts seen selecting,
-    bus resets since power-up, the card configuration source with the
-    number of messages of the last load, and the board configuration
-    (RAM disk, SD card passthrough, where each comes from).
+  - *This board*: label and value lines for the role, the SCSI IDs it
+    answers, the hosts seen, bus resets, the card configuration source
+    with its messages, RAM disk and passthrough with a badge for where
+    each comes from, and the board settings.
   - *SD card*: name, size, file system, speed; "No SD card" without one.
   - When the card has no images and passthrough is off, a panel says
     that the card is not on the bus and what names the board looks for.
@@ -57,14 +59,16 @@ retries every 2 s; after a restart of the board it says so.
     whole card, ejected; read-only tag; where it came from), capacity,
     the synchronous agreement and the initiator that made it, and the
     last command with its age and the command, byte and CHECK CONDITION
-    counts. Below it the IDs not used, host IDs marked.
+    counts.
   - *Details* (collapsed): chip and clock, free stack of both cores, slot
     checks, request counts, addresses, board configuration saves.
   Changes show within a second; the activity refreshes every 2 s while
   the Status tab is visible.
 - **Log**: the RAM log, new lines as they are written, and the last
   16 KiB of `log.txt` on the card (with a card).
-- **Configuration**: `spork.toml` in a text editor. *Save* writes the file
+- **Configuration**: the board settings with their values and sources,
+  read-only (change them with `:set` on the USB console), and `spork.toml`
+  in a text editor. *Save* writes the file
   to the card; *Save and apply* also reloads the settings and the images
   between SCSI commands, as a card insertion does. With only
   `bluescsi.ini` on the card, the page shows it read-only and starts a
@@ -87,6 +91,10 @@ The page uses these endpoints; every response closes the connection.
 | `PUT /api/config` | Body: the new `spork.toml`. `{"saved","bytes","validated","diagnostics"}` |
 | `DELETE /api/config` | Removes `spork.toml` |
 | `POST /api/reload` | Reloads settings and images; `{"reloaded","targets"}` |
+| `GET /api/board` | `{"file","saves","settings":[{"key","value","src","line"}]}`: every board key, its value in TOML syntax (secrets `[set]`), its source `default`, `board` or `card` (with the card file's line) |
+
+API responses carry `Access-Control-Allow-Origin: *`, and `OPTIONS`
+answers preflight requests.
 
 A target's `medium.kind` is `file` (with `path`, `from`: `config`,
 `dir` or `name`, and `index`), `sectors` (`first`, `last`),
