@@ -292,11 +292,35 @@ lands.
      lab PC (`docs/testing/web-interface.md`).
    - Later: upload, download, rename and removal of files, firmware
      update, trace and initiator job control (WEB-170 to WEB-173).
-   - Later: the web interface and USB network link on RP2040 builds
-     (WEB-1): measure the RAM the network stack, HTTP workers and buffers
-     need beside the SCSI and SD buffers and the RAM disk, then fit them
-     (fewer workers, smaller buffers, a smaller RAM disk while the link is
-     up).
+   - WiFi on the RP2040, step 1: the web interface over WiFi on the
+     Pico W (WEB-1, WEB-34 to WEB-39), the same page and API as on the
+     RP2350:
+     1. The WiFi path on the Pico 2 W: CYW43439 driver on core 1, station
+        mode joined at boot from `[wifi] ssid` (BCF-52), DHCP with host
+        name, mDNS and DNS-SD, the HTTP server over WiFi with the
+        password of WEB-32.
+     2. The RP2040 region of BCF-48: RAM disk or WiFi chosen at boot,
+        the rejections and messages of BCF-49 on the console, the web
+        page and the import report.
+     3. The CYW43439 gSPI program on PIO 0 beside the SCSI programs
+        (WEB-38, OQ-WEB-16); the CYW43439 firmware in the RP2040 image
+        (OQ-PLT-15).
+     4. The RP2040 build with two HTTP workers, one event request, the
+        8 KiB mailbox and the page's request pacing (WEB-16, WEB-56,
+        WEB-73, OQ-WEB-14); RAM measured into OQ-WEB-13.
+     5. The SCSI hot path in RAM on the RP2040 (WEB-37) and the
+        throughput comparison with WiFi on and off (WEB-36, OQ-WEB-15).
+     6. The TERMPWR warning (WEB-39, OQ-WEB-17); the generated drive's
+        `OPEN-SPORK.html` and `README.TXT` with the WiFi URL (USB-10,
+        USB-11).
+
+     Testing: the owner has a Pico 2 W (same CYW43439) for developing the
+     WiFi path on the RP2350, and no Pico 1 W. A tester (Bernhard) has a
+     Pico 1 W soldered to his board; RP2040 WiFi verification depends on
+     him or on acquiring a Pico 1 W.
+   - Later, on the same base (not yet specified): image upload and
+     download over WiFi, the network device (NET-) on the Pico 1 W, NTP
+     time, firmware update over WiFi.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,

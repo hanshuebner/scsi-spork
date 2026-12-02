@@ -265,6 +265,53 @@ Questions raised while implementing, with the source that resolved them.
   is set up again start at zero, and the page says so only through the
   counts. Counting across reloads would need a per-ID store outside the
   targets, which the status view does not need.
+- OQ-WEB-13 (WEB-35, WEB-34, BCF-48): the RAM the RP2040 WiFi build
+  takes. Estimate: 30 to 45 KiB for the CYW43439 driver with its packet
+  buffers and the network stack with three sockets, plus the 8 KiB
+  mailbox and the two HTTP workers' buffers, inside the 64 KiB region.
+  TODO: measure on a Pico W (static allocation from the linker map,
+  stack high-water marks of both cores with the page open) and record
+  the figures here, with the main stack headroom of the WEB-56 table.
+  Also open: whether access-point mode (WEB-31, its DHCP server and
+  catch-all DNS) fits beside it. Recommended: station mode first;
+  access-point mode on the RP2040 once the measurement leaves room for
+  it, otherwise first-time setup over the console and
+  `spork-board-import.toml`.
+- OQ-WEB-14 (WEB-16, WEB-73): two HTTP workers on the RP2040. The event
+  request holds one; a browser's speculative connection can hold the
+  other until the 3 s header timeout, and the page's next request is
+  refused meanwhile. Options: a shorter header timeout on the RP2040
+  (1 s); a third TCP socket if the budget of OQ-WEB-13 allows; the page
+  retrying a refused request as WEB-16 says. Recommended: measure with
+  Chrome, Firefox and Safari on a Pico 2 W built with two workers, and
+  set the RP2040 header timeout to 1 s if refusals show up.
+- OQ-WEB-15 (WEB-36, WEB-37, PLT-153, PLT-160): SCSI throughput with
+  WiFi active on the RP2040, and the RAM the SCSI hot path takes. TODO:
+  measure card-image reads and writes with WiFi off, and with WiFi on
+  and the page open and polling; record both and their ratio here
+  (requirement: at least 80 %). Measure the size of the hot path from
+  the linker map and where its RAM comes from beside the 64 KiB region.
+  Recommended: move the hot path to RAM on the RP2040 build regardless
+  of WiFi, since the measured RP2040 rates are limited by code running
+  from the XIP cache, and measure with core 1 idle first to separate the
+  two effects.
+- OQ-WEB-16 (WEB-38, PLT-152): the CYW43439 gSPI program on PIO 0. The
+  SCSI programs use about 23 of the 32 instructions, leaving 9; PIO 1 is
+  full with the SDIO programs. TODO: count the exact instruction use of
+  the SCSI programs and of the gSPI program. Fallback options when it
+  does not fit: shrink the SCSI programs (shared instructions, a program
+  loaded per phase); load the gSPI program into PIO 0 only while the bus
+  is free; drive gSPI from the CPU on core 1 at a lower clock.
+  Recommended: shrink the SCSI programs first; CPU-driven gSPI as the
+  last resort. Initiator mode needs PIO 0 as well (PLT-152) and is
+  checked against the same budget when it comes.
+- OQ-WEB-17 (WEB-39): telling that the board runs from TERMPWR alone.
+  The v2 Desktop board has no TERMPWR measurement; the Pico reports USB
+  VBUS (GPIO24, or CYW43 GPIO 2 on W modules, PLT-022), and the
+  scsi-spork board measures TERMPWR (HW-22). Recommended: on the v2
+  Desktop board treat "no VBUS" as "powered from the bus" once its
+  schematic (`hardware/`) confirms there is no other supply input, and
+  log the WEB-39 warning then; on the scsi-spork board use HW-22.
 
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while
@@ -353,6 +400,19 @@ Questions raised while implementing, with the source that resolved them.
   (pid.codes) with PID 0xA711; an application for a PID assigned to
   scsi-spork is pending. Once it is granted, PLT-100 names the assigned
   PID.
+- OQ-PLT-15 (PLT-001, BRD-2, PLT-120, WEB-1): the CYW43439 firmware
+  (about 230 KB) in the RP2040 image. PLT-001 lists separate Pico and
+  Pico W builds, while BRD-2 asks for one image per chip family that
+  detects the W module at boot (PLT-010). Flash budget for one image:
+  today's RP2040 firmware is about 540 KiB, plus the CYW43439 firmware,
+  the gzipped page (at most 256 KiB, WEB-10) and the network driver and
+  stack code, about 1.1 MiB against the 1,273,856 bytes of the main
+  firmware region (PLT-120). Options: one RP2040 image that always
+  carries the CYW43439 firmware and starts WiFi only on a detected W
+  module; or a separate Pico W build. Recommended: one image, as BRD-2
+  says, so users cannot pick the wrong file; PLT-001's Pico and
+  Pico_DaynaPORT rows become one build. A separate Pico W build follows
+  only if the measured image exceeds the main firmware region.
 
 ## Product decisions
 

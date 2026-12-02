@@ -24,8 +24,8 @@ prerequisites for mixed initiator/target operation are in
 - BRD-3: Each feature shall declare the board capabilities it needs
   (arbitration, ATN output, RST output, passive receivers, PSRAM, WiFi). A
   feature the board cannot support shall be reported in the log and the web
-  interface and shall stay disabled. Features not built for the RP2040 yet
-  (the web interface, WEB-1) are absent from RP2040 builds.
+  interface and shall stay disabled. The USB network link is absent from
+  RP2040 builds (WEB-1).
 
 - **PLT-001** The firmware shall support the following builds. The
   firmware name prefix is the leading part of the update image file name
@@ -733,8 +733,9 @@ absent is left out of the snapshot.
 - USB-10: `README.TXT` states:
   - what the board is: scsi-spork, a SCSI device emulator, with the
     firmware version (PLT-001) and the board's unique name (WEB-41);
-  - how to reach it: on boards with the USB network link the URLs of
-    WEB-42 (`http://`) and `OPEN-SPORK.html`; on every board the serial
+  - how to reach it: on boards with the USB network link, and on an
+    RP2040 that has joined its WiFi network, the URLs of WEB-42
+    (`http://`) and `OPEN-SPORK.html`; on every board the serial
     console (the port name per operating system: `/dev/cu.usbmodem…` on
     macOS, `COMn` on Windows, `/dev/ttyACMn` on Linux), its key `h` and
     its line commands `:help`, `:board`, `:set` (PLT-102, BCF-80 to
@@ -747,8 +748,8 @@ absent is left out of the snapshot.
     `spork-board-import.toml` or `spork.toml` on the SD card."
 - USB-11: `OPEN-SPORK.html` on boards with the USB network link turned on
   (`[web] enabled` and `[web] usb`, BCF-21) opens the web interface as
-  WEB-45 says. On the RP2040, and on an RP2350 with the link turned off,
-  it is the offline page of USB-12.
+  WEB-45 says; on an RP2040 that has joined its WiFi network (WEB-34) it
+  opens the WiFi address. Otherwise it is the offline page of USB-12.
 - USB-12: The offline page is one self-contained HTML file with no
   external references, at most 16 KiB. It:
   - explains the serial console: how to open it on macOS, Windows and
@@ -1059,7 +1060,7 @@ absent is left out of the snapshot.
 | SDIO | PIO 1, state machines 0 and 1. On Ultra Wide the PIO GPIO base is set to 16 to reach pins above 31. |
 | S/PDIF | a free state machine on PIO 1 |
 | I2S | PIO 2, state machine 1 |
-| CYW43 Wi-Fi | its own PIO state machine |
+| CYW43 Wi-Fi | one state machine on PIO 0, in the instructions the SCSI programs leave; one DMA channel each for transmit and receive (WEB-38) |
 | USB background service on RP2040 | lowest interrupt priority, so SCSI DMA and selection interrupts always preempt it |
 
   The CYW43 driver must not hold PIO 0 state machine 0 when initiator mode

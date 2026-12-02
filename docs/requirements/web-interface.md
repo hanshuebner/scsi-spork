@@ -8,16 +8,18 @@ configuration (`board-configuration.md`).
 
 ## 1. Scope
 
-- WEB-1: The web interface and the USB network link are built first for
-  the RP2350 (Pico 2, Pico 2 W, the scsi-spork board, Ultra). RP2040
-  builds (Pico, Pico W) get them later: the RP2040's 264 KiB of RAM has to
-  hold the network stack, the HTTP workers and their buffers beside the
-  SCSI transfer buffers, the SD card buffers and the RAM disk (BCF-41), and
-  the 2 MiB flash of the Pico has to hold the gzipped application
-  (WEB-10). Until then RP2040 builds offer the USB console with the board
-  configuration commands (BCF-80 to BCF-83), the generated drive with the
-  status and configuration as files (USB-1 to USB-51), USB mass storage,
-  and the card-reader fallback (WEB-50, WEB-51).
+- WEB-1: Links per chip:
+  - RP2350 (Pico 2, Pico 2 W, the scsi-spork board, Ultra): the USB
+    network link (§3) and, on modules with WiFi (Pico 2 W, Ultra with an
+    RM2), WiFi (§4).
+  - RP2040 on a Pico W: WiFi only (§4), with the reduced resources of
+    §4.1. USB on the RP2040 stays the console and the read-only generated
+    drive (USB-1 to USB-51); the RP2040 has no USB network link.
+  - RP2040 on a Pico without WiFi: no web interface; the USB console with
+    the board configuration commands (BCF-80 to BCF-83), the generated
+    drive, USB mass storage and the card-reader fallback (WEB-50, WEB-51).
+
+  The page and the API are the same on both chips (WEB-10, WEB-11).
 - WEB-2: The web interface shall offer status, configuration editing, image
   file management (list, upload, download, delete, create blank), log view,
   trace control and download, initiator job control, and firmware update.
@@ -53,12 +55,18 @@ configuration (`board-configuration.md`).
   renegotiation or a restart and offers the restart (WEB-131, WEB-134).
 - WEB-15: The application works in current Firefox, Chrome, Edge and
   Safari, on desktop and mobile.
-- WEB-16: The HTTP server accepts more connections at once than a browser
-  opens to one host (at least eight), and closes a connection that has not
-  sent a complete request header within 3 s or makes no progress for 10 s.
+- WEB-16: The HTTP server closes a connection that has not sent a
+  complete request header within 3 s or makes no progress for 10 s.
   Browsers open connections ahead of time and leave some idle; the network
   stack has no listen backlog, so each idle connection holds a listening
   socket, and with every socket held the port refuses connections.
+  Workers per chip:
+  - RP2350: more connections at once than a browser opens to one host,
+    at least eight.
+  - RP2040: two. The page served by an RP2040 keeps at most one request
+    in flight beside the event request (WEB-71) and retries a refused
+    connection after 1 s without showing `reconnecting…` for the first
+    retry (OQ-WEB-14).
 
 ## 3. USB network link
 
@@ -98,6 +106,46 @@ configuration (`board-configuration.md`).
 - WEB-33: Losing the configured network does not switch the device into
   access-point mode; it keeps retrying the configured network.
 
+### 4.1 WiFi on the RP2040 (Pico W)
+
+The RP2040 build serves the page over the CYW43439 of the Pico W. Its WiFi
+shares a 64 KiB RAM region with the RAM disk (BCF-48), and its core 1
+shares the XIP cache and PIO 0 with the SCSI path.
+
+- WEB-34: The RP2040 joins the network of the board's `[wifi] ssid` at
+  boot (BCF-52) and offers station mode (WEB-30), the password rule of
+  WEB-32, mDNS and DNS-SD with both names (WEB-40, WEB-41, WEB-44) and
+  the URL report of WEB-42. Access-point mode (WEB-31) follows the RAM
+  budget of WEB-35.
+- WEB-35: RAM budget: the CYW43439 driver with its packet buffers, the
+  network stack with three sockets (two HTTP workers, mDNS), the HTTP
+  workers' buffers and the core-0 mailbox (WEB-56) fit in the 64 KiB
+  region of BCF-48. Estimate for the driver, packet buffers and stack:
+  30 to 45 KiB; the measured figure goes into OQ-WEB-13.
+- WEB-36: SCSI throughput with WiFi active: with the page open on the
+  Status tab (event request open, activity counters polled every 2 s,
+  WEB-76), sequential reads and writes over SCSI reach at least 80 % of
+  the throughput of the same build with WiFi off. Both are measured with
+  sequential `dd` from Linux (PLT-160) on a card image, since the RAM
+  disk is off while WiFi is on (BCF-48); the figures go into OQ-WEB-15.
+- WEB-37: With WiFi enabled, the RP2040's SCSI hot path (selection, the
+  PHY transfer loops, parity and the data-phase handling of the target
+  core) runs from RAM (PLT-153), so that core 1 running the network stack
+  from flash does not evict it from the 16 KiB XIP cache. The RAM it
+  takes comes from outside the region of BCF-48 (OQ-WEB-15).
+- WEB-38: PIO and DMA on the RP2040: the CYW43439 gSPI program runs on
+  PIO 0 beside the SCSI programs, in one state machine, in the
+  instructions the SCSI programs leave (about 23 of 32 are in use, so the
+  gSPI program has at most 9), with one DMA channel for transmit and one
+  for receive. The SD card keeps PIO 1, whose 32 instructions the SDIO
+  programs fill. When the gSPI program does not fit, OQ-WEB-16 decides.
+- WEB-39: Power: the WiFi chip is powered only when the board
+  configuration enables WiFi (BCF-48, NET-3); its transmit peaks reach
+  about 300 mA. When the board runs from TERMPWR alone and WiFi is
+  enabled, the firmware logs `WiFi enabled while powered from the SCSI
+  bus (TERMPWR); transmit peaks draw about 300 mA`, on boards that can
+  tell their supply (OQ-WEB-17). Applies to the Pico 2 W as well.
+
 ## 5. Finding the device
 
 - WEB-40: The device answers multicast DNS on both links as `<host>.local`,
@@ -118,11 +166,13 @@ configuration (`board-configuration.md`).
   EUI-64 from its MAC address) and answers mDNS AAAA queries with it, so
   that hosts resolving `.local` names for both address families get both
   answers at once. Without an AAAA answer, macOS waits 5 s per lookup.
-- WEB-45: Launch drive: beside the network interface, the USB device shows
-  the generated read-only drive `SPORK` of USB-1 to USB-51, independent of
-  the SD card. Its `OPEN-SPORK.html` opens the web interface at the
-  device's `http://` address (WEB-42), and its `README.TXT` lists the
-  URLs. Opening the file in any browser leads to the application without
+- WEB-45: Launch drive: the USB device shows the generated read-only
+  drive `SPORK` of USB-1 to USB-51, independent of the SD card, beside the
+  network interface on the RP2350 and beside the console on the RP2040.
+  Its `OPEN-SPORK.html` opens the web interface at the device's `http://`
+  address (WEB-42: the USB link address on the RP2350, the WiFi address
+  on an RP2040 that has joined its network), and its `README.TXT` lists
+  the URLs. Opening the file in any browser leads to the application without
   typing a name. The volume is absent in USB mass-storage mode (WEB-21).
 
 ## 6. Configuration keys
@@ -145,11 +195,19 @@ BCF-21.
 
 ## 8. Design constraints
 
-The application runs in the browser; the firmware stays small. On the
-RP2350 the web server has four HTTP workers (WEB-16 asks for eight), every
-response closes its connection, core 0 serves requests that need the card
-or the parser between SCSI commands on its idle stack with one 16 KiB
-mailbox, and the main stack has about 16 KiB of headroom. Hence:
+The application runs in the browser; the firmware stays small. Every
+response closes its connection, and core 0 serves requests that need the
+card or the parser between SCSI commands on its idle stack through one
+mailbox from core 1:
+
+| | RP2350 | RP2040 (Pico W) |
+|---|---|---|
+| HTTP workers (WEB-16) | four now, eight asked | two |
+| Event requests held (WEB-73) | half the workers | one |
+| Core-0/core-1 mailbox | 16 KiB | 8 KiB, inside the region of BCF-48 |
+| Main stack headroom | about 16 KiB | to be measured (OQ-WEB-13) |
+
+Hence:
 
 - WEB-55: The page renders every view in JavaScript from JSON the firmware
   serves: the status snapshot, the configuration schema (WEB-100) and the
@@ -159,8 +217,10 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
 - WEB-56: The firmware parses, edits and validates `spork.toml` and the
   board configuration with `spork-config` (SCF-40, SCF-41, BCF-10) and is the only parser the device-served
   page uses. Each response that needs the parser or the card is built on
-  core 0 within the 16 KiB mailbox; the model is served one scope at a
-  time (WEB-102) when the whole does not fit.
+  core 0 within the mailbox (16 KiB on the RP2350, 8 KiB on the RP2040);
+  the model is served one scope at a time (WEB-102) when the whole does
+  not fit, and on the RP2040 a scope that does not fit in 8 KiB is served
+  in pieces by table.
 
 ## 9. Layout and connection
 
@@ -196,7 +256,8 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
 - WEB-72: The page shows a change within 1 s of the firmware recording it
   on core 0. The wait is answered from core 1 and does not wait for the
   SCSI bus to be free.
-- WEB-73: At most half of the HTTP workers hold a waiting event request. A
+- WEB-73: At most half of the HTTP workers hold a waiting event request:
+  two on the RP2350 with four workers, one on the RP2040 with two. A
   request beyond that is answered at once with `busy`; that page then
   polls `GET /api/status` every 2 s.
 - WEB-74: Card removal and insertion are recorded when the firmware notices
@@ -485,7 +546,9 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   size with unit (default and maximum the board's buffer, BCF-41), type
   (fixed, removable) and block size. It writes `[ramdisk]` (BCF-21). The
   Status tab shows it as the medium "RAM disk, contents lost at power-off"
-  (WEB-82). The section works without a card.
+  (WEB-82). The section works without a card. On the RP2040 with WiFi
+  enabled the switch is disabled and the section shows the message of
+  BCF-49, since the page itself is served over WiFi.
 - WEB-151: Each board key shows its effective value and source (BCF-34).
   A board default that the card overrides (BCF-31) is shown with the
   card's value and a note "overridden by spork.toml line N"; a card WiFi
