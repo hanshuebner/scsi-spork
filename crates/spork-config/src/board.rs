@@ -184,6 +184,13 @@ pub struct BoardConfig {
 
 impl Default for BoardConfig {
     fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl BoardConfig {
+    /// No key set: the factory defaults (BCF-20).
+    pub const fn new() -> Self {
         BoardConfig {
             vals: [None; Key::COUNT],
             strs: [const { Vec::new() }; 5],

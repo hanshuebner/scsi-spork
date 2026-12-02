@@ -274,6 +274,13 @@ Questions raised while implementing, with the source that resolved them.
   readable with a debug probe or `picotool`. Recommended: accept, since
   whoever holds the board can also reset it; state it in the user
   documentation.
+- OQ-BCF-4 (PLT-120, BCF-1): the region's place follows the flash size
+  from the JEDEC ID. The RP2040 build reads it through the flash driver;
+  the RP2350 driver has no JEDEC read, and reading the ID there means
+  issuing a command through the QMI with XIP off. Resolved: RP2350
+  builds use the 4 MiB of the Pico 2 and Pico 2 W, which their linker
+  layout assumes too; a board with another flash size gets its own
+  build.
 
 - OQ-PLT-9 (platform PLT-073): log flushing happens once
   the bus is free after a command, not during the STATUS phase: the target

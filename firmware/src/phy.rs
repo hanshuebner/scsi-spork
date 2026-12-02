@@ -134,10 +134,6 @@ pub const SYNC_LIMITS: scsi_target::SyncLimits = scsi_target::SyncLimits {
 const PHASE_LINES: u32 = 1 << pins::OCD_ISEL | 1 << pins::OMSG_IBSY | 1 << pins::OIO_IIO;
 
 /// How the board senses bus reset (BRD-1a, `docs/hardware/mixed-initiator-target.md`).
-#[allow(
-    dead_code,
-    reason = "chosen by configuration, which arrives with the SD card"
-)]
 pub enum ResetSense<'d> {
     /// GPIO 21 is an input and reads the RST receiver. A bus reset also
     /// asserts SEL through the shared SEL driver.

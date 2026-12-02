@@ -1,6 +1,8 @@
 MEMORY {
     FLASH : ORIGIN = 0x10000000, LENGTH = 1024K
-    RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 3072K
+    /* Up to the last 8 KiB of the 4 MiB flash, which hold the board
+     * configuration (PLT-120, src/bcf.rs); nothing is linked there. */
+    RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 3072K - 8K
     /* 2 KiB of the XIP cache pinned as SRAM at the top of the XIP
      * address space, outside the QMI windows; code here is fetched over
      * the core's code bus, separate from data on the system bus. The
@@ -87,6 +89,10 @@ SECTIONS {
         *(.text._R*10spork_tape*)
         *(.text._R*5spork5tapes*)
         *(.text._R*5spork7textlog*)
+        /* The board configuration: start-up, console commands and saves.
+         * The flash driver's routine that runs while XIP is off stays in
+         * RAM (.data.ram_func). */
+        *(.text._R*5spork3bcf*)
         *(.text._R*5spork5stack8on_stack*7textlog*)
         *(.text.spork_log)
         *(.text._R*9spork_log*)

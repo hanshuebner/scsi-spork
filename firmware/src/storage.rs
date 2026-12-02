@@ -173,6 +173,20 @@ impl SharedBuffer {
     }
 }
 
+impl SharedBuffer {
+    /// The disks' transfer buffer as scratch space between commands; its
+    /// read-ahead data is dropped.
+    ///
+    /// # Safety
+    ///
+    /// No disk runs a command while the returned slice is in use.
+    pub unsafe fn transfer_scratch() -> &'static mut [u8] {
+        borrowed();
+        // SAFETY: the caller keeps the disks idle (see above).
+        unsafe { core::slice::from_raw_parts_mut(idle().add(CHUNK_BYTES), TRANSFER) }
+    }
+}
+
 #[cfg(feature = "rp2350")]
 impl SharedBuffer {
     /// The PHY's chunk buffers as scratch space while no bus phase runs;

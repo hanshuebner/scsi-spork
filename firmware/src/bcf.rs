@@ -1,0 +1,422 @@
+//! The board configuration in flash (BCF-1 to BCF-7, BCF-90, PLT-120,
+//! PLT-151): the last two 4 KiB sectors of the flash chip hold its
+//! copies (`spork_config::board_flash`). Core 0 reads it at start-up,
+//! before the card, and keeps the effective configuration in RAM
+//! ([`board`]). Changes are saved after the bus has been free for 1 s,
+//! changes within that second in one save (BCF-6, OQ-BCF-1).
+//!
+//! Erasing and programming run through embassy-rp's blocking flash
+//! driver: core 1 is paused and interrupts are off while XIP is off
+//! (PLT-151). Each save logs the time the erase and the programming
+//! took; [`SPORK_BCF_STATS`] keeps the counts and times for the debug
+//! probe.
+
+use core::sync::atomic::Ordering;
+
+use embassy_rp::flash::{Blocking, Flash};
+use embassy_rp::peripherals::FLASH;
+use embassy_time::{Duration, Instant};
+use portable_atomic::AtomicU32;
+use spork_config::board::{self, BoardConfig, Key, Toml, Val};
+use spork_config::board_flash::{self, BoardFlash, Found, MAX_PAYLOAD, SECTOR, Stored};
+use spork_config::toml::Document;
+use spork_config::toml_edit;
+
+use crate::storage::SharedBuffer;
+use crate::textlog::{log_info, log_warn};
+
+/// The largest flash the driver addresses; the region's place comes from
+/// the chip's size (PLT-120).
+const FLASH_MAX: usize = 16 * 1024 * 1024;
+
+pub type FlashDev = Flash<'static, FLASH, Blocking, FLASH_MAX>;
+
+/// Flash size when the JEDEC ID does not give one (PLT-120).
+pub const DEFAULT_FLASH_BYTES: u32 = 2 * 1024 * 1024;
+
+/// The flash driver and the flash size (PLT-120). On the RP2040 the size
+/// comes from the JEDEC ID, 2 MiB when it gives none, and the chip's
+/// unique ID in hex becomes the USB serial number; both are read before
+/// core 1 starts, while nothing else runs from the flash. RP2350 builds
+/// are for the 4 MiB flash of the Pico 2 (OQ-BCF-4).
+#[inline(never)]
+pub fn flash_init(
+    flash: embassy_rp::Peri<'static, embassy_rp::peripherals::FLASH>,
+) -> (FlashDev, u32, heapless::String<16>) {
+    #[allow(unused_mut, reason = "written on the RP2040")]
+    let mut flash = FlashDev::new_blocking(flash);
+    #[allow(unused_mut, reason = "written on the RP2040")]
+    let mut serial = heapless::String::new();
+    #[cfg(feature = "rp2040")]
+    let bytes = {
+        use core::fmt::Write as _;
+        let mut id = [0u8; 8];
+        let _ = flash.blocking_unique_id(&mut id);
+        let _ = write!(serial, "{:016X}", u64::from_be_bytes(id));
+        match flash.blocking_jedec_id().map(|j| j & 0xFF) {
+            Ok(n @ 0x13..=0x18) => 1u32 << n,
+            _ => DEFAULT_FLASH_BYTES,
+        }
+    };
+    #[cfg(feature = "rp2350")]
+    let bytes = 4 * 1024 * 1024;
+    (flash, bytes, serial)
+}
+
+/// Changes are combined and the bus must have been free this long before
+/// a save (BCF-6, OQ-BCF-1).
+const SAVE_DELAY: Duration = Duration::from_secs(1);
+
+/// For the debug probe (the symbol keeps its name): saves done, saves
+/// failed, the erase time and the programming time of the last save in
+/// microseconds, and the sequence number of the copy in use.
+#[unsafe(no_mangle)]
+pub static SPORK_BCF_STATS: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+
+/// The flash and the copy in use.
+struct Store {
+    flash: FlashDev,
+    /// Offset of the region's first sector from the start of the flash.
+    base: u32,
+    current: Option<Stored>,
+}
+
+/// A save waits for the bus (BCF-6).
+#[derive(Clone, Copy)]
+struct Pending {
+    /// The last change.
+    at: Instant,
+    /// The whole text is written anew (import, reset), comments and
+    /// unknown keys of the stored text are dropped.
+    replace: bool,
+}
+
+static mut STORE: Option<Store> = None;
+static mut PENDING: Option<Pending> = None;
+static mut BOARD: BoardConfig = BoardConfig::new();
+
+fn store() -> Option<&'static mut Store> {
+    let p = &raw mut STORE;
+    // SAFETY: the main task (core 0) alone uses it, and no caller keeps
+    // the reference across a call that takes another.
+    unsafe { (*p).as_mut() }
+}
+
+fn pending() -> &'static mut Option<Pending> {
+    let p = &raw mut PENDING;
+    // SAFETY: as `store`.
+    unsafe { &mut *p }
+}
+
+/// The effective board configuration, with changes not yet saved.
+pub fn board() -> &'static BoardConfig {
+    let p = &raw const BOARD;
+    // SAFETY: the main task alone writes it, through `board_mut`, and
+    // keeps no shared reference across that.
+    unsafe { &*p }
+}
+
+/// The board configuration to change; [`changed`] schedules the save.
+pub fn board_mut() -> &'static mut BoardConfig {
+    let p = &raw mut BOARD;
+    // SAFETY: as `board`.
+    unsafe { &mut *p }
+}
+
+/// The save count: the sequence number of the copy in use (BCF-6).
+pub fn saves() -> u32 {
+    store().and_then(|s| s.current).map_or(0, |c| c.sequence)
+}
+
+/// The board configuration was changed: it is saved once the bus has
+/// been free for 1 s and no further change came within that second.
+/// With `replace` the saved text is written anew from the configuration.
+pub fn changed(replace: bool) {
+    let p = pending();
+    let replace = replace || p.is_some_and(|p| p.replace);
+    *p = Some(Pending {
+        at: Instant::now(),
+        replace,
+    });
+}
+
+/// When the pending save is due, given the end of the last bus activity;
+/// `Instant::MAX` while none waits.
+pub fn save_deadline(bus_idle_since: Instant) -> Instant {
+    match *pending() {
+        Some(p) => (p.at + SAVE_DELAY).max(bus_idle_since + SAVE_DELAY),
+        None => Instant::MAX,
+    }
+}
+
+/// The two sectors on the chip's flash.
+struct Region<'f> {
+    flash: &'f mut FlashDev,
+    base: u32,
+    erase_us: u64,
+    program_us: u64,
+}
+
+impl Region<'_> {
+    fn offset(&self, sector: usize, offset: usize) -> u32 {
+        self.base + (sector * SECTOR + offset) as u32
+    }
+}
+
+/// After the flash was written: the RP2350's ROM flushes the whole XIP
+/// cache, pinned lines included, so the pinned fast RAM is set up again.
+fn after_write() {
+    #[cfg(feature = "rp2350")]
+    crate::fast_ram_init();
+}
+
+impl BoardFlash for Region<'_> {
+    type Error = embassy_rp::flash::Error;
+
+    fn read(&mut self, sector: usize, offset: usize, buf: &mut [u8]) -> Result<(), Self::Error> {
+        let at = self.offset(sector, offset);
+        self.flash.blocking_read(at, buf)
+    }
+
+    fn erase(&mut self, sector: usize) -> Result<(), Self::Error> {
+        let at = self.offset(sector, 0);
+        let t = Instant::now();
+        let r = self.flash.blocking_erase(at, at + SECTOR as u32);
+        after_write();
+        self.erase_us += t.elapsed().as_micros();
+        r
+    }
+
+    fn program(&mut self, sector: usize, offset: usize, data: &[u8]) -> Result<(), Self::Error> {
+        let at = self.offset(sector, offset);
+        let t = Instant::now();
+        let r = self.flash.blocking_write(at, data);
+        after_write();
+        self.program_us += t.elapsed().as_micros();
+        r
+    }
+}
+
+/// Formats into a byte buffer; output beyond it is an error.
+pub struct SliceWriter<'b> {
+    pub buf: &'b mut [u8],
+    pub len: usize,
+}
+
+impl core::fmt::Write for SliceWriter<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        let dst = self.buf.get_mut(self.len..end).ok_or(core::fmt::Error)?;
+        dst.copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// The two text buffers of loading and saving, in the disks' transfer
+/// buffer, which is idle while the bus is free.
+///
+/// # Safety
+///
+/// No disk runs a command while the buffers are in use.
+unsafe fn buffers() -> (&'static mut [u8], &'static mut [u8]) {
+    // SAFETY: as the caller guarantees.
+    let all = unsafe { SharedBuffer::transfer_scratch() };
+    let (a, rest) = all.split_at_mut(SECTOR);
+    (&mut a[..MAX_PAYLOAD], &mut rest[..MAX_PAYLOAD])
+}
+
+/// Reads the board configuration (BCF-3, BCF-5, BCF-90) from the region
+/// at the end of a flash of `flash_bytes`. Runs at start-up, before the
+/// card and the bus.
+#[inline(never)]
+pub fn init(flash: FlashDev, flash_bytes: u32) {
+    let base = flash_bytes - 2 * SECTOR as u32;
+    let mut store = Store {
+        flash,
+        base,
+        current: None,
+    };
+    log_info!(
+        "Flash {} KiB, board configuration at offset 0x{:x}",
+        flash_bytes / 1024,
+        base
+    );
+    let mut region = Region {
+        flash: &mut store.flash,
+        base,
+        erase_us: 0,
+        program_us: 0,
+    };
+    match board_flash::find(&mut region) {
+        Found::Valid(copy) => {
+            // SAFETY: start-up, no disk exists yet.
+            let (text, _) = unsafe { buffers() };
+            match board_flash::read_payload(&mut region, &copy, text) {
+                Ok(t) => {
+                    let n = t.len();
+                    if copy.version > board_flash::VERSION {
+                        log_info!(
+                            "Board configuration format version {}, read as version {}",
+                            copy.version,
+                            board_flash::VERSION
+                        );
+                    }
+                    crate::boot::on_idle_stack(Some("Board configuration"), || {
+                        load_text(&mut text[..n])
+                    });
+                    store.current = Some(copy);
+                    log_info!(
+                        "Board configuration: {} keys, save {}",
+                        board().count(),
+                        copy.sequence
+                    );
+                    log_values(board());
+                }
+                Err(e) => log_warn!(
+                    "Board configuration invalid (read error {:?}), using defaults",
+                    e
+                ),
+            }
+        }
+        Found::Empty => log_info!("Board configuration empty, using defaults"),
+        Found::Invalid(why) => log_warn!("Board configuration invalid ({}), using defaults", why),
+    }
+    SPORK_BCF_STATS[4].store(store.current.map_or(0, |c| c.sequence), Ordering::Relaxed);
+    let p = &raw mut STORE;
+    // SAFETY: start-up, the one writer.
+    unsafe { *p = Some(store) };
+}
+
+/// Parses the stored text into the effective configuration, its messages
+/// logged (BCF-12).
+#[inline(never)]
+fn load_text(text: &mut [u8]) {
+    let doc = Document::parse(text, |e| log_warn!("Board configuration: line {}", e));
+    let c = BoardConfig::from_toml(&doc, crate::HW, |d| log_warn!("Board configuration: {}", d));
+    *board_mut() = c;
+}
+
+/// Logs each board value that differs from its default, secrets as
+/// `[set]` (BCF-90).
+pub fn log_values(c: &BoardConfig) {
+    for k in Key::ALL {
+        let Some(v) = c.get(k) else { continue };
+        if board::default_value(k, crate::HW) == Some(v) {
+            continue;
+        }
+        let d = k.def();
+        if d.secret && matches!(v, Val::Str(s) if !s.is_empty()) {
+            log_info!("-- {} = [set] (board)", d.name);
+        } else {
+            log_info!("-- {} = {} (board)", d.name, Toml(k, v));
+        }
+    }
+}
+
+/// Saves the pending change when it is due and the bus has been free
+/// since `bus_idle_since` for 1 s (BCF-4, BCF-6, BCF-7). Called from the
+/// main loop while the bus is free; `true` when it saved.
+#[inline(never)]
+pub fn save_if_due(bus_idle_since: Instant) -> bool {
+    if Instant::now() < save_deadline(bus_idle_since) {
+        return false;
+    }
+    let Some(p) = pending().take() else {
+        return false;
+    };
+    crate::boot::on_idle_stack(Some("Board configuration save"), || save(p.replace));
+    true
+}
+
+/// Writes the effective configuration as the next copy.
+#[inline(never)]
+fn save(replace: bool) {
+    let Some(store) = store() else {
+        return;
+    };
+    // SAFETY: the bus is free and no disk runs a command.
+    let (a, b) = unsafe { buffers() };
+    let mut region = Region {
+        flash: &mut store.flash,
+        base: store.base,
+        erase_us: 0,
+        program_us: 0,
+    };
+    let len = match text_to_save(&mut region, store.current, replace, a, b) {
+        Ok(n) => n,
+        Err(why) => {
+            SPORK_BCF_STATS[1].fetch_add(1, Ordering::Relaxed);
+            log_warn!("Board configuration not saved: {}", why);
+            return;
+        }
+    };
+    let result = board_flash::save(&mut region, store.current, &a[..len]);
+    let (erase_us, program_us) = (region.erase_us, region.program_us);
+    SPORK_BCF_STATS[2].store(erase_us as u32, Ordering::Relaxed);
+    SPORK_BCF_STATS[3].store(program_us as u32, Ordering::Relaxed);
+    match result {
+        Ok(copy) => {
+            store.current = Some(copy);
+            SPORK_BCF_STATS[0].fetch_add(1, Ordering::Relaxed);
+            SPORK_BCF_STATS[4].store(copy.sequence, Ordering::Relaxed);
+            log_info!(
+                "Board configuration saved: save {}, {} bytes, erase {} us, program {} us",
+                copy.sequence,
+                len,
+                erase_us,
+                program_us
+            );
+        }
+        Err(e) => {
+            SPORK_BCF_STATS[1].fetch_add(1, Ordering::Relaxed);
+            log_warn!(
+                "Board configuration save failed: {} (erase {} us, program {} us); the previous copy stays in use",
+                e,
+                erase_us,
+                program_us
+            );
+        }
+    }
+}
+
+/// The text of the next copy in `a`: the stored text with the keys that
+/// changed set or removed (SCF-41), or with `replace` (or nothing
+/// stored) the configuration written anew. `b` is scratch.
+fn text_to_save(
+    region: &mut Region<'_>,
+    current: Option<Stored>,
+    replace: bool,
+    a: &mut [u8],
+    b: &mut [u8],
+) -> Result<usize, &'static str> {
+    let desired = board();
+    let Some(copy) = current.filter(|_| !replace) else {
+        let mut w = SliceWriter { buf: a, len: 0 };
+        board::write_compact(&mut w, desired)
+            .map_err(|_| "the configuration is longer than 4064 bytes")?;
+        return Ok(w.len);
+    };
+    let mut len = board_flash::read_payload(region, &copy, a)
+        .map_err(|_| "reading the stored copy failed")?
+        .len();
+    b[..len].copy_from_slice(&a[..len]);
+    let doc = Document::parse(&mut b[..len], |_| {});
+    let stored = BoardConfig::from_toml(&doc, crate::HW, |_| {});
+    for k in Key::ALL {
+        let want = desired.get(k);
+        if want == stored.get(k) {
+            continue;
+        }
+        let d = k.def();
+        len = match want {
+            Some(v) => {
+                let value = board::value_text::<96>(k, v);
+                toml_edit::set(a, len, d.table, d.key, value.as_bytes())
+                    .map_err(|_| "the configuration is longer than 4064 bytes")?
+            }
+            None => toml_edit::unset(a, len, d.table, d.key),
+        };
+    }
+    Ok(len)
+}

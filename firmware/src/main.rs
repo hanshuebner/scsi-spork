@@ -4,6 +4,7 @@
 #![no_main]
 
 #[allow(dead_code, reason = "pin table used as drivers land")]
+mod bcf;
 mod board;
 mod boot;
 mod phy;
@@ -69,6 +70,12 @@ const BOARD: Board = Board {
     cd_audio_default: true,
 };
 
+/// Board facts of the board configuration (BCF-21, BCF-41).
+const HW: spork_config::board::Hw = spork_config::board::Hw {
+    ids: BOARD.ids,
+    ramdisk_max: RAMDISK_BYTES as u32,
+};
+
 /// Identity parts that depend on the platform (CFG-050, DSK-10).
 const PLATFORM: Platform<'static> = Platform {
     apple_disk_product: b"scsi-spork Pico",
@@ -80,7 +87,7 @@ const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION"))
 /// (memory/rp2350.x) and copies the `.fast_text` section there. The other 14 KiB keep caching the flash, where start-up
 /// code and the web interface on core 1 run. Runs from RAM.
 #[cfg(feature = "rp2350")]
-fn fast_ram_init() {
+pub(crate) fn fast_ram_init() {
     const FAST_RAM: usize = 0x13FF_C000;
     const FAST_RAM_SIZE: usize = 2 * 1024;
     const MAINTENANCE: usize = 0x1800_0000;
@@ -158,24 +165,6 @@ fn clock_config() -> embassy_rp::config::Config {
     config
 }
 
-/// The flash chip's unique ID in hex, the USB serial number on the
-/// RP2040. Read before core 1 starts, while nothing else runs from the
-/// flash.
-#[cfg(feature = "rp2040")]
-fn flash_serial(
-    flash: embassy_rp::Peri<'static, embassy_rp::peripherals::FLASH>,
-) -> heapless::String<16> {
-    use core::fmt::Write as _;
-    use embassy_rp::flash::{Blocking, Flash};
-    const FLASH_BYTES: usize = 2 * 1024 * 1024;
-    let mut flash = Flash::<_, Blocking, FLASH_BYTES>::new_blocking(flash);
-    let mut id = [0u8; 8];
-    let _ = flash.blocking_unique_id(&mut id);
-    let mut s = heapless::String::new();
-    let _ = write!(s, "{:016X}", u64::from_be_bytes(id));
-    s
-}
-
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
@@ -183,6 +172,7 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     stack::guard();
     let p = embassy_rp::init(clock_config());
+    let (flash, flash_bytes, _serial) = bcf::flash_init(p.FLASH);
     // The USB console runs on core 1 from here on (PLT-101).
     #[cfg(feature = "rp2040")]
     usb::start(
@@ -191,7 +181,7 @@ async fn main(_spawner: Spawner) {
             usb: p.USB,
             watchdog: p.WATCHDOG,
         },
-        flash_serial(p.FLASH),
+        _serial,
     );
     log_info!(
         "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
@@ -202,6 +192,14 @@ async fn main(_spawner: Spawner) {
         "System clock {} kHz",
         embassy_rp::clocks::clk_sys_freq() / 1000
     );
+    // The board configuration comes first: it decides the bus reset
+    // sensing, the RAM disk and passthrough (BCF-90).
+    bcf::init(flash, flash_bytes);
+    let reset_sense = match bcf::board().reset_sensing(HW) {
+        1 => ResetSense::Gpio17(p.PIN_17),
+        2 => ResetSense::Off,
+        _ => ResetSense::Shared,
+    };
 
     let mut phy = V2TargetPhy::new(
         pio::Pio::new(p.PIO0, Irqs),
@@ -221,7 +219,7 @@ async fn main(_spawner: Spawner) {
             bsy: p.PIN_27,
             atn_msg: p.PIN_28,
         },
-        ResetSense::Shared,
+        reset_sense,
         // SAFETY: the chunk buffers go to the PHY alone; boot and card
         // insertion use them as scratch only while the bus is free.
         unsafe { storage::phy_words() },
@@ -264,6 +262,9 @@ async fn main(_spawner: Spawner) {
     let mut reset = true;
     let mut mark = Instant::now();
     let mut next_check = Instant::now() + SLOT_CHECK;
+    // End of the last bus activity, for the board configuration's save
+    // (BCF-7, OQ-BCF-1).
+    let mut bus_idle_since = Instant::now();
     loop {
         if reset {
             for t in targets.targets.iter_mut() {
@@ -299,6 +300,12 @@ async fn main(_spawner: Spawner) {
             textlog::flush();
             continue;
         }
+        // A board configuration change is saved once the bus has been
+        // free for 1 s (BCF-6, BCF-7).
+        if !phy.bus_wanted() && bcf::save_if_due(bus_idle_since) {
+            continue;
+        }
+        let save_at = bcf::save_deadline(bus_idle_since);
         // DSK-99: the disk of the last READ reads ahead, a piece at a time
         // while no selection or reset is on the bus.
         if !phy.bus_wanted() && unit::read_ahead(targets.targets) {
@@ -310,12 +317,16 @@ async fn main(_spawner: Spawner) {
         let web_request = core::future::pending::<()>();
         let waited = select(
             phy.wait_selection(targets.id_mask()),
-            select(Timer::at(next_check.min(flush_at)), web_request),
+            select(
+                Timer::at(next_check.min(flush_at).min(save_at)),
+                web_request,
+            ),
         )
         .await;
         let Either::First(selected) = waited else {
             continue;
         };
+        bus_idle_since = Instant::now();
         let data = match selected {
             Ok(d) => {
                 mark = phy.prof.add(Stage::Idle, mark, 0);
@@ -359,6 +370,7 @@ async fn main(_spawner: Spawner) {
         spork_log::select(None);
         target.unit_mut().after_command(sel.target);
         mark = phy.prof.end_connection(mark, 1024);
+        bus_idle_since = Instant::now();
         // New lines go to the card once the bus is free (PLT-073).
         if textlog::due_after_command() {
             textlog::flush();
