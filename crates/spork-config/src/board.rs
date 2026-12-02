@@ -1732,7 +1732,7 @@ mod tests {
         let _ = &mut scratch;
         assert_eq!(
             msg(Key::WifiSsid, b"lab"),
-            "wifi.ssid = lab: invalid value; expected a string in double quotes of at most 32 bytes"
+            "wifi.ssid = lab: not a value; write text in quotes (\"...\"), or true, false or a number; expected a string in double quotes of at most 32 bytes"
         );
         assert_eq!(
             msg(Key::RamdiskId, b"9"),
