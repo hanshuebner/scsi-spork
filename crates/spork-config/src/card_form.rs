@@ -301,7 +301,12 @@ fn set_keys(out: &mut dyn Write, text: &[u8]) -> fmt::Result {
         out.write_char(',')?;
         json_bytes(out, p.key)?;
         out.write_char(',')?;
-        json_bytes(out, p.value)?;
+        // WEB-111: a password's value never leaves the board.
+        if table == b"wifi" && p.key == b"password" && p.value.len() > 2 {
+            json_bytes(out, b"\"[set]\"")?;
+        } else {
+            json_bytes(out, p.value)?;
+        }
         pieces!(out, ",", { i + 1 }, "]")?;
     }
     out.write_char(']')

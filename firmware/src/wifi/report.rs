@@ -48,7 +48,7 @@ pub fn status_json(w: &mut impl Write, unique: &str) {
         "{{\"module\":{},\"ready\":{},\"serving\":{},\"state\":{},\"why\":{},\"reason\":",
         MODULE.load(Ordering::Relaxed),
         READY.load(Ordering::Relaxed),
-        SERVING.load(Ordering::Relaxed),
+        SERVING.load(Ordering::Relaxed) && crate::web::wifi_password_set(),
         state,
         why,
     );

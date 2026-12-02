@@ -17,6 +17,15 @@
 //!   `spork.toml` and checks it (WEB-115, WEB-126);
 //! - `POST /api/images?from=N` lists the image candidates of the
 //!   directories in the body, one per line, 128 at a time (WEB-160);
+//! - `POST /api/board/import[?apply=1]` imports an uploaded
+//!   `spork-board.toml` with its report (WEB-152, BCF-64, BCF-65);
+//!   `POST /api/board/reset` returns to factory defaults and restarts
+//!   (BCF-70); `POST /api/board/wifi-from-card` stores the card's WiFi
+//!   settings on the board (WEB-151);
+//! - `GET /api/images/state` the card's free space and the blank image
+//!   being written (WEB-161, WEB-163);
+//! - `POST /api/images/create` creates a blank image (`path\nsize`),
+//!   `POST /api/images/cancel` stops it (WEB-163);
 //! - `POST /api/config/convert` converts `bluescsi.ini` (SCF-4, WEB-140);
 //! - `DELETE /api/config` removes `spork.toml`;
 //! - `POST /api/reload` applies the configuration on the card;
@@ -504,9 +513,7 @@ async fn serve(
     let head_text = core::str::from_utf8(&header[..head_end]).map_err(|_| "header not UTF-8")?;
     let req = parse(head_text).ok_or("unparsable header")?;
     let body_have = &header[head_end..have];
-    if let Some(pw) = password
-        && !spork_web::auth::authorized(head_text, pw)
-    {
+    if password.is_some() && !super::wifi_authorized(head_text) {
         head_with(
             sock,
             "401 Unauthorized",
@@ -725,6 +732,39 @@ async fn serve(
             let done = run_job(Job::Images { len, from }).await;
             answer_job(sock, done, "503 Service Unavailable").await?;
         }
+        ("POST", "/api/board/import") => {
+            let apply = query_value(req.query, "apply") == Some("1");
+            let _lock = MAILBOX_LOCK.lock().await;
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::BoardImport { len, apply }).await;
+            answer_job(sock, done, "400 Bad Request").await?;
+        }
+        ("POST", "/api/board/reset") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            run_job(Job::BoardReset).await;
+            respond(sock, "200 OK", "application/json", b"{\"restarting\":true}").await?;
+        }
+        ("POST", "/api/board/wifi-from-card") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::WifiFromCard).await;
+            answer_job(sock, done, "409 Conflict").await?;
+        }
+        ("GET", "/api/images/state") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::ImagesState).await;
+            answer_job(sock, done, "503 Service Unavailable").await?;
+        }
+        ("POST", "/api/images/create") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::CreateImage { len }).await;
+            answer_job(sock, done, "409 Conflict").await?;
+        }
+        ("POST", "/api/images/cancel") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let done = run_job(Job::CancelImage).await;
+            answer_job(sock, done, "409 Conflict").await?;
+        }
         ("POST", "/api/config/convert") => {
             let _lock = MAILBOX_LOCK.lock().await;
             let done = run_job(Job::ConfigConvert).await;
@@ -767,8 +807,9 @@ pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static
     worker(stack, id, b, None).await
 }
 
-/// One worker on `stack`; `password` is the one of WEB-32 on the WiFi
-/// link, `None` on the USB link.
+/// One worker on `stack`; `password` is `Some` on the WiFi link, whose
+/// requests need the board's web password (WEB-32), `None` on the USB
+/// link.
 pub async fn worker(
     stack: Stack<'static>,
     id: &'static Identity,
@@ -777,6 +818,10 @@ pub async fn worker(
 ) -> ! {
     let Buffers { rx, tx, header } = b;
     loop {
+        // Over WiFi the server listens only with a web password (WEB-32).
+        while password.is_some() && !super::wifi_password_set() {
+            Timer::after_secs(1).await;
+        }
         let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx[..]);
         sock.set_timeout(Some(IO_TIMEOUT));
         if sock.accept(80).await.is_err() {

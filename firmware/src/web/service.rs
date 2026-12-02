@@ -364,7 +364,8 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
         let noted = l.images.get(usize::from(id)).unwrap_or(&NO_IMAGE);
         status::target(s, &target_info(&targets.targets[i], noted));
     }
-    let _ = s.push_str("]");
+    let _ = s.push_str("],\"create\":");
+    super::images::progress_json(s);
     let generation = l.generation.observe(s.as_bytes());
     let now = Instant::now().as_millis();
     let _ = s.push_str(",\"activity\":[");
@@ -431,6 +432,12 @@ pub fn publish(card: &Card, targets: &Targets) {
     });
 }
 
+/// One piece of the image picker's background work while the bus is
+/// free (WEB-161, WEB-163); `true` when it worked.
+pub fn background(card: &Card) -> bool {
+    super::images::background(card.shared())
+}
+
 /// A job or a log line from core 1 waits.
 pub fn pending() -> bool {
     !JOBS.is_empty() || !NOTES.is_empty()
@@ -476,6 +483,34 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
             cortex_m::peripheral::SCB::sys_reset()
         }
+        Job::ImagesState => {
+            let shared = card.shared();
+            on_idle_stack(None, || super::images::state_job(shared, mb))
+        }
+        Job::CreateImage { len } => {
+            let shared = card.shared();
+            on_idle_stack(Some("Web blank image"), || {
+                super::images::create_job(shared, mb, len)
+            })
+        }
+        Job::CancelImage => super::images::cancel_job(),
+        Job::BoardImport { len, apply } => {
+            let (done, reload) = on_idle_stack(Some("Web board import"), || {
+                super::form::board_import(mb, len, apply)
+            });
+            if reload {
+                local().after_reload = Some(done);
+                return true;
+            }
+            done
+        }
+        Job::BoardReset => {
+            DONE.signal(Done::default());
+            // The answer leaves on core 1 while this core waits.
+            cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+            on_idle_stack(None, || block_on(crate::bcf::files::reset("web interface")))
+        }
+        Job::WifiFromCard => on_idle_stack(None, || super::form::wifi_from_card(mb)),
         Job::Board => on_idle_stack(Some("Web board form"), || super::form::get(mb)),
         Job::BoardCheck { len } => {
             on_idle_stack(Some("Web board check"), || super::form::check(mb, len))
@@ -493,10 +528,17 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         job => {
             let shared = card.shared();
             let apply = matches!(job, Job::ConfigSave { apply: true, .. });
+            let writes = matches!(
+                job,
+                Job::ConfigSave { .. } | Job::ConfigConvert | Job::ConfigDelete
+            );
             let answers = targets.ids.iter().fold(0u16, |m, &id| m | 1 << id);
             let done = on_idle_stack(Some("Web card job"), || {
                 block_on(card_job(shared, job, mb, answers))
             });
+            if writes {
+                super::images::files_changed();
+            }
             if !done.error.is_empty() {
                 log_warn!("Web interface: {}", done.error);
             } else if apply {
@@ -600,6 +642,13 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
                             0
                         };
                         done.b = code | u64::from(rev) << 8;
+                        // Passwords never leave the board (WEB-111).
+                        if name == TOML {
+                            done.len =
+                                spork_config::form::hide_card_secrets(mb, n, None).unwrap_or(n);
+                        } else {
+                            spork_config::form::hide_ini_secrets(&mut mb[..n]);
+                        }
                     }
                     _ => return failed("reading the configuration failed"),
                 }
@@ -624,6 +673,12 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
                 failed("removing spork.toml failed")
             }
         },
+        Job::ImagesState
+        | Job::CreateImage { .. }
+        | Job::CancelImage
+        | Job::BoardImport { .. }
+        | Job::BoardReset
+        | Job::WifiFromCard => failed("not a card job"),
         Job::Reload
         | Job::Restart
         | Job::Board

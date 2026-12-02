@@ -366,6 +366,11 @@ async fn main(_spawner: Spawner) {
         if !phy.bus_wanted() && unit::read_ahead(targets.targets) {
             continue;
         }
+        // WEB-161, WEB-163: free space and blank images, a piece at a time.
+        #[cfg(feature = "rp2350")]
+        if !phy.bus_wanted() && web::service::background(&card) {
+            continue;
+        }
         #[cfg(feature = "rp2350")]
         let web_request = select(web::wait(), bcf::cmd::wait_line());
         #[cfg(feature = "rp2040")]

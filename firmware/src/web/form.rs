@@ -230,6 +230,7 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
     *bcf::board_mut() = new;
     bcf::changed(false);
     let saved = bcf::save_text(&a[..n]);
+    super::set_wifi_password(bcf::board());
     let joining = join && crate::wifi::join_now(bcf::board(), crate::HW);
     let mut w = SliceWriter { buf: mb, len: 0 };
     let _ = pieces!(
@@ -402,19 +403,15 @@ pub async fn card_check(
         Err(OpError::TooLong) => return failed(flash!("spork.toml is limited to 16 KiB")),
         Err(OpError::Unknown) => return failed(flash!("unknown operation")),
     };
-    let (s, e, ns, ne) = form::splice(&mb[start..len], &a[..n]);
+    // The answer's text has its passwords hidden (WEB-111).
+    b[..n].copy_from_slice(&a[..n]);
+    let Ok(shown) = form::hide_card_secrets(b, n, None) else {
+        return failed(flash!("spork.toml is limited to 16 KiB"));
+    };
+    let (s, e, ns, ne) = form::splice(&mb[start..len], &b[..shown]);
     let mut w = SliceWriter { buf: mb, len: 0 };
-    let _ = pieces!(
-        &mut w,
-        "{\"rev\":",
-        { revision(Some(&a[..n])) },
-        ",\"splice\":[",
-        { s },
-        ",",
-        { e },
-        ","
-    );
-    let _ = form::json_bytes(&mut w, &a[ns..ne]);
+    let _ = pieces!(&mut w, "{\"splice\":[", { s }, ",", { e }, ",");
+    let _ = form::json_bytes(&mut w, &b[ns..ne]);
     let _ = w.write_str("],");
     b[..n].copy_from_slice(&a[..n]);
     card_check_json(&mut w, vol, dev, &a[..n], &mut b[..n], present).await;
@@ -442,8 +439,8 @@ pub async fn card_save(
     present: &dyn Fn(u8) -> Present<'static>,
 ) -> Done {
     let (a, b) = halves();
-    let on_card = match crate::cardfile::read(vol, dev, TOML, b).await {
-        Ok(n) => revision(n.map(|n| &b[..n])),
+    let (on_card, file_len) = match crate::cardfile::read(vol, dev, TOML, b).await {
+        Ok(n) => (revision(n.map(|n| &b[..n])), n.unwrap_or(0)),
         Err(_) => return failed(flash!("reading spork.toml failed")),
     };
     if on_card != rev {
@@ -455,8 +452,19 @@ pub async fn card_save(
             ..Done::default()
         };
     }
-    a[..len].copy_from_slice(&mb[..len]);
-    b[..len].copy_from_slice(&mb[..len]);
+    // The request: operations (new passwords), an empty line, the text
+    // with its passwords hidden, which take the file's values again.
+    let start = form::text_start(&mb[..len]);
+    let n = len - start;
+    a[..n].copy_from_slice(&mb[start..len]);
+    let n = form::hide_card_secrets(a, n, Some(&b[..file_len]))
+        .and_then(|n| form::apply_ops(&mb[..start], a, n));
+    let len = match n {
+        Ok(n) => n,
+        Err(OpError::TooLong) => return failed(flash!("spork.toml is limited to 16 KiB")),
+        Err(OpError::Unknown) => return failed(flash!("unknown operation")),
+    };
+    b[..len].copy_from_slice(&a[..len]);
     let mut w = SliceWriter { buf: mb, len: 0 };
     let _ = w.write_str("{");
     let errors = card_check_json(&mut w, vol, dev, &a[..len], &mut b[..len], present).await;
@@ -504,7 +512,7 @@ pub async fn card_converted(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> 
     let ini = spork_config::Ini::new(&b[..n]);
     match spork_config::convert::convert(&ini, mb, true, |_| {}) {
         Ok(len) => Done {
-            len,
+            len: form::hide_card_secrets(mb, len, None).unwrap_or(len),
             ..Done::default()
         },
         Err(_) => failed(flash!("the converted file is longer than 16 KiB")),
@@ -642,6 +650,125 @@ pub async fn images(
         &mut w,
         "],\"next\":",
         { if more { index - 1 } else { 0 } },
+        "}"
+    );
+    Done {
+        len: w.len,
+        ..Done::default()
+    }
+}
+
+/// `POST /api/board/import[?apply=1]`: the uploaded `spork-board.toml` in
+/// the first `len` mailbox bytes, imported by BCF-64: keys it sets take
+/// its values, keys it leaves out their defaults, rejected keys and the
+/// secrets it leaves out keep their board values. The answer lists each
+/// key applied and each entry rejected with its message (BCF-65,
+/// WEB-152); with `apply` the result becomes the board configuration and
+/// is saved. Returns the answer and whether the targets are to be set up
+/// again.
+#[inline(never)]
+pub fn board_import(mb: &mut [u8], len: usize, apply: bool) -> (Done, bool) {
+    let [a, b, _] = texts();
+    if len > a.len() {
+        return (too_long(), false);
+    }
+    a[..len].copy_from_slice(&mb[..len]);
+    b[..len].copy_from_slice(&mb[..len]);
+    let ctx = Ctx {
+        text: &b[..len],
+        board: true,
+        ids: crate::HW.ids,
+    };
+    let mut w = SliceWriter { buf: mb, len: 0 };
+    let _ = w.write_str("{\"events\":[");
+    let mut first = true;
+    let (new, counts) = spork_config::board::import(&mut a[..len], bcf::board(), crate::HW, |e| {
+        let _ = w.write_str(if first { "" } else { "," });
+        first = false;
+        match e {
+            spork_config::board::ImportEvent::Applied { line, key } => {
+                let _ = pieces!(
+                    &mut w,
+                    "{\"ok\":true,\"line\":",
+                    { line },
+                    ",\"key\":\"",
+                    { key.def().name },
+                    "\"}"
+                );
+            }
+            spork_config::board::ImportEvent::Rejected(d) => {
+                let _ = form::Message::of(d, &ctx).json(&mut w, &ctx);
+            }
+            spork_config::board::ImportEvent::TableRejected { line, table } => {
+                let _ = pieces!(
+                    &mut w,
+                    "{\"sev\":\"e\",\"line\":",
+                    { line },
+                    ",\"m\":\"line ",
+                    { line },
+                    ": table [",
+                    { table },
+                    "] has an error; its keys keep their board values\"}"
+                );
+            }
+        }
+    });
+    let _ = pieces!(
+        &mut w,
+        "],\"applied\":",
+        { counts.applied },
+        ",\"rejected\":",
+        { counts.rejected }
+    );
+    let mut reload = false;
+    if apply {
+        reload = Key::ALL.into_iter().any(|k| {
+            bcf::cmd::Apply::Reload == bcf::cmd::apply_class(k) && new.get(k) != bcf::board().get(k)
+        });
+        *bcf::board_mut() = new;
+        bcf::changed(true);
+        let saved = bcf::save_now();
+        super::set_wifi_password(bcf::board());
+        crate::textlog::log_info!(
+            "Board configuration imported from the web interface: {} keys, {} rejected",
+            counts.applied,
+            counts.rejected
+        );
+        let _ = pieces!(&mut w, ",\"saved\":", { saved }, ",\"rev\":", {
+            bcf::revision()
+        });
+    }
+    let _ = w.write_str("}");
+    (
+        Done {
+            len: w.len,
+            ..Done::default()
+        },
+        reload,
+    )
+}
+
+/// `POST /api/board/wifi-from-card`: stores the card's WiFi settings on
+/// the board (BCF-32, BCF-82, WEB-151) and joins that network at once
+/// where WiFi is at hand (WEB-156).
+#[inline(never)]
+pub fn wifi_from_card(mb: &mut [u8]) -> Done {
+    let stored = bcf::card().is_some_and(|c| bcf::board_mut().wifi_from_card(&c.wifi));
+    if !stored {
+        return failed(flash!("the card configuration has no WiFi network"));
+    }
+    bcf::changed(false);
+    let saved = bcf::save_now();
+    let joining = crate::wifi::join_now(bcf::board(), crate::HW);
+    let mut w = SliceWriter { buf: mb, len: 0 };
+    let _ = pieces!(
+        &mut w,
+        "{\"stored\":true,\"saved\":",
+        { saved },
+        ",\"joining\":",
+        { joining },
+        ",\"rev\":",
+        { bcf::revision() },
         "}"
     );
     Done {

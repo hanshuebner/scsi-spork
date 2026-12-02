@@ -537,7 +537,9 @@ function renderBoardForm(schema, b, status) {
       if (disabled) note = '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
       note += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off. It works without an SD card.</p>`;
     }
-    if (sec === "wifi") note = `<p class="note" id="wifiState">${wifiState(status && status.wifi, model)}</p>${wifiSetup(status && status.wifi, model, b.scan)}`;
+    if (sec === "wifi") note = `<p class="note" id="wifiState">${wifiState(status && status.wifi, model)}</p>` +
+      (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note">The WiFi settings come from the SD card (${esc(model["wifi.ssid"].cf || "spork.toml")} line ${model["wifi.ssid"].cl}). <button id="wifiFromCard">Store on the board</button></p>` : "") +
+      wifiSetup(status && status.wifi, model, b.scan);
     if (sec === "passthrough") {
       const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
       note = imgs ? `<p class="note">${imgs}</p>` : "";
@@ -551,10 +553,10 @@ function renderBoardForm(schema, b, status) {
       (adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : "") + "</div>");
   }
   html.push(`<div class="card"><h2>Import, export and reset</h2>
-    <p><button id="bDownload">Download spork-board.toml</button></p>
-    <p class="note">The download leaves out passwords. Export to and import from the SD card and the reset to factory
-    defaults are on the USB console: <span class="mono">:export</span>, <span class="mono">:import</span>,
-    <span class="mono">:reset-board</span>.</p></div>`);
+    <p><button id="bDownload">Download spork-board.toml</button> <span class="note">without passwords</span></p>
+    <p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a spork-board.toml</label></p>
+    <div id="bImport"></div>
+    <p><button id="bReset">Reset to factory defaults…</button></p></div>`);
   return html.join("");
 }
 // The WiFi link's live state (WEB-80).
@@ -622,6 +624,11 @@ function connectOps(ssid, pass, security, web, needWeb) {
   if (pass) ops.push(`set wifi password ${JSON.stringify(pass)}`); else ops.push("unset wifi password");
   if (web) ops.push(`set web password ${JSON.stringify(web)}`);
   return {ops};
+}
+// The report of an import (WEB-152, BCF-65).
+function importReport(r) {
+  const rows = (r.events || []).map((e) => e.ok ? `<li class="ok">line ${e.line}: ${esc(e.key)} applied</li>` : `<li class="${e.sev || "e"}">${esc(e.m)}</li>`);
+  return `<p>${plural(r.applied, "key")} applied, ${plural(r.rejected, "entry", "entries")} rejected. Keys the file leaves out take their defaults; passwords it leaves out stay.</p><ul class="msgs">${rows.join("")}</ul>`;
 }
 // Keys whose value differs between two models (WEB-117).
 function changedKeys(a, b) {
@@ -1008,6 +1015,34 @@ async function connect() {
   }
   out.innerHTML = '<p class="warn">No result yet; the WiFi section shows the state.</p>';
 }
+let importText = null;
+async function boardImport(apply) {
+  const out = $("bImport");
+  out.innerHTML = '<p class="note">Checking…</p>';
+  try {
+    const j = await api("/api/board/import" + (apply ? "?apply=1" : ""), {method: "POST", body: importText}, 15000);
+    if (j.error) { out.innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
+    if (!apply) {
+      out.innerHTML = importReport(j) + '<p><button class="primary" id="bImportGo">Import</button> <button id="bImportNo">Cancel</button></p>';
+      $("bImportNo").onclick = () => { out.innerHTML = ""; importText = null; };
+      return;
+    }
+    importText = null;
+    await loadBoard();
+    $("bImport").innerHTML = importReport(j) + `<p class="ok">Imported and saved.</p>`;
+  } catch (e) { fail(); out.innerHTML = '<p class="bad">Not connected.</p>'; }
+}
+async function boardReset() {
+  if (!confirm("Reset the board configuration to factory defaults? The RAM disk, passthrough, network and WiFi settings and the web password are lost; a copy goes to spork-board.old on the SD card when one is present. The board restarts.")) return;
+  restarting = true; showConn();
+  await api("/api/board/reset", {method: "POST"}, 3000).catch(() => {});
+}
+async function wifiFromCard() {
+  const j = await api("/api/board/wifi-from-card", {method: "POST"}, 15000).catch(() => ({error: "not connected"}));
+  if (j.error) { note(j.error); return; }
+  await loadBoard();
+  note(j.joining ? "The WiFi settings are stored on the board; it joins the network now." : "The WiFi settings are stored on the board; they take effect after a restart.");
+}
 function boardEvents() {
   const form = $("bForm");
   form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") boardInput(e.target, false); });
@@ -1031,11 +1066,21 @@ function boardEvents() {
     if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
     if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
     if (e.target.id === "bDownload") boardDownload();
+    if (e.target.id === "bReset") boardReset();
+    if (e.target.id === "bImportGo") boardImport(true);
+    if (e.target.id === "wifiFromCard") wifiFromCard();
     if (e.target.id === "wifiFind") findNetworks();
     if (e.target.id === "wifiOther") openConnect({ssid: "", protected: true});
     if (e.target.id === "wifiSwitch") switchToWifi();
     const row = e.target.closest && e.target.closest("tr[data-net]");
     if (row && wifiScan && wifiScan.networks) openConnect(wifiScan.networks[+row.dataset.net]);
+  });
+  form.addEventListener("change", async (e) => {
+    if (e.target.id !== "bImportFile" || !e.target.files.length) return;
+    const f = e.target.files[0];
+    if (f.size > 4064) { $("bImport").innerHTML = '<p class="bad">The file is longer than the board configuration holds (4064 bytes).</p>'; return; }
+    importText = await f.text();
+    boardImport(false);
   });
   $("wifiDialog").addEventListener("click", (e) => {
     const s = e.target.dataset.show;
@@ -1144,7 +1189,7 @@ function devicePanel(schema, c, d, ids, dirty) {
   const table = "device." + d.id;
   const m = scopeModel(c.model, table, d.eff, d.preset);
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
-  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC};
+  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC, secrets: c.secrets, editing: c.editing};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table}));
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}));
   const pick = (g) => fs.filter((f) => f.g === g && !f.adv && fitsType(f, d.type) && f.k !== "quirks").map(one).join("");
@@ -1173,7 +1218,7 @@ function renderCardForm(schema, c, status) {
   const dm = scopeModel(c.model, "defaults", [], "");
   const dfs = deviceFields(schema).filter((f) => f.g !== "image").map((f) => Object.assign({}, f, {t: "defaults"}));
   const {per} = splitMessages(c.messages, new Set(schema.fields.map((f) => (f.t === "device" ? "defaults" : f.t) + "." + f.k)));
-  const opt = {prefix: "cd", ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC};
+  const opt = {prefix: "cd", ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC, secrets: c.secrets, editing: c.editing};
   const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k]}));
   html.push(`<details class="card"><summary>Defaults for all devices</summary><div class="fields">${dfs.filter((f) => !f.adv && f.k !== "quirks").map(one(dm)).join("")}</div>
     <details><summary>Quirks</summary>${quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, [], false)}</details>
@@ -1212,7 +1257,7 @@ function fitsDevice(img, type) {
   if (img.t) return img.t === type || (type === "fixed" && img.t === "removable");
   return IMAGE_EXT[type] ? IMAGE_EXT[type].test(img.p) : !/\.(iso|cue|tap)$/i.test(img.p);
 }
-function pickerHtml(list, dev, all, used) {
+function pickerHtml(list, dev, all, used, state) {
   const rows = list.filter((i) => all || fitsDevice(i, dev.type)).map((i, n) => {
     const other = used[i.p.toLowerCase()];
     const notes = [];
@@ -1225,9 +1270,51 @@ function pickerHtml(list, dev, all, used) {
     return `<tr><td>${filePath(i.p)}${i.d ? "/" : ""}${i.ro ? ' <span class="pill">read-only</span>' : ""}${notes.length ? `<span class="sub2 warn">${esc(notes.join("; "))}</span>` : ""}</td>
       <td>${i.d ? "directory" : bytes(i.s)}</td><td>${acts}</td></tr>`;
   });
-  return `<div class="card"><div class="fhead"><h2>Images for ID ${dev.id}</h2><span class="grow" style="flex:1"></span>
+  return `<div class="card"><div class="fhead"><h2>Images for ID ${dev.id}</h2><span class="dim">${freeText(state)}</span><span class="grow" style="flex:1"></span>
     <label class="chk"><input type="checkbox" id="pAll"${all ? " checked" : ""}> show all</label> <button id="pClose">Close</button></div>
-    <table class="rows"><tbody>${rows.join("") || '<tr><td class="dim">No files that fit this device.</td></tr>'}</tbody></table></div>`;
+    <table class="rows"><tbody>${rows.join("") || '<tr><td class="dim">No files that fit this device.</td></tr>'}</tbody></table>
+    ${blankHtml(dev, state)}</div>`;
+}
+// Free space (WEB-161).
+const freeText = (st) => !st ? "" : st.free != null ? bytes(st.free) + " free" : st.counting ? "free space: counting…" : "";
+// What a file name implies (CFG-070 to CFG-075, WEB-162).
+const PREFIX = {fixed: "HD", removable: "RE", cdrom: "CD", mo: "MO", tape: "TP", floppy: "FD", zip100: "ZP"};
+const PREFIX_TYPE = Object.fromEntries(Object.entries(PREFIX).map(([t, p]) => [p, t]));
+function nameHints(name) {
+  const base = name.split("/").pop();
+  const m = /^(HD|CD|RE|MO|TP|FD|ZP)([0-9])?(?:[0-9])?(?:_([0-9]+))?/i.exec(base);
+  if (!m) return "the name implies nothing; the configuration assigns it";
+  const out = [DEVICE_WORDS[PREFIX_TYPE[m[1].toUpperCase()]]];
+  if (m[2] != null) out.push("ID " + m[2]);
+  if (m[3]) out.push(m[3] + "-byte blocks");
+  return "the name implies " + out.join(", ");
+}
+function suggestedName(dev) {
+  const p = PREFIX[dev.type] || "HD";
+  const ext = dev.type === "cdrom" ? "iso" : dev.type === "tape" ? "tap" : "hda";
+  return `${p}${dev.id}_${dev.block_size || 512}.${ext}`;
+}
+// The size typed with its unit, in bytes; null when it is no size.
+function sizeBytes(n, unit) {
+  const v = Number(n);
+  if (!(v > 0)) return null;
+  return Math.round(v * {K: 1024, M: 1048576, G: 1073741824}[unit] / 512) * 512;
+}
+// Create a blank image (WEB-163).
+function blankHtml(dev, st) {
+  const c = st && st.create;
+  if (c && c.state === "writing") {
+    const pct = c.size ? Math.floor(c.done * 100 / c.size) : 0;
+    return `<h3>New blank image</h3><p>${filePath(c.path)}: ${bytes(c.done)} of ${bytes(c.size)} written (${pct} %)
+      <progress max="100" value="${pct}"></progress> <button id="bCancel">Cancel</button></p>`;
+  }
+  const last = c && c.state !== "writing" ? `<p class="${c.state === "done" ? "ok" : "warn"}">${filePath(c.path)}: ${c.state === "done" ? "written" : c.state === "cancelled" ? "cancelled, removed" : esc(c.error)}${c.state === "done" ? ` <button class="link" data-pone="${esc(c.path)}">use for ID ${dev.id}</button>` : ""}</p>` : "";
+  const name = suggestedName(dev);
+  return `<h3>New blank image</h3>${last}<div class="fields">
+    <div class="fld"><label for="nName">File name</label><div class="in"><input type="text" id="nName" value="${esc(name)}"></div><div class="help" id="nHint">${esc(nameHints(name))}</div></div>
+    <div class="fld"><label for="nSize">Size</label><div class="in"><input type="text" id="nSize" value="${dev.type === "cdrom" ? 650 : 100}">
+      <select id="nUnit"><option>K</option><option selected>M</option><option>G</option></select></div><div class="help">Zero-filled, contiguous where the card allows</div></div>
+    </div><p><button id="nCreate">Create</button> <span id="nMsg"></span></p>`;
 }
 let picker = null;
 async function openPicker(id) {
@@ -1251,15 +1338,42 @@ async function openPicker(id) {
   } catch (e) { fail(); return; }
   renderPicker();
   $("imgPicker").scrollIntoView({block: "start"});
+  pickerState();
 }
 function renderPicker() {
   if (!picker) { $("imgPicker").innerHTML = ""; return; }
-  $("imgPicker").innerHTML = pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model));
+  const keep = $("nName") && [$("nName").value, $("nSize").value, $("nUnit").value];
+  $("imgPicker").innerHTML = pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model),
+    Object.assign({}, picker.state, {create: (status && status.create) || (picker.state && picker.state.create)}));
+  if (keep && $("nName")) { [$("nName").value, $("nSize").value, $("nUnit").value] = keep; $("nHint").textContent = nameHints(keep[0]); }
+}
+// Free space and creation progress while the picker is open.
+async function pickerState() {
+  if (!picker) return;
+  try { const j = await api("/api/images/state"); if (!j.error) picker.state = j; } catch (e) { return; }
+  renderPicker();
+  const busy = picker.state && (picker.state.counting || (picker.state.create && picker.state.create.state === "writing"));
+  if (busy) setTimeout(pickerState, 1000);
+  else if (picker.wasWriting) { picker.wasWriting = false; openPicker(picker.dev.id); }
+  if (picker && picker.state && picker.state.create && picker.state.create.state === "writing") picker.wasWriting = true;
+}
+async function createBlank() {
+  const name = $("nName").value.trim(), size = sizeBytes($("nSize").value, $("nUnit").value);
+  const msg = $("nMsg");
+  if (name.split("/").pop().length <= 5) { msg.innerHTML = '<span class="bad">The name needs more than 5 characters.</span>'; return; }
+  if (!size) { msg.innerHTML = '<span class="bad">Enter a size.</span>'; return; }
+  if (picker.state && picker.state.free != null && size > picker.state.free) { msg.innerHTML = '<span class="bad">The SD card lacks the space.</span>'; return; }
+  msg.textContent = "Creating…";
+  const j = await api("/api/images/create", {method: "POST", body: name + "\n" + size}, 30000).catch(() => ({error: "not connected"}));
+  if (j.error) { msg.innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
+  pickerState();
 }
 function pickerEvents() {
   $("imgPicker").addEventListener("click", (e) => {
     const d = e.target.dataset, t = picker && "device." + picker.dev.id;
     if (e.target.id === "pClose") { picker = null; renderPicker(); }
+    if (e.target.id === "nCreate") createBlank();
+    if (e.target.id === "bCancel") api("/api/images/cancel", {method: "POST"}).then(pickerState).catch(fail);
     if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
     if (d.pdir) { cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
     if (d.padd) {
@@ -1271,6 +1385,7 @@ function pickerEvents() {
     }
   });
   $("imgPicker").addEventListener("change", (e) => { if (e.target.id === "pAll") { picker.all = e.target.checked; renderPicker(); } });
+  $("imgPicker").addEventListener("input", (e) => { if (e.target.id === "nName") $("nHint").textContent = nameHints(e.target.value); });
 }
 // Keys whose value differs between two set lists (WEB-117).
 function changedSet(a, b) {
@@ -1279,8 +1394,11 @@ function changedSet(a, b) {
   return [...new Set([...va.keys(), ...vb.keys()])].filter((k) => va.get(k) !== vb.get(k));
 }
 
+// New passwords of the card stay in the page until saved (WEB-111).
+let cSecrets = {}, cEditing = {};
+const cardSecretOps = () => Object.entries(cSecrets).map(([k, v]) => `set ${k.replace(".", " ")} ${JSON.stringify(v)}`);
 let card = null, cardSaved = null, cardTextView = false, cOps = [], cOpsLog = [], cTimer = null, cBusy = Promise.resolve();
-const cardDirty = () => !!card && !!cardSaved && !card.readonly && (card.text !== cardSaved.text || cOps.length > 0);
+const cardDirty = () => !!card && !!cardSaved && !card.readonly && (card.text !== cardSaved.text || cOps.length > 0 || Object.keys(cSecrets).length > 0);
 function newFileText() {
   const v = status && status.firmware ? status.firmware.version : "";
   return `# spork.toml: scsi-spork configuration (SD card root), written by firmware ${v}.\n# With this file present, bluescsi.ini is ignored.\n`;
@@ -1300,13 +1418,13 @@ async function loadConfig() {
     if (c.error) { $("cState").textContent = c.error; return; }
     c.text = text; c.rev = j.rev; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
     c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
-    card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true;
+    card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true; cSecrets = {}; cEditing = {};
     renderCard();
   } catch (e) { fail(); }
 }
 function cardCount() {
   if (!card || !cardSaved) return 0;
-  return changedSet(cardSaved.model.set, card.model.set).length || (card.text !== cardSaved.text ? 1 : 0);
+  return new Set(changedSet(cardSaved.model.set, card.model.set).concat(Object.keys(cSecrets))).size || (card.text !== cardSaved.text ? 1 : 0);
 }
 function renderCard() {
   if (!card || !schema) return;
@@ -1331,7 +1449,7 @@ function renderCard() {
   } else {
     const focus = document.activeElement && document.activeElement.id;
     const open = [...document.querySelectorAll("#cForm details[open]")].map((d) => d.querySelector("summary").textContent);
-    $("cForm").innerHTML = renderCardForm(schema, card, status);
+    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, card, {secrets: cSecrets, editing: cEditing}), status);
     document.querySelectorAll("#cForm details").forEach((d) => { if (open.includes(d.querySelector("summary").textContent)) d.open = true; });
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.setSelectionRange && el.type === "text") el.setSelectionRange(el.value.length, el.value.length); }
   }
@@ -1346,7 +1464,7 @@ async function cardCheck() {
   const ops = cOps.splice(0);
   const text = cardTextView ? $("cTextArea").value : card.text;
   try {
-    const j = await api("/api/config/check", {method: "POST", body: ops.join("\n") + "\n\n" + text}, 10000);
+    const j = await api("/api/config/check", {method: "POST", body: ops.concat(cardSecretOps()).join("\n") + "\n\n" + text}, 10000);
     if (j.error) { $("cState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
     Object.assign(card, {text: applySplice(text, j.splice), messages: j.messages, errors: j.errors, model: j.model});
     renderCard();
@@ -1366,6 +1484,11 @@ function cardInput(el, now) {
   if (box) { box.querySelector(".fmsg").innerHTML = err ? `<div class="e">${esc(err)}</div>` : ""; box.classList.toggle("err", !!err); }
   if (err) return;
   if (!now) { clearTimeout(el._t); el._t = setTimeout(() => cardInput(el, true), 400); return; }
+  if (f.sec) {
+    if (raw === "") delete cSecrets[t + "." + k]; else cSecrets[t + "." + k] = raw;
+    cardEdit();
+    return;
+  }
   let v = raw.trim();
   if (f.ty === "paths" || f.ty === "nums" || f.ty === "ext") {
     const items = v.split(",").map((x) => x.trim()).filter(Boolean);
@@ -1403,7 +1526,7 @@ async function cardSave(apply) {
   if (card.errors || card.readonly) return;
   const warnings = (card.messages || []).filter((m) => m.sev === "w");
   if (warnings.length && !confirm("Save with these warnings?\n\n" + warnings.map((m) => m.m).join("\n"))) return;
-  const body = enc.encode(card.text);
+  const body = enc.encode(cardSecretOps().join("\n") + "\n\n" + card.text);
   if (body.length > 16384) { $("cResult").innerHTML = `<p class="bad">${bytes(body.length)} is more than 16 KiB.</p>`; return; }
   const keys = changedSet(cardSaved.model.set, card.model.set), g = cardGroups(keys);
   $("cSave").disabled = $("cApply").disabled = true;
@@ -1452,8 +1575,11 @@ function cardEvents() {
     if (e.target.dataset.f && (e.target.type === "checkbox" || e.target.tagName === "SELECT")) cardInput(e.target, true);
   });
   form.addEventListener("click", (e) => {
-    const u = e.target.dataset.unset;
+    const u = e.target.dataset.unset, ch = e.target.dataset.change, cl = e.target.dataset.clear, sh = e.target.dataset.show;
     if (u) { const i = u.lastIndexOf("."); cardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+    if (ch) { cEditing[ch] = true; renderCard(); }
+    if (cl && confirm("Clear this password?")) { delete cSecrets[cl]; const i = cl.lastIndexOf("."); cardEdit(`unset ${cl.slice(0, i)} ${cl.slice(i + 1)}`); }
+    if (sh) { const el = $(sh); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
     if (e.target.dataset.pick) openPicker(+e.target.dataset.pick);
     if (e.target.dataset.adopt) cardEdit(`set device.${e.target.dataset.adopt} image ${JSON.stringify(e.target.dataset.path)}`);
     if (e.target.id === "cConvert") convert();
@@ -1510,7 +1636,7 @@ if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport};
 } else {
   start();
 }

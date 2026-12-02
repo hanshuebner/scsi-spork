@@ -317,6 +317,42 @@ test("web_161_web_162_image_picker", () => {
   assert.match(all, /HD3_1024\.hdaits name implies ID 3; its name implies Hard disk; its name implies 1024-byte blocks/);
 });
 
+test("web_161_web_163_free_space_and_blank_images", () => {
+  const dev = {id: 3, type: "cdrom", block_size: 2048};
+  assert.strictEqual(page.suggestedName(dev), "CD3_2048.iso");
+  assert.strictEqual(page.nameHints("images/HD2_1024.hda"), "the name implies Hard disk, ID 2, 1024-byte blocks");
+  assert.strictEqual(page.nameHints("scratch.img"), "the name implies nothing; the configuration assigns it");
+  assert.strictEqual(page.sizeBytes("1.5", "M"), 1572864);
+  assert.strictEqual(page.sizeBytes("x", "M"), null);
+  const h = page.pickerHtml([], dev, false, {}, {free: 1073741824});
+  assert.match(text(h), /Images for ID 31 GiB free/);
+  assert.match(h, /id="nName" value="CD3_2048\.iso"/);
+  assert.match(text(page.pickerHtml([], dev, false, {}, {free: null, counting: true})), /free space: counting…/);
+  const w = page.blankHtml(dev, {create: {path: "CD3_2048.iso", size: 1000, done: 250, state: "writing"}});
+  assert.match(text(w), /CD3_2048\.iso: 250 bytes of 1000 bytes written \(25 %\)/);
+  assert.match(w, /id="bCancel"/);
+  const done = page.blankHtml(dev, {create: {path: "CD3_2048.iso", size: 1000, done: 1000, state: "done"}});
+  assert.match(text(done), /CD3_2048\.iso: written use for ID 3/);
+});
+
+test("web_152_import_report", () => {
+  const r = {applied: 1, rejected: 1, events: [{ok: true, line: 2, key: "ramdisk.id"},
+    {sev: "e", line: 5, m: "line 5: [web] hostname = \"a_b\": hostname must be 1 to 32 letters, digits or -, in quotes"}]};
+  const t = text(page.importReport(r));
+  assert.match(t, /1 key applied, 1 entry rejected/);
+  assert.match(t, /line 2: ramdisk\.id applied/);
+  assert.match(t, /line 5: \[web\] hostname/);
+});
+
+test("web_111_card_passwords_write_only", () => {
+  const schema = data("schema.json"), c = JSON.parse(JSON.stringify(data("card.json")));
+  c.model.set.push(["wifi", "password", '"[set]"', 30]);
+  const html = page.renderCardForm(schema, c, null);
+  const pw = html.slice(html.indexOf('data-k="wifi.password"'));
+  assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase.*setchangeclear/);
+  assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try {

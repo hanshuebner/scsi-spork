@@ -148,6 +148,11 @@ impl<L: LogicalUnit> Target<L> {
         self.config.id
     }
 
+    /// The configuration the target was set up with.
+    pub fn config(&self) -> &TargetConfig {
+        &self.config
+    }
+
     pub fn unit(&self) -> &L {
         &self.unit
     }

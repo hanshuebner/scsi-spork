@@ -98,6 +98,9 @@ pub struct Targets {
     /// The RAM disk buffer, `crate::RAMDISK_BYTES` long; null while WiFi
     /// holds it (BCF-48).
     ram_buf: *mut u8,
+    /// Per ID the CRC-32 of the image path of its target, so an apply
+    /// keeps the targets whose image and settings stay (WEB-132).
+    images: [u32; 8],
 }
 
 impl Targets {
@@ -187,6 +190,68 @@ impl Targets {
         self.push_disk(target, config, Image::Ram(RamImage::new(data)));
     }
 
+    /// Keeps the card targets whose settings stay in the plan `images`
+    /// and removes the others (WEB-132): a disk or tape whose unit and
+    /// target configuration and image are the same keeps running; a
+    /// removable disk whose image alone changes stays for a medium change.
+    /// The IDs kept.
+    fn keep_unchanged(&mut self, images: &[(u8, Slot, UnitConfig, TargetConfig)]) -> u16 {
+        let ram = self.ram_id();
+        let mut kept = 0u16;
+        let mut i = 0;
+        while i < self.ids.len() {
+            let id = self.ids[i];
+            let same = Some(id) == ram
+                || images.iter().any(|(nid, slot, config, target)| {
+                    *nid == id
+                        && self.targets[i].config() == target
+                        && match (config, self.targets[i].unit()) {
+                            (UnitConfig::Disk(c), Unit::Disk(d)) => {
+                                d.config() == c
+                                    && (self.images[usize::from(id) & 7] == slot_crc(slot)
+                                        || d.is_removable())
+                            }
+                            (UnitConfig::Tape(c), Unit::Tape(t)) => {
+                                t.config() == c
+                                    && self.images[usize::from(id) & 7] == slot_crc(slot)
+                            }
+                            _ => false,
+                        }
+                });
+            if same {
+                if Some(id) != ram {
+                    kept |= 1 << id;
+                }
+                i += 1;
+            } else {
+                self.ids.remove(i);
+                self.targets.remove(i);
+            }
+        }
+        if !self
+            .targets
+            .iter()
+            .any(|t| matches!(t.unit(), Unit::Tape(_)))
+        {
+            self.tapes.release();
+            crate::tapes::forget();
+        }
+        crate::tapes::set_disks(self.targets);
+        kept
+    }
+
+    /// Mounts `img` in the removable disk at `id`: an eject and a load,
+    /// which reports the medium change (WEB-132, DSK-81).
+    fn change_medium(&mut self, id: u8, img: Image) {
+        if let Some(i) = self.ids.iter().position(|&x| x == id)
+            && let Unit::Disk(d) = self.targets[i].unit_mut()
+        {
+            d.eject();
+            d.replace_image(Some(img));
+            d.load();
+        }
+    }
+
     /// Drops the targets of images on the card; the RAM disk stays.
     fn drop_card_targets(&mut self) {
         let ram = self.ram_id();
@@ -274,6 +339,7 @@ pub async fn start(
         tapes: unsafe { TapeSlots::new() },
         ram: None,
         ram_buf: core::ptr::null_mut(),
+        images: [0; 8],
     };
     let spare = if ramdisk {
         targets.ram_buf = image.as_mut_ptr();
@@ -281,7 +347,7 @@ pub async fn start(
     } else {
         Some(image)
     };
-    run_load(card.shared, &mut targets).await;
+    run_load(card.shared, &mut targets, false).await;
     (card, targets, spare)
 }
 
@@ -301,10 +367,11 @@ impl Card {
 
     /// Loads the settings and the images on the card again, as after a
     /// card insertion (PLT-057), for a changed configuration.
+    /// Targets whose image and settings stay keep running with their
+    /// sense data and transfer agreements (WEB-132).
     pub async fn reload(&mut self, targets: &mut Targets) {
         textlog::detach();
-        targets.drop_card_targets();
-        run_load(self.shared, targets).await;
+        run_load(self.shared, targets, true).await;
     }
 
     /// Checks the slot: two failed status queries in a row mean the card
@@ -359,13 +426,25 @@ impl Card {
                         *state = CardState::Ready(sd_card::SdCard(card));
                         self.failures = 0;
                         drop(state);
-                        run_load(self.shared, targets).await;
+                        run_load(self.shared, targets, false).await;
                     }
                     Err((sdio, _)) => *slot = Some(sdio),
                 }
             }
         }
     }
+}
+
+/// The CRC-32 of a slot's image path and source.
+fn slot_crc(slot: &Slot) -> u32 {
+    let crc = spork_config::board_flash::crc32(&slot.path);
+    let source = match slot.source {
+        Source::Directory(_) => 0,
+        Source::List(_) => 1,
+        Source::Scan => 0x40,
+        Source::RawFallback => 0x41,
+    };
+    spork_config::board_flash::crc32_update(crc, &[source])
 }
 
 /// The configuration of the logical unit of an image.
@@ -396,7 +475,7 @@ struct Plan {
 /// Mounts the card, reads the configuration (SCF-2), runs discovery and
 /// adds a target per disk image, and the RAM disk of the board
 /// configuration (BCF-40).
-async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
+async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool) {
     let mut handle = SdHandle(shared);
     let ready = matches!(&*shared.borrow(), CardState::Ready(_));
     let vol = if ready {
@@ -462,7 +541,29 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     if let Some(vol) = vol {
         textlog::attach(vol, handle, plan.raw);
     }
+    let kept = if keep {
+        targets.keep_unchanged(&plan.images)
+    } else {
+        0
+    };
     for (id, slot, config, target) in plan.images {
+        let image = slot_crc(&slot);
+        if kept & 1 << id != 0 {
+            if targets.images[usize::from(id) & 7] != image
+                && let Some(img) = open(vol.as_ref(), handle, &slot).await
+            {
+                // The removable medium changes; the target stays.
+                targets.change_medium(id, img);
+                log_info!("SCSI ID {}: medium changed to {}", id, Text(&slot.path));
+                targets.images[usize::from(id) & 7] = image;
+                #[cfg(feature = "rp2350")]
+                crate::web::note_image(id, &slot);
+            } else {
+                log_info!("SCSI ID {}: unchanged", id);
+            }
+            continue;
+        }
+        targets.images[usize::from(id) & 7] = image;
         #[cfg(feature = "rp2350")]
         crate::web::note_image(id, &slot);
         log_info!(

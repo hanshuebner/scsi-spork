@@ -24,6 +24,7 @@ mod console;
 mod dhcp;
 mod form;
 pub(crate) mod http;
+mod images;
 mod launch;
 pub(crate) mod mdns;
 pub(crate) mod net;
@@ -77,6 +78,35 @@ pub static GENERATION: AtomicU32 = AtomicU32::new(0);
 /// Differs on every power-up and restart (WEB-71): random bits of the
 /// ring oscillator, drawn at start-up.
 pub static BOOT_ID: AtomicU32 = AtomicU32::new(0);
+
+/// The web password over WiFi (WEB-32): set at start-up and by every
+/// save of the board configuration, so a new one applies at once.
+static WIFI_PASSWORD: CsCell<String<64>> = CsCell::new(String::new());
+
+/// Takes the board's `[web] password` for the WiFi link (WEB-32).
+pub fn set_wifi_password(board: &spork_config::board::BoardConfig) {
+    use spork_config::board::{Key, Val};
+    let pw = match board.get(Key::WebPassword) {
+        Some(Val::Str(s)) => s,
+        _ => &[][..],
+    };
+    WIFI_PASSWORD.with(|p| {
+        p.clear();
+        let _ = p.push_str(core::str::from_utf8(pw).unwrap_or(""));
+    });
+}
+
+/// A web password for the WiFi link is set (WEB-32).
+pub fn wifi_password_set() -> bool {
+    WIFI_PASSWORD.with(|p| !p.is_empty())
+}
+
+/// The request header carries the WiFi link's web password (WEB-32).
+pub fn wifi_authorized(head: &str) -> bool {
+    let mut pw = String::<64>::new();
+    WIFI_PASSWORD.with(|p| pw.clone_from(p));
+    !pw.is_empty() && spork_web::auth::authorized(head, pw.as_bytes())
+}
 
 /// Largest `spork.toml` (SCF-5) and largest piece of a log moved at once.
 pub const MAILBOX_BYTES: usize = 16 * 1024;
@@ -133,6 +163,22 @@ pub enum Job {
     /// The image candidates of the directories in the first `len`
     /// mailbox bytes, from entry `from` on (WEB-160).
     Images { len: usize, from: u32 },
+    /// The free space and the blank image being written (WEB-161,
+    /// WEB-163).
+    ImagesState,
+    /// Creates the blank image the first `len` mailbox bytes describe
+    /// (WEB-163).
+    CreateImage { len: usize },
+    /// Stops the blank image being written (WEB-163).
+    CancelImage,
+    /// Imports the board configuration in the first `len` mailbox bytes;
+    /// with `apply` it is saved (WEB-152, BCF-64).
+    BoardImport { len: usize, apply: bool },
+    /// Returns the board configuration to factory defaults and restarts
+    /// (WEB-152, BCF-70).
+    BoardReset,
+    /// Stores the card's WiFi settings on the board (WEB-151, BCF-32).
+    WifiFromCard,
     /// Removes `spork.toml`.
     ConfigDelete,
     /// Reloads settings and images as after a card insertion.
@@ -197,5 +243,6 @@ pub fn start(
     watchdog: Peri<'static, WATCHDOG>,
 ) {
     BOOT_ID.store(embassy_rp::clocks::RoscRng.next_u32(), Ordering::Relaxed);
+    set_wifi_password(crate::bcf::board());
     net::start(core1, usb, watchdog);
 }

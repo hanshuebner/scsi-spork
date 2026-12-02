@@ -36,7 +36,7 @@ pub const MTU: usize = 1514;
 
 /// Stack of core 1: interrupt handlers and the polls of its tasks, whose
 /// state lives in static task storage.
-const CORE1_STACK_BYTES: usize = 8 * 1024;
+const CORE1_STACK_BYTES: usize = 12 * 1024;
 static mut CORE1_STACK: CoreStack<CORE1_STACK_BYTES> = CoreStack::new();
 const FILL: u8 = 0xA5;
 

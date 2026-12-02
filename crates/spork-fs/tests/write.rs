@@ -721,3 +721,39 @@ fn fsck_accepts_changed_volumes() {
     }
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+/// WEB-161: the count in pieces agrees with the full scan, before and
+/// after files take clusters, and FSInfo gives FAT32's count at once.
+#[test]
+fn web_161_free_space_counted_in_pieces() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let cb = cluster_bytes(&mut card);
+        for round in 0..2 {
+            if round == 1 {
+                create(&mut card, "/", "BIG.BIN", 5 * cb).unwrap();
+            }
+            let vol = mount(&mut card);
+            let full = block_on(vol.free_clusters(&mut card)).unwrap();
+            let mut counter = spork_fs::FreeCounter::new();
+            let mut buf = [0u8; 1024];
+            let counted = loop {
+                match block_on(counter.step(&vol, &mut card, &mut buf)) {
+                    Ok(Some(n)) => break Some(n),
+                    Ok(None) => {}
+                    Err(Error::Unsupported) if vol.fs_type() == FsType::Fat12 => break None,
+                    Err(e) => panic!("{name}: {e:?}"),
+                }
+            };
+            if let Some(n) = counted {
+                assert_eq!(n, full, "{name} round {round}");
+            }
+            let mut sector = [0u8; 512];
+            let hint = block_on(spork_fs::FreeCounter::hint(&vol, &mut card, &mut sector)).unwrap();
+            if let Some(h) = hint {
+                assert_eq!(vol.fs_type(), FsType::Fat32);
+                assert!(h <= vol.clusters());
+            }
+        }
+    }
+}

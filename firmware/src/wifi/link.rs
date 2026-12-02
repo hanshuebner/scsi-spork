@@ -245,6 +245,14 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         settings,
         mut region,
     } = p;
+    // The slot of the next network exists before the chip starts, so a
+    // join request can start it (WEB-156).
+    let next = region.take(|| Join {
+        ssid: String::new(),
+        passphrase: String::new(),
+        security: WifiSecurity::Wpa2,
+    });
+    NEXT.with(|n| *n = Some(next));
     // Without a network or a web password the chip stays off until the
     // Board tab looks for networks or joins one (WEB-39, WEB-155).
     if settings.ssid.is_empty() || settings.web_password.is_empty() {
@@ -328,25 +336,17 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         net_runner.run().await;
     });
 
-    // Over WiFi the web interface needs its password (WEB-32).
-    if !settings.web_password.is_empty() {
-        for _ in 0..HTTP_WORKERS {
-            let b = region.take(Buffers::new);
-            let pw = Some(settings.web_password.as_bytes());
-            spawn_job(spawner, &mut region, || async move {
-                worker(stack, id, b, pw).await;
-            });
-        }
-        SERVING.store(true, Ordering::Relaxed);
+    // Over WiFi the web interface needs its password (WEB-32); the
+    // workers wait while none is set, and take a new one at once.
+    for _ in 0..HTTP_WORKERS {
+        let b = region.take(Buffers::new);
+        spawn_job(spawner, &mut region, || async move {
+            worker(stack, id, b, Some(b"")).await;
+        });
     }
+    SERVING.store(true, Ordering::Relaxed);
     let networks = region.take(Networks::new);
     NETWORKS.with(|n| *n = Some(networks));
-    let next = region.take(|| Join {
-        ssid: String::new(),
-        passphrase: String::new(),
-        security: WifiSecurity::Wpa2,
-    });
-    NEXT.with(|n| *n = Some(next));
     let mdns = super::mdns::Buffers::take(&mut region);
     spawn_job(spawner, &mut region, || async move {
         super::mdns::run(stack, id, settings, ip6, mdns).await;

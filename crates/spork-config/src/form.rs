@@ -890,6 +890,77 @@ pub fn hide_secrets(
     Ok(len)
 }
 
+/// The secrets of `spork.toml` (WEB-111).
+pub const CARD_SECRETS: [(&str, &str); 1] = [("wifi", "password")];
+
+/// Hides the passwords of the card configuration text `buf[..len]`
+/// (WEB-111): each one with a value becomes [`HIDDEN`]. With `reveal`
+/// set to the text of the file on the card, a [`HIDDEN`] value becomes
+/// that file's value again, or the key is removed when the file has
+/// none. The new length.
+pub fn hide_card_secrets(
+    buf: &mut [u8],
+    len: usize,
+    reveal: Option<&[u8]>,
+) -> Result<usize, OpError> {
+    let mut len = len;
+    for (table, key) in CARD_SECRETS {
+        let Some(line) = find_line(&buf[..len], table.as_bytes(), key.as_bytes()) else {
+            continue;
+        };
+        let current = place(&buf[..len], line).value;
+        let empty = matches!(current, b"\"\"" | b"''" | b"");
+        len = match reveal {
+            None if !empty && current != HIDDEN => {
+                toml_edit::set(buf, len, table, key, HIDDEN).map_err(|_| OpError::TooLong)?
+            }
+            Some(file) if current == HIDDEN => {
+                let stored = find_line(file, table.as_bytes(), key.as_bytes())
+                    .map(|l| place(file, l).value)
+                    .filter(|v| !v.is_empty());
+                match stored {
+                    Some(v) => {
+                        let mut tmp = [0u8; 160];
+                        let n = v.len().min(tmp.len());
+                        tmp[..n].copy_from_slice(&v[..n]);
+                        toml_edit::set(buf, len, table, key, &tmp[..n])
+                            .map_err(|_| OpError::TooLong)?
+                    }
+                    None => toml_edit::unset(buf, len, table, key),
+                }
+            }
+            _ => len,
+        };
+    }
+    Ok(len)
+}
+
+/// Hides the value of `WiFiPassword` lines of a `bluescsi.ini` text in
+/// place (WEB-111): the value becomes asterisks of the same length.
+pub fn hide_ini_secrets(text: &mut [u8]) {
+    let mut start = 0;
+    while start < text.len() {
+        let end = text[start..]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(text.len(), |i| start + i);
+        let line = &text[start..end];
+        let lead = line.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let key = b"wifipassword";
+        if line.len() >= lead + key.len() && line[lead..lead + key.len()].eq_ignore_ascii_case(key)
+        {
+            if let Some(sep) = line.iter().position(|&b| b == b'=' || b == b':') {
+                for b in &mut text[start + sep + 1..end] {
+                    if !matches!(*b, b'\r' | b' ' | b'\t') {
+                        *b = b'*';
+                    }
+                }
+            }
+        }
+        start = end + 1;
+    }
+}
+
 /// Checks the board configuration text in `buf` (WEB-126, BCF-12,
 /// BCF-41, BCF-46, BCF-49); `text` is the same text unparsed, for the
 /// places of the messages. `current` is the configuration in effect;
@@ -1294,6 +1365,32 @@ mod tests {
         );
         let n = hide_secrets(&mut buf, n, &BoardConfig::default(), true).unwrap();
         assert_eq!(&buf[..n], b"[wifi]\npassword = \"\"\n");
+    }
+
+    #[test]
+    fn web_111_card_passwords_never_leave_the_board() {
+        let file = "[wifi]\nssid = \"lab\"\npassword = \"s3cret!!\" # pw\n";
+        let mut buf = [0u8; 256];
+        buf[..file.len()].copy_from_slice(file.as_bytes());
+        let n = hide_card_secrets(&mut buf, file.len(), None).unwrap();
+        let shown = String::from_utf8(buf[..n].to_vec()).unwrap();
+        assert_eq!(
+            shown,
+            "[wifi]\nssid = \"lab\"\npassword = \"********\" # pw\n"
+        );
+        // Saving the shown text writes the file's value back, byte for byte.
+        let n = hide_card_secrets(&mut buf, n, Some(file.as_bytes())).unwrap();
+        assert_eq!(&buf[..n], file.as_bytes());
+        // A hidden value without one in the file is removed.
+        let n = hide_card_secrets(&mut buf, n, None).unwrap();
+        let n = hide_card_secrets(&mut buf, n, Some(b"[wifi]\nssid = \"lab\"\n")).unwrap();
+        assert_eq!(&buf[..n], b"[wifi]\nssid = \"lab\"\n");
+        let mut ini = *b"[SCSI]\nWiFiSSID=lab\nWiFiPassword = s3cret\r\nQuirks=1\n";
+        hide_ini_secrets(&mut ini);
+        assert_eq!(
+            &ini,
+            b"[SCSI]\nWiFiSSID=lab\nWiFiPassword = ******\r\nQuirks=1\n"
+        );
     }
 
     #[test]

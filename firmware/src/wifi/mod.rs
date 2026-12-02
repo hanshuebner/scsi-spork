@@ -102,7 +102,7 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
 }
 
 #[cfg(feature = "rp2350")]
-pub use link::{SCAN, SCANNED, SERVING, START, with_networks};
+pub use link::{SCAN, SCANNED, START, with_networks};
 
 /// The module has a WiFi chip (PLT-010).
 pub static MODULE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
@@ -146,17 +146,19 @@ pub fn link(board: &BoardConfig, hw: Hw) -> spork_config::board::WifiLink<'_> {
     })
 }
 
-/// Joins the board's network at once (WEB-156); false when the web
-/// interface does not listen on WiFi yet, so a restart starts it.
+/// Joins the board's network at once, starting the chip when it waits
+/// (WEB-156); false when WiFi has no buffer and chip at hand, so a
+/// restart starts it.
 #[cfg(feature = "rp2350")]
 pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
     use core::sync::atomic::Ordering;
     let Some(l) = board.wifi(hw) else {
         return false;
     };
-    if !SERVING.load(Ordering::Relaxed) {
+    if !READY.load(Ordering::Relaxed) {
         return false;
     }
+    START.signal(());
     fn text(b: &[u8]) -> &str {
         core::str::from_utf8(b).unwrap_or("")
     }

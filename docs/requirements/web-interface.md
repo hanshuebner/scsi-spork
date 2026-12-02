@@ -474,11 +474,13 @@ Hence:
     added, removed. Bus quirks (SCF-22) are shown disabled with the reason.
   - Each device panel shows its effective quirk set (SCF-25).
   - The page writes the shortest `quirks` array that gives the chosen set.
-- WEB-111: Passwords (`[wifi] password`, `[web] password`) are
+- WEB-111: Passwords (`[wifi] password`, `[web] password` of the board,
+  `[wifi] password` of `spork.toml`, `WiFiPassword` of `bluescsi.ini`) are
   write-only: the field says whether one is set, "change" opens a
   password input with a show button for a new one, and "clear" removes
   it. The board never sends a stored password: its texts show
-  `"********"` in its place, and a new password goes to the board as an
+  `"********"` in its place, the text view too, and saving a text with
+  `"********"` keeps the stored value, and a new password goes to the board as an
   operation that its answers hide as well (BCF-62).
 - WEB-112: Unknown tables and keys in the file (SCF-10) are listed in
   their scope with line number and the closest known name, with actions
@@ -625,13 +627,16 @@ Hence:
   card's value and a note "overridden by spork.toml line N"; a card WiFi
   setting in use (BCF-32) is shown with "from the SD card" and an action
   "Store on the board" that runs `:wifi-from-card`.
-- WEB-152: Import, export and reset: "Export to SD card" (with a
-  checkbox for passwords, BCF-62), "Import from SD card" (BCF-63, BCF-64,
-  with the result of BCF-65 shown in the page), "Download" of the board
-  configuration as `spork-board.toml` (without passwords), and "Reset
-  board configuration" (BCF-70) after a confirmation that names what is
-  lost. Export and import are disabled without a card or while a RAW
-  mapping is presented (CFG-111).
+- WEB-152: Import, export and reset: "Download" of the board
+  configuration as `spork-board.toml` (without passwords); "Import" of a
+  `spork-board.toml` the browser uploads: the board checks it by BCF-64
+  and the page shows the report of BCF-65 (each key applied, each entry
+  rejected with its message), and the import applies and is saved
+  after a confirmation; and "Reset to factory defaults" (BCF-70, BCF-71)
+  after a confirmation that names what is lost: the old configuration
+  goes to `spork-board.old` on a writable card, the board restarts and
+  the page reconnects by itself (WEB-62). Export to and import from the
+  card stay on the console (BCF-82).
 - WEB-153: SD card passthrough section of the Board tab: the switch `[passthrough]
   enabled`, the ID and read-only. Turning it on asks for confirmation:
   "A card without image files will be presented to the host as one disk.
@@ -654,17 +659,19 @@ Hence:
   with a show button, the security setting (`[wifi] security`) preset
   from the scanned security: WPA3 or WPA3/WPA2 as announced, otherwise
   WPA2 for a protected network. "Connect" saves `[wifi] ssid`,
-  `password` and `security` (BCF-21). While the board serves the page
-  over WiFi with its web password from start-up, the board then joins
-  the new network at once; otherwise it restarts with WiFi on and the
-  page reconnects over USB by itself (WEB-62). The section then shows
+  `password` and `security` (BCF-21), and the board joins the new
+  network at once, starting the WiFi chip when it waits (WEB-39); only
+  a board whose RAM disk holds the WiFi buffer restarts with WiFi on,
+  and the page reconnects over USB by itself (WEB-62). The section then shows
   the outcome: joined with address and URLs, or the reason in plain
   words (wrong password or security setting, network not found, no
   address from DHCP within 30 s), with the settings kept for correction.
 - WEB-157: Without a `[web] password` the connect dialog asks for one
   too, with the explanation "Over WiFi the web interface asks for this
   password; any user name works. Over USB it needs none." It is saved
-  with the network; WiFi starts only with both set (WEB-32).
+  with the network and applies at once: the web server on WiFi answers
+  from then on (WEB-32), and a changed web password replaces the old
+  one at once.
 
 ## 19. Images
 
@@ -679,13 +686,18 @@ Hence:
   device type, with a "show all" switch, their size, and a mark on files
   another ID uses. Picking writes `image`; the list picker writes
   `images` in the chosen order; the directory picker writes `image-dir`.
-  It shows the card's free space.
+  It shows the card's free space: the FAT32 FSInfo count where it is
+  valid, else a count of the FAT or the exFAT allocation bitmap that
+  runs between SCSI commands in pieces of at most 5 ms and shows
+  "counting…" until it is done; it is kept for later picks, lowered by
+  each blank image and counted again after a card change or a save.
 - WEB-162: A device panel notes when a file name on the card assigns an
   image to its ID by discovery ("HD3_512.hda is used for ID 3 by its
   name") and when a picked file's name implies another ID, type or block
   size.
 - WEB-163: Create blank image, from the picker: file name and size with
-  unit. The firmware creates the file by CFG-100 and CFG-101 rules (zero
+  unit, the name preset from the panel's type, ID and block size and
+  what a typed name implies shown beside it (WEB-162). The firmware creates the file by CFG-100 and CFG-101 rules (zero
   filled, contiguous where possible, refused when the file exists, the
   name has 5 characters or fewer, or the card lacks the space), writing
   between SCSI commands in pieces of at most 5 ms of card time (WEB-3).
