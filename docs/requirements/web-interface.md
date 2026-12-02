@@ -2,13 +2,21 @@
 
 One web application configures and manages the device. The device serves it
 over two links, a USB network link and WiFi, so it works in every browser
-without software installed on the computer.
+without software installed on the computer. It edits both the card
+configuration (`spork.toml`, `configuration-files.md`) and the board
+configuration (`board-configuration.md`).
 
 ## 1. Scope
 
-- WEB-1: The web interface and the USB network link are RP2350 features
-  (Pico 2, Pico 2 W, the scsi-spork board, Ultra). RP2040 builds keep the USB
-  console and USB mass storage and have no web interface.
+- WEB-1: The web interface and the USB network link are built first for
+  the RP2350 (Pico 2, Pico 2 W, the scsi-spork board, Ultra). RP2040
+  builds (Pico, Pico W) get them later: the RP2040's 264 KiB of RAM has to
+  hold the network stack, the HTTP workers and their buffers beside the
+  SCSI transfer buffers, the SD card buffers and the RAM disk (BCF-41), and
+  the 2 MiB flash of the Pico has to hold the gzipped application
+  (WEB-10). Until then RP2040 builds offer the USB console with the board
+  configuration commands (BCF-80 to BCF-83), USB mass storage, and the
+  card-reader fallback (WEB-50, WEB-51).
 - WEB-2: The web interface shall offer status, configuration editing, image
   file management (list, upload, download, delete, create blank), log view,
   trace control and download, initiator job control, and firmware update.
@@ -26,20 +34,21 @@ without software installed on the computer.
 - WEB-11: The application talks to the firmware through a JSON API over
   HTTP. The API is the same on every link and is documented with the
   firmware.
-- WEB-12: Configuration editing works on `spork.toml` in place through the
-  format-preserving editor of SCF-41: comments, key order, blank lines and
-  unknown keys survive an edit. With only `bluescsi.ini` on the card, the
+- WEB-12: Configuration editing works on `spork.toml` and on the board
+  configuration in place through the format-preserving editor of SCF-41:
+  comments, key order, blank lines and unknown keys survive an edit. With only `bluescsi.ini` on the card, the
   application shows the converted configuration read-only and offers the
   conversion of SCF-4 before the first edit.
 - WEB-13: The editor shows each SCSI ID with its effective settings and
-  where each value comes from (configuration table, image file name,
-  preset, default; WEB-102), and validates input with the parser and
+  where each value comes from (board configuration, card configuration
+  table, image file name, preset, default; WEB-102), and validates input with the parser and
   validator of `spork-config` running in the firmware (WEB-101), so the
   editor and the firmware accept the same files. The card-reader fallback
   (WEB-51) validates as OQ-WEB-11 decides.
-- WEB-14: A saved configuration takes effect the same way as a change made
-  over USB mass storage (CFG- reload rules), limited to the targets it
-  changes (WEB-132); the application states which changes need a
+- WEB-14: A saved card configuration takes effect the same way as a change
+  made over USB mass storage (CFG- reload rules), limited to the targets it
+  changes (WEB-132); a saved board configuration takes effect by the class
+  of each changed key (WEB-131); the application states which changes need a
   renegotiation or a restart and offers the restart (WEB-131, WEB-134).
 - WEB-15: The application works in current Firefox, Chrome, Edge and
   Safari, on desktop and mobile.
@@ -64,20 +73,20 @@ without software installed on the computer.
   one address and announces no router and no DNS server, so the computer's
   other connections keep their routes and name resolution.
 - WEB-23: The device address on the link is fixed: by default `10.83.0.1`
-  with the computer at `10.83.0.2` (/24), configurable with
-  `[web] usb-address`. The fixed address is the documented fallback for
+  with the computer at `10.83.0.2` (/24), configurable with the board key
+  `[web] usb-address` (BCF-21). The fixed address is the documented fallback for
   finding the device.
 - WEB-24: The USB link needs no password: whoever can plug in the cable
   has the SD card in reach.
 
 ## 4. WiFi link
 
-- WEB-30: In station mode (`[wifi] ssid` set) the device obtains its address by
+- WEB-30: In station mode (an effective `[wifi] ssid`, BCF-32) the device obtains its address by
   DHCP and sends its host name with the request (DHCP option 12), so routers
   list it by name. `[web] wifi-address`, `wifi-netmask` and `wifi-gateway` set a
   static address instead.
 - WEB-31: Access-point mode for first-time setup: with no `[wifi] ssid`
-  configured, and on request from the console or the application, the
+  configured (BCF-32), and on request from the console or the application, the
   device opens its own network named `spork-XXXX` (XXXX from WEB-41) with
   the device at `10.84.0.1`. Its DNS server answers every name with the
   device address, so the operating system's captive-portal check opens the
@@ -118,14 +127,8 @@ without software installed on the computer.
 
 ## 6. Configuration keys
 
-Keys of the `[web]` table (SCF-11):
-
-| Key | Type | Default | Meaning |
-|---|---|---|---|
-| `hostname` | string ≤ 32, letters, digits, `-` | `"spork"` | mDNS and DHCP host name (WEB-30, WEB-40) |
-| `usb-address` | IPv4 address | `"10.83.0.1"` | Device address on the USB link; the computer gets the next address in the /24 (WEB-23) |
-| `password` | string ≤ 64 | empty | Password for the web interface over WiFi; empty turns the WiFi server off (WEB-32) |
-| `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 address | empty | Static WiFi address; all three or none (WEB-30) |
+The keys of `[web]` and `[wifi]` are board configuration; their table is
+BCF-21.
 
 ## 7. Card reader fallback
 
@@ -136,8 +139,9 @@ Keys of the `[web]` table (SCF-11):
   application reads the card through the browser's folder picker, offers
   the same editor, and saves by downloading the new `spork.toml` for the
   user to copy to the card. In browsers with the File System Access API it
-  writes the file on the card directly. Both write `spork.toml` only
-  (SCF-3).
+  writes the file on the card directly. Both write `spork.toml` and, for
+  the board configuration, `spork-board-import.toml` (BCF-66), and no
+  other file (SCF-3).
 
 ## 8. Design constraints
 
@@ -152,8 +156,8 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   configuration model (WEB-102). Labels, help texts and layout live in the
   page and the schema, both served gzipped from flash, so the firmware's
   RAM use per request does not grow with the form.
-- WEB-56: The firmware parses, edits and validates `spork.toml` with
-  `spork-config` (SCF-40, SCF-41) and is the only parser the device-served
+- WEB-56: The firmware parses, edits and validates `spork.toml` and the
+  board configuration with `spork-config` (SCF-40, SCF-41, BCF-10) and is the only parser the device-served
   page uses. Each response that needs the parser or the card is built on
   core 0 within the 16 KiB mailbox; the model is served one scope at a
   time (WEB-102) when the whole does not fit.
@@ -202,8 +206,9 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   - Status replaces the card panel with "No SD card" and lists what the
     board still answers (WEB-81), or says "The board answers no SCSI ID
     until a card is inserted".
-  - Configuration says "No SD card: the configuration is stored on the
-    card", keeps unsaved edits, and disables Save and Apply.
+  - Configuration says "No SD card: the card configuration is stored on
+    the card" above the card group, keeps its unsaved edits, and disables
+    its Save and Apply; the board group (WEB-103) stays editable.
   - The image picker (WEB-161) is empty; the log tab shows the RAM log and
     says that `log.txt` needs a card.
   - On insertion the page reloads status, configuration and images by
@@ -222,10 +227,12 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
     initiator job's state;
   - the initiator IDs seen selecting since power-up: "Hosts seen on the
     bus: ID 7.";
-  - bus resets since power-up, the configuration source (`spork.toml`,
-    `bluescsi.ini` converted in RAM, built-in defaults) and the number of
-    configuration messages of the last load (SCF-10) with a link to the
-    Configuration tab.
+  - bus resets since power-up, the card configuration source
+    (`spork.toml`, `bluescsi.ini` converted in RAM, built-in defaults) and
+    the number of configuration messages of the last load (SCF-10) with a
+    link to the Configuration tab;
+  - the board configuration: RAM disk, SD card passthrough on or off,
+    messages of the last load (BCF-91), with a link to the board group.
 - WEB-81: The table "Devices on the SCSI bus" has one row per SCSI ID the
   board answers, in ascending ID order. Columns:
   - ID;
@@ -241,14 +248,16 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   - Activity (WEB-84).
 - WEB-82: The Medium column names the image by its path on the card, the
   directory part dimmed, and states special cases in words:
-  - RAW fallback (CFG-110): "Whole SD card (no image files found)";
+  - passthrough (CFG-110): "Whole SD card (passthrough, no image files
+    found)";
   - `RAW:` range: "SD card sectors A to B";
-  - RAM disk (WEB-150): "RAM disk, contents lost at power-off";
+  - RAM disk (BCF-40): "RAM disk, contents lost at power-off";
   - image list or image directory: the current file and "2 of 3";
   - removable device without medium: "No medium (ejected)";
   - a read-only image file: a "read-only" tag.
   A second line says where the image came from: "configured in
-  spork.toml", "found by its file name", "from bluescsi.ini".
+  spork.toml", "found by its file name", "from bluescsi.ini", "board
+  configuration".
 - WEB-83: Transfer is shown per initiator that has negotiated with the
   target: "asynchronous", or "synchronous, 10.0 MB/s" with period in ns
   and offset as detail, and "wide" for 16-bit transfers; before any
@@ -261,10 +270,14 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   snapshot.
 - WEB-85: Below the table one line lists the IDs the board does not
   answer, with the host IDs of WEB-80 marked: "Not used: 0, 2, 5, 6
-  (7: host)".
+  (7: host)". When CFG-110 leaves the card off the bus, a panel above the
+  table says "No images found on the SD card. The card is not presented
+  on the SCSI bus because SD card passthrough is off.", lists the names
+  looked for (CFG-110) and links to the passthrough setting (WEB-153).
 - WEB-86: Diagnostic details (chip and clock, free stack of both cores,
-  slot check counters, request counters, link addresses) sit in a
-  collapsed "Details" section of the Status tab.
+  slot check counters, request counters, link addresses, the board
+  configuration's save count, BCF-6) sit in a collapsed "Details" section
+  of the Status tab.
 
 ## 12. Configuration: schema and model
 
@@ -272,36 +285,50 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   configuration schema, `GET /api/config/schema`. The schema is generated
   at build time from the key tables of `spork-config`; a test checks that
   the schema, the parser and `docs/configuration.md` list the same tables
-  and keys. Per key it holds: tables it is allowed in, name, label,
+  and keys. Per key it holds: where it is stored (card, board, or board
+  default with card override; BCF-21, BCF-22), tables it is allowed in,
+  name, label,
   one-line help, value type, unit, enumeration names, range or length,
   character set, built-in default, the device types it applies to, its
   apply class (WEB-131) and whether it is an advanced setting. Gzipped, it
   is at most 8 KiB.
-- WEB-101: Every view of the Configuration tab works on one working copy
-  of `spork.toml` held by the page. The firmware applies edits to it,
-  checks it and computes its model (WEB-115, WEB-126); the page renders.
-- WEB-102: The model of a working copy, per scope (`[system]`,
-  `[defaults]`, each SCSI ID, `[wifi]`, `[web]`, `[initiator]`,
-  `[timing]`): for each key the configured value and its line, the
+- WEB-101: The Configuration tab works on two working copies held by the
+  page: one of `spork.toml` and one of the board configuration. The
+  firmware applies edits to them, checks them and computes their model
+  (WEB-115, WEB-126); the page renders.
+- WEB-102: The model of the working copies, per scope (card: `[system]`,
+  `[defaults]`, each SCSI ID, `[initiator]`, `[timing]`; board:
+  `[ramdisk]`, `[passthrough]`, `[web]`, `[wifi]`, `[board]`, board
+  `[system]`): for each key the configured value and its line, the
   effective value, and the effective value's source: built-in default,
-  system preset (named), device preset (named), `[system]`, `[defaults]`,
-  `[device.<id>]`, image file name, image content (VHD footer, cue sheet),
-  or a `bluescsi.ini` line. Sources from image names and contents refer to
+  board configuration, system preset (named), device preset (named),
+  `[system]`, `[defaults]`, `[device.<id>]`, image file name, image
+  content (VHD footer, cue sheet), or a `bluescsi.ini` line (BCF-34). Sources from image names and contents refer to
   the files on the card at the time of the request.
 
 ## 13. Configuration: form
 
-- WEB-103: Sections of the form, in this order: Devices, Defaults for all
-  devices, System, Quirks, Network (`[wifi]`, `[web]`), Initiator, Timing.
-  Timing and the advanced keys of every section are collapsed by default.
+- WEB-103: The form has two groups, each with its own header, save state
+  and actions:
+  - "SD card (spork.toml)": Devices, Defaults for all devices, System,
+    Quirks, Initiator, Timing;
+  - "Board (stored on this board)": RAM disk, SD card passthrough, Network
+    (`[web]`, `[wifi]`), Board settings (`[board]` and the board defaults
+    of BCF-22), Import, export and reset (WEB-152).
+
+  The group header says where the settings are stored and that board
+  settings stay when the card is changed. Timing and the advanced keys of
+  every section are collapsed by default.
 - WEB-104: Devices holds one panel per SCSI ID from 0 to the board's
   highest ID. The panel's header shows the ID and its state: not used,
-  configured, found by file name, RAM disk, RAW fallback. Its fields:
+  configured, found by file name, RAM disk (board), whole SD card
+  (passthrough). Its fields:
   - image source: none, one image (`image`), an ordered list (`images`),
-    an image directory (`image-dir`), the RAM disk with its size
-    (WEB-150), an SD card range (`RAW:` with start and end sector); an
-    image found by its file name is shown read-only with an action that
-    writes it as `image`;
+    an image directory (`image-dir`), an SD card range (`RAW:` with start
+    and end sector); an image found by its file name is shown read-only
+    with an action that writes it as `image`. At the RAM disk's ID the
+    image source reads "RAM disk (board configuration)" with a link to the
+    RAM disk section, and the other device keys stay editable (BCF-33);
   - device type and device preset, the preset list filtered by type;
   - identity: vendor (8 characters), product (16), revision (4), serial;
   - block size, `max-sync-speed`, quirks (WEB-110);
@@ -319,7 +346,7 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
 - WEB-107: Each field shows the effective value. A value set in the scope
   is shown as set, with an action that removes the key; an inherited
   value is shown as a placeholder with its source ("from preset
-  mac-plus", "built-in default", "from the file name"). A value converted
+  mac-plus", "built-in default", "from the file name", "board"). A value converted
   from `bluescsi.ini` shows the original line.
 - WEB-108: The header of each device panel shows the effective device as
   the Status tab would after an apply (type, identity, image), marked
@@ -356,14 +383,16 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   - values are written as strings in quotes, names in lower case, sizes
     and durations as strings with the unit the user chose.
 - WEB-116: Every read and write of `spork.toml` carries the file's
-  revision (CRC-32 of its content). A write against another revision is
+  revision (CRC-32 of its content); every read and write of the board
+  configuration carries its sequence number (BCF-2). A write against another revision is
   refused; the page then offers to load the file from the card and apply
   its pending operations again, listing the ones that do not apply to it.
 - WEB-117: The tab bar shows the number of unsaved changes on the
-  Configuration tab. Switching tabs keeps them; leaving the page with
+  Configuration tab, and each group header its own. Switching tabs keeps them; leaving the page with
   unsaved changes asks first; Discard returns to the file on the card.
-- WEB-120: The text view ("Edit as text") shows the working copy as
-  `spork.toml` text. Form and text view edit the same working copy:
+- WEB-120: The text view ("Edit as text") of each group shows its working
+  copy as text: `spork.toml`, or the board configuration in
+  `spork-board.toml` syntax with secrets hidden. Form and text view edit the same working copy:
   switching to text shows the form's edits; switching back parses the
   text and the form shows what parsed, with the messages of WEB-127.
 - WEB-121: The text view lists the messages of the working copy with line
@@ -379,8 +408,10 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   parser messages (SCF-10, SCF-40) and these conditions across keys:
   conflicting status or sense quirks (SCF-23); bus quirks in a device
   table (SCF-22); an image path, image list entry or image directory that
-  is missing on the card; one image file at two IDs; more than one RAM
-  disk (WEB-150); a block size outside the supported range or one that
+  is missing on the card; one image file at two IDs; a card image for the
+  RAM disk's ID (BCF-33); RAM disk and passthrough on one ID (BCF-46); a
+  RAM disk size above the buffer (BCF-41); board tables in `spork.toml`
+  (BCF-30); a block size outside the supported range or one that
   does not divide the image size; in initiator mode, a device at the
   initiator ID; an incomplete static WiFi address (WEB-30). Each message
   has a severity (error: the firmware ignores the value; warning: the
@@ -397,20 +428,21 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
 
 ## 16. Configuration: saving and applying
 
-- WEB-130: Actions: Save, Save and apply, Discard. Saving writes
-  `spork.new`, removes `spork.toml` and renames `spork.new` to
+- WEB-130: Actions per group: Save, Save and apply, Discard. The board
+  group saves to flash (BCF-4) and needs no card. Saving the card group
+  writes `spork.new`, removes `spork.toml` and renames `spork.new` to
   `spork.toml`, so a power loss or card removal leaves the old or the new
   content. At (re)initialization a `spork.new` without a `spork.toml` is
   renamed first; a `spork.new` beside a `spork.toml` is removed.
 - WEB-131: Each key has an apply class in the schema:
   - applies on apply: images, device type, identity, quirks, block size,
-    delays, parity, unit attention, logging, LED and the other keys read
-    when targets are set up;
+    delays, parity, unit attention, logging, LED, `[ramdisk]`,
+    `[passthrough]` and the other keys read when targets are set up;
   - applies at the next negotiation: `max-sync-speed`, `max-bus-width`;
     the host renegotiates after its next bus reset;
   - needs a restart: `speed-grade`, `phy-mode`, `init-pre-delay`,
     `init-post-delay`, `[timing]`, `[initiator]`, the USB mass-storage
-    keys (PLT-103), `[web]`, `[wifi]`.
+    keys (PLT-103), `[web]`, `[wifi]`, `[board] reset-sensing`.
   Before saving the page lists the changed keys grouped by class; after
   saving it says per class what happened: "applied", "takes effect when
   the host negotiates again, usually after its next bus reset", "restart
@@ -446,27 +478,31 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   and the firmware version that wrote it.
 - WEB-143: The application never writes or removes `bluescsi.ini` (SCF-3).
 
-## 18. RAM disk
+## 18. Board configuration
 
-- WEB-150: The RAM disk is an image source of one SCSI ID:
-  `image = "RAM:"` or `image = "RAM:<size>"` in `[device.<id>]`
-  (OQ-WEB-8).
-  - Without such a key there is no RAM disk; the built-in defaults have
-    none.
-  - Size: by default and at most the board's RAM disk buffer (128 KiB on
-    the RP2350, 64 KiB on the RP2040), a multiple of the block size;
-    larger values are reported and the maximum is used.
-  - Device type fixed or removable; other types are reported and fixed is
-    used. Device keys (identity, block size, quirks) apply as for any
-    image.
-  - At most one RAM disk; a second `RAM:` is reported and ignored.
-  - The contents start as zeros at power-up and are kept across card
-    removal, insertion and apply as long as its ID, size and block size
-    stay; the RAM disk keeps answering while the card is out.
-  - It is not an image for the RAW fallback (CFG-110).
-  - The key works on the RP2040 and the RP2350; in the form it is the
-    image source "RAM disk" with its size (WEB-104), on the Status tab the
-    medium "RAM disk, contents lost at power-off" (WEB-82).
+- WEB-150: RAM disk section: an on/off switch, the SCSI ID (a list of
+  0 to N−1 that marks IDs the card configuration or a file name uses),
+  size with unit (default and maximum the board's buffer, BCF-41), type
+  (fixed, removable) and block size. It writes `[ramdisk]` (BCF-21). The
+  Status tab shows it as the medium "RAM disk, contents lost at power-off"
+  (WEB-82). The section works without a card.
+- WEB-151: Each board key shows its effective value and source (BCF-34).
+  A board default that the card overrides (BCF-31) is shown with the
+  card's value and a note "overridden by spork.toml line N"; a card WiFi
+  setting in use (BCF-32) is shown with "from the SD card" and an action
+  "Store on the board" that runs `:wifi-from-card`.
+- WEB-152: Import, export and reset: "Export to SD card" (with a
+  checkbox for passwords, BCF-62), "Import from SD card" (BCF-63, BCF-64,
+  with the result of BCF-65 shown in the page), "Download" of the board
+  configuration as `spork-board.toml` (without passwords), and "Reset
+  board configuration" (BCF-70) after a confirmation that names what is
+  lost. Export and import are disabled without a card or while a RAW
+  mapping is presented (CFG-111).
+- WEB-153: SD card passthrough section: the switch `[passthrough]
+  enabled`, the ID and read-only. Turning it on asks for confirmation:
+  "A card without image files will be presented to the host as one disk.
+  The host can then overwrite everything on the card." The section shows
+  whether the card in the slot currently has images.
 
 ## 19. Images
 

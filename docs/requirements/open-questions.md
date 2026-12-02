@@ -229,13 +229,11 @@ Questions raised while implementing, with the source that resolved them.
 - OQ-WEB-6 (WEB-45): resolved: the composite device carries a small
   read-only "launch" drive with `OPEN-SPORK.html` (WEB-45), so users open
   the page from a file on a drive that appears by itself.
-- OQ-WEB-8 (WEB-150): how the RAM disk is configured. The current firmware
-  always presents a RAM disk at ID 3 (128 KiB on the RP2350, 64 KiB on the
-  RP2040) and skips a card image at that ID; the hardware-in-the-loop
-  suite uses it. Options: an image source `image = "RAM:"` in a device
-  table, which brings identity, quirks and block size of the ID along; or
-  `[system]` keys for ID and size. Recommended: `image = "RAM:"`, no RAM
-  disk by default, and the lab card's `spork.toml` configures it at ID 3.
+- OQ-WEB-8 (WEB-150, BCF-40): how the RAM disk is configured. Resolved by
+  the product owner (2026-12-02): the RAM disk is board configuration
+  (`[ramdisk]`, BCF-40 to BCF-44), off by default, with the card's device
+  keys for its ID applying to it (BCF-33). The hardware-in-the-loop rig
+  sets it at ID 3 through the USB console (TST-7).
 - OQ-WEB-9 (WEB-74, PLT-058): the card slot is checked every 5 s while
   the bus is free, so the page learns of a removal up to 5 s late. A
   status read (CMD13) takes well under a millisecond. Recommended: check

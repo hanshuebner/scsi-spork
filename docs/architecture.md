@@ -6,7 +6,7 @@
 |---|---|---|
 | `crates/scsi-core` | `no_std`, host and MCU | Protocol vocabulary: status codes, sense data, CDB decoding, messages, INQUIRY data, mode page framing |
 | `crates/scsi-target` | `no_std`, host and MCU | Target engine: phase sequencing above the PHY, message handling, per-initiator sense and unit attention, reservations, diagnostics, the MODE SENSE/SELECT framework, dispatch to logical units; a scripted initiator and random commands for host tests (feature `mock`) |
-| `crates/spork-config` | `no_std`, host and MCU | `bluescsi.ini` parsing, settings with presets, INQUIRY identity strings, image naming and discovery |
+| `crates/spork-config` | `no_std`, host and MCU | `spork.toml` and `bluescsi.ini` parsing, settings with presets, INQUIRY identity strings, image naming and discovery; the board configuration (`spork-board.toml` syntax, BCF-) is planned here |
 | `crates/spork-disk` | `no_std`, host and MCU | Direct-access personality (fixed, removable, floppy, MO, Zip) over the `ImageStore` trait; geometry, VHD footer validation, Mac image check |
 | `crates/spork-cdrom` | `no_std`, host and MCU | CD-ROM personality over the `CdFiles` of a disc: cue sheet parsing and track layout, user-data and raw reads, TOC, disc and track information, the CD audio play state, tray and media events, CD mode pages |
 | `crates/spork-fs` | `no_std`, host and MCU | FAT12/16/32 and exFAT on a `BlockDevice`: MBR/GPT partitions, directories in on-disk order with long names, files mapped to extents, files that grow, are cut and renamed; the discovery `Fs`, the `ImageStore`s for files and raw sector ranges, tape image files and folder tapes |
@@ -70,6 +70,11 @@ every reload, and serves jobs from core 1 (log, `log.txt`, `spork.toml`
 read, write and remove, reload) through a channel and a 16 KiB mailbox at
 the moments the main loop checks the slot, while the bus is free. Lines
 for the text log reach core 0 through a second channel.
+
+The board configuration (`docs/requirements/board-configuration.md`) lives
+in the last two sectors of the flash (BCF-1). Core 0 reads it at start-up
+before the card configuration and writes it, one sector per save, while
+the bus is free (BCF-4, BCF-7).
 
 ## Building
 

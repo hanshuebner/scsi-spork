@@ -14,10 +14,20 @@ lists the `spork.toml` names, value types and the mapping (SCF-30).
 | `[system]` | System preset, quirks, bus settings, delays, logging, LED, USB, image directories |
 | `[defaults]` | Device keys for every ID |
 | `[device.<id>]` | One SCSI ID, decimal 0–15; `[device.<id>.lun.0]` is the same table |
-| `[wifi]` | Network, passphrase, security, MAC address |
-| `[web]` | `hostname`, `usb-address`, `password`, `wifi-address`, `wifi-netmask`, `wifi-gateway` |
+| `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) |
 | `[initiator]` | Initiator mode |
 | `[timing]` | Custom speed grade: the `[settings]` keys of `bluescsi_timings.ini`, its other sections as `[timing.pll]`, `[timing.scsi]`, `[timing.scsi-20]`, `[timing.scsi-10]`, `[timing.scsi-5]`, `[timing.sdio]`, `[timing.audio]`; names in kebab case |
+
+`[web]`, `[ramdisk]`, `[passthrough]` and `[board]` are board
+configuration: they are stored in the board's flash, not on the card
+(`requirements/board-configuration.md`), and are edited in the web
+interface, with the console's `:set` command or through
+`spork-board-import.toml` on the card (BCF-63). On the card they are
+reported and ignored (BCF-30). The board also holds defaults for
+`[system]` keys that describe the board (`invert-status-led`,
+`disable-status-led`, `sca-model-led-enable`, `debug`, `speed-grade`,
+`disable-i2c`, `enable-front-panel`, `enable-usb-mass-storage`); the card's
+value wins when it sets one (BCF-31).
 
 Settings apply in the order of CFG-010: built-in defaults, the preset of
 `[system] system`, the other `[system]` keys, `[defaults]`, the device

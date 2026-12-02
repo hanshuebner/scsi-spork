@@ -231,7 +231,7 @@ lands.
      across targets (CDR-50); Toolbox commands D0h–DAh (CDR-59);
      removable, MO, floppy and SASI personalities.
 7. **USB** mass storage and console; firmware update from SD.
-8. **Web interface** (WEB-, RP2350 only) on core 1: the USB network link
+8. **Web interface** (WEB-, RP2350 first, WEB-1) on core 1: the USB network link
    and HTTP server first, on the design the USB network spike confirmed
    (`docs/research/usb-network-spike.md`); then WiFi with DaynaPORT
    emulation (NET-), station and access-point mode.
@@ -255,9 +255,18 @@ lands.
         words, transfer per initiator, activity counters (WEB-80 to
         WEB-86; OQ-WEB-10 for per-initiator agreements in the target
         core).
-     3. RAM disk as `image = "RAM:"`, off by default; the lab card's
-        `spork.toml` enables it at ID 3 for the HIL suite (WEB-150,
-        OQ-WEB-8).
+     3. Board configuration (BCF-): the flash store with two copies
+        (BCF-1 to BCF-7), the `spork-board.toml` format and keys
+        (BCF-10 to BCF-22), precedence against the card (BCF-30 to
+        BCF-34), console line commands (BCF-80 to BCF-83); the RAM disk
+        moves from the built-in ID 3 to `[ramdisk]` (BCF-40 to BCF-44)
+        and the HIL runner sets it over the console (TST-7); SD card
+        passthrough and the changed RAW fallback (BCF-45 to BCF-47,
+        CFG-110, CFG-111; the test `cfg_110_raw_fallback_unless_initiator`
+        gains the passthrough setting); `[web]` and `[wifi]` from the
+        board (BCF-50 to BCF-53, NET-3); export, import and reset
+        (BCF-60 to BCF-71). The RP2040 builds get the same store and
+        console commands.
      4. `spork-config`: format-preserving edit operations (SCF-41,
         WEB-115), the model with value sources (WEB-102), the cross-key
         checks (WEB-126), the schema generated from the key tables
@@ -265,16 +274,22 @@ lands.
      5. Firmware endpoints: schema, model, check, edit, save with
         revision and `spork.new` (WEB-116, WEB-130), apply limited to
         changed targets (WEB-132), restart (WEB-134).
-     6. The form, quirks editor, text view and validation display
-        (WEB-103 to WEB-129), apply classes (WEB-131), source-file cases
-        (WEB-140 to WEB-143).
+     6. The form with its card and board groups, quirks editor, text view
+        and validation display (WEB-103 to WEB-129), apply classes
+        (WEB-131), source-file cases (WEB-140 to WEB-143), the board
+        sections (WEB-150 to WEB-153).
      7. Images: listing, picker, discovery notes, blank image creation in
         pieces (WEB-160 to WEB-163).
-   - Open: `[web]` keys, eight listening sockets (WEB-16), the
+   - Open: eight listening sockets (WEB-16), the
      application on the card (WEB-50, OQ-WEB-11), the Linux link on the
      lab PC (`docs/testing/web-interface.md`).
    - Later: upload, download, rename and removal of files, firmware
      update, trace and initiator job control (WEB-170 to WEB-173).
+   - Later: the web interface and USB network link on RP2040 builds
+     (WEB-1): measure the RAM the network stack, HTTP workers and buffers
+     need beside the SCSI and SD buffers and the RAM disk, then fit them
+     (fewer workers, smaller buffers, a smaller RAM disk while the link is
+     up).
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,

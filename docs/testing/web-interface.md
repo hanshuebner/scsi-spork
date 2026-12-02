@@ -2,7 +2,7 @@
 
 The RP2350 firmware (Pico 2 on the v2 Desktop board) serves a status,
 log and configuration page over a USB network link (WEB-1). RP2040
-builds have no web interface.
+builds have no web interface yet (WEB-1).
 
 ## Setup
 
