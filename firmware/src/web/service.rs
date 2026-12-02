@@ -480,9 +480,10 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         Job::BoardCheck { len } => {
             on_idle_stack(Some("Web board check"), || super::form::check(mb, len))
         }
-        Job::BoardSave { len, rev } => {
-            let (done, reload) =
-                on_idle_stack(Some("Web board save"), || super::form::save(mb, len, rev));
+        Job::BoardSave { len, rev, join } => {
+            let (done, reload) = on_idle_stack(Some("Web board save"), || {
+                super::form::save(mb, len, rev, join)
+            });
             if reload {
                 local().after_reload = Some(done);
                 return true;

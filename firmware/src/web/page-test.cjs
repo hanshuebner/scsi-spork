@@ -192,6 +192,38 @@ test("web_121_text_view_marks_lines", () => {
   assert.match(page.messageList(b.messages, true), /<a data-line="7" data-col="12">line 7: \[web\] hostname/);
 });
 
+test("web_154_wifi_state_in_words", () => {
+  const model = {"wifi.ssid": {v: '"lab"'}, "web.password": {v: '"[set]"'}, "web.hostname": {e: '"spork"'}};
+  assert.match(text(page.wifiState({state: 2, ip: "192.168.1.20"}, model)), /Joined “lab”, address 192\.168\.1\.20 · http:\/\/192\.168\.1\.20\//);
+  assert.match(text(page.wifiState({state: 3, why: 1}, model)), /wrong password/);
+  assert.match(text(page.wifiState({state: 1}, model)), /Joining “lab”/);
+  assert.match(text(page.wifiState({state: 0}, {})), /no network set/);
+  assert.match(text(page.wifiState({state: 0}, {"wifi.ssid": {v: '"lab"'}})), /needs a web password/);
+  assert.match(text(page.wifiSetup({module: false}, {}, null)), /no WiFi chip/);
+  assert.match(page.wifiSetup({module: true, ready: false}, {"ramdisk.id": {v: "3"}}, null), /id="wifiSwitch"/);
+});
+
+test("web_155_networks_by_signal", () => {
+  const scan = {networks: [{ssid: "lab", rssi: -48, ch: 6, protected: true}, {ssid: "café", rssi: -80, ch: 11, protected: false}]};
+  const t = text(page.wifiSetup({module: true, ready: true}, {"wifi.ssid": {v: '"lab"'}}, scan));
+  assert.match(t, /lab configured ▂▄▆█protected channel 6/);
+  assert.match(t, /café ▂open channel 11/);
+  assert.match(t, /Other network…/);
+});
+
+test("web_156_web_157_connect", () => {
+  const d = page.connectDialog({ssid: "lab", protected: true}, {});
+  assert.match(d, /type="password" id="cPass"/);
+  assert.match(d, /<option selected>wpa2<\/option>/);
+  assert.match(text(d), /Over WiFi the web interface asks for this password; any user name works\. Over USB it needs none\./);
+  assert.doesNotMatch(page.connectDialog({ssid: "lab", protected: true}, {"web.password": {v: '"[set]"'}}), /cWeb/);
+  const r = page.connectOps("lab", "secret12", "wpa2", "webpw", true);
+  assert.strictEqual(r.ops.join("|"), 'set wifi ssid "lab"|set wifi security "wpa2"|set wifi password "secret12"|set web password "webpw"');
+  assert.match(page.connectOps("lab", "short", "wpa2", "", false).error, /8 to 63/);
+  assert.match(page.connectOps("lab", "", "wpa2", "", true).error, /web password/);
+  assert.match(page.connectOps("cafe", "", "wpa2", "", false).ops.join("|"), /unset wifi password/);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try {

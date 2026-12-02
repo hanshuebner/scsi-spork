@@ -262,7 +262,8 @@ async fn main(_spawner: Spawner) {
     )
     .await;
     #[cfg(feature = "rp2350")]
-    if let (Some(buffer), Some(link)) = (_spare, bcf::board().wifi(HW)) {
+    if let Some(buffer) = _spare {
+        let link = wifi::link(bcf::board(), HW);
         wifi::prepare(
             &mut common,
             wifi::Parts {

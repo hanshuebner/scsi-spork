@@ -19,6 +19,7 @@
 //!   checks it (WEB-115, WEB-126);
 //! - `PUT /api/board?rev=N` saves a working copy (WEB-116, WEB-130);
 //! - `GET /api/config/schema` the configuration schema (WEB-100);
+//! - `GET /api/wifi/scan` scans for WiFi networks (WEB-155);
 //! - `GET /api/ping` the boot identifier, answered by core 1 (WEB-62);
 //! - `POST /api/restart` restarts the device once the bus is free
 //!   (WEB-134).
@@ -300,6 +301,29 @@ async fn run_job(job: Job) -> Done {
 static SCHEMA: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/schema.json.gz")).len()] =
     *include_bytes!(concat!(env!("OUT_DIR"), "/schema.json.gz"));
 
+/// Longest wait for a scan: a join in progress finishes first.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(45);
+
+/// The networks of the last scan (WEB-155): `{"networks":[{"ssid",
+/// "rssi","ch","protected"}]}`.
+fn networks_json(buf: &mut [u8]) -> usize {
+    let mut w = SliceWriter { buf, len: 0 };
+    let _ = w.write_str("{\"networks\":[");
+    crate::wifi::with_networks(|list| {
+        for (i, f) in list.iter().enumerate() {
+            let _ = w.write_str(if i == 0 { "{\"ssid\":" } else { ",{\"ssid\":" });
+            spork_web::json::string(&mut w, &f.ssid[..usize::from(f.len)]);
+            let _ = write!(
+                w,
+                ",\"rssi\":{},\"ch\":{},\"protected\":{}}}",
+                f.rssi, f.channel, f.protected
+            );
+        }
+    });
+    let _ = w.write_str("]}");
+    w.len
+}
+
 /// Reads the request body into the mailbox; its length. The caller holds
 /// the mailbox lock and no job is in flight.
 async fn read_body(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> Result<usize> {
@@ -380,7 +404,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
-         \"core1_stack_unused\":{},\"wifi\":{{\"state\":{},\"why\":{},\"ip\":\"{}\"}},",
+         \"core1_stack_unused\":{},\"wifi\":{{\"module\":{},\"ready\":{},\"serving\":{},\"state\":{},\"why\":{},\"ip\":\"{}\"}},",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -397,6 +421,9 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
         HTTP_REQUESTS.load(Ordering::Relaxed),
         MDNS_ANSWERS.load(Ordering::Relaxed),
         core1_stack_unused(),
+        crate::wifi::MODULE.load(Ordering::Relaxed),
+        crate::wifi::READY.load(Ordering::Relaxed),
+        crate::wifi::SERVING.load(Ordering::Relaxed),
         crate::wifi::STATE.load(Ordering::Relaxed),
         crate::wifi::WHY.load(Ordering::Relaxed),
         core::net::Ipv4Addr::from(crate::wifi::ADDRESS.load(Ordering::Relaxed)),
@@ -525,6 +552,27 @@ async fn serve(
             run_job(Job::Restart).await;
             respond(sock, "200 OK", "application/json", b"{\"restarting\":true}").await?;
         }
+        ("GET", "/api/wifi/scan") => {
+            if !crate::wifi::READY.load(Ordering::Relaxed) {
+                json_error(sock, "409 Conflict", "WiFi is not available").await?;
+                return Ok(what);
+            }
+            crate::wifi::START.signal(());
+            crate::wifi::SCANNED.reset();
+            crate::wifi::SCAN.signal(());
+            if with_timeout(SCAN_TIMEOUT, crate::wifi::SCANNED.wait())
+                .await
+                .is_err()
+            {
+                json_error(sock, "504 Gateway Timeout", "the WiFi chip did not answer").await?;
+                return Ok(what);
+            }
+            let _lock = MAILBOX_LOCK.lock().await;
+            // SAFETY: the lock is held and no job is in flight.
+            let mb = unsafe { mailbox() };
+            let n = networks_json(mb);
+            respond(sock, "200 OK", "application/json", &mb[..n]).await?;
+        }
         ("GET", "/api/ping") => {
             let mut b = String::<32>::new();
             let _ = write!(
@@ -560,9 +608,10 @@ async fn serve(
             let rev = query_value(req.query, "rev")
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(0);
+            let join = query_value(req.query, "join") == Some("1");
             let _lock = MAILBOX_LOCK.lock().await;
             let len = read_body(sock, &req, body_have).await?;
-            let done = run_job(Job::BoardSave { len, rev }).await;
+            let done = run_job(Job::BoardSave { len, rev, join }).await;
             answer_job(sock, done, "409 Conflict").await?;
         }
         ("OPTIONS", _) => {

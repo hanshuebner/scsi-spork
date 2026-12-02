@@ -143,7 +143,8 @@ shares the XIP cache and PIO 0 with the SCSI path.
   transmit and receive one after the other. The SD card keeps PIO 1,
   whose 32 instructions the SDIO programs fill.
 - WEB-39: Power: the WiFi chip is powered only when the board
-  configuration enables WiFi (BCF-48, NET-3); its transmit peaks reach
+  configuration enables WiFi (BCF-48, NET-3) or "Find networks" (WEB-155)
+  asks for a scan; its transmit peaks reach
   about 300 mA. When the board runs from TERMPWR alone and WiFi is
   enabled, the firmware logs `WiFi enabled while powered from the SCSI
   bus (TERMPWR); transmit peaks draw about 300 mA`, on boards that can
@@ -624,6 +625,32 @@ Hence:
   "A card without image files will be presented to the host as one disk.
   The host can then overwrite everything on the card." The section shows
   whether the card in the slot currently has images.
+- WEB-154: WiFi section of the Board tab: the link's live state (off and
+  why, waiting for a network, joining, joined with its address and the
+  URLs `http://<address>/` and `http://<host>.local/`, or the last
+  failure in plain words), "Find networks", and the WiFi keys. On a
+  module with WiFi whose buffer the RAM disk holds (BCF-48), the section
+  says so and offers to switch the board to WiFi: it removes `[ramdisk]
+  id`, saves and restarts.
+- WEB-155: "Find networks" scans with the WiFi chip and lists the
+  networks by signal strength: name, signal bars, open or protected, and
+  channel, the configured network marked. "Other network…" takes a typed
+  name for a network that hides it. The scan runs on a module with WiFi
+  whose buffer is free; it powers the chip when no network is set yet.
+- WEB-156: Selecting a network asks for its password in a masked field
+  with a show button, the security setting (`[wifi] security`) preset
+  to WPA2 for a protected network. "Connect" saves `[wifi] ssid`,
+  `password` and `security` (BCF-21). While the board serves the page
+  over WiFi with its web password from start-up, the board then joins
+  the new network at once; otherwise it restarts with WiFi on and the
+  page reconnects over USB by itself (WEB-62). The section then shows
+  the outcome: joined with address and URLs, or the reason in plain
+  words (wrong password or security setting, network not found, no
+  address from DHCP within 30 s), with the settings kept for correction.
+- WEB-157: Without a `[web] password` the connect dialog asks for one
+  too, with the explanation "Over WiFi the web interface asks for this
+  password; any user name works. Over USB it needs none." It is saved
+  with the network; WiFi starts only with both set (WEB-32).
 
 ## 19. Images
 

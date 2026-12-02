@@ -174,14 +174,15 @@ pub fn check(mb: &mut [u8], len: usize) -> Done {
     }
 }
 
-/// `PUT /api/board?rev=N`: saves the request in the first `len` mailbox
+/// `PUT /api/board?rev=N[&join=1]`: saves the request in the first `len` mailbox
 /// bytes (operations and text, as [`check`]) when the revision matches
 /// (WEB-116) and the result has no errors (WEB-128, WEB-130); the
 /// configuration takes effect at once. Returns the answer and whether the
 /// targets are to be set up again (a changed RAM disk or passthrough,
-/// WEB-131).
+/// WEB-131). With `join`, WiFi joins the saved network at once while it
+/// serves the page (WEB-156).
 #[inline(never)]
-pub fn save(mb: &mut [u8], len: usize, rev: u32) -> (Done, bool) {
+pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
     if rev != bcf::revision() {
         let mut w = SliceWriter { buf: mb, len: 0 };
         let _ = pieces!(
@@ -229,6 +230,7 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32) -> (Done, bool) {
     *bcf::board_mut() = new;
     bcf::changed(false);
     let saved = bcf::save_text(&a[..n]);
+    let joining = join && crate::wifi::join_now(bcf::board(), crate::HW);
     let mut w = SliceWriter { buf: mb, len: 0 };
     let _ = pieces!(
         &mut w,
@@ -240,6 +242,8 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32) -> (Done, bool) {
         { bcf::saves() },
         ",\"reload\":",
         { reload },
+        ",\"joining\":",
+        { joining },
         "}"
     );
     crate::textlog::log_info!(

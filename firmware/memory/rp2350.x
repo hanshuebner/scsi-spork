@@ -101,6 +101,7 @@ SECTIONS {
         *(.text._R*4core5slice5ascii*10trim_ascii*)
         *(.text._R*8heapless6string*)
         *(.text._R*12embassy_sync7channel*)
+        *(.text._R*12embassy_sync6signal*)
         *(.text._R*5spork5stack8on_stack*7textlog*)
         *(.text.spork_log)
         *(.text._R*9spork_log*)

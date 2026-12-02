@@ -169,6 +169,7 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
     <div id="bResult"></div>
   </div>
   <ul class="msgs" id="bMsgs"></ul>
+  <div id="wifiDialog"></div>
   <div id="bForm"></div>
   <div id="bTextView" hidden>
     <div class="editor"><pre id="bGutter"></pre><textarea id="bTextArea" spellcheck="false" autocomplete="off"></textarea></div>
@@ -524,7 +525,7 @@ function renderBoardForm(schema, b, status) {
       if (disabled) note = '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
       note += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off. It works without an SD card.</p>`;
     }
-    if (sec === "wifi") note = `<p class="note">${wifiState(status && status.wifi, model)}</p>`;
+    if (sec === "wifi") note = `<p class="note" id="wifiState">${wifiState(status && status.wifi, model)}</p>${wifiSetup(status && status.wifi, model, b.scan)}`;
     if (sec === "passthrough") {
       const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
       note = imgs ? `<p class="note">${imgs}</p>` : "";
@@ -560,6 +561,50 @@ function wifiState(w, model) {
   if (w.state === 2) return w.ip && w.ip !== "0.0.0.0" ? `<span class="ok">Joined</span> “${esc(ssid)}”, address <span class="mono">${esc(w.ip)}</span>` +
     ` · <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}/</a>` : `Joined “${esc(ssid)}”, waiting for an address (DHCP)…`;
   return `<span class="warn">Not connected</span>: ${esc(WHYS[w.why] || "joining failed")}; the board tries again.`;
+}
+// WiFi setup (WEB-154 to WEB-157): find networks, pick one, connect.
+const bars = (rssi) => "▂▄▆█".slice(0, rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1);
+function wifiSetup(w, model, scan) {
+  const ramdisk = model["ramdisk.id"] && model["ramdisk.id"].v != null;
+  if (w && !w.module) return '<p class="note">This module has no WiFi chip.</p>';
+  if (w && !w.ready) {
+    return ramdisk ? `<p class="warn">The RAM disk holds the buffer WiFi needs (BCF-48).
+      <button id="wifiSwitch">Switch the board to WiFi</button></p><p class="note">This removes the RAM disk, saves and restarts.</p>`
+      : '<p class="note">WiFi starts after a restart.</p>';
+  }
+  const conf = model["wifi.ssid"] && model["wifi.ssid"].v != null ? plain(model["wifi.ssid"].v) : null;
+  let list = "";
+  if (scan && scan.busy) list = '<p class="note">Looking for networks…</p>';
+  else if (scan && scan.error) list = `<p class="bad">${esc(scan.error)}</p>`;
+  else if (scan && scan.networks) {
+    list = scan.networks.length ? `<table class="nets"><tbody>${scan.networks.map((n, i) => `<tr data-net="${i}" style="cursor:pointer">
+      <td><b>${esc(n.ssid)}</b>${n.ssid === conf ? ' <span class="badge board">configured</span>' : ""}</td>
+      <td class="mono" title="${n.rssi} dBm">${bars(n.rssi)}</td><td>${n.protected ? "protected" : "open"}</td>
+      <td class="dim">channel ${n.ch}</td></tr>`).join("")}</tbody></table>` : '<p class="note">No networks found.</p>';
+  }
+  return `<p><button id="wifiFind">Find networks</button> <button class="link" id="wifiOther">Other network…</button></p>${list}`;
+}
+function connectDialog(net, model) {
+  const needWeb = !(model["web.password"] && model["web.password"].v != null);
+  const sec = net.protected ? "wpa2" : "";
+  return `<div class="card" style="margin-top:10px"><h2>Connect to a network</h2><div class="fields">
+    <div class="fld"><label for="cSsid">Network</label><div class="in"><input type="text" id="cSsid" value="${esc(net.ssid)}"${net.ssid ? " readonly" : ""} maxlength="32"></div></div>
+    <div class="fld"><label for="cPass">Password</label><div class="in"><input type="password" id="cPass" autocomplete="new-password"${net.ssid && !net.protected ? ' placeholder="open network, no password"' : ""}><button class="link" data-show="cPass">show</button></div>
+      <div class="help">8 to 63 characters, or 64 hex digits</div></div>
+    <div class="fld"><label for="cSec">Security</label><div class="in"><select id="cSec">${["wpa2", "wpa2-aes", "wpa3", "wpa3-wpa2"].map((n) => `<option${n === (sec || "wpa2") ? " selected" : ""}>${n}</option>`).join("")}</select></div></div>
+    ${needWeb ? `<div class="fld"><label for="cWeb">Web password</label><div class="in"><input type="password" id="cWeb" autocomplete="new-password"><button class="link" data-show="cWeb">show</button></div>
+      <div class="help">Over WiFi the web interface asks for this password; any user name works. Over USB it needs none.</div></div>` : ""}
+    </div><p><button class="primary" id="cGo">Connect</button> <button id="cCancel">Cancel</button></p><div id="cResult"></div></div>`;
+}
+// The ops and passwords of a connect (WEB-156, WEB-157); an error text instead when a value is missing.
+function connectOps(ssid, pass, security, web, needWeb) {
+  if (!ssid) return {error: "Enter the network's name."};
+  if (pass && ([...pass].length < 8 || [...pass].length > 64)) return {error: "The password has 8 to 63 characters, or 64 hex digits."};
+  if (needWeb && !web) return {error: "Set a web password: WiFi starts only with one."};
+  const ops = [`set wifi ssid ${JSON.stringify(ssid)}`, `set wifi security ${JSON.stringify(security)}`];
+  if (pass) ops.push(`set wifi password ${JSON.stringify(pass)}`); else ops.push("unset wifi password");
+  if (web) ops.push(`set web password ${JSON.stringify(web)}`);
+  return {ops};
 }
 // Keys whose value differs between two models (WEB-117).
 function changedKeys(a, b) {
@@ -765,7 +810,7 @@ async function loadSchema() {
 let board = null, boardSaved = null, boardText = false, bOps = [], bTimer = null, bBusy = Promise.resolve();
 // New passwords stay in the page until saved: each check and the save
 // send them as operations, and the board's answers hide them (WEB-111).
-let bSecrets = {}, bEditing = {};
+let bSecrets = {}, bEditing = {}, wifiScan = null;
 const secretOps = () => Object.entries(bSecrets).map(([k, v]) => `set ${k.replace(".", " ")} ${JSON.stringify(v)}`);
 const boardDirty = () => !!board && !!boardSaved && (board.text !== boardSaved.text || bOps.length > 0 || Object.keys(bSecrets).length > 0);
 async function loadBoard() {
@@ -804,7 +849,7 @@ function renderBoard() {
     $("bGutter").innerHTML = gutter(ta.value, board.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing}), status);
+    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan}), status);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.setSelectionRange && el.type !== "checkbox") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
@@ -879,6 +924,61 @@ function boardDownload() {
   a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"}));
   a.download = "spork-board.toml"; a.click();
 }
+async function findNetworks() {
+  wifiScan = {busy: true}; renderBoard();
+  try {
+    const j = await api("/api/wifi/scan", null, 50000);
+    wifiScan = j.error ? {error: j.error} : j;
+  } catch (e) { wifiScan = {error: "No answer; the board may be busy."}; }
+  renderBoard();
+}
+function modelOf(b) { return Object.fromEntries((b.model || []).map((m) => [m.k, m])); }
+function openConnect(net) {
+  $("wifiDialog").innerHTML = connectDialog(net, modelOf(board));
+  $("wifiDialog").scrollIntoView({block: "center"});
+  (net.ssid ? $("cPass") : $("cSsid")).focus();
+}
+async function switchToWifi() {
+  if (!confirm("Remove the RAM disk and restart with WiFi? The RAM disk's contents are lost.")) return;
+  const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: "unset ramdisk id\n\n" + boardSaved.text}, 15000).catch(() => ({error: "not connected"}));
+  if (j.error) { note("Not saved: " + j.error); return; }
+  restarting = true; showConn();
+  await api("/api/restart", {method: "POST"}, 3000).catch(() => {});
+}
+async function connect() {
+  const model = modelOf(board);
+  const needWeb = !(model["web.password"] && model["web.password"].v != null);
+  const r = connectOps($("cSsid").value.trim(), $("cPass").value, $("cSec").value, needWeb ? $("cWeb").value : "", needWeb);
+  const out = $("cResult");
+  if (r.error) { out.innerHTML = `<p class="bad">${esc(r.error)}</p>`; return; }
+  out.innerHTML = '<p class="note">Saving…</p>';
+  const body = r.ops.concat(secretOps()).join("\n") + "\n\n" + board.text;
+  let j;
+  try { j = await api("/api/board?rev=" + boardSaved.rev + "&join=1", {method: "PUT", body}, 20000); }
+  catch (e) { out.innerHTML = '<p class="bad">Not connected; the settings may not be saved.</p>'; return; }
+  if (j.error) { out.innerHTML = `<p class="bad">Not saved: ${esc(j.conflict ? "the board configuration changed meanwhile; reload the tab" : j.error)}</p>`; return; }
+  if (!j.joining) {
+    out.innerHTML = '<p class="note">Saved. The board restarts to start WiFi; this page reconnects over USB by itself.</p>';
+    restarting = true; showConn();
+    await api("/api/restart", {method: "POST"}, 3000).catch(() => {});
+    return;
+  }
+  out.innerHTML = '<p class="note">Saved. Joining…</p>';
+  const ssid = $("cSsid").value.trim(), host = plain((model["web.hostname"] || {}).e) || "spork";
+  const t0 = Date.now();
+  while (Date.now() - t0 < 50000) {
+    await sleep(1000);
+    let s; try { s = await api("/api/status"); } catch (e) { continue; }
+    const w = s.wifi || {};
+    if (w.state === 2 && w.ip && w.ip !== "0.0.0.0") {
+      out.innerHTML = `<p class="ok">Joined “${esc(ssid)}”, address ${esc(w.ip)}: <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}/</a> · <a href="http://${esc(host)}.local/">http://${esc(host)}.local/</a></p>`;
+      loadBoard(); return;
+    }
+    if (w.state === 3 && Date.now() - t0 > 3000) { out.innerHTML = `<p class="bad">Not connected: ${esc(WHYS[w.why] || "joining failed")}. The settings are saved; correct them and connect again.</p>`; return; }
+    if (w.state === 2 && Date.now() - t0 > 35000) { out.innerHTML = '<p class="bad">Joined, but no address from DHCP within 30 s.</p>'; return; }
+  }
+  out.innerHTML = '<p class="warn">No result yet; the WiFi section shows the state.</p>';
+}
 function boardEvents() {
   const form = $("bForm");
   form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") boardInput(e.target, false); });
@@ -902,6 +1002,17 @@ function boardEvents() {
     if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
     if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
     if (e.target.id === "bDownload") boardDownload();
+    if (e.target.id === "wifiFind") findNetworks();
+    if (e.target.id === "wifiOther") openConnect({ssid: "", protected: true});
+    if (e.target.id === "wifiSwitch") switchToWifi();
+    const row = e.target.closest && e.target.closest("tr[data-net]");
+    if (row && wifiScan && wifiScan.networks) openConnect(wifiScan.networks[+row.dataset.net]);
+  });
+  $("wifiDialog").addEventListener("click", (e) => {
+    const s = e.target.dataset.show;
+    if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
+    if (e.target.id === "cCancel") $("wifiDialog").innerHTML = "";
+    if (e.target.id === "cGo") connect();
   });
   $("bText").onclick = () => { boardText = !boardText; if (!boardText) boardEdit(); renderBoard(); };
   $("bTextArea").oninput = () => { $("bGutter").innerHTML = gutter($("bTextArea").value, board.messages); boardEdit(); };
@@ -1035,7 +1146,8 @@ function start() {
 
 if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName,
-    plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList};
+    plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
+    wifiState, wifiSetup, connectDialog, connectOps};
 } else {
   start();
 }

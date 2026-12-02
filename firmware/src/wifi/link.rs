@@ -5,15 +5,21 @@ use core::fmt::Write as _;
 use core::future::Future;
 use core::net::Ipv4Addr;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use cyw43::{A4, Aligned, Control, JoinAuth, JoinError, JoinOptions, PowerManagementMode};
+use cyw43::{
+    A4, Aligned, Control, JoinAuth, JoinError, JoinOptions, PowerManagementMode, ScanOptions,
+    ScanType,
+};
 use embassy_executor::Spawner;
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_net::{
     Config, ConfigV6, DhcpConfig, Ipv4Cidr, Ipv6Cidr, Stack, StackResources, StaticConfigV4,
     StaticConfigV6,
 };
 use embassy_rp::interrupt::{self, InterruptExt, Priority};
+use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
 use spork_config::settings::WifiSecurity;
@@ -24,7 +30,7 @@ use super::region::Region;
 use crate::say;
 use crate::web::http::{Buffers, worker};
 use crate::web::net::link_local;
-use crate::web::{Identity, note};
+use crate::web::{CsCell, Identity, note};
 
 /// The chip's firmware, its regulatory data and the module's NVRAM
 /// (`firmware/cyw43/`), read from the flash.
@@ -54,9 +60,51 @@ const DHCP_TIMEOUT: Duration = Duration::from_secs(30);
 /// The WiFi IPv4 address as u32, 0 while there is none.
 pub static ADDRESS: AtomicU32 = AtomicU32::new(0);
 
-/// The station link for the status page (WEB-80): 0 off, 1 joining,
-/// 2 joined, 3 the last attempt failed for [`WHY`] and the next one waits.
+/// The station link for the status page (WEB-80, WEB-154): 0 off, 1
+/// joining, 2 joined, 3 the last attempt failed for [`WHY`] and the next
+/// one waits, 4 on without a network.
 pub static STATE: AtomicU8 = AtomicU8::new(0);
+/// The web interface listens on WiFi (WEB-32).
+pub static SERVING: AtomicBool = AtomicBool::new(false);
+
+/// Powers the chip when the board waits without a network (WEB-155).
+pub static START: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// Asks the station link for a scan (WEB-155); [`SCANNED`] answers.
+pub static SCAN: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+pub static SCANNED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// A network to join at once (WEB-156).
+pub struct Join {
+    pub ssid: String<32>,
+    pub passphrase: String<64>,
+    pub security: WifiSecurity,
+}
+
+/// The next network to join, from the Board tab (WEB-156).
+pub static JOIN: Signal<CriticalSectionRawMutex, Join> = Signal::new();
+
+/// One network a scan found (WEB-155).
+#[derive(Clone, Copy)]
+pub struct Found {
+    pub ssid: [u8; 32],
+    pub len: u8,
+    /// Signal strength in dBm.
+    pub rssi: i16,
+    pub channel: u8,
+    /// The network asks for a password.
+    pub protected: bool,
+}
+
+/// The networks of the last scan, strongest first; the list lives in the
+/// WiFi region.
+pub type Networks = heapless::Vec<Found, 24>;
+static NETWORKS: CsCell<Option<&'static mut Networks>> = CsCell::new(None);
+
+/// Runs `f` on the networks of the last scan; `None` while WiFi has not
+/// started.
+pub fn with_networks<R>(f: impl FnOnce(&Networks) -> R) -> Option<R> {
+    NETWORKS.with(|n| n.as_deref().map(f))
+}
 /// Why the last attempt failed: an index into [`WHYS`].
 pub static WHY: AtomicU8 = AtomicU8::new(0);
 
@@ -101,13 +149,13 @@ macro_rules! log {
     };
 }
 
-fn join_options(s: &Settings) -> JoinOptions<'_> {
-    if s.passphrase.is_empty() {
+fn join_options(j: &Join) -> JoinOptions<'_> {
+    if j.passphrase.is_empty() {
         return JoinOptions::new_open();
     }
-    let mut o = JoinOptions::new(s.passphrase.as_bytes());
+    let mut o = JoinOptions::new(j.passphrase.as_bytes());
     // NET-7: WPA2 is the WPA/WPA2 mixed mode with TKIP and AES.
-    (o.auth, o.cipher_tkip) = match s.security {
+    (o.auth, o.cipher_tkip) = match j.security {
         WifiSecurity::Wpa2 => (JoinAuth::Wpa2, true),
         WifiSecurity::Wpa2Aes => (JoinAuth::Wpa2, false),
         WifiSecurity::Wpa3 => (JoinAuth::Wpa3, false),
@@ -145,6 +193,11 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         settings,
         mut region,
     } = p;
+    // Without a network or a web password the chip stays off until the
+    // Board tab looks for networks or joins one (WEB-39, WEB-155).
+    if settings.ssid.is_empty() || settings.web_password.is_empty() {
+        START.wait().await;
+    }
     let started = Instant::now();
     let state = region.take(cyw43::State::new);
     let (device, mut control, runner) = cyw43::new(state, pwr, spi, &FW, &NVRAM).await;
@@ -196,13 +249,19 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         net_runner.run().await;
     });
 
-    for _ in 0..HTTP_WORKERS {
-        let b = region.take(Buffers::new);
-        let pw = Some(settings.web_password.as_bytes());
-        spawn_job(spawner, &mut region, || async move {
-            worker(stack, id, b, pw).await;
-        });
+    // Over WiFi the web interface needs its password (WEB-32).
+    if !settings.web_password.is_empty() {
+        for _ in 0..HTTP_WORKERS {
+            let b = region.take(Buffers::new);
+            let pw = Some(settings.web_password.as_bytes());
+            spawn_job(spawner, &mut region, || async move {
+                worker(stack, id, b, pw).await;
+            });
+        }
+        SERVING.store(true, Ordering::Relaxed);
     }
+    let networks = region.take(Networks::new);
+    NETWORKS.with(|n| *n = Some(networks));
     let mdns = super::mdns::Buffers::take(&mut region);
     spawn_job(spawner, &mut region, || async move {
         super::mdns::run(stack, id, settings, ip6, mdns).await;
@@ -220,25 +279,71 @@ fn prefix_len(netmask: Ipv4Addr) -> u8 {
     u32::from(netmask).leading_ones() as u8
 }
 
-/// Joins the network and joins again whenever the link is lost (WEB-33).
+/// Joins the network and joins again whenever the link is lost (WEB-33);
+/// between the attempts it scans when asked (WEB-155) and changes to the
+/// network the Board tab sends (WEB-156).
 async fn station(
     mut control: Control<'static>,
     stack: Stack<'static>,
     id: &Identity,
     s: &Settings,
 ) -> ! {
-    let ssid = s.ssid.as_str();
+    let mut net = Join {
+        ssid: s.ssid.clone(),
+        passphrase: s.passphrase.clone(),
+        security: s.security,
+    };
     let mut retry = RETRY_FIRST;
-    loop {
-        say!("WiFi: joining \"{}\"", ssid);
+    'join: loop {
+        if net.ssid.is_empty() {
+            STATE.store(4, Ordering::Relaxed);
+            match select(SCAN.wait(), JOIN.wait()).await {
+                Either::First(()) => scan(&mut control).await,
+                Either::Second(j) => net = j,
+            }
+            continue;
+        }
+        let ssid = net.ssid.clone();
+        say!("WiFi: joining \"{}\"", ssid.as_str());
         STATE.store(1, Ordering::Relaxed);
-        let why = match with_timeout(JOIN_TIMEOUT, control.join(ssid, join_options(s))).await {
+        let joined = with_timeout(
+            JOIN_TIMEOUT,
+            control.join(ssid.as_str(), join_options(&net)),
+        )
+        .await;
+        let why = match joined {
             Ok(Ok(())) => {
                 retry = RETRY_FIRST;
-                log!("WiFi: joined \"{}\"", ssid);
+                log!("WiFi: joined \"{}\"", ssid.as_str());
                 STATE.store(2, Ordering::Relaxed);
-                while_joined(stack, id, s).await;
-                log!("WiFi: connection to \"{}\" lost, joining again", ssid);
+                let mut last = None;
+                loop {
+                    match select3(
+                        while_joined(stack, id, s, &mut last),
+                        SCAN.wait(),
+                        JOIN.wait(),
+                    )
+                    .await
+                    {
+                        Either3::First(()) => break,
+                        Either3::Second(()) => scan(&mut control).await,
+                        Either3::Third(j) => {
+                            control.leave().await;
+                            ADDRESS.store(0, Ordering::Relaxed);
+                            log!(
+                                "WiFi: leaving \"{}\" for \"{}\"",
+                                ssid.as_str(),
+                                j.ssid.as_str()
+                            );
+                            net = j;
+                            continue 'join;
+                        }
+                    }
+                }
+                log!(
+                    "WiFi: connection to \"{}\" lost, joining again",
+                    ssid.as_str()
+                );
                 ADDRESS.store(0, Ordering::Relaxed);
                 continue;
             }
@@ -252,28 +357,84 @@ async fn station(
         };
         WHY.store(why, Ordering::Relaxed);
         STATE.store(3, Ordering::Relaxed);
-        let why = WHYS[usize::from(why)];
         log!(
             "WiFi: joining \"{}\" failed: {}; next attempt in {} s",
-            ssid,
-            why,
+            ssid.as_str(),
+            WHYS[usize::from(why)],
             retry.as_secs()
         );
-        Timer::after(retry).await;
-        retry = (retry * 2).min(RETRY_MAX);
+        match select3(Timer::after(retry), SCAN.wait(), JOIN.wait()).await {
+            Either3::First(()) => retry = (retry * 2).min(RETRY_MAX),
+            Either3::Second(()) => scan(&mut control).await,
+            Either3::Third(j) => {
+                net = j;
+                retry = RETRY_FIRST;
+            }
+        }
     }
+}
+
+/// Scans for networks (WEB-155): each network once, with its strongest
+/// signal, strongest first; networks that hide their name are left out.
+async fn scan(control: &mut Control<'static>) {
+    NETWORKS.with(|n| n.as_deref_mut().map(heapless::Vec::clear));
+    let mut opts = ScanOptions::default();
+    opts.scan_type = ScanType::Active;
+    let mut scanner = control.scan(opts).await;
+    while let Some(b) = scanner.next().await {
+        let len = usize::from(b.ssid_len).min(32);
+        if len == 0 || b.ssid[..len].iter().all(|&c| c == 0) {
+            continue;
+        }
+        let found = Found {
+            ssid: b.ssid,
+            len: len as u8,
+            rssi: b.rssi,
+            channel: (b.chanspec & 0xff) as u8,
+            protected: b.capability & 0x0010 != 0,
+        };
+        NETWORKS.with(|n| {
+            let Some(list) = n.as_deref_mut() else { return };
+            match list
+                .iter_mut()
+                .find(|f| f.ssid[..usize::from(f.len)] == found.ssid[..len])
+            {
+                Some(f) if f.rssi < found.rssi => *f = found,
+                Some(_) => {}
+                None => {
+                    if list.push(found).is_err()
+                        && let Some(weakest) = list.iter_mut().min_by_key(|f| f.rssi)
+                        && weakest.rssi < found.rssi
+                    {
+                        *weakest = found;
+                    }
+                }
+            }
+            list.sort_unstable_by_key(|f| core::cmp::Reverse(f.rssi));
+        });
+    }
+    drop(scanner);
+    say!(
+        "WiFi: scan found {} networks",
+        NETWORKS.with(|n| n.as_deref().map_or(0, |l| l.len()))
+    );
+    SCANNED.signal(());
 }
 
 /// Reports the address and the URLs each time it changes (WEB-42) until
 /// the link goes down.
-async fn while_joined(stack: Stack<'static>, id: &Identity, s: &Settings) {
+async fn while_joined(
+    stack: Stack<'static>,
+    id: &Identity,
+    s: &Settings,
+    last: &mut Option<Ipv4Cidr>,
+) {
     let joined = Instant::now();
-    let mut last: Option<Ipv4Cidr> = None;
     let mut warned = false;
     while stack.is_link_up() {
         let now = stack.config_v4().map(|c| c.address);
-        if now != last {
-            last = now;
+        if now != *last {
+            *last = now;
             ADDRESS.store(now.map_or(0, |a| u32::from(a.address())), Ordering::Relaxed);
             if let Some(a) = now {
                 let gateway = stack.config_v4().and_then(|c| c.gateway);

@@ -12,7 +12,10 @@
 //! channel 5 ([`prepare`]); only then is the chip powered (WEB-39). Core 1
 //! loads the chip's firmware, joins `[wifi] ssid` (BCF-52), obtains its
 //! address by DHCP with the host name or sets the static one, and runs
-//! mDNS and the HTTP workers on the WiFi interface ([`spawn`]).
+//! mDNS and the HTTP workers on the WiFi interface ([`spawn`]). Without
+//! a network or a web password the chip stays off until the Board tab
+//! looks for networks or joins one (WEB-154 to WEB-157); the station link
+//! scans and changes networks on its requests.
 //!
 //! The code of this module runs from the flash (`memory/rp2350.x`).
 
@@ -53,6 +56,7 @@ pub fn detect(adc: Peri<'_, ADC>, pin: Peri<'_, PIN_29>) -> bool {
     };
     pad.write_value(saved);
     let wireless = raw < WIRELESS_BELOW;
+    MODULE.store(wireless, core::sync::atomic::Ordering::Relaxed);
     log_info!(
         "Module: {} (GPIO29 reads {})",
         if wireless {
@@ -68,22 +72,23 @@ pub fn detect(adc: Peri<'_, ADC>, pin: Peri<'_, PIN_29>) -> bool {
 /// Decides at boot whether WiFi runs and takes the RAM disk's buffer
 /// (BCF-48, BRD-3, WEB-32, WEB-39, NET-3), and logs why it does not.
 pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
-    let Some(link) = board.wifi(hw) else {
-        if wireless {
-            log_info!("WiFi off: no [wifi] ssid in the board configuration");
+    let link = board.wifi(hw);
+    if !wireless {
+        if link.is_some() {
+            log_warn!("WiFi off: [wifi] ssid is set, but this module has no WiFi chip");
         }
         return false;
-    };
-    if !wireless {
-        log_warn!("WiFi off: [wifi] ssid is set, but this module has no WiFi chip");
-        return false;
     }
-    if !link.serves_web() {
-        log_info!(
-            "WiFi off: the web interface over WiFi needs [web] password \
-             (:set web.password ...), and no SCSI ID is a network device"
-        );
-        return false;
+    match link {
+        None => log_info!(
+            "WiFi waits for a network: no [wifi] ssid in the board configuration; \
+             the chip stays off until the Board tab looks for networks"
+        ),
+        Some(l) if !l.serves_web() => log_info!(
+            "WiFi waits: the web interface over WiFi needs [web] password \
+             (:set web.password ...); the chip stays off until the Board tab looks for networks"
+        ),
+        Some(_) => {}
     }
     if let Some(r) = board.ramdisk(hw) {
         log_warn!(
@@ -101,7 +106,63 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
 }
 
 #[cfg(feature = "rp2350")]
-pub use link::{ADDRESS, STATE, WHY};
+pub use link::{ADDRESS, JOIN, Join, SCAN, SCANNED, SERVING, START, STATE, WHY, with_networks};
+
+/// The module has a WiFi chip (PLT-010).
+pub static MODULE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// WiFi has its buffer and the chip on PIO 0 at hand (WEB-154).
+#[cfg(feature = "rp2350")]
+pub static READY: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// The board's WiFi settings for the link, also without a network:
+/// the chip then waits for the Board tab (WEB-155).
+#[cfg(feature = "rp2350")]
+pub fn link(board: &BoardConfig, hw: Hw) -> spork_config::board::WifiLink<'_> {
+    use spork_config::board::{Key, Val, WifiLink};
+    use spork_config::settings::WifiSecurity;
+    board.wifi(hw).unwrap_or_else(|| {
+        let s = |k| match board.value(k, hw) {
+            Some(Val::Str(s)) => s,
+            _ => &b""[..],
+        };
+        WifiLink {
+            ssid: b"",
+            passphrase: b"",
+            security: WifiSecurity::Wpa2,
+            mac: None,
+            hostname: s(Key::WebHostname),
+            web_password: s(Key::WebPassword),
+            web_enabled: matches!(board.value(Key::WebEnabled, hw), Some(Val::Bool(true))),
+            static_address: None,
+        }
+    })
+}
+
+/// Joins the board's network at once (WEB-156); false when the web
+/// interface does not listen on WiFi yet, so a restart starts it.
+#[cfg(feature = "rp2350")]
+pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
+    use core::sync::atomic::Ordering;
+    let Some(l) = board.wifi(hw) else {
+        return false;
+    };
+    if !SERVING.load(Ordering::Relaxed) {
+        return false;
+    }
+    fn text(b: &[u8]) -> &str {
+        core::str::from_utf8(b).unwrap_or("")
+    }
+    let mut j = Join {
+        ssid: heapless::String::new(),
+        passphrase: heapless::String::new(),
+        security: l.security,
+    };
+    let _ = j.ssid.push_str(text(l.ssid));
+    let _ = j.passphrase.push_str(text(l.passphrase));
+    JOIN.signal(j);
+    true
+}
 #[cfg(feature = "rp2350")]
 pub use radio::{Parts, prepare, spawn};
 
@@ -207,6 +268,7 @@ mod radio {
             parts.dma,
         );
         let region = Region::new(buffer);
+        super::READY.store(true, core::sync::atomic::Ordering::Relaxed);
         log_info!(
             "WiFi: CYW43439 on PIO 0 state machine 3, network \"{}\"",
             settings.ssid.as_str()

@@ -132,8 +132,9 @@ pub enum Job {
     /// text and checks it (WEB-115, WEB-126).
     BoardCheck { len: usize },
     /// Saves the first `len` mailbox bytes as the board configuration
-    /// when its revision is `rev` (WEB-116, WEB-130).
-    BoardSave { len: usize, rev: u32 },
+    /// when its revision is `rev` (WEB-116, WEB-130); with `join`, WiFi
+    /// joins the saved network at once (WEB-156).
+    BoardSave { len: usize, rev: u32, join: bool },
     /// Restarts the device (WEB-134).
     Restart,
 }
