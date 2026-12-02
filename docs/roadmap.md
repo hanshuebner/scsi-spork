@@ -245,11 +245,36 @@ lands.
      requests that need the card or the log ring between SCSI commands.
      The page shows status, the RAM log and `log.txt`, and edits
      `spork.toml` with save and apply (reload as on card insertion).
-   - Open: validation with the SCF parser before saving and the
-     format-preserving editor (WEB-12, WEB-13), `[web]` keys, eight
-     listening sockets (WEB-16), image management, trace control,
-     firmware update (WEB-2), the application on the card (WEB-50), the
-     Linux link on the lab PC (`docs/testing/web-interface.md`).
+   - Next, the configuration and status UI (WEB-55 to WEB-163), in this
+     order:
+     1. Layout and live updates: tab bar above the content, connection
+        state, the event request with generation and boot identifier,
+        the no-card views (WEB-60 to WEB-76); slot check interval
+        (OQ-WEB-9).
+     2. Status view: "This board", devices sorted by ID with media in
+        words, transfer per initiator, activity counters (WEB-80 to
+        WEB-86; OQ-WEB-10 for per-initiator agreements in the target
+        core).
+     3. RAM disk as `image = "RAM:"`, off by default; the lab card's
+        `spork.toml` enables it at ID 3 for the HIL suite (WEB-150,
+        OQ-WEB-8).
+     4. `spork-config`: format-preserving edit operations (SCF-41,
+        WEB-115), the model with value sources (WEB-102), the cross-key
+        checks (WEB-126), the schema generated from the key tables
+        (WEB-100), conversion written to the card (SCF-4).
+     5. Firmware endpoints: schema, model, check, edit, save with
+        revision and `spork.new` (WEB-116, WEB-130), apply limited to
+        changed targets (WEB-132), restart (WEB-134).
+     6. The form, quirks editor, text view and validation display
+        (WEB-103 to WEB-129), apply classes (WEB-131), source-file cases
+        (WEB-140 to WEB-143).
+     7. Images: listing, picker, discovery notes, blank image creation in
+        pieces (WEB-160 to WEB-163).
+   - Open: `[web]` keys, eight listening sockets (WEB-16), the
+     application on the card (WEB-50, OQ-WEB-11), the Linux link on the
+     lab PC (`docs/testing/web-interface.md`).
+   - Later: upload, download, rename and removal of files, firmware
+     update, trace and initiator job control (WEB-170 to WEB-173).
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,

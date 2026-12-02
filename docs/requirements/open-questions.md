@@ -230,6 +230,35 @@ Questions raised while implementing, with the source that resolved them.
 - OQ-WEB-6 (WEB-45): resolved: the composite device carries a small
   read-only "launch" drive with `OPEN-SPORK.html` (WEB-45), so users open
   the page from a file on a drive that appears by itself.
+- OQ-WEB-8 (WEB-150): how the RAM disk is configured. The current firmware
+  always presents a RAM disk at ID 3 (128 KiB on the RP2350, 64 KiB on the
+  RP2040) and skips a card image at that ID; the hardware-in-the-loop
+  suite uses it. Options: an image source `image = "RAM:"` in a device
+  table, which brings identity, quirks and block size of the ID along; or
+  `[system]` keys for ID and size. Recommended: `image = "RAM:"`, no RAM
+  disk by default, and the lab card's `spork.toml` configures it at ID 3.
+- OQ-WEB-9 (WEB-74, PLT-058): the card slot is checked every 5 s while
+  the bus is free, so the page learns of a removal up to 5 s late. A
+  status read (CMD13) takes well under a millisecond. Recommended: check
+  every 1 s while the bus is free on every build; the two-failure rule of
+  PLT-058 stays. Boards with a card-detect switch (HW-31) use it.
+- OQ-WEB-10 (WEB-83, TGT-35 to TGT-44): the target engine keeps one
+  synchronous agreement per target, while SCSI-2 (6.6.21) makes each
+  agreement one per initiator and target pair. With two hosts on the bus,
+  one host's negotiation changes the other's transfers. Recommended: keep
+  the agreement per initiator in the target core (period, offset and width
+  for each of up to 16 initiators), reset per initiator as TGT-40 to
+  TGT-44 say; the status view then shows one line per initiator. Until
+  then it shows the one agreement and the initiator that made it.
+- OQ-WEB-11 (WEB-13, WEB-51): validation in the card-reader fallback, the
+  `spork-config.html` on the card opened without a device. The
+  device-served page uses the firmware's parser (WEB-101), which the
+  fallback does not have. Options: `spork-config` compiled to WebAssembly
+  inside the card copy only, where flash size does not limit it; or the
+  fallback offers the text view without checks. Recommended: the card
+  copy carries the WebAssembly build behind the same interface the page
+  uses for the firmware's check and model, so both give the same
+  messages.
 
 - OQ-PLT-9 (platform-config-initiator PLT-073): log flushing happens once
   the bus is free after a command, not during the STATUS phase: the target
