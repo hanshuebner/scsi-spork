@@ -18,6 +18,16 @@ plan replaces them as the test groups grow.
 
 The concurrency group `hil-rig` queues runs; a running job always finishes.
 
+## Rig power
+
+The v2 board runs from its Molex drive power connector with the `PWR_ON`
+jumper fitted, as in a host computer; the controller's USB port is not
+needed for the suite. With the controller's USB as the only supply, the
+board loses power when the cable is unplugged: the probe can still write
+the flash, fed through the bus and probe lines, but the firmware does not
+run, and the suite reports that ID 3 does not answer. The USB port is used
+for the serial console and, on the RP2350, the web interface.
+
 ## Smoke suite
 
 `hil/smoke.sh FWDIR OUTDIR` holds the board lock for the whole run and:
