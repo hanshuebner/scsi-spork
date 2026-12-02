@@ -18,7 +18,7 @@ pub struct Identity {
 /// Board-dependent parts of the default identity (CFG-050).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Platform<'a> {
-    /// Product of the Apple fixed-disk identity, e.g. `BlueSCSI Pico`.
+    /// Product of the Apple fixed-disk identity, e.g. `scsi-spork Pico`.
     pub apple_disk_product: &'a [u8],
     /// The platform revision string (PLT-001).
     pub revision: &'a [u8],
@@ -45,19 +45,19 @@ fn defaults<'a>(t: DeviceType, quirks: Quirks, p: Platform<'a>) -> Defaults<'a> 
     };
     match (t, apple) {
         (Fixed, true) => d(b"QUANTUM", p.apple_disk_product, rev, Some(b"1.0")),
-        (Fixed, false) => d(b"BLUESCSI", b"HARDDRIVE", rev, None),
+        (Fixed, false) => d(b"SPORK", b"HARDDRIVE", rev, None),
         (Removable, true) => d(b"IOMEGA", b"BETA230", rev, Some(b"2.02")),
-        (Removable, false) => d(b"BLUESCSI", b"REMOVABLE", rev, None),
-        (Optical, true) => d(b"BlueSCSI", b"CD-ROM CDU-55S", b"1.9a", None),
-        (Optical, false) => d(b"BLUESCSI", b"CDROM", rev, None),
+        (Removable, false) => d(b"SPORK", b"REMOVABLE", rev, None),
+        (Optical, true) => d(b"SPORK", b"CD-ROM CDU-55S", b"1.9a", None),
+        (Optical, false) => d(b"SPORK", b"CDROM", rev, None),
         (Floppy, true) => d(b"IOMEGA", b"Io20S         *F", b"PP33", None),
-        (Floppy, false) => d(b"BLUESCSI", b"FLOPPY", rev, None),
+        (Floppy, false) => d(b"SPORK", b"FLOPPY", rev, None),
         (MagnetoOptical, true) => d(b"MOST", b"RMD-5200", rev, Some(b"1.0")),
-        (MagnetoOptical, false) => d(b"BLUESCSI", b"MO_DRIVE", rev, None),
+        (MagnetoOptical, false) => d(b"SPORK", b"MO_DRIVE", rev, None),
         (Network, _) => d(b"Dayna", b"SCSI/Link", b"2.0f", None),
         (AmigaNetwork, _) => d(b"AmigaNET", b"SCSI/Link", b"1.0f", None),
-        (Tape, true) => d(b"BlueSCSI", b"APPLE_TAPE", rev, None),
-        (Tape, false) => d(b"BLUESCSI", b"TAPE", rev, None),
+        (Tape, true) => d(b"SPORK", b"APPLE_TAPE", rev, None),
+        (Tape, false) => d(b"SPORK", b"TAPE", rev, None),
         (Zip100, _) => d(b"IOMEGA", b"ZIP 100", b"D.13", None),
         (Printer, _) => d(b"APPLE", b"PERSONAL LASER", b"1.00", None),
     }
@@ -144,7 +144,7 @@ mod tests {
     use crate::{Board, Ini, Settings};
 
     const PICO: Platform<'static> = Platform {
-        apple_disk_product: b"BlueSCSI Pico",
+        apple_disk_product: b"scsi-spork Pico",
         revision: b"2026",
     };
 
@@ -166,11 +166,11 @@ mod tests {
         let s = devices("");
         let a = id(&s, 0, DeviceType::Fixed, Quirks::Apple, "HD0.img");
         assert_eq!(&a.vendor, b"QUANTUM ");
-        assert_eq!(&a.product, b"BlueSCSI Pico   ");
+        assert_eq!(&a.product, b"scsi-spork Pico ");
         assert_eq!(&a.version, b"2026");
         assert_eq!(a.serial, Some(*b"             1.0"));
         let g = id(&s, 0, DeviceType::Fixed, Quirks::None, "HD0.img");
-        assert_eq!(&g.vendor, b"BLUESCSI");
+        assert_eq!(&g.vendor, b"SPORK   ");
         assert_eq!(&g.product, b"HARDDRIVE       ");
         assert_eq!(g.serial, None);
         let f = id(&s, 0, DeviceType::Floppy, Quirks::Apple, "FD0.img");

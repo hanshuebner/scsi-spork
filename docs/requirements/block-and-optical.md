@@ -335,7 +335,7 @@ fallback for CD-ROM commands not handled in section 9.
   after the page header zero except where stated. Page controls 2 (default)
   and 3 (saved) shall return current values except where stated.
 - DSK-91: All-pages responses shall list pages in this order: 01, 02, 03, 04,
-  05, 07, 08, 0A, 0C, 0D, 0E, 2F, 2A, 30, 31, 00, each only when applicable.
+  05, 07, 08, 0A, 0C, 0D, 0E, 2F, 2A, 30, 00, each only when applicable.
   Page 38 shall be returned only when requested explicitly.
 - DSK-92: Pages for "SCSI-2 hosts" below shall be included only when the
   initiator selected with ATN and `EnableSCSI2=1`; other hosts are "SCSI-1
@@ -354,7 +354,6 @@ fallback for CD-ROM commands not handled in section 9.
   | 0C Notch | SCSI-2 hosts, not CD-ROM | 16 | all 00 |
   | 2F Iomega | Zip 100 | 04 | 5C 0F FF 0F |
   | 30 Apple | Apple quirk, all types | 16 | ASCII `APPLE COMPUTER, INC` + 3 spaces |
-  | 31 Toolbox | Toolbox enabled (not in all-pages under PC-9801-55) | 2A | ASCII `BlueSCSI is the BEST STOLEN FROM BLUESCSI` + 00 |
   | 38 CCS caching | explicit request only | 0E | all 00 |
   | 00 Operating | all except PC-9801-55 | 02 | byte 2 = 80 when `EnableUnitAttention=1`, else 90; byte 3 = peripheral device type |
 

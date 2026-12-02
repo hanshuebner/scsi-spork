@@ -252,19 +252,19 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 - **CFG-050** With no Vendor, Product or Version configured, the defaults
   shall depend on device type and quirks. Rev = the platform revision
   string (PLT-001). The board name in the Apple fixed-disk product depends
-  on the board: `BlueSCSI Pico` on v2, `BlueSCSI Ultra` on Ultra and
-  `BlueSCSI UltraW` on Ultra Wide.
+  on the board: `scsi-spork Pico` on v2, `scsi-spork Ultra` on Ultra and
+  `scsi-spork Wide` on Ultra Wide.
 
 | Type | Quirks ≠ Apple: Vendor / Product / Version / Serial | Quirks = Apple |
 |---|---|---|
-| Fixed | `BLUESCSI` / `HARDDRIVE` / Rev / – | `QUANTUM` / `BlueSCSI Pico` / Rev / `1.0` |
-| Removable | `BLUESCSI` / `REMOVABLE` / Rev / – | `IOMEGA` / `BETA230` / Rev / `2.02` |
-| Optical | `BLUESCSI` / `CDROM` / Rev / – | `BlueSCSI` / `CD-ROM CDU-55S` / `1.9a` / – |
-| Floppy | `BLUESCSI` / `FLOPPY` / Rev / – | `IOMEGA` / `Io20S         *F` / `PP33` / – |
-| MO | `BLUESCSI` / `MO_DRIVE` / Rev / – | `MOST` / `RMD-5200` / Rev / `1.0` |
+| Fixed | `SPORK` / `HARDDRIVE` / Rev / – | `QUANTUM` / `scsi-spork Pico` / Rev / `1.0` |
+| Removable | `SPORK` / `REMOVABLE` / Rev / – | `IOMEGA` / `BETA230` / Rev / `2.02` |
+| Optical | `SPORK` / `CDROM` / Rev / – | `SPORK` / `CD-ROM CDU-55S` / `1.9a` / – |
+| Floppy | `SPORK` / `FLOPPY` / Rev / – | `IOMEGA` / `Io20S         *F` / `PP33` / – |
+| MO | `SPORK` / `MO_DRIVE` / Rev / – | `MOST` / `RMD-5200` / Rev / `1.0` |
 | Network | `Dayna` / `SCSI/Link` / `2.0f` / – | same |
 | Amiga Wi-Fi | `AmigaNET` / `SCSI/Link` / `1.0f` / – | same |
-| Tape | `BLUESCSI` / `TAPE` / Rev / – | `BlueSCSI` / `APPLE_TAPE` / Rev / – |
+| Tape | `SPORK` / `TAPE` / Rev / – | `SPORK` / `APPLE_TAPE` / Rev / – |
 | ZIP 100 | `IOMEGA` / `ZIP 100` / `D.13` / – | same |
 | Printer | `APPLE` / `PERSONAL LASER` / `1.00` / – | same |
 | Optical, AS/400 quirk | `IBM` / `CDRM00203` / Rev / – | – |

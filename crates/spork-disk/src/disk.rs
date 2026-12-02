@@ -80,8 +80,6 @@ pub struct DiskConfig {
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
     pub quirks: Quirks,
-    /// `EnableToolbox`: mode page 31h.
-    pub toolbox: bool,
     /// `EnableUnitAttention`: medium changes post a unit attention (DSK-81).
     pub unit_attention: bool,
     /// Geometry from `SectorsPerTrack`/`HeadsPerCylinder` (DSK-48) or the
@@ -117,7 +115,6 @@ impl DiskConfig {
             firmware_id,
             scsi2: system.enable_scsi2,
             quirks: device.profile(),
-            toolbox: system.enable_toolbox,
             unit_attention: system.enable_unit_attention,
             geometry: Geometry::configured(device.sectors_per_track, device.heads_per_cylinder),
             reinsert_after_eject: device.reinsert_after_eject,
@@ -1120,7 +1117,6 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
             variable_blocks: false,
             options: ModeOptions {
                 apple: self.config.quirks == Quirks::Apple,
-                toolbox: self.config.toolbox,
                 pc98: self.config.quirks == Quirks::Pc9801,
             },
         })

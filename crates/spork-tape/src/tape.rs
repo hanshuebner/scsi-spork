@@ -73,8 +73,6 @@ pub struct TapeConfig {
     /// `EnableSCSI2`.
     pub scsi2: bool,
     pub quirks: Quirks,
-    /// `EnableToolbox`: mode page 31h.
-    pub toolbox: bool,
 }
 
 impl TapeConfig {
@@ -102,7 +100,6 @@ impl TapeConfig {
             build_date: *b"000000",
             scsi2: system.enable_scsi2,
             quirks: device.profile(),
-            toolbox: system.enable_toolbox,
         }
     }
 
@@ -1507,7 +1504,6 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
             variable_blocks: !self.config.tdc(),
             options: ModeOptions {
                 apple: self.config.quirks == Quirks::Apple,
-                toolbox: self.config.toolbox,
                 pc98: self.config.quirks == Quirks::Pc9801,
             },
         })

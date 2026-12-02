@@ -1,6 +1,6 @@
 # scsi-spork
 
-Rust firmware for BlueSCSI-compatible boards: SCSI target emulation (disk,
+Rust firmware for RP2040 and RP2350 SCSI boards: SCSI target emulation (disk,
 CD-ROM, tape, changer, network, printer and more), SCSI initiator, mixed
 initiator/target operation, diagnostics, and SCSI bus tracing.
 

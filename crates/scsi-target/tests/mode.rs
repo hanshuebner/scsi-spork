@@ -206,7 +206,6 @@ fn tgt_136_dsk_91_all_pages_order_scsi2() {
     u.device_page = true;
     u.options = ModeOptions {
         apple: true,
-        toolbox: true,
         pc98: false,
     };
     let ini = select(
@@ -217,7 +216,7 @@ fn tgt_136_dsk_91_all_pages_order_scsi2() {
     assert_eq!(
         page_codes(&d, 4),
         vec![
-            0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x30, 0x31, 0x00
+            0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x30, 0x00
         ]
     );
     assert_eq!(usize::from(d[0]) + 1, d.len());
@@ -340,19 +339,19 @@ fn tgt_136_page_38_only_when_requested() {
 }
 
 #[test]
-fn tgt_136_apple_and_toolbox_pages() {
+fn tgt_136_tbx_3_apple_page_and_no_page_31h() {
     let mut u = unit();
     u.options.apple = true;
-    u.options.toolbox = true;
     let mut t = target(u);
     let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x30, 0, 255, 0]));
     assert_eq!(&ini.data_in()[4..], b"\x30\x16APPLE COMPUTER, INC   ");
+    // Page 31h is not provided.
     let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x31, 0, 255, 0]));
-    let p = &ini.data_in()[4..];
-    assert_eq!(p.len(), 44);
-    assert_eq!(&p[2..10], b"BlueSCSI");
-    assert_eq!(p[43], 0);
-    // Without the quirk and the Toolbox, both pages are unavailable.
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x3F, 0, 255, 0]));
+    assert!(!page_codes(&ini.data_in(), 4).contains(&0x31));
+    // Without the quirk, page 30h is unavailable.
     let mut t = target(unit());
     select(&mut t, scsi2().command(&[0x1A, 0x08, 0x30, 0, 255, 0]));
     assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
@@ -364,7 +363,6 @@ fn tgt_128_tgt_129_tgt_130_pc9801_55() {
     u.device_page = true;
     u.options = ModeOptions {
         apple: false,
-        toolbox: true,
         pc98: true,
     };
     let mut t = target(u);
@@ -380,7 +378,7 @@ fn tgt_128_tgt_129_tgt_130_pc9801_55() {
     let p3 = &d[20..44];
     assert_eq!(&p3[2..4], &[0, 16]);
     assert_eq!(&p3[14..16], &[0, 0]);
-    // Pages 00h and 02h are unavailable, 31h is returned on request.
+    // Pages 00h and 02h are unavailable.
     for page in [0x00, 0x02] {
         let ini = select(
             &mut t,
@@ -388,11 +386,6 @@ fn tgt_128_tgt_129_tgt_130_pc9801_55() {
         );
         assert_eq!(ini.status(), [0x02]);
     }
-    let ini = select(
-        &mut t,
-        Initiator::default().command(&[0x1A, 0x08, 0x31, 0, 255, 0]),
-    );
-    assert_eq!(ini.data_in()[4], 0x31);
 }
 
 #[test]
@@ -594,15 +587,14 @@ fn tgt_147_parity_error_in_mode_select_data() {
 /// and a variable-block (tape-like) unit.
 fn variants() -> Vec<Unit> {
     let mut v = Vec::new();
-    for bits in 0..32u8 {
+    for bits in 0..16u8 {
         let mut u = unit();
         u.options = ModeOptions {
             apple: bits & 1 != 0,
-            toolbox: bits & 2 != 0,
-            pc98: bits & 4 != 0,
+            pc98: bits & 2 != 0,
         };
-        u.device_page = bits & 8 != 0;
-        if bits & 16 != 0 {
+        u.device_page = bits & 4 != 0;
+        if bits & 8 != 0 {
             u.variable_blocks = true;
             u.block_size = 0;
         }

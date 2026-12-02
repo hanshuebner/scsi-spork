@@ -31,9 +31,9 @@ Conventions:
 - TAP-1: A tape device shall report peripheral device type 01h
   (sequential-access) in byte 0 of standard INQUIRY data and set the RMB
   (removable) bit in byte 1 (ORed with the configured type modifier).
-- TAP-2: Default INQUIRY strings shall be vendor `BLUESCSI`, product `TAPE`,
+- TAP-2: Default INQUIRY strings shall be vendor `SPORK`, product `TAPE`,
   revision = the board's platform revision string. When the system uses Apple
-  quirks, the defaults shall be vendor `BlueSCSI`, product `APPLE_TAPE`. The
+  quirks, the defaults shall be vendor `SPORK`, product `APPLE_TAPE`. The
   per-device `Vendor`, `Product`, `Version` keys shall override them.
 - TAP-3: Standard INQUIRY for a tape shall carry the firmware identification
   suffix described in TBX-2 (it is not suppressed for tapes).
@@ -128,8 +128,8 @@ Conventions:
   SELECT with page 10h sets REW from its byte 8 bit 0; the other fields
   are ignored. REW returns to 0 with the parameters of TAP-12.
 - TAP-17: The notch page (0Ch) shall not be returned for tapes. The other
-  generic pages (01h, 02h, 03h, 04h, 07h, 08h, 0Ah, 00h, and the Toolbox page
-  31h, TBX-3) are returned for tapes as for disks.
+  generic pages (01h, 02h, 03h, 04h, 07h, 08h, 0Ah, 00h) are returned for
+  tapes as for disks.
 
 ### 1.3 Sense data
 
@@ -974,15 +974,12 @@ DOS, etc.) for file exchange, CD image switching and device discovery.
   device-specific handling.
 - TBX-2: Standard INQUIRY for every device type except network (DaynaPORT),
   Zip and printer shall append, at byte 36, the ASCII string
-  `<platform name>v<firmware version>` (e.g. `BlueSCSI Pico 2v2026.08.18`;
-  platform names: `BlueSCSI Pico`, `BlueSCSI Pico DaynaPORT`, `BlueSCSI Pico
-  2`, `BlueSCSI Pico 2 DaynaPORT`, `BlueSCSI Ultra`), followed by one byte =
+  `<platform name>v<firmware version>` (e.g. `scsi-spork Pico 2v2026.08.18`;
+  platform names as in TGT-97), followed by one byte =
   Toolbox API version (0); the additional length (byte 4) = 1Fh + string
   length + 1. This is independent of `EnableToolbox`.
-- TBX-3: When enabled, MODE SENSE page 31h shall be returned for page code 31h
-  and for 3Fh (except under the PC-9801-55 quirk for 3Fh): `31 2A` followed by
-  the 41 ASCII bytes `BlueSCSI is the BEST STOLEN FROM BLUESCSI` and one 00h
-  byte (44 bytes total). Clients use it to detect Toolbox support.
+- TBX-3: MODE SENSE page 31h is not provided: a request for page 31h is
+  rejected like any unsupported page (TGT-131), and 3Fh does not include it.
 
 ### 4.2 Directories
 
@@ -1081,7 +1078,7 @@ key 05h with ASC 00h unless stated.
   - 03h GET_WORKING_DIR: byte 8 = allocation length (0 → 64, capped at 64).
     Return exactly that many bytes: the effective directory path,
     NUL-terminated (truncated if needed), zero-padded.
-- TBX-21: A file named `BlueSCSI_update.zip` (or a `BlueSCSI_v*.zip` package)
+- TBX-21: A file named `scsi-spork_update.zip` (or a `scsi-spork_v*.zip` package)
   uploaded to the SD root (via SET_WORKING_DIR `/`) is applied as a firmware
   update at the next boot (see the firmware-update requirements in
   `platform.md`, PLT-110 to PLT-118).

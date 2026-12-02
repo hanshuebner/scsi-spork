@@ -70,7 +70,7 @@ const BOARD: Board = Board {
 
 /// Identity parts that depend on the platform (CFG-050, DSK-10).
 const PLATFORM: Platform<'static> = Platform {
-    apple_disk_product: b"BlueSCSI Pico",
+    apple_disk_product: b"scsi-spork Pico",
     revision: b"2026",
 };
 const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION")).as_bytes();
@@ -165,7 +165,7 @@ async fn main(_spawner: Spawner) {
     stack::guard();
     let p = embassy_rp::init(clock_config());
     log_info!(
-        "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
+        "scsi-spork {} (commit {}) on the v2 Desktop board",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT")
     );

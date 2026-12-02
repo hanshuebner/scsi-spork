@@ -22,7 +22,7 @@ means observing the bus without influencing it. Together they require:
 | All bus receivers inside one 32-GPIO window | One PIO `in` instruction samples the whole bus (RP2350 PIO GPIOBASE is 0 or 16) |
 | Large capture memory | Trace buffering |
 
-## Existing interface: BlueSCSI v2 (RP2040, Pico module)
+## Existing interface: v2 Desktop board (RP2040, Pico module)
 
 From the Desktop 50-pin KiCad netlist:
 
@@ -58,7 +58,7 @@ v2 boards remain supported targets. Their initiator mode works on a bus with
 no other initiator, without arbitration and without initiator messages.
 Tracing on v2 is limited to the lines readable in the idle role.
 
-## Existing interface: BlueSCSI Ultra (RP2350B) **(inferred)**
+## Existing interface: Ultra board (RP2350B) **(inferred)**
 
 Pin map, Ultra narrow (Ultra Wide uses the same scheme with other numbers):
 
@@ -98,11 +98,11 @@ On v2 boards from revision 2023.09a, GPIO 21 is both the SEL driver input
 the RST receiver output. The RST receiver is enabled by RST itself. When the
 firmware leaves GPIO 21 as an input to sense RST and a host asserts RST, the
 receiver pulls the node low, which enables the SEL driver: the board asserts
-SEL for as long as RST is asserted. The BlueSCSI v2 wiki ("Hardware", section
-"GPIO constraints") lists the AS/400, the CISC 9404-F10 and the VAXstation 2000
-as affected; GitHub discussion BlueSCSI/BlueSCSI-v2#253 has logic-analyzer
-captures from a VAXstation 2000 (NCR 5380), which marks every ID dead after
-seeing SEL with RST, and a bodge that moves the RST receiver to GPIO 17.
+SEL for as long as RST is asserted. The board's hardware documentation
+("Hardware", section "GPIO constraints") lists the AS/400, the CISC 9404-F10
+and the VAXstation 2000 as affected; published logic-analyzer captures from a
+VAXstation 2000 (NCR 5380) show it marking every ID dead after seeing SEL with
+RST, together with a bodge that moves the RST receiver to GPIO 17.
 
 The Ultra gives the SEL driver (GPIO 24) and the RST receiver (GPIO 20) pins
 of their own, which is what the FAQ entry means by "additional GPIO pins on

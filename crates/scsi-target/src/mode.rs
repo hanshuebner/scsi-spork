@@ -22,9 +22,8 @@ pub const SENSE_BUFFER: usize = 512;
 pub const SELECT_BUFFER: usize = 512;
 
 /// Order of the pages in an all-pages (3Fh) response (TGT-136, DSK-91).
-pub const ALL_PAGES_ORDER: [u8; 17] = [
-    0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x0D, 0x0E, 0x2F, 0x10, 0x2A, 0x30, 0x31,
-    0x00,
+pub const ALL_PAGES_ORDER: [u8; 16] = [
+    0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x0A, 0x0C, 0x0D, 0x0E, 0x2F, 0x10, 0x2A, 0x30, 0x00,
 ];
 
 /// Cylinder geometry reported in pages 03h and 04h.
@@ -50,8 +49,6 @@ impl ModeGeometry {
 pub struct ModeOptions {
     /// Apple quirk: vendor page 30h.
     pub apple: bool,
-    /// Toolbox enabled: page 31h.
-    pub toolbox: bool,
     /// PC-9801-55 quirk: reduced page set, block count in the descriptor,
     /// page 03h variations.
     pub pc98: bool,
@@ -211,7 +208,7 @@ pub fn mode_sense(
     };
     if req.page == 0x3F {
         for code in ALL_PAGES_ORDER {
-            if p.options.pc98 && matches!(code, 0x00 | 0x02 | 0x07 | 0x08 | 0x0A | 0x0C | 0x31) {
+            if p.options.pc98 && matches!(code, 0x00 | 0x02 | 0x07 | 0x08 | 0x0A | 0x0C) {
                 continue;
             }
             emit(code, out, &mut n);
@@ -307,11 +304,7 @@ fn common_page(
         }
         0x07 | 0x08 | 0x0A | 0x0C => 0,
         0x30 if p.options.apple => put(out, b"\x30\x16APPLE COMPUTER, INC   "),
-        0x31 if p.options.toolbox => put(
-            out,
-            b"\x31\x2ABlueSCSI is the BEST STOLEN FROM BLUESCSI\x00",
-        ),
-        0x30 | 0x31 => 0,
+        0x30 => 0,
         0x38 => {
             out[..16].fill(0);
             out[0] = 0x38;

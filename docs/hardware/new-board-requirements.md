@@ -166,7 +166,7 @@ shares a pin. The firmware keeps a per-revision pin table either way.
   are a second I/O expander for LEDs and slow signals, dropping I²S, or a
   separate wide board.
 - Connectors: 50-pin IDC only, or variants with DB-25 (Mac) and 50-pin
-  Centronics, as for BlueSCSI v2.
+  Centronics, as for the v2 boards.
 - Form factor and mounting: 3.5" drive-bay footprint, or the v2 Desktop
   outline so existing brackets fit.
 - Whether bus power from TERMPWR is a goal, given WiFi current.

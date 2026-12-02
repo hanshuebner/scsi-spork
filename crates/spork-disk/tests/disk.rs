@@ -97,14 +97,13 @@ fn config(device_type: DeviceType) -> DiskConfig {
         type_modifier: 0,
         identity: Identity {
             vendor: *b"QUANTUM ",
-            product: *b"BlueSCSI Pico   ",
+            product: *b"scsi-spork Pico ",
             version: *b"2026",
             serial: None,
         },
-        firmware_id: b"BlueSCSI Pico v2026.12.01",
+        firmware_id: b"scsi-spork Picov2026.12.01",
         scsi2: true,
         quirks: Quirks::Apple,
-        toolbox: true,
         unit_attention: false,
         geometry: None,
         reinsert_after_eject: true,
@@ -203,12 +202,12 @@ const CHECK: [u8; 1] = [0x02];
 fn dsk_2_dsk_10_tgt_97_inquiry_of_a_fixed_disk() {
     let ini = select(&mut fixed(), cmd(&[0x12, 0, 0, 0, 255, 0]));
     let d = ini.data_in();
-    let tail = b"BlueSCSI Pico v2026.12.01\0";
+    let tail = b"scsi-spork Picov2026.12.01\0";
     assert_eq!(d.len(), 36 + tail.len());
     assert_eq!(&d[..4], &[0x00, 0x00, 0x02, 0x02]);
     assert_eq!(usize::from(d[4]), d.len() - 5);
     assert_eq!(d[7], 0x18);
-    assert_eq!(&d[8..36], b"QUANTUM BlueSCSI Pico   2026");
+    assert_eq!(&d[8..36], b"QUANTUM scsi-spork Pico 2026");
     assert_eq!(&d[36..], tail);
 }
 
@@ -917,9 +916,7 @@ fn dsk_87_dsk_89_dsk_91_fixed_disk_all_pages() {
     assert_eq!(&d[4..12], &[0, 0, 0, 0, 0, 0, 0x02, 0x00]);
     assert_eq!(
         page_codes(&d, 12),
-        vec![
-            0x01, 0x02, 0x03, 0x04, 0x07, 0x08, 0x0A, 0x0C, 0x30, 0x31, 0x00
-        ]
+        vec![0x01, 0x02, 0x03, 0x04, 0x07, 0x08, 0x0A, 0x0C, 0x30, 0x00]
     );
 }
 
@@ -978,7 +975,7 @@ fn dsk_88_mo_medium_type_and_zip_page_2f() {
     let d = ini.data_in();
     let codes = page_codes(&d, 4);
     let at = codes.iter().position(|&c| c == 0x2F).unwrap();
-    assert_eq!(&codes[at - 1..], &[0x0C, 0x2F, 0x30, 0x31, 0x00]);
+    assert_eq!(&codes[at - 1..], &[0x0C, 0x2F, 0x30, 0x00]);
     let ini = select(
         &mut disk(DeviceType::Zip100),
         cmd(&[0x1A, 0x08, 0x2F, 0, 255, 0]),
@@ -1397,8 +1394,8 @@ fn dsk_78_dsk_52_translate_address_uses_disk_geometry() {
     assert!(t.unit_mut().take_events().geometry_mismatch);
 }
 
-/// Every disk device type with each quirk that changes the pages, with the
-/// Toolbox on and off and with SCSI-2 enabled and disabled.
+/// Every disk device type with each quirk that changes the pages, with
+/// SCSI-2 enabled and disabled.
 fn mode_variants() -> Vec<Target<TestDisk>> {
     let mut v = Vec::new();
     for device_type in [
@@ -1409,10 +1406,9 @@ fn mode_variants() -> Vec<Target<TestDisk>> {
         DeviceType::Zip100,
     ] {
         for quirks in [Quirks::None, Quirks::Apple, Quirks::Pc9801] {
-            for (toolbox, scsi2) in [(false, true), (true, true), (true, false)] {
+            for scsi2 in [true, false] {
                 let mut c = config(device_type);
                 c.quirks = quirks;
-                c.toolbox = toolbox;
                 c.scsi2 = scsi2;
                 let blocks = if device_type == DeviceType::Floppy {
                     1440

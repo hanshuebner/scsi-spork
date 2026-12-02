@@ -12,7 +12,7 @@ from `docs/requirements/target-core.md`: TEST UNIT READY, REQUEST SENSE,
 INQUIRY (with EVPD 00/80/83), MODE SENSE/SELECT (6 and 10), RESERVE/RELEASE,
 SEND DIAGNOSTIC, RECEIVE DIAGNOSTIC RESULTS, unit attention handling.
 
-Existing BlueSCSI coverage (from the requirement documents): fixed disk,
+Coverage specified in the requirement documents: fixed disk,
 removable disk, Zip, floppy (as removable disk with floppy identity),
 magneto-optical (as removable direct-access), CD-ROM with audio, tape (raw
 and SIMH TAP/TPC images, QIC/DDS density codes, COPY to and from an emulated

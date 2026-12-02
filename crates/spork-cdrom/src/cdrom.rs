@@ -68,8 +68,7 @@ pub struct CdConfig {
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
     pub quirks: Quirks,
-    /// `EnableToolbox`: mode page 31h, D0h–DAh are Toolbox commands
-    /// (CDR-59).
+    /// `EnableToolbox`: D0h–DAh are Toolbox commands (CDR-59).
     pub toolbox: bool,
     /// `EnableUnitAttention`: closing the tray posts a unit attention
     /// (CDR-62).
@@ -1798,7 +1797,6 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
             variable_blocks: false,
             options: ModeOptions {
                 apple,
-                toolbox: self.config.toolbox,
                 pc98: self.config.quirks == Quirks::Pc9801,
             },
         })

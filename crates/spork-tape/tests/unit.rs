@@ -148,7 +148,8 @@ fn tap_18_tap_20_flags_cleared_by_next_command() {
     assert_eq!((s.byte2, s.asc, s.ascq, s.info), (0, 0, 0, 0));
 }
 
-/// Raw, folder and record tapes, with the Apple quirk and the Toolbox page.
+/// Raw, folder and record tapes, and folder and record tapes with the Apple
+/// quirk.
 fn tapes() -> Vec<scsi_target::Target<TestTape>> {
     let mut v = vec![
         raw(&[0; 4096]).0,
@@ -158,7 +159,6 @@ fn tapes() -> Vec<scsi_target::Target<TestTape>> {
     ];
     let mut c = config();
     c.quirks = spork_config::settings::Quirks::Apple;
-    c.toolbox = true;
     v.push(target_with(c, Folder::single(&[0; 512]), Extension::Other));
     v.push(target_with(c, Folder::single(&[]), Extension::Tap));
     v

@@ -469,14 +469,14 @@ Header, 5 bytes:
 - **PNL-089** Panel firmware in the update package:
   - On panel builds, when processing an update package (PLT-110), the board
     shall first look for a stored entry named exactly
-    `bluescsi-frontpanel.bin`.
+    `scsi-spork-frontpanel.bin`.
   - If found, it creates `/firmware` if needed, writes the entry to
     `/firmware/frontpanel.tmp`, deletes the old `/firmware/frontpanel.bin`
     and renames the temporary file to that name.
   - On failure the temporary file is deleted and the old image is kept.
   - Log lines:
     - `Extracted front panel firmware to /firmware/frontpanel.bin`;
-    - `No front panel firmware (bluescsi-frontpanel.bin) in package`;
+    - `No front panel firmware (scsi-spork-frontpanel.bin) in package`;
     - `Failed to open /firmware/frontpanel.tmp for front panel firmware`;
     - `Failed to move front panel firmware to /firmware/frontpanel.bin`.
 - **PNL-090** This extraction shall run whether or not a panel is present.
@@ -485,12 +485,12 @@ Header, 5 bytes:
 - **PNL-091** One panel image shall serve both transports. The panel
   detects I2C or SPI at runtime.
 - **PNL-092** Release packaging:
-  - The release package shall include `bluescsi-frontpanel.bin`, stored,
+  - The release package shall include `scsi-spork-frontpanel.bin`, stored,
     from the pinned panel release.
   - The packager rejects the file unless its first byte is 0xE9 (ESP32
     image magic).
   - Text in the package that names the panel entry shall name it
-    `bluescsi-frontpanel.bin`.
+    `scsi-spork-frontpanel.bin`.
   - A release build fails if the pinned asset can't be downloaded.
 
 ## 8. Initiator reporting to the panel

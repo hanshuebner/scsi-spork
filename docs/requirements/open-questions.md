@@ -214,10 +214,9 @@ Questions raised while implementing, with the source that resolved them.
   queries on the link and resolves both names; Firefox on Windows is not
   yet measured. The launch drive (WEB-45) and the numeric address reach
   the device without mDNS.
-- OQ-WEB-5 (WEB-20, PLT-100): the composite device of PLT-100 uses VID/PID
-  1209:2023 and the strings of PLT-100. Adding the network interface
-  changes the descriptors; decide whether the RP2350 builds keep that
-  VID/PID or get their own.
+- OQ-WEB-5 (WEB-20, PLT-100): resolved: all builds use one VID/PID with
+  the network interface added on RP2350 boards (PLT-100); the PID itself
+  is OQ-PLT-13.
 - OQ-WEB-7 (WEB-42): browsers upgrade a bare `spork.local` typed into the
   address bar to HTTPS. The device refuses port 443 at once, and Firefox
   on macOS still shows "can't connect" instead of falling back to HTTP;
@@ -295,6 +294,10 @@ Questions raised while implementing, with the source that resolved them.
   12.2 MB/s, while SD reads gain 3 % (25.9 MHz). At 150 MHz period 18 is
   exactly 11 cycles. Resolved: the RP2350 runs at 150 MHz; the RP2040 runs
   at PLT-040's 203.2 MHz.
+- OQ-PLT-13 (PLT-100): the USB product ID. The device uses VID 0x1209
+  (pid.codes) with PID 0xA711; an application for a PID assigned to
+  scsi-spork is pending. Once it is granted, PLT-100 names the assigned
+  PID.
 
 ## Product decisions
 

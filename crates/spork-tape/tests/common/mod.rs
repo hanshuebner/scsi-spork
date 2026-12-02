@@ -256,7 +256,6 @@ pub fn config() -> TapeConfig {
         build_date: *b"120126",
         scsi2: true,
         quirks: Quirks::None,
-        toolbox: false,
     }
 }
 

@@ -575,9 +575,9 @@ Conventions:
   printer: the
   ASCII string `<platform name>v<firmware version>` (no space before `v`)
   followed by one byte Toolbox API version (0); byte 4 = 31 + string length
-  + 1. Platform names: `BlueSCSI Pico`, `BlueSCSI Pico DaynaPORT`,
-  `BlueSCSI Pico 2`, `BlueSCSI Pico 2 DaynaPORT`, `BlueSCSI Ultra`,
-  `BlueSCSI`, `BlueSCSI RP2040` (per board build). The firmware version is a
+  + 1. Platform names: `scsi-spork Pico`, `scsi-spork Pico DaynaPORT`,
+  `scsi-spork Pico 2`, `scsi-spork Pico 2 DaynaPORT`, `scsi-spork Ultra`,
+  `scsi-spork`, `scsi-spork RP2040` (per board build). The firmware version is a
   date `YYYY.MM.DD`.
   DaynaPORT network devices: 36 bytes, byte 4 = 31, byte 2 = 1. Amiga
   network devices: firmware identification appended as above, byte 2 = 1.
@@ -771,8 +771,7 @@ be selected on its own and per device (SCF-20 to SCF-25).
 - TGT-128: MODE SENSE changes for the NEC PC-9801-55 and derivatives (SCSI-1
   controllers): page 3Fh returns only pages 01h, 03h, 04h (plus device pages
   that are not gated, such as 05h for floppies); pages 00h and 02h are not
-  available (CHECK CONDITION `5/24/00` when requested directly); the Toolbox
-  page 31h is left out of 3Fh but returned when requested directly.
+  available (CHECK CONDITION `5/24/00` when requested directly).
 - TGT-129: Block descriptor block count = capacity in blocks, clamped to
   FFFFFFh (the host does not detect the drive with 0).
 - TGT-130: Format device page 03h: tracks per zone (bytes 2-3) = heads per
@@ -830,7 +829,6 @@ be selected on its own and per device (SCF-20 to SCF-25).
   | 10h | tape | `10 0E 00 00 00 00 00 01 00 00 18 00 00 00 00 00` (device configuration, TAP-16) |
   | 2Ah | optical | CD capabilities page (block/optical document) |
   | 30h | Apple quirk | `30 16` + `APPLE COMPUTER, INC   ` (22 chars, space padded) |
-  | 31h | Toolbox enabled | `31 2A` + ASCII `BlueSCSI is the BEST STOLEN FROM BLUESCSI` + `00` |
   | 00h | not PC-9801-55 | `00 02`, then `80h` if `EnableUnitAttention` = Yes else `90h` (bit 4 = unit attention off), then the peripheral device type |
 
   Page 38h (CCS caching, `38 0E` + 14 zero bytes) is returned only when
@@ -915,7 +913,7 @@ This section states what the protocol keys do in the target core.
   | `BusFreeDelay` | µs, TGT-8 |
   | `InitPreDelay`, `InitPostDelay` | ms, TGT-34 |
   | `PhyMode` | Read and logged, no effect |
-  | `EnableToolbox` | TGT-64, TGT-73, page 31h |
+  | `EnableToolbox` | TGT-64, TGT-73 |
 
 - TGT-147: Parity checking applies to COMMAND and DATA OUT; a DATA OUT parity
   error ends the command with CHECK CONDITION `B/47/00` (device handlers

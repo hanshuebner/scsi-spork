@@ -10,7 +10,7 @@ prerequisites for mixed initiator/target operation are in
 ## 1. Supported boards and builds
 
 - BRD-1: The first supported board is the v2 Desktop 50-pin board
-  (October 2023 design, `hardware/bluescsi-v2-desktop-50/`) with a Pico,
+  (October 2023 design, `hardware/v2-desktop-50/`) with a Pico,
   Pico W, Pico 2 or Pico 2 W module. The scsi-spork board
   (`docs/hardware/new-board-requirements.md`) follows. Other v2 variants
   and the Ultra boards are later additions.
@@ -32,14 +32,14 @@ prerequisites for mixed initiator/target operation are in
 
 | Build | MCU / module | Board | Features | Name prefix | Platform name / USB PID string / revision |
 |---|---|---|---|---|---|
-| Pico | RP2040, Pico | v2 | base | `BlueSCSI_Pico` | `BlueSCSI` / `Pico1` / `1.0` |
-| Pico_DaynaPORT | RP2040, Pico W (also runs on Pico) | v2 | Wi-Fi | `BlueSCSI_Pico_DaynaPORT` | same |
-| Pico_Audio_SPDIF | RP2040, Pico W | v2 | Wi-Fi, S/PDIF audio | `BlueSCSI_Pico_Audio_SPDIF` | same |
-| Pico_2 | RP2350A, Pico 2 | v2 | base | `BlueSCSI_Pico_2` | `BlueSCSI` / `Pico2` / `1.0` |
-| Pico_2_DaynaPORT | RP2350A, Pico 2 W | v2 | Wi-Fi | `BlueSCSI_Pico_2_DaynaPORT` | same |
-| Pico_2_Audio_SPDIF | RP2350A, Pico 2 W | v2 | Wi-Fi, S/PDIF | `BlueSCSI_Pico_2_Audio_SPDIF` | same |
-| Ultra | RP2350B, 16 MB flash | Ultra | I2S audio, optional RM2 Wi-Fi module | `BlueSCSI_Ultra` | `BlueSCSI Ultra` / `Narrow` / `2.3B` |
-| Ultra_Wide | RP2350B, 16 MB flash | Ultra Wide (incl. SCA) | 16-bit bus, I2S audio, no Wi-Fi | `BlueSCSI_Ultra_Wide` | `BlueSCSI Ultra` / `Wide` / `2.3W` |
+| Pico | RP2040, Pico | v2 | base | `scsi-spork_Pico` | `scsi-spork` / `Pico1` / `1.0` |
+| Pico_DaynaPORT | RP2040, Pico W (also runs on Pico) | v2 | Wi-Fi | `scsi-spork_Pico_DaynaPORT` | same |
+| Pico_Audio_SPDIF | RP2040, Pico W | v2 | Wi-Fi, S/PDIF audio | `scsi-spork_Pico_Audio_SPDIF` | same |
+| Pico_2 | RP2350A, Pico 2 | v2 | base | `scsi-spork_Pico_2` | `scsi-spork` / `Pico2` / `1.0` |
+| Pico_2_DaynaPORT | RP2350A, Pico 2 W | v2 | Wi-Fi | `scsi-spork_Pico_2_DaynaPORT` | same |
+| Pico_2_Audio_SPDIF | RP2350A, Pico 2 W | v2 | Wi-Fi, S/PDIF | `scsi-spork_Pico_2_Audio_SPDIF` | same |
+| Ultra | RP2350B, 16 MB flash | Ultra | I2S audio, optional RM2 Wi-Fi module | `scsi-spork_Ultra` | `scsi-spork Ultra` / `Narrow` / `2.3B` |
+| Ultra_Wide | RP2350B, 16 MB flash | Ultra Wide (incl. SCA) | 16-bit bus, I2S audio, no Wi-Fi | `scsi-spork_Ultra_Wide` | `scsi-spork Ultra` / `Wide` / `2.3W` |
 
 - **PLT-002** All builds shall support target mode, initiator mode,
   USB serial console, USB mass storage, the ROM drive, firmware update from
@@ -581,13 +581,16 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 ## 9. USB (PLT-USB)
 
 - **PLT-100** The USB device shall be a full-speed composite device:
-  - VID 0x1209, PID 0x2023, bcdDevice 0x0100, USB 2.0, device class
-    Miscellaneous with IAD.
-  - Interface 0/1: CDC ACM, interface string `BlueSCSI Serial`;
+  - VID 0x1209, PID 0xA711 (OQ-PLT-13), bcdDevice 0x0100, USB 2.0, device
+    class Miscellaneous with IAD.
+  - Interface 0/1: CDC ACM, interface string `scsi-spork console`;
     notification EP 0x81, data EP 0x02 OUT / 0x82 IN, 64-byte packets.
-  - Interface 2: MSC bulk-only, string `BlueSCSI Storage`; EP 0x03 OUT /
+  - Interface 2: MSC bulk-only, string `scsi-spork drive`; EP 0x03 OUT /
     0x83 IN, 64 bytes.
-  - Manufacturer and product strings `BlueSCSI`; serial string `123456`.
+  - The CDC-NCM network interface of WEB-20 (RP2350 boards): interface
+    string `scsi-spork network`.
+  - Manufacturer and product strings `scsi-spork`; the serial string is
+    the chip's 64-bit unique ID as 16 upper-case hex digits.
   - Bus-powered, 100 mA.
 - **PLT-101** USB shall be serviced from the start of boot. On RP2040 a
   1 ms periodic interrupt at the lowest priority does this, so enumeration
@@ -648,7 +651,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - If the LUN count changes after the host has already read it, the
     device shall detach for 250 ms and re-attach.
 - **PLT-106** MSC command handling:
-  - INQUIRY shall return vendor `BlueSCSI`, the product PID string and the
+  - INQUIRY shall return vendor `SPORK`, the product PID string and the
     revision from PLT-001.
   - PREVENT/ALLOW MEDIUM REMOVAL shall be accepted.
   - Any command not handled by the MSC class shall fail with ILLEGAL
@@ -667,8 +670,8 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 - **PLT-110** Update package:
   - At every boot with an SD card present, before configuration is read,
     the firmware shall look in the SD root for a file named
-    `BlueSCSI_update.zip`, or for a file whose name starts with
-    `BlueSCSI_v` and ends in `.zip` (both case-insensitive). The first
+    `scsi-spork_update.zip`, or for a file whose name starts with
+    `scsi-spork_v` and ends in `.zip` (both case-insensitive). The first
     match in directory order is used.
   - It logs `Found firmware package <name>`.
 - **PLT-111** Inside the package, the firmware shall find a **stored
@@ -677,7 +680,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   log line naming it. The entry name must:
   - start with the build's name prefix (PLT-001); and
   - be exactly as long as the prefix plus 23 characters, e.g.
-    `BlueSCSI_Ultra_Wide_2026-08-18_1a2b3c4.bin`.
+    `scsi-spork_Ultra_Wide_2026-08-18_1a2b3c4.bin`.
 
   The length rule stops one build's prefix from matching another build
   that has a longer name. Entries that don't match shall be skipped.
@@ -817,9 +820,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   Ultra Wide has no S/PDIF output: its GPIO30/31 carry SCSI I/O and C/D.
   CD audio playback behavior is specified in CDR-.
 - **PLT-141** At audio setup:
-  - S/PDIF builds log `BlueSCSI CD Audio Enabled - Use SPDIF on I2C SCL
-    pin`; the RP2350 variant also mentions a DAC.
-  - I2S builds log `BlueSCSI CD Audio enabled - requires DAC`.
+  - S/PDIF builds log `CD Audio Enabled - Use SPDIF on I2C SCL pin`; the
+    RP2350 variant also mentions a DAC.
+  - I2S builds log `CD Audio enabled - requires DAC`.
   - If S/PDIF is not at 203.2 MHz, the firmware shall log `!!! SPDIF
     CONFIGURATION MISMATCH !!!` with advice to remove `SpeedGrade`, and
     disable audio.

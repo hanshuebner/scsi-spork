@@ -1,5 +1,5 @@
-//! BlueSCSI v2 Desktop 50-pin board, October 2023 design
-//! (`hardware/bluescsi-v2-desktop-50`), with a Pico-footprint module.
+//! v2 Desktop 50-pin board, October 2023 design
+//! (`hardware/v2-desktop-50`), with a Pico-footprint module.
 //!
 //! Pin functions as wired in the KiCad netlist. Control lines go through
 //! 74LVT125 buffers. A GPIO marked "driver input" feeds a buffer whose output
