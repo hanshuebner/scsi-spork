@@ -36,7 +36,9 @@ configuration (`board-configuration.md`).
   firmware embeds it and serves it on every link.
 - WEB-11: The application talks to the firmware through a JSON API over
   HTTP. The API is the same on every link and is documented with the
-  firmware.
+  firmware. API responses carry `Access-Control-Allow-Origin: *` and the
+  server answers CORS preflight requests, so a page loaded under a name
+  can reach the device by its address (WEB-62).
 - WEB-12: Configuration editing works on `spork.toml` and on the board
   configuration in place through the format-preserving editor of SCF-41:
   comments, key order, blank lines and unknown keys survive an edit. With only `bluescsi.ini` on the card, the
@@ -56,7 +58,8 @@ configuration (`board-configuration.md`).
 - WEB-15: The application works in current Firefox, Chrome, Edge and
   Safari, on desktop and mobile.
 - WEB-16: The HTTP server closes a connection that has not sent a
-  complete request header within 3 s or makes no progress for 10 s.
+  complete request header within 3 s or makes no progress for 10 s; a
+  waiting event request (WEB-71) is exempt from the 10 s while it waits.
   Browsers open connections ahead of time and leave some idle; the network
   stack has no listen backlog, so each idle connection holds a listening
   socket, and with every socket held the port refuses connections.
@@ -135,10 +138,10 @@ shares the XIP cache and PIO 0 with the SCSI path.
   takes comes from outside the region of BCF-48 (OQ-WEB-15).
 - WEB-38: PIO and DMA on the RP2040: the CYW43439 gSPI program runs on
   PIO 0 beside the SCSI programs, in one state machine, in the
-  instructions the SCSI programs leave (about 23 of 32 are in use, so the
-  gSPI program has at most 9), with one DMA channel for transmit and one
-  for receive. The SD card keeps PIO 1, whose 32 instructions the SDIO
-  programs fill. When the gSPI program does not fit, OQ-WEB-16 decides.
+  instructions the SCSI programs leave (23 of 32 are in use, and the
+  gSPI program takes 8, OQ-WEB-16), with one DMA channel that moves
+  transmit and receive one after the other. The SD card keeps PIO 1,
+  whose 32 instructions the SDIO programs fill.
 - WEB-39: Power: the WiFi chip is powered only when the board
   configuration enables WiFi (BCF-48, NET-3); its transmit peaks reach
   about 300 mA. When the board runs from TERMPWR alone and WiFi is
@@ -150,7 +153,10 @@ shares the XIP cache and PIO 0 with the SCSI path.
 
 - WEB-40: The device answers multicast DNS on both links as `<host>.local`,
   `<host>` from `[web] hostname`, default `spork`, and advertises the web server
-  by DNS-SD as `_http._tcp`.
+  by DNS-SD as `_http._tcp`. It announces these records unsolicited
+  (RFC 6762 section 8.3) when it starts and each time a link comes up,
+  three times within 3 s, so a computer resolves the names right after
+  the device is plugged in again.
 - WEB-41: It also answers to a unique name `spork-XXXX.local`, XXXX the last
   four hex digits of the board's unique ID, so several devices on one
   network can be told apart. The unique name is printed on the status page.
@@ -226,17 +232,25 @@ Hence:
 
 - WEB-60: The page is, top to bottom: a header line (product name, the
   unique name of WEB-41, firmware version, connection state), the tab bar
-  (Status, Log, Configuration), and the selected tab's content. The tab bar
-  sits directly above the content, spans its width and stays visible while
-  the content scrolls.
+  (Status, Log, Configuration), and the selected tab's content. Header
+  line and tab bar have the content's width and centering, sit directly
+  above the content and stay at the top of the window while the content
+  scrolls.
 - WEB-61: The selected tab is kept in the URL fragment (`#status`, `#log`,
-  `#config`); reloading the page or opening a bookmark shows that tab.
+  `#config`, and `#board` for the board section of the Configuration
+  tab); reloading the page or opening a bookmark shows that tab.
 - WEB-62: Connection state in the header: `connected`, `reconnecting…`
-  after a failed request, `restarting…` after a restart (WEB-134). While
-  not connected the content stays visible, dimmed, with the time of the
-  last update, and unsaved configuration edits are kept. The page retries
-  every 2 s; on reconnecting it reloads the status, and when the boot
-  identifier (WEB-71) changed it says that the device restarted.
+  when the device has not answered for 3 s, `restarting…` after a restart
+  (WEB-134). Every request has a time limit (the event request 25 s, the
+  others 5 s), so a link that is gone counts as a failure. A failed
+  request is retried at once; while the device stays unreachable the page
+  retries every 2 s, alternating between the page's host name and the
+  device address from the last status (`network.ip`), so a name that no
+  longer resolves does not keep it away. While not connected the content
+  stays visible, dimmed, with the time of the last update, and unsaved
+  configuration edits are kept. On reconnecting it reloads the status
+  without a page reload, and when the boot identifier (WEB-71) changed it
+  says that the device restarted.
 - WEB-63: At a width of 360 px the page needs no horizontal scrolling;
   tables become one block per row.
 
@@ -264,9 +278,8 @@ Hence:
   them, at the slot check of PLT-058 (OQ-WEB-9), and on boards with a
   card-detect switch (HW-31) within 100 ms of the switch changing.
 - WEB-75: Without a card:
-  - Status replaces the card panel with "No SD card" and lists what the
-    board still answers (WEB-81), or says "The board answers no SCSI ID
-    until a card is inserted".
+  - Status says "No SD card" once, in the SD card panel; the device table
+    lists what the board still answers (WEB-81) or says "No devices".
   - Configuration says "No SD card: the card configuration is stored on
     the card" above the card group, keeps its unsaved edits, and disables
     its Save and Apply; the board group (WEB-103) stays editable.
@@ -281,19 +294,21 @@ Hence:
 
 ## 11. Status view
 
-- WEB-80: The panel "This board" states the board's role on the SCSI bus
-  and what it answers, in sentences:
-  - target mode: "Emulates SCSI devices. Answers SCSI IDs 1, 3 and 4.";
-  - initiator mode: "Acts as SCSI host (initiator) at ID 7." with the
+- WEB-80: The panel "This board" shows the board at a glance, one short
+  label and value per line:
+  - Role: target (emulates SCSI devices) or initiator at its ID with the
     initiator job's state;
-  - the initiator IDs seen selecting since power-up: "Hosts seen on the
-    bus: ID 7.";
-  - bus resets since power-up, the card configuration source
-    (`spork.toml`, `bluescsi.ini` converted in RAM, built-in defaults) and
-    the number of configuration messages of the last load (SCF-10) with a
-    link to the Configuration tab;
-  - the board configuration: RAM disk, SD card passthrough on or off,
-    messages of the last load (BCF-91), with a link to the board group.
+  - SCSI IDs: the IDs it answers, or "none";
+  - Hosts seen: the initiator IDs seen selecting since power-up, or
+    "none";
+  - Bus resets: the count since power-up;
+  - Card configuration (with a card): `spork.toml`, `bluescsi.ini`
+    (converted) or built-in defaults, with a check mark, or the number of
+    configuration messages of the last load (SCF-10) linking to the log;
+  - RAM disk and Passthrough: on with ID and size, or off, each with a
+    badge naming the value's source (default, board, card; BCF-34);
+  - Board settings: stored or factory defaults, messages of the load
+    (BCF-91), and a link to the board section (`#board`).
 - WEB-81: The table "Devices on the SCSI bus" has one row per SCSI ID the
   board answers, in ascending ID order. Columns:
   - ID;
@@ -329,10 +344,8 @@ Hence:
   CHECK CONDITION replies since power-up. Core 0 keeps these as counters
   per target, updated once per command, and publishes them with the status
   snapshot.
-- WEB-85: Below the table one line lists the IDs the board does not
-  answer, with the host IDs of WEB-80 marked: "Not used: 0, 2, 5, 6
-  (7: host)". When CFG-110 leaves the card off the bus, a panel above the
-  table says "No images found on the SD card. The card is not presented
+- WEB-85: When CFG-110 leaves the card off the bus, a panel above the
+  device table says "No images found on the SD card. The card is not presented
   on the SCSI bus because SD card passthrough is off.", lists the names
   looked for (CFG-110) and links to the passthrough setting (WEB-153).
 - WEB-86: Diagnostic details (chip and clock, free stack of both cores,
@@ -561,6 +574,8 @@ Hence:
   enabled the switch is disabled and the section shows the message of
   BCF-49, since the page itself is served over WiFi.
 - WEB-151: Each board key shows its effective value and source (BCF-34).
+  `GET /api/board` lists every board key with its value in TOML syntax
+  (secrets as `[set]`), its source and, for a card source, the line.
   A board default that the card overrides (BCF-31) is shown with the
   card's value and a note "overridden by spork.toml line N"; a card WiFi
   setting in use (BCF-32) is shown with "from the SD card" and an action

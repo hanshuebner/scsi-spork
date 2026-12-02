@@ -305,6 +305,19 @@ Questions raised while implementing, with the source that resolved them.
   Recommended: shrink the SCSI programs first; CPU-driven gSPI as the
   last resort. Initiator mode needs PIO 0 as well (PLT-152) and is
   checked against the same budget when it comes.
+  Resolved by count (2026-12-02): it fits without a fallback. The
+  target programs of `spork_pio::v2_desktop::target` take 23
+  instructions (send 4, receive 6, select 7, sync REQ 2, sync ACK 4),
+  all loaded at start-up, on state machines 0 to 2. The gSPI program of
+  `cyw43-pio` 0.10 takes 8 instructions at a PIO clock up to 100 MHz
+  (its 9-instruction variant runs only above 100 MHz); at divider 2 the
+  RP2040 at 200 MHz and the RP2350 at 150 MHz run it at 100 and 75 MHz
+  (gSPI clock 50 and 37.5 MHz). PIO 0 then holds 31 of 32 instructions,
+  with the gSPI program on state machine 3 and PIO 0 IRQ flag 0, which
+  the SCSI programs do not use. DMA: the PHY uses channels 0 and 1, the
+  SD card 2 to 4; the driver moves transmit and receive one after the
+  other on one channel, channel 5. One free instruction remains for
+  initiator mode.
 - OQ-WEB-17 (WEB-39): telling that the board runs from TERMPWR alone.
   The v2 Desktop board has no TERMPWR measurement; the Pico reports USB
   VBUS (GPIO24, or CYW43 GPIO 2 on W modules, PLT-022), and the

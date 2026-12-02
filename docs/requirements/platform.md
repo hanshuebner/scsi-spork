@@ -1060,7 +1060,7 @@ absent is left out of the snapshot.
 | SDIO | PIO 1, state machines 0 and 1. On Ultra Wide the PIO GPIO base is set to 16 to reach pins above 31. |
 | S/PDIF | a free state machine on PIO 1 |
 | I2S | PIO 2, state machine 1 |
-| CYW43 Wi-Fi | one state machine on PIO 0, in the instructions the SCSI programs leave; one DMA channel each for transmit and receive (WEB-38) |
+| CYW43 Wi-Fi | PIO 0, state machine 3, in the instructions the SCSI programs leave; one DMA channel for transmit and receive (WEB-38) |
 | USB background service on RP2040 | lowest interrupt priority, so SCSI DMA and selection interrupts always preempt it |
 
   The CYW43 driver must not hold PIO 0 state machine 0 when initiator mode
