@@ -25,7 +25,7 @@ windows side by side.
 
 | Option | Effect |
 |---|---|
-| `--chip rp2040\|rp2350` | chip profile: workers (2 or 4), mailbox (8 or 16 KiB), RAM disk buffer (64 or 128 KiB), the RAM region of BCF-48 and its messages; default `rp2350` |
+| `--chip rp2040\|rp2350` | chip profile: workers (2 or 4), mailbox (8 or 16 KiB), RAM disk buffer (64 or 128 KiB), the RAM region of BCF-48 and WEB-25 and its messages; default `rp2350` |
 | `--scenario NAME` | the SD card in the slot at start; default `disks` |
 | `--list-scenarios` | lists the scenarios |
 | `--port N`, `--bind ADDR` | where it listens; default `127.0.0.1:8080`, port 0 picks a free one |
@@ -98,7 +98,7 @@ not count against the workers.
 - The board configuration's store: revision, save count, the working
   text the next save writes, import, reset to factory defaults (with
   `spork-board.old` on the card) and the RAM region of BCF-48 with the
-  use it gets after a restart (BCF-48).
+  use it gets after a restart (BCF-48, WEB-25).
 - WiFi: join (2.5 s), failure reasons with retries every 10 s, chip
   faults, the scan (2 s), the URLs once joined.
 - Blank images at 20 MB/s with progress in the status, cancel, and the

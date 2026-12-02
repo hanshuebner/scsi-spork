@@ -1,5 +1,5 @@
 //! The simulated board: SD card, board configuration, targets with their
-//! counters, the RAM log, WiFi, the RAM region of BCF-48 and the link,
+//! counters, the RAM log, WiFi, the RAM region of BCF-48 and WEB-25 and the link,
 //! with the status snapshot and its state generation (WEB-70).
 //!
 //! Everything sits behind one lock, as the firmware's core 0 serves one
@@ -148,7 +148,7 @@ impl Done {
     }
 }
 
-/// What holds the RAM region of BCF-48 (`firmware/src/region.rs`).
+/// What holds the RAM region of BCF-48 (WEB-25, `firmware/src/region.rs`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Use {
     Unused,
@@ -835,7 +835,7 @@ impl Sim {
     }
 
     /// After a change of the board configuration: the use the region
-    /// goes to after a restart (BCF-48).
+    /// goes to after a restart (BCF-48, WEB-25).
     pub(crate) fn board_changed(&mut self) {
         let (u, _) = self.choose(&self.board.cfg.clone());
         if self.region.next == u {
@@ -854,7 +854,7 @@ impl Sim {
         }
     }
 
-    /// Why the USB link is off (BCF-48); `None` while it runs.
+    /// Why the USB link is off (WEB-25); `None` while it runs.
     pub fn usb_off(&self) -> Option<&'static str> {
         if self.opts.chip == Chip::Rp2350 {
             return None;
@@ -867,7 +867,7 @@ impl Sim {
         }
     }
 
-    /// Why WiFi has no RAM (BCF-48); `None` while WiFi holds the region.
+    /// Why WiFi has no RAM (BCF-48, WEB-25); `None` while WiFi holds the region.
     pub fn wifi_off(&self) -> Option<&'static str> {
         if !self.opts.wifi_chip {
             return Some(OFF[3]);
