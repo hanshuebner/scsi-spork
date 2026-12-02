@@ -1,6 +1,6 @@
 //! INQUIRY identity strings: defaults per device type and quirks
-//! (CFG-050, DSK-4), configured values (CFG-010, CFG-013), names from the
-//! image (DSK-8) and field formatting (CFG-031, DSK-5, DSK-7).
+//! (CFG-050), configured values (CFG-010, CFG-013), names from the
+//! image (DSK-8) and field formatting (CFG-031).
 
 use crate::image_name::DeviceType;
 use crate::settings::{DeviceSettings, Quirks};
@@ -98,7 +98,7 @@ pub fn identity(
 
 /// A fixed-width field: bytes outside 0x20–0x7E become spaces, the value is
 /// truncated to the width and padded with spaces, left-aligned or, with
-/// surrounding spaces trimmed, right-aligned (CFG-031, DSK-5, DSK-7).
+/// surrounding spaces trimmed, right-aligned (CFG-031).
 pub fn field<const N: usize>(value: &[u8], right: bool) -> [u8; N] {
     let mut out = [b' '; N];
     let printable = |b: u8| if (0x20..=0x7E).contains(&b) { b } else { b' ' };
@@ -128,7 +128,7 @@ fn serial_field(v: &[u8]) -> [u8; 16] {
 }
 
 /// The serial from the SD card CID product serial number: eight upper-case
-/// hex digits, right-aligned in the field (CFG-032, DSK-6).
+/// hex digits, right-aligned in the field (CFG-032).
 pub fn sd_serial(psn: u32) -> [u8; 16] {
     let mut hex = [0u8; 8];
     for (i, h) in hex.iter_mut().enumerate() {
@@ -180,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn cfg_031_dsk_5_formatting() {
+    fn cfg_031_formatting() {
         let s = devices(
             "[SCSI1]\nVendor=TOOLONGVENDOR\nProduct=caf\u{e9}\n\
              [SCSI2]\nVendor=  AB  \nRightAlignStrings=1\nSerial= 42 \n",

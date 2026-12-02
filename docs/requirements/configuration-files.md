@@ -93,7 +93,7 @@ their `spork.toml` equivalents (SCF-30).
 | `Quirks` | int | 1 (Apple) | Host quirks profile (§13). The Apple default serves classic Macintosh hosts, the largest user group (CFG-130). |
 | `SelectionDelay` | int ms | 255 | Delay after selection before responding. 255 = automatic: 1 ms when the host has not shown SCSI-2 behavior, otherwise 0. 0 = none. Any other value = that many ms. The XEBEC quirk always uses 1 ms. |
 | `MaxSyncSpeed` | int MB/s | 20 | Highest synchronous rate offered. <5: asynchronous only; <10: Fast-5 cap; <20: Fast-10 cap; ≥20: Fast-20. |
-| `PhyMode` | int | 0 | Accepted and logged so existing configuration files load without error. Has no effect. |
+| `PhyMode` | int | 0 | Accepted and logged, so files that set it load without error. Has no effect. |
 | `InitPreDelay` | int ms | 0 | Delay after SD mount and reclock, before SCSI initialization. |
 | `InitPostDelay` | int ms | 0 | Delay after SCSI initialization. |
 | `EnableUnitAttention` | bool | No | Report UNIT ATTENTION after reset and medium change (TGT-). |
@@ -101,7 +101,7 @@ their `spork.toml` equivalents (SCF-30).
 | `EnableSelLatch` | bool | No | Latch a selection seen during a busy period (Mac Plus style hosts). |
 | `MapLunsToIDs` | bool | No | Map LUN n of the selected ID to SCSI ID n (Atari Mega STE style). |
 | `EnableParity` | bool | Yes | Check parity on data received from the host. |
-| `UseFATAllocSize` | bool | No | Report capacity from the contiguous FAT allocation instead of the file length. Compatibility with images made by very old firmware. |
+| `UseFATAllocSize` | bool | No | Report capacity from the contiguous FAT allocation instead of the file length (DSK-25). |
 | `EnableCDAudio` | bool | RP2040: No, except Yes on S/PDIF builds; RP2350: Yes | Enable CD audio playback output. |
 | `MaxVolume` | int 0–100 | 100 | Master audio volume in percent. Applied on top of the per-device CD volume. |
 | `EnableUSBMassStorage` | bool | Yes | Allow USB card-reader mode at boot (PLT-USB). |
@@ -121,7 +121,7 @@ their `spork.toml` equivalents (SCF-30).
 | `DebugIgnoreBusyFree` | bool | No | With debug on, suppress BUS_FREE/BUS_BUSY trace lines. |
 | `DisableROMDrive` | bool | No | Do not activate a programmed ROM drive (DSK-). |
 | `ROMDriveSCSIID` | int 0 to N−1 | from ROM header | Override the ROM drive SCSI ID. A value outside the board's ID range is logged and ignored. |
-| `EnableToolbox` | bool | Yes (No under the `AS400` preset) | Enable the BlueSCSI Toolbox vendor commands (TBX-). |
+| `EnableToolbox` | bool | Yes (No under the `AS400` preset) | Enable the Toolbox vendor commands (TBX-). |
 | `ToolBoxSharedDir` | path | `/shared` | Toolbox shared-file directory (TBX-). |
 | `WiFiSSID` | string ≤ 32 | empty | Wi-Fi network (NET-). Logged. |
 | `WiFiPassword` | string ≤ 64 | empty | Wi-Fi passphrase of 8–63 characters, or a 64-hex-digit PSK (NET-). Logged as `[set]`. |

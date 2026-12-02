@@ -3,7 +3,7 @@
 Behavioral requirements for the sequential-access (tape) device, the
 LaserWriter-style printer, the network devices (DaynaPORT SCSI/Link
 emulation and the Amiga network variant, with their WiFi control commands),
-and the BlueSCSI Toolbox vendor commands.
+and the Toolbox vendor commands.
 
 Conventions:
 
@@ -35,7 +35,7 @@ Conventions:
   revision = the board's platform revision string. When the system uses Apple
   quirks, the defaults shall be vendor `BlueSCSI`, product `APPLE_TAPE`. The
   per-device `Vendor`, `Product`, `Version` keys shall override them.
-- TAP-3: Standard INQUIRY for a tape shall carry the BlueSCSI identification
+- TAP-3: Standard INQUIRY for a tape shall carry the firmware identification
   suffix described in TBX-2 (it is not suppressed for tapes).
 - TAP-4: A target shall become a tape when any of the following holds
   (ID character `n` is `0`–`9`, or `A`–`F` for IDs 10–15 on wide boards):
@@ -446,7 +446,7 @@ Conventions:
 ### 1.7 COPY and COPY AND VERIFY (copy manager)
 
 The tape acts as copy manager for segments between itself and a disk emulated
-by the same BlueSCSI (SCSI-2 COPY, function codes 00h and 01h). This is how
+by the same board (SCSI-2 COPY, function codes 00h and 01h). This is how
 TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
 
 - TAP-80: CDB: COPY (18h) — byte 1 bit 0 PAD, bytes 2–4 parameter list
@@ -466,7 +466,7 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
 - TAP-83: Function 00h copies from the disk (source) to the tape
   (destination); 01h from the tape (source) to the disk (destination). For
   each segment the tape address must be this target's ID with LUN 0, and the
-  disk address must be another target of this BlueSCSI with LUN 0, of type
+  disk address must be another target of this board with LUN 0, of type
   fixed, removable, optical, floppy, MO or Zip, with an open image; otherwise
   `ILLEGAL REQUEST` / `26 00`. Stream block length must be 0 or equal the live
   tape block length, else `ILLEGAL REQUEST` / `26 00`. A segment with 0 blocks
@@ -511,7 +511,7 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
 - TAP-90 (TAMOS, Nixdorf 8870 Quattro/46): configured with the Tandberg
   TDC 3820 personality (TAP-100) and a raw single-file image with 512-byte
   blocks. Labeling a tape (fixed-block WRITEs and WRITE FILEMARKS) and
-  backing up a disk emulated by the same BlueSCSI via COPY function code
+  backing up a disk emulated by the same board via COPY function code
   00h (and restoring via 01h), with the PAD bit honored, shall work. TAMOS
   has been verified with `TapeDensity = 0x10` (QIC-150), plausibly because
   a QIC-150 cartridge type was configured.
@@ -639,7 +639,7 @@ follows the generic tape requirements of this section.
 - TAP-100: `[SCSIn] Device = TDC3820` shall select the personality for that
   target: device type tape, `TapeDensity` default `0x11` (QIC-525), block
   length 512. Explicit keys override these defaults.
-- TAP-101: Standard INQUIRY (51 bytes, no BlueSCSI identification suffix):
+- TAP-101: Standard INQUIRY (51 bytes, no firmware identification suffix):
 
   | Byte | Value |
   |---|---|
@@ -741,7 +741,7 @@ conversion.
   product `PERSONAL LASER`, revision `1.00` (also under Apple quirks); followed
   by 8 vendor-specific bytes at offsets 36–43:
   `00 00 00 FE 20 27 20 FF` (returned when the allocation length allows). No
-  BlueSCSI identification suffix.
+  firmware identification suffix.
 - PRN-3: Spool file format: a sequence of records, each = the 6-byte CDB of
   the command, a 4-byte big-endian payload length, and the payload.
 - PRN-4: Spool files shall be named `/PRn/print_NNNN.bin`, NNNN = 4-digit
@@ -857,7 +857,7 @@ conversion.
 ### 3.4 DaynaPORT SCSI/Link command set
 
 - NET-17: INQUIRY: peripheral device type 03h (processor); byte 2 = 01h;
-  vendor `Dayna`, product `SCSI/Link`, revision `2.0f`; no BlueSCSI
+  vendor `Dayna`, product `SCSI/Link`, revision `2.0f`; no firmware
   identification suffix. INQUIRY, REQUEST SENSE, RESERVE/RELEASE and the
   Toolbox opcodes (when enabled) are handled generically; every other opcode
   goes to the network handler, which completes unknown
@@ -926,7 +926,7 @@ Shared by DaynaPORT and Amiga devices. Size = CDB bytes 3–4.
 ### 3.6 Amiga network device (prefix `AM`)
 
 - NET-40: INQUIRY: type 03h, byte 2 = 01h, vendor `AmigaNET`, product
-  `SCSI/Link`, revision `1.0f`, followed by the BlueSCSI identification
+  `SCSI/Link`, revision `1.0f`, followed by the firmware identification
   suffix (TBX-2). Unknown opcodes go to the generic handlers.
 - NET-41 READ(6) 08h: size = CDB bytes 3–4; size < 1520 →
   `ILLEGAL REQUEST` / `24 00`.
@@ -952,9 +952,9 @@ Shared by DaynaPORT and Amiga devices. Size = CDB bytes 3–4.
 
 ---
 
-## 4. BlueSCSI Toolbox (TBX-)
+## 4. Toolbox (TBX-)
 
-Vendor commands used by the BlueSCSI Toolbox host applications (classic Mac,
+Vendor commands used by the Toolbox host applications (classic Mac,
 DOS, etc.) for file exchange, CD image switching and device discovery.
 
 ### 4.1 Enablement and discovery
@@ -1035,7 +1035,7 @@ key 05h with ASC 00h unless stated.
   when it cannot be opened writable.
 - TBX-14 D4h SEND_FILE_10: requires an open upload file, else CHECK CONDITION
   `ILLEGAL REQUEST`. Byte count = CDB byte 6 × 512 when byte 6 ≠ 0 (1–128
-  blocks, up to 65,536 bytes), else CDB bytes 1–2 (legacy, 1–65535). Bytes
+  blocks, up to 65,536 bytes), else CDB bytes 1–2 (short form, 1–65535). Bytes
   3–5 = offset in 512-byte units. A byte count above the 64 KiB buffer →
   close the file, CHECK CONDITION. Receive the bytes and write them at the
   offset (reference point: open question OQ-TBX-1); a write error → close

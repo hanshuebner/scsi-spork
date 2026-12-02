@@ -35,7 +35,7 @@ the device number (bits 7–5) and the opcode (bits 4–0).
   the firmware shall work as a SCSI target with the ICD extended-command
   prefix (1Fh) and LUN-to-ID mapping (`MapLunsToIDs`). This works on every
   board.
-- ACS-2: Native ACSI on the new board: an ACSI bus mode in which the firmware
+- ACS-2: Native ACSI on the scsi-spork board: an ACSI bus mode in which the firmware
   receives command bytes (A1 low for the first byte, IRQ after each byte),
   transfers data with DRQ/ACK handshakes, returns the status byte with IRQ,
   and supports the ICD extended commands. Up to eight emulated devices, each

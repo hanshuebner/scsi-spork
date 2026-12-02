@@ -54,6 +54,11 @@ documents name that requirement.
 | TGT-150 | CFG-032 | Serial number from the SD card |
 | TGT-152 | CFG-045 | Device preset `ST32430N` |
 | TGT-153 | CFG-050, PLT-001 | Default INQUIRY identities; revision strings per build |
+| DSK-3 | CFG-020, CFG-130 | `Quirks` default Apple |
+| DSK-4 | CFG-050 | Default INQUIRY identities |
+| DSK-5 | CFG-013, CFG-031 | Identity keys, precedence, truncation |
+| DSK-6 | CFG-032 | Serial number from the SD card |
+| DSK-7 | CFG-031 | Identity field formatting |
 | DSK-12 | CFG-060 | Scan directories |
 | DSK-13 | CFG-072 | Image name prefixes |
 | DSK-14 | CFG-073 | ID character |

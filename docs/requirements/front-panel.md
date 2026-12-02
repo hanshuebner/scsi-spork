@@ -9,8 +9,8 @@ section is the one that firmware implements (protocol version 1).
 
 **Terms.** The **panel** is the ESP32 board. It is always the bus master,
 has its own display, controls and Wi-Fi web UI, and runs the
-open-retro-storage-frontpanel firmware. The **board** is the BlueSCSI
-controller, always the bus slave. The **device index** is the SCSI target
+open-retro-storage-frontpanel firmware. The **board** is the board running this
+firmware, always the bus slave. The **device index** is the SCSI target
 ID. Multi-byte wire values are little-endian unless stated.
 
 ## 1. Builds and enabling

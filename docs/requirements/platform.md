@@ -9,11 +9,11 @@ prerequisites for mixed initiator/target operation are in
 
 ## 1. Supported boards and builds
 
-- BRD-1: The first supported board is the BlueSCSI v2 Desktop 50-pin board
+- BRD-1: The first supported board is the v2 Desktop 50-pin board
   (October 2023 design, `hardware/bluescsi-v2-desktop-50/`) with a Pico,
-  Pico W, Pico 2 or Pico 2 W module. The new scsi-spork board
-  (`docs/hardware/new-board-requirements.md`) follows. Other BlueSCSI v2
-  variants and the BlueSCSI Ultra are later additions.
+  Pico W, Pico 2 or Pico 2 W module. The scsi-spork board
+  (`docs/hardware/new-board-requirements.md`) follows. Other v2 variants
+  and the Ultra boards are later additions.
 - BRD-1a: On the v2 Desktop board the firmware shall offer the bus reset
   sensing modes described in `docs/hardware/mixed-initiator-target.md`
   ("Bus reset sensing on the v2 2023 board").

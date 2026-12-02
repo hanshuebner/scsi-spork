@@ -73,7 +73,7 @@ pub struct DiskConfig {
     pub block_size: u32,
     /// `TypeModifier` (DSK-2).
     pub type_modifier: u8,
-    /// Vendor, product and revision for INQUIRY (DSK-4 to DSK-8).
+    /// Vendor, product and revision for INQUIRY (CFG-031, CFG-050, DSK-8).
     pub identity: Identity,
     /// `<platform name>v<firmware version>` appended to INQUIRY (DSK-10).
     pub firmware_id: &'static [u8],

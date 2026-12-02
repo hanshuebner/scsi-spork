@@ -7,7 +7,7 @@ without software installed on the computer.
 ## 1. Scope
 
 - WEB-1: The web interface and the USB network link are RP2350 features
-  (Pico 2, Pico 2 W, the new board, Ultra). RP2040 builds keep the USB
+  (Pico 2, Pico 2 W, the scsi-spork board, Ultra). RP2040 builds keep the USB
   console and USB mass storage and have no web interface.
 - WEB-2: The web interface shall offer status, configuration editing, image
   file management (list, upload, download, delete, create blank), log view,

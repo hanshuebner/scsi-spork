@@ -52,11 +52,10 @@ Questions raised while implementing, with the source that resolved them.
 - OQ-TAP-3 (tape TAP-82, TAP-105): TAP-82 places the COPY function code in
   header byte 0 bits 7–3 (SCSI-2 8.2.3, function code 01h = 08h), while
   TAP-105 calls byte 0 bits 4–0 reserved for the TDC 3820, which would
-  refuse every restore. Resolved by the product owner (2026-12-01): the
-  COPY of the existing firmware works with TAMOS, and TAP-82, written from
-  its behaviour, takes the function code from bits 7–3 and ignores the
-  other header bits. The TDC 3820 does the same; TAP-105 no longer checks
-  reserved header bits.
+  refuse every restore. Resolved by the product owner (2026-12-01): COPY
+  as TAP-82 specifies it works with TAMOS; it takes the function code from
+  bits 7–3 and ignores the other header bits. The TDC 3820 does the same,
+  and TAP-105 checks no reserved header bits.
 - OQ-TAP-4 (tape TAP-12, TAP-102): TAP-12 resets the selected density on
   bus reset, TAP-102 keeps the TDC 3820's selected density until the tape
   is reloaded. Resolved from the TDC 4000 specification (423042, load
@@ -215,8 +214,8 @@ Questions raised while implementing, with the source that resolved them.
   queries on the link and resolves both names; Firefox on Windows is not
   yet measured. The launch drive (WEB-45) and the numeric address reach
   the device without mDNS.
-- OQ-WEB-5 (WEB-20, PLT-100): the composite device of PLT-100 uses the
-  existing firmware's VID/PID and strings. Adding the network interface
+- OQ-WEB-5 (WEB-20, PLT-100): the composite device of PLT-100 uses VID/PID
+  1209:2023 and the strings of PLT-100. Adding the network interface
   changes the descriptors; decide whether the RP2350 builds keep that
   VID/PID or get their own.
 - OQ-WEB-7 (WEB-42): browsers upgrade a bare `spork.local` typed into the
@@ -299,14 +298,14 @@ before implementing the affected requirement.
 - Decision (adopted recommendation): a), one range for all three sources, widened only for a host that needs it.
 
 ### OQ-DSK-2: Further removable-disk identities
-- Document: block-and-optical.md (DSK-1, DSK-4)
+- Document: block-and-optical.md (DSK-1), configuration-files.md (CFG-050)
 - Question: Should Iomega Zip 250, Jaz and SyQuest drives get device types with their own INQUIRY identities and vendor pages, like Zip 100?
 - Options: a) add them as device types; b) leave them to `Vendor`/`Product` configuration of a removable disk.
 - Decision (adopted recommendation): b) until a host is known that checks more than the INQUIRY strings; track candidates in `docs/research/device-support-survey.md`.
 
 ### OQ-DSK-3: Cue sheet parser implementation
 - Document: block-and-optical.md (CDR-4)
-- Question: CDR-4 describes the observable semantics of the MIT-licensed CUEParser library used by earlier firmware. Should the new firmware port that library or implement CDR-4 independently?
+- Question: CDR-4 describes the semantics of the MIT-licensed CUEParser library. Should the firmware port that library or implement CDR-4 independently?
 - Options: a) independent Rust implementation from CDR-4 and the cue sheet format; b) port of the MIT library.
 - Decision (adopted recommendation): a), which keeps the clean-room boundary simple; CDR-4 is complete enough to implement from.
 

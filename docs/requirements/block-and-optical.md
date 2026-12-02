@@ -15,7 +15,8 @@ Conventions:
 - "Removable types" are: removable disk, Zip, floppy, magneto-optical, CD-ROM
   and tape. Tape is specified in the tape document; it is listed here only
   where it shares eject behavior.
-- "Apple quirk" means the system-wide `Quirks` value 1 (see DSK-3).
+- "Apple quirk" means the system-wide `Quirks` value 1, the default
+  (CFG-020, CFG-130).
 - Generic target behavior (bus phases, REQUEST SENSE formats, unit attention
   delivery, reservations, INQUIRY EVPD pages) is specified in
   `target-core.md`; this document refers to it where block devices depend on it.
@@ -34,35 +35,13 @@ Conventions:
   The removable bit (byte 1 bit 7) shall be set for removable disk, Zip,
   floppy, magneto-optical and CD-ROM, and clear for fixed disk. The low seven
   bits of byte 1 shall be the configured `TypeModifier` (default 0).
-- DSK-3: The system-wide `Quirks` value shall default to 1 (Apple) when no
-  system preset or `Quirks` key overrides it.
-- DSK-4: When no vendor, product, version or serial string is configured, the
-  defaults per device type shall be (vendor / product / revision / serial;
-  "rev" is the board's platform revision string; empty serial means DSK-6):
-
-  | Type | Apple quirk active | Otherwise |
-  |---|---|---|
-  | Fixed | `QUANTUM` / `BlueSCSI Pico` (`BlueSCSI Ultra` on Ultra, `BlueSCSI UltraW` on Ultra Wide) / rev / `1.0` | `BLUESCSI` / `HARDDRIVE` / rev / — |
-  | Removable | `IOMEGA` / `BETA230` / rev / `2.02` | `BLUESCSI` / `REMOVABLE` / rev / — |
-  | CD-ROM | `BlueSCSI` / `CD-ROM CDU-55S` / `1.9a` / — | `BLUESCSI` / `CDROM` / rev / — |
-  | Floppy | `IOMEGA` / `Io20S         *F` (nine spaces) / `PP33` / — | `BLUESCSI` / `FLOPPY` / rev / — |
-  | Magneto-optical | `MOST` / `RMD-5200` / rev / `1.0` | `BLUESCSI` / `MO_DRIVE` / rev / — |
-  | Zip 100 | `IOMEGA` / `ZIP 100` / `D.13` / — | same |
-
-- DSK-5: `Vendor`, `Product`, `Version` and `Serial` keys in `[SCSI]` shall
-  replace the per-type default of the respective field for all targets; the
-  same keys in `[SCSIn]` shall override per target. Strings longer than the
-  field (8, 16, 4, 16 bytes) shall be truncated.
-- DSK-6: When the resulting serial is empty, it shall be the SD card's CID
-  product serial number as eight upper-case hex digits.
-- DSK-7: Vendor, product and revision shall be padded with spaces and
-  left-aligned; with `RightAlignStrings=1` they shall be right-aligned with
-  surrounding spaces trimmed. The serial shall always be right-aligned. Bytes
-  outside 20–7E shall be replaced by spaces.
+- Identity: the default INQUIRY strings per device type are CFG-050; the
+  `Vendor`, `Product`, `Version` and `Serial` keys, their precedence and
+  field formatting are CFG-013, CFG-031 and CFG-032.
 - DSK-8: With `NameFromImage=1`, the vendor field shall be set to the first 8
   characters of the image file name (without directory and extension) and the
   product field to the following characters, up to 16. Both fields are
-  space-padded when the name is shorter, and formatted per DSK-7; nothing
+  space-padded when the name is shorter, and formatted per CFG-031; nothing
   from configured or default strings remains in them.
 - DSK-9: The system preset `PC-9801-55` shall default the vendor to `NECBLUE`.
   The device preset `Device=ST32430N` shall set type fixed, vendor `SEAGATE`,
@@ -375,7 +354,7 @@ fallback for CD-ROM commands not handled in section 9.
   | 0C Notch | SCSI-2 hosts, not CD-ROM | 16 | all 00 |
   | 2F Iomega | Zip 100 | 04 | 5C 0F FF 0F |
   | 30 Apple | Apple quirk, all types | 16 | ASCII `APPLE COMPUTER, INC` + 3 spaces |
-  | 31 BlueSCSI | Toolbox enabled (not in all-pages under PC-9801-55) | 2A | ASCII `BlueSCSI is the BEST STOLEN FROM BLUESCSI` + 00 |
+  | 31 Toolbox | Toolbox enabled (not in all-pages under PC-9801-55) | 2A | ASCII `BlueSCSI is the BEST STOLEN FROM BLUESCSI` + 00 |
   | 38 CCS caching | explicit request only | 0E | all 00 |
   | 00 Operating | all except PC-9801-55 | 02 | byte 2 = 80 when `EnableUnitAttention=1`, else 90; byte 3 = peripheral device type |
 

@@ -18,8 +18,9 @@ Conventions:
   generic sections where it applies.
 - Questions that the standards cannot settle are listed in
   `open-questions.md` and referenced as "open question OQ-TGT-n".
-- Configuration keys live in `bluescsi.ini`. `[SCSI]` keys apply to all
-  targets; `[SCSIn]` keys (n = target ID) override them per target.
+- Configuration keys are written in `bluescsi.ini` syntax (their
+  `spork.toml` names: SCF-30). `[SCSI]` keys apply to all targets;
+  `[SCSIn]` keys (n = target ID) override them per target.
 
 ## 1. Targets, IDs and LUNs
 
@@ -50,7 +51,7 @@ Conventions:
   selected it holds the bus until the command completes (or an abort, bus
   device reset or bus reset occurs). The disconnect privilege bit of
   IDENTIFY is recorded but has no effect. Disconnect and reselection on
-  boards with arbitration hardware (new board, HW-15, HW-15a) are specified
+  boards with arbitration hardware (the scsi-spork board, HW-15, HW-15a) are specified
   with that board's PHY.
 - TGT-8: Entering bus free after a command, the target shall wait a bus free
   delay, then release all signals, then wait 800 ns before it considers
