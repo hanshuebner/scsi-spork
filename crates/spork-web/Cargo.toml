@@ -8,3 +8,5 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+# Compare-and-swap on the RP2040 too, through the firmware's critical section.
+portable-atomic = { version = "1", default-features = false }

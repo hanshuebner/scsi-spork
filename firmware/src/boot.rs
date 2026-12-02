@@ -353,7 +353,6 @@ pub async fn start(
 
 impl Card {
     /// The card, for work of the main task between commands.
-    #[cfg(feature = "rp2350")]
     pub fn shared(&self) -> &'static SharedCard {
         self.shared
     }
@@ -532,7 +531,6 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     targets.as400 = plan.as400;
     spork_log::configure(plan.debug.0, plan.debug.1);
     crate::bcf::set_raw(plan.raw);
-    #[cfg(feature = "rp2350")]
     crate::web::note_load(
         CONFIG_MESSAGES.load(core::sync::atomic::Ordering::Relaxed),
         plan.no_images,
@@ -556,7 +554,6 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                 targets.change_medium(id, img);
                 log_info!("SCSI ID {}: medium changed to {}", id, Text(&slot.path));
                 targets.images[usize::from(id) & 7] = image;
-                #[cfg(feature = "rp2350")]
                 crate::web::note_image(id, &slot);
             } else {
                 log_info!("SCSI ID {}: unchanged", id);
@@ -564,7 +561,6 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
             continue;
         }
         targets.images[usize::from(id) & 7] = image;
-        #[cfg(feature = "rp2350")]
         crate::web::note_image(id, &slot);
         log_info!(
             "SCSI ID {}: {}, {:?}, {}-byte blocks",

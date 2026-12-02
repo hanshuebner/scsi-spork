@@ -87,22 +87,6 @@ pub trait Keys {
     fn greeting(&self) -> Option<Self::Text>;
 }
 
-/// No keys beyond those of PLT-102.
-#[cfg(feature = "rp2040")]
-pub struct NoKeys;
-
-#[cfg(feature = "rp2040")]
-impl Keys for NoKeys {
-    type Text = &'static [u8];
-    const HELP: &'static str = "";
-    fn key(&self, _: u8) -> Option<&'static [u8]> {
-        None
-    }
-    fn greeting(&self) -> Option<&'static [u8]> {
-        None
-    }
-}
-
 const HELP: &str = "\r\nkeys:\r\n\
     \x20 h  this list\r\n\
     \x20 d  debug logging on/off\r\n\

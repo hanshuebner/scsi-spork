@@ -1,6 +1,6 @@
-//! The main stack: a hardware limit at the end of the static data, so an
-//! overflow faults instead of overwriting it, and a fill pattern to log
-//! how deep the stack went.
+//! The main stack: on the RP2350 a hardware limit at the end of the
+//! static data, so an overflow faults instead of overwriting it, and on
+//! both chips a fill pattern to log how deep the stack went.
 
 const FILL: u32 = 0x5741_434B;
 
@@ -12,14 +12,15 @@ fn bottom() -> *mut u32 {
     (&raw const __euninit).cast_mut()
 }
 
-/// Sets MSPLIM to the end of the static data and fills the unused stack
-/// below the current frame.
+/// Sets MSPLIM to the end of the static data (RP2350) and fills the
+/// unused stack below the current frame.
 pub fn guard() {
     let bottom = bottom();
     // SAFETY: the stack runs from the top of RAM down to the end of the
     // static data; the words filled lie between that end and 256 bytes
     // below the current stack pointer, which no frame uses yet.
     unsafe {
+        #[cfg(feature = "rp2350")]
         cortex_m::register::msplim::write(bottom as u32);
         let sp = cortex_m::register::msp::read() as *mut u32;
         let mut p = bottom;
@@ -48,6 +49,7 @@ pub fn unused() -> usize {
 /// Runs `f` on the stack `region` (its stack limit set to the region's
 /// bottom) and returns its result. For work that needs more stack than
 /// the main stack has, at a time `region` is otherwise unused.
+#[cfg(feature = "rp2350")]
 pub fn on_stack<R>(region: &mut [u8], f: impl FnOnce() -> R) -> R {
     let mut f = Some(f);
     let mut result = None;
@@ -99,6 +101,7 @@ pub fn on_stack<R>(region: &mut [u8], f: impl FnOnce() -> R) -> R {
 }
 
 /// Fills `region` with the pattern [`untouched`] looks for.
+#[cfg(feature = "rp2350")]
 pub fn fill(region: &mut [u8]) {
     for w in region.chunks_exact_mut(4) {
         w.copy_from_slice(&FILL.to_ne_bytes());
@@ -106,6 +109,7 @@ pub fn fill(region: &mut [u8]) {
 }
 
 /// Bytes at the bottom of `region` still holding the fill pattern.
+#[cfg(feature = "rp2350")]
 pub fn untouched(region: &[u8]) -> usize {
     region
         .chunks_exact(4)

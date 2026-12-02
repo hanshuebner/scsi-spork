@@ -13,14 +13,12 @@ mod profile;
 mod ram_image;
 mod sd_card;
 mod sdio;
-#[cfg(feature = "rp2350")]
 mod stack;
 mod storage;
 mod tapes;
 mod textlog;
 mod unit;
 mod usb;
-#[cfg(feature = "rp2350")]
 mod web;
 mod wifi;
 
@@ -171,7 +169,6 @@ fn clock_config() -> embassy_rp::config::Config {
 async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     fast_ram_init();
-    #[cfg(feature = "rp2350")]
     stack::guard();
     let p = embassy_rp::init(clock_config());
     let (flash, flash_bytes, _serial) = bcf::flash_init(p.FLASH);
@@ -238,8 +235,6 @@ async fn main(_spawner: Spawner) {
         // insertion use them as scratch only while the bus is free.
         unsafe { storage::phy_words() },
     );
-    #[cfg(feature = "rp2040")]
-    let _ = pin29;
 
     // WiFi or the RAM disk gets the buffer (BCF-48).
     let wifi = wifi::wanted(wireless, bcf::board(), HW);
@@ -261,7 +256,6 @@ async fn main(_spawner: Spawner) {
         !wifi,
     )
     .await;
-    #[cfg(feature = "rp2350")]
     if let Some(buffer) = _spare {
         let link = wifi::link(bcf::board(), HW);
         wifi::prepare(
@@ -279,20 +273,20 @@ async fn main(_spawner: Spawner) {
             link,
         );
     }
+    wifi::decided();
 
     phy.self_test();
-    #[cfg(feature = "rp2350")]
     textlog::log_debug!(
         "Stack: {} bytes never used during start-up",
         stack::unused()
     );
     log_info!("{} targets ready", targets.ids.len());
     textlog::flush();
+    web::publish(&card, &targets);
     #[cfg(feature = "rp2350")]
-    {
-        web::publish(&card, &targets);
-        web::start(p.CORE1, p.USB, p.WATCHDOG);
-    }
+    web::start(p.CORE1, p.USB, p.WATCHDOG);
+    #[cfg(feature = "rp2040")]
+    web::start();
 
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
@@ -304,7 +298,6 @@ async fn main(_spawner: Spawner) {
     let mut bus_idle_since = Instant::now();
     loop {
         if reset {
-            #[cfg(feature = "rp2350")]
             web::bus_reset();
             for t in targets.targets.iter_mut() {
                 t.bus_reset();
@@ -318,7 +311,6 @@ async fn main(_spawner: Spawner) {
         // is free, also while commands keep arriving (PLT-058).
         if Instant::now() >= next_check {
             card.poll(&mut targets).await;
-            #[cfg(feature = "rp2350")]
             web::publish(&card, &targets);
             next_check = Instant::now()
                 + if card.present() {
@@ -330,17 +322,13 @@ async fn main(_spawner: Spawner) {
         // Requests of the web interface (core 1) and line commands of
         // the console are served while the bus is free (WEB-3, BCF-80);
         // a reload sets the targets up again.
-        #[cfg(feature = "rp2350")]
         let served = web::service::pending().then(|| (web::serve(&mut card, &mut targets), true));
-        #[cfg(feature = "rp2040")]
-        let served: Option<(bool, bool)> = None;
         let served =
             served.or_else(|| bcf::cmd::serve_line(phy.bus_wanted()).map(|reload| (reload, false)));
         if let Some((reload, _web_job)) = served {
             if reload {
                 card.reload(&mut targets).await;
             }
-            #[cfg(feature = "rp2350")]
             if reload && _web_job {
                 web::reloaded(&card, &targets);
             } else if !_web_job {
@@ -367,14 +355,10 @@ async fn main(_spawner: Spawner) {
             continue;
         }
         // WEB-161, WEB-163: free space and blank images, a piece at a time.
-        #[cfg(feature = "rp2350")]
         if !phy.bus_wanted() && web::service::background(&card) {
             continue;
         }
-        #[cfg(feature = "rp2350")]
         let web_request = select(web::wait(), bcf::cmd::wait_line());
-        #[cfg(feature = "rp2040")]
-        let web_request = bcf::cmd::wait_line();
         let waited = select(
             phy.wait_selection(targets.id_mask()),
             select(

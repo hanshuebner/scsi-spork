@@ -836,7 +836,10 @@ where
                         // The waiting ioctl ends with an empty response;
                         // the error is counted for the caller.
                         warn!("IOCTL error {}", cdc_header.status as i32);
-                        crate::IOCTL_ERRORS.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+                        // The runner is the one writer, so a load and a store do
+                        // on chips without atomic read-modify-write.
+                        let n = crate::IOCTL_ERRORS.load(core::sync::atomic::Ordering::Relaxed);
+                        crate::IOCTL_ERRORS.store(n + 1, core::sync::atomic::Ordering::Relaxed);
                         self.ioctl_state.ioctl_done(&[]);
                     } else {
                         self.ioctl_state.ioctl_done(response);

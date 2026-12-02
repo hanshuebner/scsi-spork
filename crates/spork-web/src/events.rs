@@ -2,7 +2,9 @@
 //! request `GET /api/events?gen=N&log=P` and how many requests may wait.
 
 use core::fmt::Write;
-use core::sync::atomic::{AtomicUsize, Ordering};
+use core::sync::atomic::Ordering;
+
+use portable_atomic::AtomicUsize;
 
 /// Longest wait of an event request (WEB-71).
 pub const WAIT_MS: u64 = 20_000;

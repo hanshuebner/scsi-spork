@@ -65,6 +65,7 @@ pub fn flash_init(
     };
     #[cfg(feature = "rp2350")]
     let (bytes, unique) = (4 * 1024 * 1024, embassy_rp::otp::get_chipid().unwrap_or(0));
+    UNIQUE_ID.store(unique, Ordering::Relaxed);
     {
         use core::fmt::Write as _;
         let name = unique_name_mut();
@@ -73,6 +74,10 @@ pub fn flash_init(
     }
     (flash, bytes, serial)
 }
+
+/// The chip's unique ID (RP2350) or the flash's (RP2040), read by
+/// [`flash_init`].
+pub static UNIQUE_ID: portable_atomic::AtomicU64 = portable_atomic::AtomicU64::new(0);
 
 static mut UNIQUE_NAME: heapless::String<12> = heapless::String::new();
 

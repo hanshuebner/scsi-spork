@@ -15,17 +15,21 @@ bench = false
 
 [features]
 default = []
-rp2040 = ["embassy-rp/rp2040", "embassy-rp/boot2-w25q080", "dep:embassy-usb"]
-# The RP2350 adds the USB network link and the web interface (WEB-1).
+rp2040 = ["embassy-rp/rp2040", "embassy-rp/boot2-w25q080", "dep:embassy-usb", "net"]
+# The RP2350 adds the USB network link (WEB-1).
 rp2350 = [
     "embassy-rp/rp235xa",
     "embassy-rp/imagedef-secure-exe",
     "embassy-rp/binary-info",
     "dep:embassy-usb",
+    "dep:edge-dhcp",
+    "net",
+]
+# The web interface over WiFi on W modules, on both chips (WEB-1).
+net = [
     "dep:embassy-net",
     "dep:edge-nal",
     "dep:edge-nal-embassy",
-    "dep:edge-dhcp",
     "dep:edge-mdns",
     "dep:rand_core",
     "dep:spork-web",

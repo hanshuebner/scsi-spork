@@ -19,13 +19,9 @@
 //!
 //! The code of this module runs from the flash (`memory/rp2350.x`).
 
-#[cfg(feature = "rp2350")]
 mod link;
-#[cfg(feature = "rp2350")]
 mod mdns;
-#[cfg(feature = "rp2350")]
 mod region;
-#[cfg(feature = "rp2350")]
 pub mod report;
 
 use embassy_rp::Peri;
@@ -36,9 +32,8 @@ use spork_config::board::{BoardConfig, Hw};
 
 use crate::textlog::{log_info, log_warn};
 
-/// HTTP workers on the WiFi link: two, as on the RP2040 (WEB-16,
+/// HTTP workers on the WiFi link: two on both chips (WEB-16,
 /// OQ-WEB-14).
-#[cfg(feature = "rp2350")]
 pub const HTTP_WORKERS: usize = 2;
 
 /// ADC reading of GPIO29 below which the CYW43439's clock line holds the
@@ -94,37 +89,32 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
         );
         return false;
     }
-    if cfg!(feature = "rp2040") {
-        log_info!("WiFi off: this firmware has no WiFi on the RP2040 yet");
-        return false;
-    }
     true
 }
 
-#[cfg(feature = "rp2350")]
 pub use link::{SCAN, SCANNED, START, with_networks};
 
 /// The module has a WiFi chip (PLT-010).
 pub static MODULE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
 
 /// The WiFi link's host name (WEB-30, WEB-40).
-#[cfg(feature = "rp2350")]
 pub static HOSTNAME: crate::web::CsCell<heapless::String<32>> =
     crate::web::CsCell::new(heapless::String::new());
 
 /// WiFi has its buffer and the chip on PIO 0 at hand (WEB-154).
-#[cfg(feature = "rp2350")]
 pub static READY: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
 
 /// The WiFi settings for the link: the board's network, else the
 /// card's WiFi keys (BCF-32); also without a network, when the chip waits
 /// for the Board tab (WEB-155).
-#[cfg(feature = "rp2350")]
 #[inline(never)]
 pub fn link(board: &BoardConfig, hw: Hw) -> spork_config::board::WifiLink<'_> {
     use spork_config::board::{Key, Val, WifiLink};
     use spork_config::settings::WifiSecurity;
-    let card = crate::bcf::card().map(|c| &c.wifi);
+    // On the RP2040 only the board's own network enables WiFi (BCF-48).
+    let card = crate::bcf::card()
+        .map(|c| &c.wifi)
+        .filter(|_| cfg!(feature = "rp2350"));
     if board.wifi(hw).is_none() && card.is_some_and(|c| !c.ssid.is_empty()) {
         log_info!("WiFi: the network comes from the SD card's [wifi] keys (BCF-32)");
     }
@@ -149,7 +139,6 @@ pub fn link(board: &BoardConfig, hw: Hw) -> spork_config::board::WifiLink<'_> {
 /// Joins the board's network at once, starting the chip when it waits
 /// (WEB-156); false when WiFi has no buffer and chip at hand, so a
 /// restart starts it.
-#[cfg(feature = "rp2350")]
 pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
     use core::sync::atomic::Ordering;
     let Some(l) = board.wifi(hw) else {
@@ -171,9 +160,11 @@ pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
     })
 }
 #[cfg(feature = "rp2350")]
-pub use radio::{Parts, prepare, spawn};
+pub use radio::spawn;
+#[cfg(feature = "rp2040")]
+pub use radio::spawn_when_decided;
+pub use radio::{Parts, decided, prepare};
 
-#[cfg(feature = "rp2350")]
 mod radio {
     use core::net::Ipv4Addr;
 
@@ -184,6 +175,8 @@ mod radio {
     use embassy_rp::gpio::{Level, Output};
     use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
     use embassy_rp::pio::{Common, Irq, StateMachine};
+    use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+    use embassy_sync::signal::Signal;
     use heapless::String;
     use spork_config::board::WifiLink;
     use spork_config::settings::WifiSecurity;
@@ -294,10 +287,27 @@ mod radio {
         });
     }
 
+    /// Core 0 has decided at boot whether WiFi runs, and prepared it if
+    /// so.
+    static DECIDED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+    /// Marks the decision of [`super::wanted`] and [`prepare`] as made.
+    pub fn decided() {
+        DECIDED.signal(());
+    }
+
     /// Starts the WiFi link on core 1 when core 0 prepared it.
     pub fn spawn(spawner: Spawner, id: &'static Identity) {
         if let Some(p) = PREPARED.with(|p| p.take()) {
             spawner.spawn(super::link::start_task(spawner, p, id).unwrap());
         }
+    }
+
+    /// Waits for core 0's decision, then starts the WiFi link if it was
+    /// prepared (RP2040, whose core 1 runs before the decision).
+    #[cfg(feature = "rp2040")]
+    pub async fn spawn_when_decided(spawner: Spawner, id: &'static Identity) {
+        DECIDED.wait().await;
+        spawn(spawner, id);
     }
 }

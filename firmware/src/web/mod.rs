@@ -1,10 +1,14 @@
-//! The web interface over the USB network link (WEB-1, RP2350 only).
+//! The web interface (WEB-1): over the USB network link on the RP2350 and
+//! over WiFi on W modules of both chips (`crate::wifi`).
 //!
-//! Core 1 runs the USB device (CDC-NCM network adapter, the CDC ACM
-//! console of `crate::usb::console` with the network status key, launch
-//! drive), the network stack, the DHCP server, the mDNS responder and the
-//! HTTP server in its own executor (`net`). Core 0 keeps the SCSI
-//! loop and owns the SD card (WEB-3):
+//! On the RP2350, core 1 runs the USB device (CDC-NCM network adapter,
+//! the CDC ACM console of `crate::usb::console` with the network status
+//! key, launch drive), the network stack, the DHCP server, the mDNS
+//! responder and the HTTP server in its own executor (`net`). On the
+//! RP2040, core 1 runs the USB console (`crate::usb`) and, on a W module,
+//! the WiFi link with two HTTP workers (`net` stands for the parts of the
+//! USB link the server reports). Core 0 keeps the SCSI loop and owns the
+//! SD card (WEB-3):
 //!
 //! - It publishes a status snapshot (card, targets, configuration source)
 //!   after start-up, after every slot check and after every reload; core 1
@@ -20,13 +24,20 @@
 //!
 //! The code of this module runs from the flash (`memory/rp2350.x`).
 
+#[cfg(feature = "rp2350")]
 mod console;
+#[cfg(feature = "rp2350")]
 mod dhcp;
 mod form;
 pub(crate) mod http;
 mod images;
+#[cfg(feature = "rp2350")]
 mod launch;
 pub(crate) mod mdns;
+#[cfg(feature = "rp2350")]
+pub(crate) mod net;
+#[cfg(feature = "rp2040")]
+#[path = "net_rp2040.rs"]
 pub(crate) mod net;
 pub mod service;
 
@@ -35,7 +46,9 @@ use core::fmt::Write as _;
 use core::net::{Ipv4Addr, Ipv6Addr};
 use core::sync::atomic::Ordering;
 
+#[cfg(feature = "rp2350")]
 use embassy_rp::Peri;
+#[cfg(feature = "rp2350")]
 use embassy_rp::peripherals::{CORE1, USB, WATCHDOG};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
@@ -108,15 +121,34 @@ pub fn wifi_authorized(head: &str) -> bool {
     !pw.is_empty() && spork_web::auth::authorized(head, pw.as_bytes())
 }
 
-/// Largest `spork.toml` (SCF-5) and largest piece of a log moved at once.
+/// Largest `spork.toml` (SCF-5) and largest piece of a log moved at once:
+/// 16 KiB on the RP2350, 8 KiB on the RP2040 (WEB-56).
+#[cfg(feature = "rp2350")]
 pub const MAILBOX_BYTES: usize = 16 * 1024;
+#[cfg(feature = "rp2040")]
+pub const MAILBOX_BYTES: usize = 8 * 1024;
 
+#[cfg(feature = "rp2350")]
 struct Mailbox(UnsafeCell<[u32; MAILBOX_BYTES / 4]>);
 
 // SAFETY: the protocol of `mailbox` gives the buffer to one side at a time.
+#[cfg(feature = "rp2350")]
 unsafe impl Sync for Mailbox {}
 
+#[cfg(feature = "rp2350")]
 static MAILBOX: Mailbox = Mailbox(UnsafeCell::new([0; MAILBOX_BYTES / 4]));
+
+/// On the RP2040 the mailbox lives in the WiFi region (BCF-48, WEB-56),
+/// placed when the WiFi link starts; null before.
+#[cfg(feature = "rp2040")]
+static MAILBOX: portable_atomic::AtomicPtr<u32> =
+    portable_atomic::AtomicPtr::new(core::ptr::null_mut());
+
+/// Hands the mailbox to the web interface (RP2040: from the WiFi region).
+#[cfg(feature = "rp2040")]
+pub fn set_mailbox(mb: &'static mut [u32; MAILBOX_BYTES / 4]) {
+    MAILBOX.store(mb.as_mut_ptr(), Ordering::Release);
+}
 
 /// Held by the HTTP worker that uses the mailbox.
 pub static MAILBOX_LOCK: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
@@ -130,8 +162,20 @@ pub static MAILBOX_LOCK: Mutex<CriticalSectionRawMutex, ()> = Mutex::new(());
 /// on core 0 only while serving a job, between receiving it from [`JOBS`]
 /// and signalling [`DONE`].
 pub unsafe fn mailbox() -> &'static mut [u8] {
+    #[cfg(feature = "rp2350")]
     // SAFETY: the caller holds the buffer by the protocol above.
-    unsafe { core::slice::from_raw_parts_mut(MAILBOX.0.get().cast::<u8>(), MAILBOX_BYTES) }
+    unsafe {
+        core::slice::from_raw_parts_mut(MAILBOX.0.get().cast::<u8>(), MAILBOX_BYTES)
+    }
+    #[cfg(feature = "rp2040")]
+    {
+        let p = MAILBOX.load(Ordering::Acquire).cast::<u8>();
+        if p.is_null() {
+            return &mut [];
+        }
+        // SAFETY: as above; the WiFi region keeps the buffer for good.
+        unsafe { core::slice::from_raw_parts_mut(p, MAILBOX_BYTES) }
+    }
 }
 
 /// Which configuration file a job reads.
@@ -237,6 +281,7 @@ pub struct Identity {
 }
 
 /// Starts core 1 with the USB device, the network and the web server.
+#[cfg(feature = "rp2350")]
 pub fn start(
     core1: Peri<'static, CORE1>,
     usb: Peri<'static, USB>,
@@ -245,4 +290,12 @@ pub fn start(
     BOOT_ID.store(embassy_rp::clocks::RoscRng.next_u32(), Ordering::Relaxed);
     set_wifi_password(crate::bcf::board());
     net::start(core1, usb, watchdog);
+}
+
+/// Readies the web interface on the RP2040, whose core 1 runs the USB
+/// console from the start; the WiFi link starts it on a W module.
+#[cfg(feature = "rp2040")]
+pub fn start() {
+    BOOT_ID.store(embassy_rp::clocks::RoscRng.next_u32(), Ordering::Relaxed);
+    set_wifi_password(crate::bcf::board());
 }

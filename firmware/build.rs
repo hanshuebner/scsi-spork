@@ -51,8 +51,8 @@ fn main() {
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
 
-    // The web page, gzipped, for the flash (WEB-10).
-    if chip == "rp2350" {
+    // The web page, gzipped, for the flash (WEB-10); both chips serve it.
+    {
         use std::io::Write as _;
         let page = fs::read("src/web/index.html").unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());

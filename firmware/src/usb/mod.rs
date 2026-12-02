@@ -17,7 +17,7 @@ use embassy_time::Instant;
 use embassy_usb::Handler;
 
 #[cfg(feature = "rp2040")]
-pub use core1::{Usb, start};
+pub use core1::{Usb, core1_stack_unused, start};
 
 /// pid.codes VID and the product's PID (OQ-WEB-5).
 const USB_VID: u16 = 0x1209;

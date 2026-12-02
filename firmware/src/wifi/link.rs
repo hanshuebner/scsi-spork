@@ -253,6 +253,9 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         security: WifiSecurity::Wpa2,
     });
     NEXT.with(|n| *n = Some(next));
+    // The RP2040's mailbox lives in the WiFi region (WEB-56).
+    #[cfg(feature = "rp2040")]
+    crate::web::set_mailbox(region.take(|| [0u32; crate::web::MAILBOX_BYTES / 4]));
     // Without a network or a web password the chip stays off until the
     // Board tab looks for networks or joins one (WEB-39, WEB-155).
     if settings.ssid.is_empty() || settings.web_password.is_empty() {

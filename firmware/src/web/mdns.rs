@@ -6,6 +6,10 @@
 //! start and whenever [`ANNOUNCE`] is signalled (the link came up), so a
 //! computer that plugs the device in again resolves the names at once.
 
+// The RP2040 uses the answer counting and the random delays of this
+// module for its WiFi responder; the USB responder is RP2350 only.
+#![cfg_attr(feature = "rp2040", allow(unused_imports))]
+
 use core::sync::atomic::Ordering;
 
 use edge_mdns::buf::VecBufAccess;
@@ -28,6 +32,7 @@ use super::net::MDNS_ANSWERS;
 use crate::{say, say_debug};
 
 /// Sends the unsolicited announcement of the records.
+#[cfg(feature = "rp2350")]
 pub static ANNOUNCE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Seeded from the chip ID; mDNS uses it only to spread its reply delays.
@@ -104,6 +109,7 @@ impl<H: MdnsHandler> MdnsHandler for Logged<H> {
     }
 }
 
+#[cfg(feature = "rp2350")]
 #[embassy_executor::task]
 pub async fn mdns_task(stack: Stack<'static>, id: &'static Identity) -> ! {
     static BUFFERS: StaticCell<UdpBuffers<1, 1472, 1472, 4>> = StaticCell::new();

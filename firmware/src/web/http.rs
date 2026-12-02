@@ -58,6 +58,7 @@ use embassy_net::tcp::TcpSocket;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
 use spork_web::events::{self, Known, Waiters};
+#[cfg(feature = "rp2350")]
 use static_cell::ConstStaticCell;
 
 use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, core1_stack_unused};
@@ -108,10 +109,13 @@ impl Buffers {
     }
 }
 
+/// The USB link's workers (RP2350).
+#[cfg(feature = "rp2350")]
 static BUFFERS: ConstStaticCell<[Buffers; WORKERS]> =
     ConstStaticCell::new([const { Buffers::new() }; WORKERS]);
 
 /// The buffers of all workers; call once.
+#[cfg(feature = "rp2350")]
 pub fn take_buffers() -> &'static mut [Buffers; WORKERS] {
     BUFFERS.take()
 }
@@ -419,7 +423,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
     let _ = write!(
         w,
         "{{\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
-         \"boot\":\"{:08x}\",\"chip\":\"RP2350\",\"clock_khz\":{},\"uptime_ms\":{},\
+         \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
@@ -427,6 +431,11 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
+        if cfg!(feature = "rp2040") {
+            "RP2040"
+        } else {
+            "RP2350"
+        },
         embassy_rp::clocks::clk_sys_freq() / 1000,
         now_ms(),
         id.hostname,
@@ -802,6 +811,7 @@ async fn serve(
     Ok(what)
 }
 
+#[cfg(feature = "rp2350")]
 #[embassy_executor::task(pool_size = WORKERS)]
 pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static mut Buffers) -> ! {
     worker(stack, id, b, None).await

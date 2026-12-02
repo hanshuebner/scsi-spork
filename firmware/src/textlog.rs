@@ -125,7 +125,6 @@ pub fn console_read(from: u64, out: &mut [u8]) -> (u64, usize) {
 }
 
 /// The ring's end position, for the web interface on core 1 (WEB-71).
-#[cfg(feature = "rp2350")]
 pub fn shared_end() -> u64 {
     critical_section::with(|_| ring_end())
 }

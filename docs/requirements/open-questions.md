@@ -277,6 +277,20 @@ Questions raised while implementing, with the source that resolved them.
   access-point mode on the RP2040 once the measurement leaves room for
   it, otherwise first-time setup over the console and
   `spork-board-import.toml`.
+  Measured from the linker output (2026-12-02, RP2040 build with the
+  WiFi web interface): static data 173,524 bytes (`.data` 7,196,
+  `.bss` 165,304 with the 64 KiB region, `.uninit` 1,024), against
+  163,904 bytes before; the main stack has the remaining 88,620 bytes.
+  Core 1's stack is the 8 KiB of the two scratch banks. Everything of the
+  WiFi link that grows with it lives in the region: the driver state, the
+  network stack with four sockets, two HTTP workers' buffers (3 KiB
+  each), the mDNS buffers, the 8 KiB mailbox and the futures of the
+  driver, the stack, mDNS and the workers; outside it remain about
+  2 KiB of task storage and the 4 KiB status snapshot. TODO on a
+  Pico W: the region's use, which the log reports as `WiFi: <n> of 65536
+  bytes of the WiFi region in use`, and the stack high-water marks
+  (`main_stack_unused`, `core1_stack_unused` in `/api/status`) with
+  the page open.
 - OQ-WEB-14 (WEB-16, WEB-73): two HTTP workers on the RP2040. The event
   request holds one; a browser's speculative connection can hold the
   other until the 3 s header timeout, and the page's next request is
@@ -455,6 +469,13 @@ Questions raised while implementing, with the source that resolved them.
   says, so users cannot pick the wrong file; PLT-001's Pico and
   Pico_DaynaPORT rows become one build. A separate Pico W build follows
   only if the measured image exceeds the main firmware region.
+  Measured (2026-12-02): the RP2040 image with the web interface over
+  WiFi takes 1,244,700 bytes of flash (code 872,508, read-only data
+  95,760, in-place data 268,788: the CYW43439 firmware 231,077, its CLM
+  984 and NVRAM 742, the gzipped page 30,841 and schema 5,137), against
+  571,736 before, which leaves 29,156 bytes of the 1,273,856-byte main
+  firmware region. One image it is; the margin is small, so further
+  RP2040 features count against it.
 
 ## Product decisions
 

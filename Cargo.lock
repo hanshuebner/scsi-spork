@@ -1845,6 +1845,9 @@ dependencies = [
 [[package]]
 name = "spork-web"
 version = "0.1.0"
+dependencies = [
+ "portable-atomic",
+]
 
 [[package]]
 name = "stable_deref_trait"

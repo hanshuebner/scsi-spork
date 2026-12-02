@@ -1,9 +1,11 @@
 //! RP2040: core 1 runs the USB device with the serial console from the
 //! start of boot (PLT-101), so the console enumerates and shows the log
-//! while core 0 initializes the card and serves the SCSI bus.
+//! while core 0 initializes the card and serves the SCSI bus. On a W
+//! module with WiFi on, it also runs the WiFi link and the web interface
+//! once core 0 has prepared them (WEB-1, WEB-34).
 //!
-//! Core 1's stack is the 4 KiB scratch bank SCRATCH_A (`memory/rp2040.x`),
-//! outside the main RAM.
+//! Core 1's stack is the 8 KiB of the scratch banks SCRATCH_A and
+//! SCRATCH_B (`memory/rp2040.x`), outside the main RAM.
 
 use embassy_executor::{Executor, Spawner};
 use embassy_rp::Peri;
@@ -16,16 +18,29 @@ use embassy_usb::{Builder, UsbDevice};
 use heapless::String;
 use static_cell::StaticCell;
 
-use super::console::{self, NoKeys};
+use super::console::{self, Keys};
 use super::{UsbDriver, UsbEvents, device_config};
 
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
 });
 
-const CORE1_STACK_BYTES: usize = 4 * 1024;
+const CORE1_STACK_BYTES: usize = 8 * 1024;
 #[unsafe(link_section = ".core1_stack")]
 static mut CORE1_STACK: CoreStack<CORE1_STACK_BYTES> = CoreStack::new();
+const FILL: u8 = 0xA5;
+
+/// Bytes of core 1's stack never used.
+pub fn core1_stack_unused() -> usize {
+    let p = (&raw const CORE1_STACK).cast::<u8>();
+    // SAFETY: reads bytes of the stack from its bottom up to the first one
+    // a frame has written; the stack grows down from the top.
+    unsafe {
+        (0..CORE1_STACK_BYTES)
+            .take_while(|&i| p.add(i).read_volatile() == FILL)
+            .count()
+    }
+}
 
 static EXECUTOR: StaticCell<Executor> = StaticCell::new();
 static SERIAL: StaticCell<String<16>> = StaticCell::new();
@@ -44,6 +59,8 @@ pub fn start(p: Usb, serial: String<16>) {
     let stack = &raw mut CORE1_STACK;
     // SAFETY: core 1 is not running yet; this is the one reference.
     let stack = unsafe { &mut *stack };
+    // The top holds the start-up frame core 0 writes.
+    stack.mem[..CORE1_STACK_BYTES - 256].fill(FILL);
     let Usb {
         core1,
         usb,
@@ -84,5 +101,40 @@ async fn main_task(
     static ACM_STATE: StaticCell<cdc_acm::State> = StaticCell::new();
     let acm = CdcAcmClass::new(&mut builder, ACM_STATE.init(cdc_acm::State::new()), 64);
     spawner.spawn(usb_task(builder.build()).unwrap());
-    console::run(acm, NoKeys, watchdog).await
+    let id = crate::web::net::identity();
+    spawner.spawn(wifi_task(spawner, id).unwrap());
+    console::run(acm, WifiKeys(id), watchdog).await
+}
+
+/// Starts the WiFi link when core 0 has prepared it.
+#[embassy_executor::task]
+async fn wifi_task(spawner: Spawner, id: &'static crate::web::Identity) {
+    crate::wifi::spawn_when_decided(spawner, id).await;
+}
+
+/// `i` prints the WiFi state and URLs (WEB-43); so does attaching a
+/// terminal.
+struct WifiKeys(&'static crate::web::Identity);
+
+impl WifiKeys {
+    fn text(&self) -> String<400> {
+        let mut s = String::new();
+        let _ = s.push_str("\r\n-- network --\r\n");
+        crate::wifi::report::console_text(&mut s, self.0.unique_name.as_str());
+        let _ = s.push_str("\r\n");
+        s
+    }
+}
+
+impl Keys for WifiKeys {
+    type Text = String<400>;
+    const HELP: &'static str = "  i  WiFi status and URLs\r\n";
+
+    fn key(&self, c: u8) -> Option<String<400>> {
+        (c == b'i').then(|| self.text())
+    }
+
+    fn greeting(&self) -> Option<String<400>> {
+        Some(self.text())
+    }
 }

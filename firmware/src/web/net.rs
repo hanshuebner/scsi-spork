@@ -125,16 +125,7 @@ fn mac_address(chip_id: u64, tag: u8) -> [u8; 6] {
 /// fe80::/64 address with the modified EUI-64 interface ID of `mac`
 /// (WEB-44).
 pub(crate) fn link_local(m: [u8; 6]) -> Ipv6Addr {
-    Ipv6Addr::new(
-        0xfe80,
-        0,
-        0,
-        0,
-        u16::from_be_bytes([m[0] ^ 0x02, m[1]]),
-        u16::from_be_bytes([m[2], 0xff]),
-        u16::from_be_bytes([0xfe, m[3]]),
-        u16::from_be_bytes([m[4], m[5]]),
-    )
+    spork_web::net::link_local(m)
 }
 
 fn identity() -> &'static Identity {
