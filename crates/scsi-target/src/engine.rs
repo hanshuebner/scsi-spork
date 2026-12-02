@@ -83,6 +83,9 @@ pub struct Target<L> {
     /// VMS quirk (`Quirks = 8`): INQUIRY allocation length 255 is served
     /// as 254 (TGT-99, TGT-123).
     vms: bool,
+    /// AS/400 quirk: queue tag messages are accepted and the tag discarded
+    /// (TGT-55).
+    as400: bool,
 }
 
 impl<L: LogicalUnit> Target<L> {
@@ -100,12 +103,18 @@ impl<L: LogicalUnit> Target<L> {
             sdtr_reply_pending: false,
             mode: HostMode::Scsi1,
             vms: false,
+            as400: false,
         }
     }
 
     /// Turns the VMS quirk on or off (TGT-99, TGT-123).
     pub fn set_vms_quirk(&mut self, on: bool) {
         self.vms = on;
+    }
+
+    /// Turns the AS/400 quirk on or off (TGT-55).
+    pub fn set_as400_quirk(&mut self, on: bool) {
+        self.as400 = on;
     }
 
     pub fn id(&self) -> u8 {
@@ -349,6 +358,7 @@ impl<L: LogicalUnit> Target<L> {
                         .await?;
                 }
                 Message::IgnoreWideResidue(_) => {}
+                Message::QueueTag { .. } if self.as400 => {}
                 _ => self.reject(phy).await?,
             }
 

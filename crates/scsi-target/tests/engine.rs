@@ -211,6 +211,31 @@ fn tgt_99_tgt_123_vms_quirk_serves_allocation_255_as_254() {
     );
     assert_eq!(ini.sent(Phase::DataIn)[0].len(), 200);
 }
+#[test]
+fn tgt_55_queue_tags_rejected_unless_as400_quirk() {
+    for kind in [0x20, 0x21, 0x22] {
+        let mut t = target();
+        let ini = select(
+            &mut t,
+            Initiator::default()
+                .send(Phase::MessageOut, &[message::identify(0, false), kind, 5])
+                .send(Phase::Command, &TUR),
+        );
+        assert_eq!(ini.sent(Phase::MessageIn)[0], [0x07]);
+        assert_eq!(ini.sent(Phase::Status), [[0x00]]);
+
+        t.set_as400_quirk(true);
+        let ini = select(
+            &mut t,
+            Initiator::default()
+                .send(Phase::MessageOut, &[message::identify(0, false), kind, 5])
+                .send(Phase::Command, &TUR),
+        );
+        assert_eq!(ini.sent(Phase::MessageIn), [[0x00]]);
+        assert_eq!(ini.sent(Phase::Status), [[0x00]]);
+    }
+}
+
 const TUR: [u8; 6] = [0, 0, 0, 0, 0, 0];
 const REQUEST_SENSE_18: [u8; 6] = [0x03, 0, 0, 0, 18, 0];
 

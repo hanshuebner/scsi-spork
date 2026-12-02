@@ -89,6 +89,8 @@ pub struct Targets {
     pub scsi2: bool,
     /// IDs with the VMS quirk `inquiry-254` (TGT-99, TGT-123).
     vms: u16,
+    /// IDs with the AS/400 quirk (TGT-55).
+    as400: u16,
     tapes: TapeSlots,
 }
 
@@ -101,6 +103,7 @@ impl Targets {
         let id = target.id;
         let mut target = Target::new(target, unit);
         target.set_vms_quirk(self.vms & 1 << id != 0);
+        target.set_as400_quirk(self.as400 & 1 << id != 0);
         if self.targets.push(target).is_ok() {
             let _ = self.ids.push(id);
         }
@@ -188,6 +191,7 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
         ids: heapless::Vec::new(),
         scsi2: true,
         vms: 0,
+        as400: 0,
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
     };
@@ -284,6 +288,8 @@ struct Plan {
     scsi2: bool,
     /// IDs with the VMS quirk `inquiry-254`.
     vms: u16,
+    /// IDs with the AS/400 quirk.
+    as400: u16,
     /// `Debug` and `DebugLogMask` (PLT-074).
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
@@ -344,6 +350,7 @@ async fn run_load(
     };
     targets.scsi2 = plan.scsi2;
     targets.vms = plan.vms;
+    targets.as400 = plan.as400;
     spork_log::configure(plan.debug.0, plan.debug.1);
     if let (Some(data), Some((config, target))) = (ram, plan.ram) {
         log_info!(
@@ -470,6 +477,13 @@ fn plan(
                 .contains(Quirk::Inquiry254)
         })
         .fold(0u16, |m, id| m | 1 << id);
+    let as400 = (0..crate::BOARD.ids)
+        .filter(|&id| {
+            settings.devices[usize::from(id)]
+                .quirks
+                .contains(Quirk::As400)
+        })
+        .fold(0u16, |m, id| m | 1 << id);
     let hw = Hardware {
         wide: false,
         ids: crate::BOARD.ids,
@@ -478,6 +492,7 @@ fn plan(
     let mut plan = Plan {
         scsi2: system.enable_scsi2,
         vms,
+        as400,
         debug: (system.debug, system.debug_log_mask),
         raw: false,
         ram: None,
