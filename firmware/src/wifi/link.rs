@@ -80,8 +80,39 @@ pub struct Join {
     pub security: WifiSecurity,
 }
 
-/// The next network to join, from the Board tab (WEB-156).
-pub static JOIN: Signal<CriticalSectionRawMutex, Join> = Signal::new();
+/// A network to join waits in [`NEXT`] (WEB-156).
+pub static JOIN: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+/// The next network to join, in the WiFi region; `None` while WiFi has
+/// not started.
+static NEXT: CsCell<Option<&'static mut Join>> = CsCell::new(None);
+
+/// Asks the station link to join `fill`'s network; false while WiFi has
+/// not started.
+pub fn request_join(fill: impl FnOnce(&mut Join)) -> bool {
+    let ok = NEXT.with(|n| match n.as_deref_mut() {
+        Some(j) => {
+            fill(j);
+            true
+        }
+        None => false,
+    });
+    if ok {
+        JOIN.signal(());
+    }
+    ok
+}
+
+/// The network [`request_join`] left.
+fn next_network() -> Join {
+    NEXT.with(|n| {
+        let j = n.as_deref().expect("set before the station link runs");
+        Join {
+            ssid: j.ssid.clone(),
+            passphrase: j.passphrase.clone(),
+            security: j.security,
+        }
+    })
+}
 
 /// One network a scan found (WEB-155).
 #[derive(Clone, Copy)]
@@ -262,6 +293,12 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     }
     let networks = region.take(Networks::new);
     NETWORKS.with(|n| *n = Some(networks));
+    let next = region.take(|| Join {
+        ssid: String::new(),
+        passphrase: String::new(),
+        security: WifiSecurity::Wpa2,
+    });
+    NEXT.with(|n| *n = Some(next));
     let mdns = super::mdns::Buffers::take(&mut region);
     spawn_job(spawner, &mut region, || async move {
         super::mdns::run(stack, id, settings, ip6, mdns).await;
@@ -299,7 +336,7 @@ async fn station(
             STATE.store(4, Ordering::Relaxed);
             match select(SCAN.wait(), JOIN.wait()).await {
                 Either::First(()) => scan(&mut control).await,
-                Either::Second(j) => net = j,
+                Either::Second(()) => net = next_network(),
             }
             continue;
         }
@@ -327,15 +364,10 @@ async fn station(
                     {
                         Either3::First(()) => break,
                         Either3::Second(()) => scan(&mut control).await,
-                        Either3::Third(j) => {
+                        Either3::Third(()) => {
                             control.leave().await;
                             ADDRESS.store(0, Ordering::Relaxed);
-                            log!(
-                                "WiFi: leaving \"{}\" for \"{}\"",
-                                ssid.as_str(),
-                                j.ssid.as_str()
-                            );
-                            net = j;
+                            net = next_network();
                             continue 'join;
                         }
                     }
@@ -366,8 +398,8 @@ async fn station(
         match select3(Timer::after(retry), SCAN.wait(), JOIN.wait()).await {
             Either3::First(()) => retry = (retry * 2).min(RETRY_MAX),
             Either3::Second(()) => scan(&mut control).await,
-            Either3::Third(j) => {
-                net = j;
+            Either3::Third(()) => {
+                net = next_network();
                 retry = RETRY_FIRST;
             }
         }
@@ -410,7 +442,14 @@ async fn scan(control: &mut Control<'static>) {
                     }
                 }
             }
-            list.sort_unstable_by_key(|f| core::cmp::Reverse(f.rssi));
+            // Strongest first: the changed entry moves up to its place.
+            let mut i = list.len();
+            while i > 1 {
+                i -= 1;
+                if list[i].rssi > list[i - 1].rssi {
+                    list.swap(i, i - 1);
+                }
+            }
         });
     }
     drop(scanner);

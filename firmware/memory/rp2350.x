@@ -70,6 +70,10 @@ SECTIONS {
         *(.rodata.*12spork_config*)
         /* Strings of the configuration messages (`spork_config::flash!`). */
         *(.rodata.flash.*)
+        /* Anonymous constants: string literals, format pieces, vtables
+         * and other promoted constants. The SCSI path reads them at most
+         * a few times per command, through the XIP cache. */
+        *(.rodata..Lanon.*)
         /* Merged string constants: format templates and names, read by
          * the formatting and configuration code, which runs from here. */
         *(.rodata.str1.*)

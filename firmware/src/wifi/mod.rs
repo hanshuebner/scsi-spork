@@ -80,14 +80,8 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
         return false;
     }
     match link {
-        None => log_info!(
-            "WiFi waits for a network: no [wifi] ssid in the board configuration; \
-             the chip stays off until the Board tab looks for networks"
-        ),
-        Some(l) if !l.serves_web() => log_info!(
-            "WiFi waits: the web interface over WiFi needs [web] password \
-             (:set web.password ...); the chip stays off until the Board tab looks for networks"
-        ),
+        None => log_info!("WiFi waits for [wifi] ssid; chip off"),
+        Some(l) if !l.serves_web() => log_info!("WiFi waits for [web] password; chip off"),
         Some(_) => {}
     }
     if let Some(r) = board.ramdisk(hw) {
@@ -106,7 +100,7 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
 }
 
 #[cfg(feature = "rp2350")]
-pub use link::{ADDRESS, JOIN, Join, SCAN, SCANNED, SERVING, START, STATE, WHY, with_networks};
+pub use link::{ADDRESS, SCAN, SCANNED, SERVING, START, STATE, WHY, with_networks};
 
 /// The module has a WiFi chip (PLT-010).
 pub static MODULE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
@@ -118,6 +112,7 @@ pub static READY: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new
 /// The board's WiFi settings for the link, also without a network:
 /// the chip then waits for the Board tab (WEB-155).
 #[cfg(feature = "rp2350")]
+#[inline(never)]
 pub fn link(board: &BoardConfig, hw: Hw) -> spork_config::board::WifiLink<'_> {
     use spork_config::board::{Key, Val, WifiLink};
     use spork_config::settings::WifiSecurity;
@@ -153,15 +148,13 @@ pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
     fn text(b: &[u8]) -> &str {
         core::str::from_utf8(b).unwrap_or("")
     }
-    let mut j = Join {
-        ssid: heapless::String::new(),
-        passphrase: heapless::String::new(),
-        security: l.security,
-    };
-    let _ = j.ssid.push_str(text(l.ssid));
-    let _ = j.passphrase.push_str(text(l.passphrase));
-    JOIN.signal(j);
-    true
+    link::request_join(|j| {
+        j.ssid.clear();
+        j.passphrase.clear();
+        let _ = j.ssid.push_str(text(l.ssid));
+        let _ = j.passphrase.push_str(text(l.passphrase));
+        j.security = l.security;
+    })
 }
 #[cfg(feature = "rp2350")]
 pub use radio::{Parts, prepare, spawn};
