@@ -7,6 +7,7 @@
 mod bcf;
 mod board;
 mod boot;
+mod cardfile;
 mod phy;
 mod profile;
 mod ram_image;
@@ -279,13 +280,28 @@ async fn main(_spawner: Spawner) {
             web::publish(&card, &targets);
             next_check = Instant::now() + SLOT_CHECK;
         }
-        // Requests of the web interface (core 1) are served while the
-        // bus is free, like the slot check (WEB-3).
+        // Requests of the web interface (core 1) and line commands of
+        // the console are served while the bus is free (WEB-3, BCF-80);
+        // a reload sets the targets up again.
         #[cfg(feature = "rp2350")]
-        if web::service::pending() {
-            if web::serve(&mut card, &mut targets) {
+        let served = web::service::pending().then(|| (web::serve(&mut card, &mut targets), true));
+        #[cfg(feature = "rp2040")]
+        let served: Option<(bool, bool)> = None;
+        let served = served.or_else(|| {
+            (!phy.bus_wanted())
+                .then(bcf::cmd::serve_line)
+                .flatten()
+                .map(|reload| (reload, false))
+        });
+        if let Some((reload, _web_job)) = served {
+            if reload {
                 card.reload(&mut targets).await;
+            }
+            #[cfg(feature = "rp2350")]
+            if reload && _web_job {
                 web::reloaded(&card, &targets);
+            } else if !_web_job {
+                web::publish(&card, &targets);
             }
             continue;
         }
@@ -308,9 +324,9 @@ async fn main(_spawner: Spawner) {
             continue;
         }
         #[cfg(feature = "rp2350")]
-        let web_request = web::wait();
+        let web_request = select(web::wait(), bcf::cmd::wait_line());
         #[cfg(feature = "rp2040")]
-        let web_request = core::future::pending::<()>();
+        let web_request = bcf::cmd::wait_line();
         let waited = select(
             phy.wait_selection(targets.id_mask()),
             select(

@@ -3,7 +3,9 @@
 //! While a terminal holds DTR, the console prints the text log from the
 //! oldest line the ring buffer holds, then every new line, and the USB and
 //! network events of `say!`. Single keys act as PLT-102 describes; a board
-//! adds its own keys through [`Keys`].
+//! adds its own keys through [`Keys`]. `:` starts a line command for the
+//! board configuration (BCF-80 to BCF-83): the line is edited here and
+//! run by core 0 ([`LINES`]), which answers through [`REPLY`].
 //!
 //! Event lines wait in a pipe for the console task. While no terminal is
 //! attached they wait until the pipe is full; later ones are dropped, so
@@ -13,11 +15,12 @@
 
 use core::fmt::Write as _;
 
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_rp::Peri;
 use embassy_rp::peripherals::WATCHDOG;
 use embassy_rp::watchdog::Watchdog;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
+use embassy_sync::channel::Channel;
 use embassy_sync::pipe::Pipe;
 use embassy_time::{Duration, Timer};
 use embassy_usb::class::cdc_acm::CdcAcmClass;
@@ -28,6 +31,16 @@ use super::{UsbDriver, now_ms};
 use crate::textlog;
 
 static PIPE: Pipe<CriticalSectionRawMutex, 768> = Pipe::new();
+
+/// Longest line command, `:` not counted.
+pub const LINE_MAX: usize = 96;
+pub type Line = String<LINE_MAX>;
+
+/// Line commands for core 0.
+pub static LINES: Channel<CriticalSectionRawMutex, Line, 1> = Channel::new();
+
+/// Core 0's answers to line commands.
+pub static REPLY: Pipe<CriticalSectionRawMutex, 256> = Pipe::new();
 
 /// Writes one event line to the console and to defmt.
 pub fn log_line(args: core::fmt::Arguments) {
@@ -84,7 +97,8 @@ const HELP: &str = "\r\nkeys:\r\n\
     \x20 d  debug logging on/off\r\n\
     \x20 r  reboot (y confirms)\r\n\
     \x20 m  reboot into USB mass storage (y confirms)\r\n\
-    \x20 b  reboot into the UF2 bootloader (y confirms)\r\n";
+    \x20 b  reboot into the UF2 bootloader (y confirms)\r\n\
+    \x20 :  line command for the board configuration (:help lists them)\r\n";
 
 async fn write_all(acm: &mut Acm, mut data: &[u8]) -> Result<(), EndpointError> {
     let max = acm.max_packet_size() as usize;
@@ -104,11 +118,15 @@ async fn write_all(acm: &mut Acm, mut data: &[u8]) -> Result<(), EndpointError> 
 enum Reboot {
     Normal,
     Bootloader,
+    /// `:reset-board` (BCF-70), run by core 0.
+    ResetBoard,
 }
 
 struct Session {
     armed: Option<Reboot>,
     watchdog: Watchdog,
+    /// The line command being typed.
+    line: Option<Line>,
 }
 
 impl Session {
@@ -120,6 +138,10 @@ impl Session {
         bytes: &[u8],
     ) -> Result<(), EndpointError> {
         for &c in bytes {
+            if self.line.is_some() {
+                self.line_input(acm, c).await?;
+                continue;
+            }
             let c = c.to_ascii_lowercase();
             match c {
                 b'\n' => {}
@@ -146,6 +168,11 @@ impl Session {
                 b'y' if self.armed.is_some() => {
                     self.reboot(acm).await;
                 }
+                b':' => {
+                    self.armed = None;
+                    self.line = Some(Line::new());
+                    write_all(acm, b":").await?;
+                }
                 _ => match keys.key(c) {
                     Some(text) => write_all(acm, text.as_ref()).await?,
                     None => {
@@ -155,6 +182,42 @@ impl Session {
                     }
                 },
             }
+        }
+        Ok(())
+    }
+
+    /// A byte of a line command: Enter sends it, Backspace and Delete
+    /// edit it, Esc cancels it (BCF-80).
+    async fn line_input(&mut self, acm: &mut Acm, c: u8) -> Result<(), EndpointError> {
+        let Some(line) = self.line.as_mut() else {
+            return Ok(());
+        };
+        match c {
+            b'\r' | b'\n' => {
+                let line = self.line.take().unwrap_or_default();
+                write_all(acm, b"\r\n").await?;
+                if line.trim() == "reset-board" {
+                    self.armed = Some(Reboot::ResetBoard);
+                    crate::say!(
+                        "Press y to reset the board configuration to factory defaults and restart"
+                    );
+                } else if !line.trim().is_empty() && LINES.try_send(line).is_err() {
+                    crate::say!("The previous line command is still running");
+                }
+            }
+            0x08 | 0x7F => {
+                if line.pop().is_some() {
+                    write_all(acm, b"\x08 \x08").await?;
+                }
+            }
+            0x1B => {
+                self.line = None;
+                write_all(acm, b" (cancelled)\r\n").await?;
+            }
+            0x20..=0x7E if line.push(char::from(c)).is_ok() => {
+                write_all(acm, &[c]).await?;
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -173,6 +236,13 @@ impl Session {
                 embassy_time::block_for(Duration::from_millis(100));
                 embassy_rp::rom_data::reset_to_usb_boot(0, 0);
             }
+            Some(Reboot::ResetBoard) => {
+                let mut line = Line::new();
+                let _ = line.push_str("reset-board");
+                if LINES.try_send(line).is_err() {
+                    crate::say!("The previous line command is still running");
+                }
+            }
             None => {}
         }
     }
@@ -183,6 +253,7 @@ pub async fn run<K: Keys>(mut acm: Acm, keys: K, watchdog: Peri<'static, WATCHDO
     let mut session = Session {
         armed: None,
         watchdog: Watchdog::new(watchdog),
+        line: None,
     };
     loop {
         acm.wait_connection().await;
@@ -206,6 +277,7 @@ async fn serve<K: Keys>(
     write_all(acm, b"keys: h = help\r\n").await?;
     let mut pos = 0u64;
     let mut out = [0u8; 64];
+    let mut reply = [0u8; 64];
     let mut inp = [0u8; 64];
     while acm.dtr() {
         let (at, n) = textlog::console_read(pos, &mut out);
@@ -215,15 +287,17 @@ async fn serve<K: Keys>(
             continue;
         }
         pos = at;
-        match select(
+        match select3(
             PIPE.read(&mut out),
+            REPLY.read(&mut reply),
             select(acm.read_packet(&mut inp), Timer::after_millis(20)),
         )
         .await
         {
-            Either::First(n) => write_all(acm, &out[..n]).await?,
-            Either::Second(Either::First(n)) => session.input(acm, keys, &inp[..n?]).await?,
-            Either::Second(Either::Second(())) => {}
+            Either3::First(n) => write_all(acm, &out[..n]).await?,
+            Either3::Second(n) => write_all(acm, &reply[..n]).await?,
+            Either3::Third(Either::First(n)) => session.input(acm, keys, &inp[..n?]).await?,
+            Either3::Third(Either::Second(())) => {}
         }
     }
     Ok(())

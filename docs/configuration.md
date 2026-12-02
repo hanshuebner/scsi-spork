@@ -29,6 +29,19 @@ reported and ignored (BCF-30). The board also holds defaults for
 `disable-i2c`, `enable-front-panel`, `enable-usb-mass-storage`); the card's
 value wins when it sets one (BCF-31).
 
+The board configuration keeps `[wifi] password` and `[web] password` as
+plain text in flash; anyone holding the board can read them with a debug
+probe or `picotool` (OQ-BCF-3). Exports leave them out unless asked for
+(`:export secrets`, BCF-62).
+
+Console line commands (`:` on the USB console, BCF-80 to BCF-83):
+`:board` shows every board key with its value and source, `:set
+ramdisk.id 3` and `:unset ramdisk.id` change one key, `:export`,
+`:export secrets` and `:import` exchange `spork-board.toml` with the
+card, `:reset-board` returns to factory defaults after `y`,
+`:wifi-from-card` stores the card's WiFi keys on the board, `:help` lists
+them. A change is saved to flash once the SCSI bus has been free for 1 s.
+
 Settings apply in the order of CFG-010: built-in defaults, the preset of
 `[system] system`, the other `[system]` keys, `[defaults]`, the device
 preset (`device` in `[device.<id>]`, else in `[defaults]`), then

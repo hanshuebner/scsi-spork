@@ -263,13 +263,26 @@ Questions raised while implementing, with the source that resolved them.
   Recommended: save only after the bus has been free for 1 s, measure
   the erase time on the supported flash chips, and keep the selection
   path in SRAM (PLT-153) so that it runs during the erase on builds where
-  the erase is issued from SRAM with interrupts on.
+  the erase is issued from SRAM with interrupts on. Implemented: saves
+  wait until the bus has been free for 1 s and combine the changes of
+  that second. Measured on the rig's Pico 2 (2026-12-02, HIL check
+  "board configuration save"): erasing a sector that held a copy 33.6 ms,
+  an erased one 1.5 ms; programming a 300-byte copy 1.3 ms. Interrupts
+  are off for those times (embassy-rp's flash driver); a selection in
+  that window waits at most about 35 ms, well inside 250 ms.
 - OQ-BCF-2 (BCF-70): the BOOTSEL reset needs a button the firmware can
   read. Pico-family modules have one; the Ultra boards and the scsi-spork
   board are not yet checked. Recommended: a user button on the
   scsi-spork board (docs/hardware/new-board-requirements.md) that resets
   the board configuration when held at power-up, and the
-  `spork-board-reset` file on every board.
+  `spork-board-reset` file on every board. On the Pico modules reading
+  BOOTSEL means driving the flash's chip select as an input with XIP
+  off, both cores held and interrupts off for each sample, while the
+  firmware runs from flash (the RP2040 entirely, the RP2350's core 1 and
+  start-up code). Implemented for now: the reset file and `:reset-board`
+  on every board; the BOOTSEL hold waits for a sampling routine that
+  runs from RAM with core 1 paused, tested on a board with someone at
+  the button.
 - OQ-BCF-3 (BCF-2, BCF-62): secrets are stored as plain text in flash,
   readable with a debug probe or `picotool`. Recommended: accept, since
   whoever holds the board can also reset it; state it in the user

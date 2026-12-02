@@ -1,5 +1,6 @@
 //! The board configuration in flash (BCF-1 to BCF-7, BCF-90, PLT-120,
-//! PLT-151): the last two 4 KiB sectors of the flash chip hold its
+//! PLT-151), its console commands (`cmd`, BCF-80 to BCF-83) and its files
+//! on the card (`files`, BCF-60 to BCF-71): the last two 4 KiB sectors of the flash chip hold its
 //! copies (`spork_config::board_flash`). Core 0 reads it at start-up,
 //! before the card, and keeps the effective configuration in RAM
 //! ([`board`]). Changes are saved after the bus has been free for 1 s,
@@ -22,7 +23,10 @@ use spork_config::board_flash::{self, BoardFlash, Found, MAX_PAYLOAD, SECTOR, St
 use spork_config::toml::Document;
 use spork_config::toml_edit;
 
-use crate::storage::SharedBuffer;
+pub mod cmd;
+pub mod files;
+
+use crate::storage::{SharedBuffer, SharedCard};
 use crate::textlog::{log_info, log_warn};
 
 /// The largest flash the driver addresses; the region's place comes from
@@ -48,19 +52,71 @@ pub fn flash_init(
     #[allow(unused_mut, reason = "written on the RP2040")]
     let mut serial = heapless::String::new();
     #[cfg(feature = "rp2040")]
-    let bytes = {
+    let (bytes, unique) = {
         use core::fmt::Write as _;
         let mut id = [0u8; 8];
         let _ = flash.blocking_unique_id(&mut id);
         let _ = write!(serial, "{:016X}", u64::from_be_bytes(id));
-        match flash.blocking_jedec_id().map(|j| j & 0xFF) {
+        let bytes = match flash.blocking_jedec_id().map(|j| j & 0xFF) {
             Ok(n @ 0x13..=0x18) => 1u32 << n,
             _ => DEFAULT_FLASH_BYTES,
-        }
+        };
+        (bytes, u64::from_be_bytes(id))
     };
     #[cfg(feature = "rp2350")]
-    let bytes = 4 * 1024 * 1024;
+    let (bytes, unique) = (4 * 1024 * 1024, embassy_rp::otp::get_chipid().unwrap_or(0));
+    {
+        use core::fmt::Write as _;
+        let name = unique_name_mut();
+        name.clear();
+        let _ = write!(name, "spork-{:04x}", unique & 0xffff);
+    }
     (flash, bytes, serial)
+}
+
+static mut UNIQUE_NAME: heapless::String<12> = heapless::String::new();
+
+fn unique_name_mut() -> &'static mut heapless::String<12> {
+    let p = &raw mut UNIQUE_NAME;
+    // SAFETY: written once at start-up, before anything reads it.
+    unsafe { &mut *p }
+}
+
+/// The board's unique name `spork-XXXX` (WEB-41), for the export heading.
+pub fn unique_name() -> &'static str {
+    let p = &raw const UNIQUE_NAME;
+    // SAFETY: as `unique_name_mut`.
+    unsafe { (*p).as_str() }
+}
+
+static mut CARD_HANDLE: Option<&'static SharedCard> = None;
+static mut RAW_ACTIVE: bool = false;
+
+/// The card slot, for the board configuration's files.
+pub fn set_card_handle(card: &'static SharedCard) {
+    let p = &raw mut CARD_HANDLE;
+    // SAFETY: the main task alone uses it.
+    unsafe { *p = Some(card) };
+}
+
+fn card_handle() -> Option<&'static SharedCard> {
+    let p = &raw const CARD_HANDLE;
+    // SAFETY: as `set_card_handle`.
+    unsafe { *p }
+}
+
+/// A RAW mapping of the card is presented: no files are written to the
+/// card (CFG-111).
+pub fn set_raw(raw: bool) {
+    let p = &raw mut RAW_ACTIVE;
+    // SAFETY: the main task alone uses it.
+    unsafe { *p = raw };
+}
+
+pub fn raw_active() -> bool {
+    let p = &raw const RAW_ACTIVE;
+    // SAFETY: as `set_raw`.
+    unsafe { *p }
 }
 
 /// Changes are combined and the bus must have been free this long before
@@ -146,6 +202,68 @@ pub fn card() -> Option<&'static CardInfo> {
     let p = &raw const CARD;
     // SAFETY: as `set_card`.
     unsafe { (*p).as_ref() }
+}
+
+/// How the board configuration was loaded at start-up (BCF-5, BCF-90).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoadState {
+    /// A valid copy, with this many messages (unknown keys, bad values).
+    Loaded { messages: u32 },
+    /// Factory defaults: the region was empty.
+    Empty,
+    /// Factory defaults: no copy checked out, for this reason.
+    Invalid(board_flash::Invalid),
+}
+
+static mut LOAD_STATE: LoadState = LoadState::Empty;
+
+fn set_load_state(l: LoadState) {
+    let p = &raw mut LOAD_STATE;
+    // SAFETY: the main task alone uses it.
+    unsafe { *p = l };
+}
+
+/// The board configuration's state for the status page (BCF-91, WEB-86):
+/// how it was loaded, the save count, whether a change waits to be saved,
+/// and the RAM disk and passthrough in effect.
+#[derive(Clone, Copy, Debug)]
+pub struct Status {
+    pub load: LoadState,
+    /// Sequence number of the copy in use, 0 before the first save.
+    pub saves: u32,
+    pub pending: bool,
+    pub ramdisk: Option<board::RamDisk>,
+    pub passthrough: board::Passthrough,
+}
+
+/// The board configuration's state (BCF-91). Core 0 only.
+pub fn status() -> Status {
+    let p = &raw const LOAD_STATE;
+    Status {
+        // SAFETY: as `set_load_state`.
+        load: unsafe { *p },
+        saves: saves(),
+        pending: pending().is_some(),
+        ramdisk: board().ramdisk(crate::HW),
+        passthrough: board().passthrough(crate::HW),
+    }
+}
+
+/// Every board key with its effective value and source (BCF-34), for
+/// the web interface: calls `f` with the key, the value (`None` for a key
+/// without one; secrets included, the caller shows them as `[set]`) and
+/// the source. Card sources come from the last card load. Core 0 only.
+pub fn for_each_setting(mut f: impl FnMut(Key, Option<Val<'_>>, board::Source)) {
+    let c = card();
+    for k in Key::ALL {
+        let src = board::source(k, board(), c.map(|c| &c.lines));
+        f(k, board().value(k, crate::HW), src);
+    }
+}
+
+/// The card configuration file the card sources refer to.
+pub fn card_file() -> Option<&'static str> {
+    card().map(|c| c.file)
 }
 
 /// The save count: the sequence number of the copy in use (BCF-6).
@@ -244,7 +362,7 @@ impl core::fmt::Write for SliceWriter<'_> {
 /// # Safety
 ///
 /// No disk runs a command while the buffers are in use.
-unsafe fn buffers() -> (&'static mut [u8], &'static mut [u8]) {
+pub unsafe fn buffers() -> (&'static mut [u8], &'static mut [u8]) {
     // SAFETY: as the caller guarantees.
     let all = unsafe { SharedBuffer::transfer_scratch() };
     let (a, rest) = all.split_at_mut(SECTOR);
@@ -287,9 +405,10 @@ pub fn init(flash: FlashDev, flash_bytes: u32) {
                             board_flash::VERSION
                         );
                     }
-                    crate::boot::on_idle_stack(Some("Board configuration"), || {
+                    let messages = crate::boot::on_idle_stack(Some("Board configuration"), || {
                         load_text(&mut text[..n])
                     });
+                    set_load_state(LoadState::Loaded { messages });
                     store.current = Some(copy);
                     log_info!(
                         "Board configuration: {} keys, save {}",
@@ -304,8 +423,14 @@ pub fn init(flash: FlashDev, flash_bytes: u32) {
                 ),
             }
         }
-        Found::Empty => log_info!("Board configuration empty, using defaults"),
-        Found::Invalid(why) => log_warn!("Board configuration invalid ({}), using defaults", why),
+        Found::Empty => {
+            set_load_state(LoadState::Empty);
+            log_info!("Board configuration empty, using defaults")
+        }
+        Found::Invalid(why) => {
+            set_load_state(LoadState::Invalid(why));
+            log_warn!("Board configuration invalid ({}), using defaults", why)
+        }
     }
     SPORK_BCF_STATS[4].store(store.current.map_or(0, |c| c.sequence), Ordering::Relaxed);
     let p = &raw mut STORE;
@@ -316,10 +441,18 @@ pub fn init(flash: FlashDev, flash_bytes: u32) {
 /// Parses the stored text into the effective configuration, its messages
 /// logged (BCF-12).
 #[inline(never)]
-fn load_text(text: &mut [u8]) {
-    let doc = Document::parse(text, |e| log_warn!("Board configuration: line {}", e));
-    let c = BoardConfig::from_toml(&doc, crate::HW, |d| log_warn!("Board configuration: {}", d));
+fn load_text(text: &mut [u8]) -> u32 {
+    let mut messages = 0;
+    let doc = Document::parse(text, |e| {
+        messages += 1;
+        log_warn!("Board configuration: line {}", e)
+    });
+    let c = BoardConfig::from_toml(&doc, crate::HW, |d| {
+        messages += 1;
+        log_warn!("Board configuration: {}", d)
+    });
     *board_mut() = c;
+    messages
 }
 
 /// Logs each board value that differs from its default, secrets as
@@ -341,24 +474,37 @@ pub fn log_values(c: &BoardConfig) {
 
 /// Saves the pending change when it is due and the bus has been free
 /// since `bus_idle_since` for 1 s (BCF-4, BCF-6, BCF-7). Called from the
-/// main loop while the bus is free; `true` when it saved.
+/// main loop while the bus is free; `true` when it saved. With
+/// `[board] export-on-change`, the saved configuration then goes to
+/// `spork-board.toml` on the card, without secrets (BCF-61).
 #[inline(never)]
 pub fn save_if_due(bus_idle_since: Instant) -> bool {
-    if Instant::now() < save_deadline(bus_idle_since) {
+    if Instant::now() < save_deadline(bus_idle_since) || pending().is_none() {
         return false;
     }
-    let Some(p) = pending().take() else {
-        return false;
-    };
-    crate::boot::on_idle_stack(Some("Board configuration save"), || save(p.replace));
+    crate::boot::on_idle_stack(Some("Board configuration save"), || {
+        if save_now() && board().export_on_change(crate::HW) {
+            let _ = embassy_futures::block_on(files::export(false, true));
+        }
+    });
     true
 }
 
-/// Writes the effective configuration as the next copy.
+/// Saves a pending change now, while the bus is free; `true` when one
+/// was pending and saved. Runs on the idle stack.
+pub fn save_now() -> bool {
+    let Some(p) = pending().take() else {
+        return false;
+    };
+    save(p.replace)
+}
+
+/// Writes the effective configuration as the next copy; `true` when it
+/// was saved.
 #[inline(never)]
-fn save(replace: bool) {
+fn save(replace: bool) -> bool {
     let Some(store) = store() else {
-        return;
+        return false;
     };
     // SAFETY: the bus is free and no disk runs a command.
     let (a, b) = unsafe { buffers() };
@@ -373,7 +519,7 @@ fn save(replace: bool) {
         Err(why) => {
             SPORK_BCF_STATS[1].fetch_add(1, Ordering::Relaxed);
             log_warn!("Board configuration not saved: {}", why);
-            return;
+            return false;
         }
     };
     let result = board_flash::save(&mut region, store.current, &a[..len]);
@@ -392,6 +538,7 @@ fn save(replace: bool) {
                 erase_us,
                 program_us
             );
+            true
         }
         Err(e) => {
             SPORK_BCF_STATS[1].fetch_add(1, Ordering::Relaxed);
@@ -401,6 +548,7 @@ fn save(replace: bool) {
                 erase_us,
                 program_us
             );
+            false
         }
     }
 }

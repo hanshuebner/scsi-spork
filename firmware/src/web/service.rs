@@ -388,16 +388,18 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8]) -> Done 
             }
             done
         }
-        Job::ConfigPut { len } => match write_file(&vol, &mut dev, TOML, &mb[..len]).await {
-            Ok(()) => {
-                log_info!("Web interface: spork.toml saved, {} bytes", len);
-                Done::default()
+        Job::ConfigPut { len } => {
+            match crate::cardfile::write(&vol, &mut dev, TOML, &mb[..len]).await {
+                Ok(()) => {
+                    log_info!("Web interface: spork.toml saved, {} bytes", len);
+                    Done::default()
+                }
+                Err(e) => {
+                    log_warn!("Writing spork.toml failed: {:?}", e);
+                    failed("writing spork.toml failed")
+                }
             }
-            Err(e) => {
-                log_warn!("Writing spork.toml failed: {:?}", e);
-                failed("writing spork.toml failed")
-            }
-        },
+        }
         Job::ConfigDelete => match vol.remove(&mut dev, TOML).await {
             Ok(()) | Err(spork_fs::Error::NotFound) => {
                 log_info!("Web interface: spork.toml removed");
@@ -435,32 +437,4 @@ async fn read_tail(
     let file: File<{ crate::storage::EXTENTS }> = File::open(vol, dev, &entry).await?;
     file.read(dev, off, &mut buf[..n]).await?;
     Ok(Some((off, size, n)))
-}
-
-/// Writes `data` as the whole content of the root file `name`, creating it
-/// when missing.
-async fn write_file(
-    vol: &Volume,
-    dev: &mut SdHandle,
-    name: &[u8],
-    data: &[u8],
-) -> Result<(), FsError> {
-    let len = data.len() as u64;
-    let mut entry = match vol.lookup(dev, name).await {
-        Ok(Some(mut e)) if !e.attributes.is_dir() => {
-            vol.set_size(dev, &mut e, len).await?;
-            e
-        }
-        Ok(Some(_)) => return Err(spork_fs::Error::IsADirectory),
-        Ok(None) | Err(spork_fs::Error::NotFound) => {
-            vol.create_file(dev, b"/", name, len).await?.entry
-        }
-        Err(e) => return Err(e),
-    };
-    vol.set_valid_size(dev, &mut entry, len).await?;
-    if len > 0 {
-        let file: File<4> = File::open(vol, dev, &entry).await?;
-        file.write(dev, 0, data).await?;
-    }
-    dev.flush().await.map_err(spork_fs::Error::Device)
 }

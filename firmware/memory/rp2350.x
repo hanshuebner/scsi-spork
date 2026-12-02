@@ -93,6 +93,12 @@ SECTIONS {
          * The flash driver's routine that runs while XIP is off stays in
          * RAM (.data.ram_func). */
         *(.text._R*5spork3bcf*)
+        *(.text._R*3bcf*)
+        *(.text._R*5spork8cardfile*)
+        /* Used by the configuration and console code only. */
+        *(.text._R*4core5slice5ascii*10trim_ascii*)
+        *(.text._R*8heapless6string*)
+        *(.text._R*12embassy_sync7channel*)
         *(.text._R*5spork5stack8on_stack*7textlog*)
         *(.text.spork_log)
         *(.text._R*9spork_log*)

@@ -239,8 +239,10 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
             CardState::Absent(Some(sdio))
         }
     };
+    let shared = CARD.init(RefCell::new(state));
+    crate::bcf::set_card_handle(shared);
     let card = Card {
-        shared: CARD.init(RefCell::new(state)),
+        shared,
         failures: 0,
         #[cfg(feature = "rp2350")]
         stack_low: usize::MAX,
@@ -273,7 +275,6 @@ impl Card {
 
     /// Loads the settings and the images on the card again, as after a
     /// card insertion (PLT-057), for a changed configuration.
-    #[cfg(feature = "rp2350")]
     pub async fn reload(&mut self, targets: &mut Targets) {
         textlog::detach();
         targets.drop_card_targets();
@@ -381,6 +382,14 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     } else {
         None
     };
+    // The board configuration's reset and import files come first
+    // (BCF-63, BCF-70); then nothing of the card is presented yet.
+    crate::bcf::set_raw(false);
+    if let Some(vol) = &vol {
+        on_idle_stack(Some("Board configuration files"), || {
+            embassy_futures::block_on(crate::bcf::files::at_init(vol, handle))
+        });
+    }
     // The transfer buffer is idle until a command runs: the configuration
     // text goes into its start, `bluescsi.ini` after it. Settings and
     // discovery need more stack than the main stack has; on the RP2350
@@ -414,6 +423,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     targets.vms = plan.vms;
     targets.as400 = plan.as400;
     spork_log::configure(plan.debug.0, plan.debug.1);
+    crate::bcf::set_raw(plan.raw);
     targets.set_ramdisk(plan.ram);
     if let Some(vol) = vol {
         textlog::attach(vol, handle, plan.raw);
