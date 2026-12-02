@@ -3,11 +3,13 @@
 #![no_std]
 #![no_main]
 
-#[allow(dead_code, reason = "pin table used as drivers land")]
 mod bcf;
 mod board;
 mod boot;
 mod cardfile;
+#[allow(dead_code, reason = "pin table used as drivers land")]
+#[cfg(feature = "diag-bootsel")]
+mod diag;
 mod latency;
 mod phy;
 mod profile;
@@ -23,17 +25,19 @@ mod usb;
 mod web;
 mod wifi;
 
+use defmt_rtt as _;
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, DMA_CH5, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::{Instant, Timer};
 use latency::Step;
+#[cfg(not(feature = "diag-bootsel"))]
+use panic_probe as _;
 use profile::Stage;
 use scsi_target::{BusError, HostMode, SELECTION_DELAY_AUTO, Selection, selection_delay_us};
 use static_cell::ConstStaticCell;
 use textlog::{log_info, log_warn};
-use {defmt_rtt as _, panic_probe as _};
 
 use phy::{Pins, ResetSense, V2TargetPhy};
 use spork_config::Board;
@@ -173,6 +177,8 @@ async fn main(_spawner: Spawner) {
     fast_ram_init();
     stack::guard();
     let p = embassy_rp::init(clock_config());
+    #[cfg(feature = "diag-bootsel")]
+    diag::arm();
     let (flash, flash_bytes, _serial) = bcf::flash_init(p.FLASH);
     // The USB console runs on core 1 from here on (PLT-101).
     #[cfg(feature = "rp2040")]
@@ -184,6 +190,8 @@ async fn main(_spawner: Spawner) {
         },
         _serial,
     );
+    #[cfg(feature = "diag-bootsel")]
+    diag::stage(10);
     log_info!(
         "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
         env!("CARGO_PKG_VERSION"),
@@ -194,9 +202,13 @@ async fn main(_spawner: Spawner) {
         embassy_rp::clocks::clk_sys_freq() / 1000
     );
     let mut pin29 = p.PIN_29;
+    #[cfg(feature = "diag-bootsel")]
+    diag::stage(20);
     let wireless = wifi::detect(p.ADC, pin29.reborrow());
     // The board configuration comes first: it decides the bus reset
     // sensing, the RAM disk and passthrough (BCF-90).
+    #[cfg(feature = "diag-bootsel")]
+    diag::stage(30);
     bcf::init(flash, flash_bytes);
     let reset_sense = match bcf::board().reset_sensing(HW) {
         1 => ResetSense::Gpio17(p.PIN_17),
@@ -239,6 +251,8 @@ async fn main(_spawner: Spawner) {
     );
 
     // WiFi or the RAM disk gets the buffer (BCF-48).
+    #[cfg(feature = "diag-bootsel")]
+    diag::stage(40);
     let wifi = wifi::wanted(wireless, bcf::board(), HW);
     let (mut card, mut targets, _spare) = boot::start(
         boot::SdPeripherals {
@@ -275,6 +289,8 @@ async fn main(_spawner: Spawner) {
             link,
         );
     }
+    #[cfg(feature = "diag-bootsel")]
+    diag::stage(50);
     wifi::decided();
 
     phy.self_test();
@@ -293,6 +309,8 @@ async fn main(_spawner: Spawner) {
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
     let mut reset = true;
+    #[cfg(feature = "diag-bootsel")]
+    diag::stage(60);
     let mut mark = Instant::now();
     let mut next_check = Instant::now() + SLOT_CHECK;
     // End of the last bus activity, for the board configuration's save
@@ -300,6 +318,8 @@ async fn main(_spawner: Spawner) {
     let mut bus_idle_since = Instant::now();
     let mut away = latency::Away::new();
     loop {
+        #[cfg(feature = "diag-bootsel")]
+        diag::stage(100);
         if reset {
             let t = Instant::now();
             web::bus_reset();
@@ -499,6 +519,8 @@ async fn main(_spawner: Spawner) {
 #[unsafe(no_mangle)]
 #[unsafe(link_section = ".HardFault.ram_text_copy")]
 pub unsafe extern "C" fn __wrap___pre_init() {
+    #[cfg(feature = "diag-bootsel")]
+    diag::check_after_reset();
     unsafe extern "C" {
         static mut __sram_text: u32;
         static __eram_text: u32;

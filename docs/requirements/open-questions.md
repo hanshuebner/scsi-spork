@@ -310,19 +310,17 @@ Questions raised while implementing, with the source that resolved them.
   of WiFi, since the measured RP2040 rates are limited by code running
   from the XIP cache, and measure with core 1 idle first to separate the
   two effects.
-  Implemented (2026-12-02): the RP2040 build runs 48,608 bytes of code
-  from RAM (`memory/rp2040.x`, section `.ram_text`, copied before RAM
-  initialization), with and without WiFi: the PHY's send and receive
-  loops, phase changes, synchronous bursts, parity and reset check; the
-  disk's READ and WRITE data phases; image, file and SD block reads and
-  writes with the SDIO command path and CRC; the DMA, PIO and timer
-  interrupt handlers, the executor's run loop, the timer queue and
-  `memcpy`/`memset`. The command dispatch, MESSAGE OUT and cluster
-  chaining run once per command and stay in the flash. The RAM comes from
-  the main stack's room, which keeps 40,012 bytes, outside the region of
-  BCF-48. TODO with a Pico on the rig: PLT-160 reads and writes of a
-  card image before and after the move, with core 1 idle; and on a Pico
-  W, the same with WiFi on and the page open (WEB-36).
+  Measured on a Pico W (2026-12-02): start-up uses up to 64.7 KB of the
+  main stack (settings and image discovery with the card's directory
+  reads, on top of the boot task), while 48,608 bytes of hot path in RAM
+  leave 40 KB. The RP2040 build therefore runs all code from the flash
+  (`.ram_text` is empty in `memory/rp2040.x`), which leaves 88 KB of main
+  stack. The hot path returns to RAM on the RP2040 once start-up runs in
+  less stack (settings and discovery on a borrowed stack as on the
+  RP2350, or smaller frames); its 48,608 bytes then come from the main
+  stack. TODO with a Pico on the rig: PLT-160 reads and writes of a card
+  image with the code in flash and in RAM, core 1 idle; and on a Pico W,
+  the same with WiFi on and the page open (WEB-36).
 - OQ-WEB-16 (WEB-38, PLT-152): the CYW43439 gSPI program on PIO 0. The
   SCSI programs use about 23 of the 32 instructions, leaving 9; PIO 1 is
   full with the SDIO programs. TODO: count the exact instruction use of

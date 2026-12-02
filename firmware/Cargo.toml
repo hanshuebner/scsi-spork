@@ -37,6 +37,10 @@ net = [
     "dep:cyw43-pio",
 ]
 
+# RP2040 boards without a debug probe: a panic, fault or hang of core 0
+# ends in the UF2 boot loader with the RAM kept (src/diag.rs).
+diag-bootsel = ["rp2040"]
+
 [dependencies]
 scsi-core = { workspace = true, features = ["defmt"] }
 scsi-target = { workspace = true, features = ["defmt", "text-log"] }

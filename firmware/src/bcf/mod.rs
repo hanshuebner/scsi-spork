@@ -36,6 +36,7 @@ const FLASH_MAX: usize = 16 * 1024 * 1024;
 pub type FlashDev = Flash<'static, FLASH, Blocking, FLASH_MAX>;
 
 /// Flash size when the JEDEC ID does not give one (PLT-120).
+#[cfg(feature = "rp2040")]
 pub const DEFAULT_FLASH_BYTES: u32 = 2 * 1024 * 1024;
 
 /// The flash driver and the flash size (PLT-120). On the RP2040 the size
@@ -298,23 +299,6 @@ pub fn status() -> Status {
         ramdisk: board().ramdisk(crate::HW),
         passthrough: board().passthrough(crate::HW),
     }
-}
-
-/// Every board key with its effective value and source (BCF-34), for
-/// the web interface: calls `f` with the key, the value (`None` for a key
-/// without one; secrets included, the caller shows them as `[set]`) and
-/// the source. Card sources come from the last card load. Core 0 only.
-pub fn for_each_setting(mut f: impl FnMut(Key, Option<Val<'_>>, board::Source)) {
-    let c = card();
-    for k in Key::ALL {
-        let src = board::source(k, board(), c.map(|c| &c.lines));
-        f(k, board().value(k, crate::HW), src);
-    }
-}
-
-/// The card configuration file the card sources refer to.
-pub fn card_file() -> Option<&'static str> {
-    card().map(|c| c.file)
 }
 
 /// The save count: the sequence number of the copy in use (BCF-6).

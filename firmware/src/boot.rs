@@ -908,6 +908,7 @@ static CONFIG_MESSAGES: portable_atomic::AtomicU32 = portable_atomic::AtomicU32:
 /// Logs a configuration message (SCF-10). For a converted `bluescsi.ini`
 /// the message names the original line, which conversion keeps as a
 /// comment in `text`.
+#[inline(never)]
 fn report(converted: bool, text: Option<&[u8]>, count: &mut u32, d: &Diagnostic<'_>) {
     *count += 1;
     CONFIG_MESSAGES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
@@ -930,6 +931,7 @@ fn report(converted: bool, text: Option<&[u8]>, count: &mut u32, d: &Diagnostic<
 
 /// Settings from the configuration document, with its messages logged
 /// (SCF-14). `converted`: the document is a converted `bluescsi.ini`.
+#[inline(never)]
 pub fn settings<'a>(doc: &Document<'a>, converted: bool, board: Board) -> Settings<'a> {
     let text = doc.text();
     let mut count = 0;
@@ -940,6 +942,7 @@ pub fn settings<'a>(doc: &Document<'a>, converted: bool, board: Board) -> Settin
 
 /// Runs image discovery on the card (CFG-060); `true` with it when the
 /// card is not presented for lack of images (CFG-110).
+#[inline(never)]
 pub fn discover(
     vol: Volume,
     card: SdHandle,
@@ -957,6 +960,7 @@ pub fn discover(
 }
 
 /// The card is not presented (CFG-110): what discovery looked for.
+#[inline(never)]
 fn log_not_presented(settings: &Settings<'_>, config: Config) {
     log_info!("No images found on the SD card, the card is not presented on the SCSI bus");
     log_info!(
@@ -981,6 +985,7 @@ fn log_not_presented(settings: &Settings<'_>, config: Config) {
     log_info!("SD card passthrough is off (board configuration: passthrough.enabled)");
 }
 
+#[inline(never)]
 fn log_event(e: &Event<'_>) {
     match e {
         Event::IdInUse { path, id } => log_info!(
