@@ -15,6 +15,8 @@
 //!   (WEB-116, WEB-128, WEB-130), and applies it;
 //! - `POST /api/config/check` applies operations to a working copy of
 //!   `spork.toml` and checks it (WEB-115, WEB-126);
+//! - `POST /api/images?from=N` lists the image candidates of the
+//!   directories in the body, one per line, 128 at a time (WEB-160);
 //! - `POST /api/config/convert` converts `bluescsi.ini` (SCF-4, WEB-140);
 //! - `DELETE /api/config` removes `spork.toml`;
 //! - `POST /api/reload` applies the configuration on the card;
@@ -714,6 +716,15 @@ async fn serve(
             let len = read_body(sock, &req, body_have).await?;
             let done = run_job(Job::ConfigCheck { len }).await;
             answer_job(sock, done, "400 Bad Request").await?;
+        }
+        ("POST", "/api/images") => {
+            let from = query_value(req.query, "from")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let _lock = MAILBOX_LOCK.lock().await;
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::Images { len, from }).await;
+            answer_job(sock, done, "503 Service Unavailable").await?;
         }
         ("POST", "/api/config/convert") => {
             let _lock = MAILBOX_LOCK.lock().await;

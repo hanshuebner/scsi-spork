@@ -291,6 +291,24 @@ test("web_112_unknown_key_actions", () => {
   assert.match(h, /data-remove=/);
 });
 
+test("web_161_web_162_image_picker", () => {
+  const list = [
+    {p: "HD3_1024.hda", s: 1048576, ro: false, d: false, t: "fixed", id: 3, bs: 1024},
+    {p: "cd/a.iso", s: 650 * 1048576, ro: true, d: false},
+    {p: "disks", s: 0, ro: false, d: true},
+  ];
+  const used = page.usedPaths(data("card.json").model);
+  assert.strictEqual(used["cd/a.iso"], 3);
+  const dev = {id: 1, type: "cdrom", block_size: 2048};
+  const h = page.pickerHtml(list, dev, false, used);
+  const t = text(h);
+  assert.match(t, /cd\/a\.iso read-onlyused by ID 3 650 MiBuse add to list/);
+  assert.match(t, /disks\/ directoryuse as image directory/);
+  assert.doesNotMatch(t, /HD3_1024/);
+  const all = text(page.pickerHtml(list, dev, true, used));
+  assert.match(all, /HD3_1024\.hdaits name implies ID 3; its name implies Hard disk; its name implies 1024-byte blocks/);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try {

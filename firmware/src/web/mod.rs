@@ -130,6 +130,9 @@ pub enum Job {
     ConfigSave { len: usize, rev: u32, apply: bool },
     /// Writes `spork.toml` converted from `bluescsi.ini` (SCF-4, WEB-140).
     ConfigConvert,
+    /// The image candidates of the directories in the first `len`
+    /// mailbox bytes, from entry `from` on (WEB-160).
+    Images { len: usize, from: u32 },
     /// Removes `spork.toml`.
     ConfigDelete,
     /// Reloads settings and images as after a card insertion.

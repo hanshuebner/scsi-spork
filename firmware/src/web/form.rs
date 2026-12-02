@@ -536,3 +536,116 @@ pub async fn card_convert(vol: &Volume, dev: &mut SdHandle) -> Done {
         Err(_) => failed(flash!("writing spork.toml failed")),
     }
 }
+
+/// Entries per answer of `GET /api/images` (WEB-160).
+const IMAGES_PER_PAGE: usize = 128;
+
+/// `GET /api/images?from=N`: the image candidates of the directories
+/// listed one per line in the first `len` mailbox bytes (the card root,
+/// the scan directories and the image directories), from entry `from` on
+/// (WEB-160): path, size, read-only, a directory mark, and the device
+/// type, ID and block size its name implies. Configuration, log and
+/// `.ori` files, hidden and system files are left out.
+pub async fn images(
+    vol: &Volume,
+    dev: &mut SdHandle,
+    mb: &mut [u8],
+    len: usize,
+    from: u32,
+) -> Done {
+    let (dirs, _) = halves();
+    let len = len.min(1024);
+    dirs[..len].copy_from_slice(&mb[..len]);
+    let mut w = SliceWriter { buf: mb, len: 0 };
+    let _ = w.write_str("{\"images\":[");
+    let mut index = 0u32;
+    let mut written = 0usize;
+    let mut name = [0u8; spork_fs::NAME_BUF_LEN];
+    let mut path = heapless::Vec::<u8, 160>::new();
+    'dirs: for dir in dirs[..len].split(|&b| b == b'\n') {
+        let dir = dir.trim_ascii();
+        let Ok(d) = vol.open_dir(dev, dir).await else {
+            continue;
+        };
+        let mut it = d.iter();
+        loop {
+            let e = match it.next(vol, dev, &mut name).await {
+                Ok(Some(e)) => e,
+                Ok(None) => break,
+                Err(spork_fs::Error::NameTooLong) => continue,
+                Err(_) => break,
+            };
+            let n = &name[..e.name_len];
+            let a = e.attributes;
+            if a.hidden()
+                || a.0 & spork_fs::Attributes::SYSTEM != 0
+                || spork_config::image_name::excluded(n)
+                || n.ends_with(b".ori")
+                || n.eq_ignore_ascii_case(b"log.txt")
+                || n.eq_ignore_ascii_case(TOML)
+                || n.eq_ignore_ascii_case(INI)
+                || n.starts_with(b"spork-board")
+            {
+                continue;
+            }
+            index += 1;
+            if index <= from {
+                continue;
+            }
+            if written == IMAGES_PER_PAGE {
+                break 'dirs;
+            }
+            path.clear();
+            let start = dir.iter().take_while(|&&b| b == b'/').count();
+            let end = dir.len()
+                - dir[start..]
+                    .iter()
+                    .rev()
+                    .take_while(|&&b| b == b'/')
+                    .count();
+            let dir = &dir[start..end];
+            if !dir.is_empty() {
+                let _ = path.extend_from_slice(dir);
+                let _ = path.push(b'/');
+            }
+            let _ = path.extend_from_slice(n);
+            let _ = w.write_str(if written == 0 { "{\"p\":" } else { ",{\"p\":" });
+            let _ = form::json_bytes(&mut w, &path);
+            let _ = pieces!(
+                &mut w,
+                ",\"s\":",
+                { e.size },
+                ",\"ro\":",
+                { a.read_only() },
+                ",\"d\":",
+                { a.is_dir() }
+            );
+            if let Some(i) = spork_config::image_name::image_name(n, crate::BOARD.ids > 8) {
+                let t = spork_config::scf::DEVICE_TYPES
+                    .iter()
+                    .find(|x| x.1 == i.device_type)
+                    .map_or("", |x| x.0);
+                let _ = pieces!(&mut w, ",\"t\":\"", { t }, "\"");
+                if let Some(id) = i.id {
+                    let _ = pieces!(&mut w, ",\"id\":", { id });
+                }
+                if let Some(bs) = i.block_size {
+                    let _ = pieces!(&mut w, ",\"bs\":", { bs });
+                }
+            }
+            let _ = w.write_str("}");
+            written += 1;
+        }
+    }
+    let more = written == IMAGES_PER_PAGE;
+    let _ = pieces!(
+        &mut w,
+        "],\"next\":",
+        { if more { index - 1 } else { 0 } },
+        "}"
+    );
+    Done {
+        len: w.len,
+        ..Done::default()
+    }
+}

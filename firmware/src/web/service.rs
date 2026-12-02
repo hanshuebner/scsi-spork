@@ -613,6 +613,7 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
             super::form::card_save(&vol, &mut dev, mb, len, rev, &|id| present(id, answers)).await
         }
         Job::ConfigConvert => super::form::card_convert(&vol, &mut dev).await,
+        Job::Images { len, from } => super::form::images(&vol, &mut dev, mb, len, from).await,
         Job::ConfigDelete => match vol.remove(&mut dev, TOML).await {
             Ok(()) | Err(spork_fs::Error::NotFound) => {
                 log_info!("Web interface: spork.toml removed");

@@ -193,6 +193,7 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
     <div id="cResult"></div>
   </div>
   <ul class="msgs" id="cMsgs"></ul>
+  <div id="imgPicker"></div>
   <div id="cForm"></div>
   <div id="cTextView" hidden>
     <div class="editor"><pre id="cGutter"></pre><textarea id="cTextArea" spellcheck="false" autocomplete="off"></textarea></div>
@@ -1142,9 +1143,10 @@ function devicePanel(schema, c, d, ids, dirty) {
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table}));
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}));
   const pick = (g) => fs.filter((f) => f.g === g && !f.adv && fitsType(f, d.type) && f.k !== "quirks").map(one).join("");
+  const pickBtn = c.readonly ? "" : `<p><button class="link" data-pick="${d.id}">Pick an image…</button></p>`;
   const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board">RAM disk settings</a></p>'
-    : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + pick("image")
-    : pick("image");
+    : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + pick("image") + pickBtn
+    : pick("image") + pickBtn;
   const adv = fs.filter((f) => (f.adv || f.g === "advanced") && fitsType(f, d.type)).map(one).join("");
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const head = `ID ${d.id} · ${esc(STATE_WORDS[d.state] || d.state)}${d.state === "unused" ? "" : ` · ${esc(DEVICE_WORDS[d.type] || d.type)}, <span class="mono inq">${reports}</span>${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
@@ -1187,6 +1189,83 @@ function renderCardForm(schema, c, status) {
     html.push(`<details class="card"><summary>${esc(title)}</summary><div class="fields">${fs.map(one(m)).join("")}</div></details>`);
   }
   return html.join("");
+}
+// Image picker (WEB-160 to WEB-162).
+const IMAGE_EXT = {cdrom: /\.(iso|cue|bin|img|toast)$/i, tape: /\.(tap|img|tar)$/i};
+// Paths that IDs use now, from the working copy and discovery.
+function usedPaths(model) {
+  const used = {};
+  for (const [t, k, v] of model.set || []) {
+    if (!t.startsWith("device.") || !(k === "image" || k === "images")) continue;
+    for (const p of shown({}, v).split(",").map((x) => x.trim()).filter(Boolean)) used[p.toLowerCase()] = +t.slice(7);
+  }
+  for (const d of model.devices || []) if (d.image && d.state === "name") used[d.image.toLowerCase()] = d.id;
+  return used;
+}
+function fitsDevice(img, type) {
+  if (img.d) return true;
+  if (img.t) return img.t === type || (type === "fixed" && img.t === "removable");
+  return IMAGE_EXT[type] ? IMAGE_EXT[type].test(img.p) : !/\.(iso|cue|tap)$/i.test(img.p);
+}
+function pickerHtml(list, dev, all, used) {
+  const rows = list.filter((i) => all || fitsDevice(i, dev.type)).map((i, n) => {
+    const other = used[i.p.toLowerCase()];
+    const notes = [];
+    if (other != null && other !== dev.id) notes.push(`used by ID ${other}`);
+    if (i.id != null && i.id !== dev.id) notes.push(`its name implies ID ${i.id}`);
+    if (i.t && i.t !== dev.type) notes.push(`its name implies ${DEVICE_WORDS[i.t] || i.t}`);
+    if (i.bs && i.bs !== dev.block_size) notes.push(`its name implies ${i.bs}-byte blocks`);
+    const acts = i.d ? `<button class="link" data-pdir="${esc(i.p)}">use as image directory</button>`
+      : `<button class="link" data-pone="${esc(i.p)}">use</button> <button class="link" data-padd="${esc(i.p)}">add to list</button>`;
+    return `<tr><td>${filePath(i.p)}${i.d ? "/" : ""}${i.ro ? ' <span class="pill">read-only</span>' : ""}${notes.length ? `<span class="sub2 warn">${esc(notes.join("; "))}</span>` : ""}</td>
+      <td>${i.d ? "directory" : bytes(i.s)}</td><td>${acts}</td></tr>`;
+  });
+  return `<div class="card"><div class="fhead"><h2>Images for ID ${dev.id}</h2><span class="grow" style="flex:1"></span>
+    <label class="chk"><input type="checkbox" id="pAll"${all ? " checked" : ""}> show all</label> <button id="pClose">Close</button></div>
+    <table class="rows"><tbody>${rows.join("") || '<tr><td class="dim">No files that fit this device.</td></tr>'}</tbody></table></div>`;
+}
+let picker = null;
+async function openPicker(id) {
+  const dev = card.model.devices.find((d) => d.id === id);
+  const sys = Object.fromEntries((card.model.system || []).map(([k, v]) => [k, v]));
+  const dirs = new Set(["/"]);
+  for (const p of shown({}, sys.dirs || "").split(",").map((x) => x.trim()).filter(Boolean)) dirs.add(p);
+  for (const [t, k, v] of card.model.set || []) if (k === "image-dir") dirs.add(plain(v));
+  for (const [t, k, v] of card.model.set || []) if (t === "system" && k === "dirs") shown({}, v).split(",").map((x) => x.trim()).filter(Boolean).forEach((p) => dirs.add(p));
+  picker = {dev, all: false, list: []};
+  $("imgPicker").innerHTML = '<p class="note">Reading the card…</p>';
+  let from = 0;
+  try {
+    for (let n = 0; n < 8; n++) {
+      const j = await api("/api/images?from=" + from, {method: "POST", body: [...dirs].join("\n")}, 15000);
+      if (j.error) { $("imgPicker").innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
+      picker.list.push(...j.images);
+      if (!j.next) break;
+      from = j.next;
+    }
+  } catch (e) { fail(); return; }
+  renderPicker();
+  $("imgPicker").scrollIntoView({block: "start"});
+}
+function renderPicker() {
+  if (!picker) { $("imgPicker").innerHTML = ""; return; }
+  $("imgPicker").innerHTML = pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model));
+}
+function pickerEvents() {
+  $("imgPicker").addEventListener("click", (e) => {
+    const d = e.target.dataset, t = picker && "device." + picker.dev.id;
+    if (e.target.id === "pClose") { picker = null; renderPicker(); }
+    if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
+    if (d.pdir) { cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
+    if (d.padd) {
+      const m = scopeModel(card.model, t, [], "");
+      const cur = [m.images && shown({}, m.images.v), m.image && plain(m.image.v)].filter(Boolean).join(", ").split(",").map((x) => x.trim()).filter(Boolean);
+      cur.push(d.padd);
+      cardEdit(`unset ${t} image`);
+      cardEdit(`set ${t} images ${JSON.stringify(cur).replace(/,/g, ", ")}`);
+    }
+  });
+  $("imgPicker").addEventListener("change", (e) => { if (e.target.id === "pAll") { picker.all = e.target.checked; renderPicker(); } });
 }
 // Keys whose value differs between two set lists (WEB-117).
 function changedSet(a, b) {
@@ -1370,6 +1449,7 @@ function cardEvents() {
   form.addEventListener("click", (e) => {
     const u = e.target.dataset.unset;
     if (u) { const i = u.lastIndexOf("."); cardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+    if (e.target.dataset.pick) openPicker(+e.target.dataset.pick);
     if (e.target.dataset.adopt) cardEdit(`set device.${e.target.dataset.adopt} image ${JSON.stringify(e.target.dataset.path)}`);
     if (e.target.id === "cConvert") convert();
     if (e.target.id === "cShowIni") showIni();
@@ -1412,6 +1492,7 @@ function start() {
   $("sub-log").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
   $("follow").onchange = () => { rewatch(); if ($("follow").checked) loadLog(false); };
   cardEvents();
+  pickerEvents();
   boardEvents();
   window.addEventListener("beforeunload", (e) => { if (cardDirty() || boardDirty()) e.preventDefault(); });
   show(location.hash.slice(1));
@@ -1423,7 +1504,8 @@ function start() {
 if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
-    wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown};
+    wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
+    pickerHtml, usedPaths, fitsDevice};
 } else {
   start();
 }
