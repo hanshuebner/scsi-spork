@@ -845,8 +845,7 @@ absent is left out of the snapshot.
 - USB-40: The drive changes no configuration. Configuration changes go
   through the web interface (WEB-), the console line commands (BCF-80 to
   BCF-83), or the files `spork-board-import.toml` (BCF-63) and
-  `spork.toml` on the SD card. Writing configuration through the drive
-  is OQ-USB-2.
+  `spork.toml` on the SD card (OQ-USB-2).
 
 #### Resources
 

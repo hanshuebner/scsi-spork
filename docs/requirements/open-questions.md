@@ -326,7 +326,9 @@ Questions raised while implementing, with the source that resolved them.
     the directory entry and cluster chain of a file with a known name,
     checks its size, an end-marker line and a TOML parse, then applies
     it and reports the result in a file on the drive.
-  Decision pending.
+  Resolved: the drive stays read-only (USB-3, USB-40). Configuration
+  reaches a board without the web interface through `spork-board-import.toml`
+  on the SD card (BCF-63..66) and the console `:` commands.
 
 - OQ-PLT-9 (platform PLT-073): log flushing happens once
   the bus is free after a command, not during the STATUS phase: the target

@@ -237,8 +237,7 @@ lands.
      console help and the `spork-board-import.toml` form on the RP2040),
      `STATUS.TXT`, `spork-board.toml`, the card configuration copy and
      `LOG-TAIL.TXT`; snapshots and change cycles, checked on macOS,
-     Windows and Linux (OQ-USB-1). Writing configuration through the
-     drive waits for OQ-USB-2.
+     Windows and Linux (OQ-USB-1).
 8. **Web interface** (WEB-, RP2350 first, WEB-1) on core 1: the USB network link
    and HTTP server first, on the design the USB network spike confirmed
    (`docs/research/usb-network-spike.md`); then WiFi with DaynaPORT
