@@ -1,0 +1,276 @@
+# Board configuration (BCF-)
+
+Settings that belong to the board rather than to the SD card: the RAM
+disk, SD card passthrough, the network, and board-level defaults. They are
+stored in the board's flash, so they hold without a card, and they are
+edited through the web interface (WEB-), the USB console (§10) or a file on
+the card (§8). The card configuration (`spork.toml`, `bluescsi.ini`,
+`configuration-files.md`) holds everything that describes the emulated
+devices and the host system.
+
+## 1. Storage
+
+- BCF-1: The board configuration shall be stored in a reserved region of
+  the on-board flash: the last two 4 KiB sectors of the flash chip
+  (PLT-120). Firmware updates (PLT-110 to PLT-117), the ROM drive
+  (PLT-121) and the USB UF2 bootloader leave the region untouched.
+- BCF-2: Each sector holds at most one copy. A copy is a 32-byte header
+  followed by the payload:
+
+  | Offset | Size | Field |
+  |---|---|---|
+  | 0 | 4 | Magic `SPBC` |
+  | 4 | 2 | Format version, little-endian; this document specifies version 1 |
+  | 6 | 2 | Header length (32) |
+  | 8 | 4 | Sequence number, incremented on every save |
+  | 12 | 4 | Payload length in bytes, at most 4064 |
+  | 16 | 4 | CRC-32 (PKZIP polynomial, as PLT-112) over the payload |
+  | 20 | 8 | Reserved, zero |
+  | 28 | 4 | CRC-32 over header bytes 0–27 |
+
+  The payload is the board configuration as UTF-8 text in the syntax of
+  `spork-board.toml` (§2).
+- BCF-3: A copy is valid when magic, header length, both CRCs and the
+  payload length check out. At start-up the firmware shall use the valid
+  copy with the higher sequence number (serial-number arithmetic, so the
+  counter may wrap). A copy of a higher format version than the firmware
+  knows is read like version 1; keys it does not know are reported
+  (BCF-12) and kept.
+- BCF-4: Saving shall be power-fail safe: the firmware erases the sector
+  that does not hold the copy in use, programs the new copy with the next
+  sequence number into it, and reads it back. Until the read-back
+  succeeds the previous copy stays in use; a failed read-back is logged
+  and the save reported as failed. The firmware never erases both sectors
+  in one save.
+- BCF-5: With no valid copy (empty flash, CRC errors, unknown magic) the
+  firmware shall use the factory defaults of §3, log `Board configuration
+  empty, using defaults` or `Board configuration invalid (<reason>),
+  using defaults`, and leave the sectors as they are until the next save.
+- BCF-6: Wear: the board configuration is written only when a user
+  changes it (web interface, console, import, reset), never on a timer or
+  at start-up. Changes made within 1 s are combined into one save. Each
+  save erases one sector, alternating between the two, so the flash's
+  rated erase cycles per sector (100 000 for the supported flash chips)
+  allow twice as many saves. The sequence number is shown as the save
+  count on the status page (WEB-86).
+- BCF-7: A save happens while the SCSI bus is free. Flash programming
+  follows PLT-151; a selection that arrives during the sector erase is
+  answered when the erase ends (open question OQ-BCF-1).
+
+## 2. Format
+
+- BCF-10: The board configuration uses the TOML subset and value types of
+  `spork.toml` (SCF-1, SCF-12) and the same parser (SCF-40). Its file form
+  is `spork-board.toml` (§8).
+- BCF-11: Tables of the board configuration:
+
+  | Table | Content | Scope |
+  |---|---|---|
+  | `[ramdisk]` | RAM disk (§5) | board only |
+  | `[passthrough]` | SD card passthrough (§6) | board only |
+  | `[web]` | Web interface and USB network link (§7, WEB-) | board only |
+  | `[wifi]` | WiFi network (§7, NET-5 to NET-9) | board; the card's WiFi keys are used while the board has no network (BCF-32) |
+  | `[board]` | Board-level settings without a card equivalent (§3) | board only |
+  | `[system]` | Board defaults for card keys (BCF-22) | board default, the card overrides (BCF-31) |
+
+- BCF-12: An unknown table or key, or an invalid value, is reported in the
+  log and the web interface with its line and the closest known name, and
+  is otherwise ignored, as SCF-10. Edits keep comments, unknown keys and
+  key order (SCF-41).
+
+## 3. Keys and factory defaults
+
+- BCF-20: Factory defaults are the built-in default of every key: no RAM
+  disk, passthrough off, the web interface on over the USB link
+  (RP2350 builds), no WiFi network, export on change on.
+- BCF-21: Board-only keys:
+
+  | Table | Key | Type | Default | Meaning |
+  |---|---|---|---|---|
+  | `[ramdisk]` | `id` | int 0 to N−1 | unset (no RAM disk) | SCSI ID of the RAM disk (BCF-40) |
+  | `[ramdisk]` | `size` | size | board maximum | Capacity; at most the board's RAM disk buffer (BCF-41) |
+  | `[ramdisk]` | `type` | `"fixed"`, `"removable"` | `"fixed"` | Device type |
+  | `[ramdisk]` | `block-size` | int | 512 | Block size (OQ-DSK-1 range), divides `size` |
+  | `[passthrough]` | `enabled` | bool | `false` | Present the whole card when no images are found (CFG-110) |
+  | `[passthrough]` | `id` | int 0 to N−1 | 1 (SCA model: connector ID) | SCSI ID of the whole-card disk |
+  | `[passthrough]` | `read-only` | bool | `false` | The whole-card disk refuses writes (`7/27/00`) |
+  | `[web]` | `enabled` | bool | `true` | Web interface on (WEB-1) |
+  | `[web]` | `usb` | bool | `true` | USB network link (WEB-20) |
+  | `[web]` | `hostname` | string ≤ 32, letters, digits, `-` | `"spork"` | mDNS and DHCP host name (WEB-30, WEB-40) |
+  | `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` | Device address on the USB link (WEB-23) |
+  | `[web]` | `password` | string ≤ 64 | empty | Web interface password over WiFi; empty turns the WiFi server off (WEB-32) |
+  | `[web]` | `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 address | empty | Static WiFi address; all three or none (WEB-30) |
+  | `[wifi]` | `ssid` | string ≤ 32 | empty | Network to join (NET-5) |
+  | `[wifi]` | `password` | string ≤ 64 | empty | Passphrase or PSK (NET-6) |
+  | `[wifi]` | `security` | mode name | `"wpa2"` | NET-7 |
+  | `[wifi]` | `mac-address` | `xx:xx:xx:xx:xx:xx` | NET-9 default | NET-8 |
+  | `[board]` | `reset-sensing` | mode name | board default | Bus reset sensing mode on the v2 Desktop board (BRD-1a) |
+  | `[board]` | `export-on-change` | bool | `true` | Write `spork-board.toml` after each change (BCF-61) |
+
+- BCF-22: Board defaults for card keys, in `[system]` with their
+  `spork.toml` names: `invert-status-led`, `disable-status-led`,
+  `sca-model-led-enable`, `debug`, `speed-grade`, `disable-i2c`,
+  `enable-front-panel`, `enable-usb-mass-storage`. These describe the
+  board's wiring, its clock and how it is debugged, and hold for every
+  card. All other card keys exist only on the card.
+
+## 4. Precedence
+
+- BCF-30: Keys that exist only in the board configuration (BCF-21) are
+  read only from it. The same tables or keys in a card configuration
+  (`[ramdisk]`, `[passthrough]`, `[web]`, `[board]` in `spork.toml`) are
+  reported as board settings (`<key>: board setting, ignored on the
+  card`) and ignored, except `[wifi]` (BCF-32).
+- BCF-31: For the keys of BCF-22 the effective value is the card's value
+  when the card configuration sets it, else the board's value, else the
+  built-in default. In the order of CFG-010 the board's values come right
+  after the built-in defaults.
+- BCF-32: WiFi: while the board configuration has no `[wifi] ssid`, the
+  card's WiFi keys (`WiFiSSID`, `WiFiPassword`, `WiFiSecurity`,
+  `WiFiMACAddress` in `bluescsi.ini`, `[wifi]` in `spork.toml`) apply,
+  and the log says `WiFi settings taken from the SD card; store them on
+  the board with :wifi-from-card`. Once the board has an SSID, the card's
+  WiFi keys are reported and ignored.
+- BCF-33: The card's `image`, `images` or `image-dir` for the RAM disk's
+  ID, and image files found for that ID by discovery, are reported and
+  skipped (`SCSI ID <n>: <path> skipped, the RAM disk has this ID`). The
+  card's device keys for that ID (identity, quirks, eject buttons) apply
+  to the RAM disk.
+- BCF-34: Every place that shows an effective value names its source:
+  `board`, `card` (with the file and line), the preset, or `default`. The
+  CFG-008 settings log marks board values with `(board)`.
+
+## 5. RAM disk
+
+- BCF-40: With `[ramdisk] id` set, the firmware shall present a RAM disk
+  at that ID: a direct-access device of `[ramdisk] type` whose image is a
+  buffer in RAM. Without the key there is no RAM disk.
+- BCF-41: The buffer is 128 KiB on the RP2350 and 64 KiB on the RP2040. A
+  larger `size` is reported and the buffer size used; a size that the
+  block size does not divide is rounded down to a whole number of blocks.
+- BCF-42: The contents start as zeros at power-up. They are kept across
+  card removal and insertion, configuration reloads and applies, as long
+  as ID, size, type and block size stay; a change of one of those starts
+  a zeroed disk with a power-on unit attention.
+- BCF-43: The RAM disk answers with and without an SD card; in card-reader
+  mode it is not offered as a USB LUN. It is not an image for
+  the RAW fallback (CFG-110): a card with no images and a RAM disk counts
+  as a card with no images.
+- BCF-44: The RAM disk works on RP2040 and RP2350 builds and needs no
+  network: on boards without the web interface it is set with the console
+  (§10) or by import (§8).
+
+## 6. SD card passthrough
+
+- BCF-45: `[passthrough] enabled = true` lets the firmware present the
+  whole SD card as a fixed disk when discovery finds no images (CFG-110).
+  With the default `false`, a card without images is not presented on the
+  SCSI bus. Explicit `RAW:` image paths in the card configuration
+  (CFG-085) work regardless of this setting.
+- BCF-46: The whole-card disk uses `[passthrough] id`, 512-byte blocks and
+  the sectors of the whole card (`RAW:0:0xFFFFFFFF` clamped by CFG-085).
+  When the RAM disk has the same ID, the RAM disk keeps it and the
+  passthrough is not presented (logged).
+- BCF-47: Passthrough also applies to a card without a usable file system
+  (PLT-055): with it on, such a card is presented whole; with it off, the
+  log says `SD card without filesystem` and that passthrough is off.
+
+## 7. Network
+
+- BCF-50: The network settings (`[web]`, `[wifi]`) are board
+  configuration: the device keeps its name, addresses, password and WiFi
+  network when cards are swapped.
+- BCF-51: A change of a `[web]` or `[wifi]` key takes effect after a
+  restart (WEB-131); the console and the web interface say so and offer
+  the restart.
+- BCF-52: The WiFi network is used by the web interface (WEB-30) and the
+  network devices (NET-). NET-3 decides whether the WiFi hardware is
+  powered: it stays on when a network device is configured or the web
+  interface uses WiFi.
+- BCF-53: A host JOIN over the WiFi vendor command (NET-36) changes the
+  network for reconnection until reboot (NET-12) and is not saved to the
+  board configuration.
+
+## 8. Export and import through the SD card
+
+Boards without a network interface (RP2040, or the web interface turned
+off) exchange the board configuration through files on the card; every
+board uses them as a backup.
+
+- BCF-60: Export writes `spork-board.toml` to the SD root: the board
+  configuration with every key, values set on the board as keys and the
+  other keys as comments with their defaults, headed by a comment with the
+  firmware version, the board's unique name (WEB-41) and the save count.
+  An existing file is replaced through `spork-board.new` as WEB-130.
+- BCF-61: Export runs on request (console `:export`, web interface) and,
+  with `[board] export-on-change = true`, after each save while a card
+  with a writable file system is present and no RAW mapping is active
+  (CFG-111).
+- BCF-62: Secrets (`[wifi] password`, `[web] password`) are exported as a
+  comment `# password = (set, not exported)` unless the export request
+  asks for them (console `:export secrets`, a checkbox in the web
+  interface). Automatic export never writes secrets.
+- BCF-63: Import reads `spork-board-import.toml` from the SD root. It runs
+  at every (re)initialization (CFG-007) when the file is present, before
+  image discovery, and on request (console `:import`, web interface) from
+  `spork-board-import.toml` or, when that is absent, `spork-board.toml`.
+  `spork-board.toml` alone never triggers an import.
+- BCF-64: The imported file becomes the board configuration: keys it sets
+  take its values, keys it leaves out take their defaults, except secrets
+  that the file leaves out, which keep their board values. A key with an
+  invalid value is rejected and keeps its board value; a file with a
+  syntax error in a table header rejects that table. The result is saved
+  once (BCF-4).
+- BCF-65: After an import from `spork-board-import.toml` the firmware
+  renames it to `spork-board-import.done` (replacing an older one), so it
+  is applied once, and writes `spork-board-import.txt` listing each key
+  applied and each key rejected with line and reason. The log shows
+  `Board configuration imported from <file>: <n> keys, <m> rejected`.
+- BCF-66: The card-reader fallback of the web application (WEB-51) edits
+  the board configuration by writing `spork-board-import.toml`.
+
+## 9. Reset to defaults
+
+- BCF-70: The board configuration returns to factory defaults (BCF-20) on
+  any of:
+  - the console command `:reset-board`, confirmed with `y`;
+  - the web interface action "Reset board configuration", confirmed;
+  - a file named `spork-board-reset` in the SD root at
+    (re)initialization; the firmware renames it to
+    `spork-board-reset.done`;
+  - holding the BOOTSEL button for 10 s while the firmware runs, on
+    modules whose BOOTSEL button the firmware can read (Pico, Pico W,
+    Pico 2, Pico 2 W); the LED blinks fast for the last 3 s and then shows
+    blink code 2.
+- BCF-71: A reset saves the defaults as a new copy (BCF-4), logs `Board
+  configuration reset to defaults (<trigger>)` and restarts the device.
+  Before the reset the firmware exports the old configuration with
+  secrets to `spork-board.old` when a writable card is present.
+
+## 10. USB console
+
+The console commands of PLT-102 act on a single key. A line command
+starts with `:` and ends with Enter; Backspace edits the line, Esc
+cancels it. Line commands work on every build.
+
+- BCF-80: `:board` prints the effective board configuration in
+  `spork-board.toml` syntax with the source of each value (BCF-34);
+  secrets print as `[set]`.
+- BCF-81: `:set <table>.<key> <value>` sets a board key, with the value in
+  TOML syntax (`:set ramdisk.id 3`, `:set wifi.ssid "lab"`); `:unset
+  <table>.<key>` returns it to its default. Each command is checked by
+  BCF-12, saved (BCF-4, BCF-6), applied by its class (WEB-131), and
+  answered with the new value or the message.
+- BCF-82: `:export`, `:export secrets` and `:import` run BCF-60 to BCF-65;
+  `:reset-board` runs BCF-70; `:wifi-from-card` copies the card's WiFi
+  keys into the board configuration (BCF-32).
+- BCF-83: `:help` lists the line commands; `h` (PLT-102) mentions them.
+
+## 11. Status and logging
+
+- BCF-90: At start-up the firmware logs `Board configuration: <n> keys,
+  save <seq>` or the message of BCF-5, then each board value that differs
+  from its default, as CFG-008 (secrets as `[set]`).
+- BCF-91: The status page (WEB-80) shows the board configuration state:
+  the RAM disk, passthrough on or off, and the number of messages of the
+  last load, with a link to the board section of the Configuration tab.

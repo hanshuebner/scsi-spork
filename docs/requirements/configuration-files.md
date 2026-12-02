@@ -21,7 +21,7 @@ their `spork.toml` equivalents (SCF-30).
   `bluescsi.ini not found, using defaults` and use built-in defaults. If
   `bluescsi.ini.txt` or `bluescsi.ini.rtf` exists instead, it shall log a
   warning that the config file has the wrong extension. In both cases it
-  shall still use the defaults.
+  shall still use the defaults, with the board's values of BCF-22.
 - **CFG-003** File syntax:
   - Sections are `[Name]`.
   - Entries are `Key=Value`, or `Key:Value` as the alternative separator.
@@ -54,7 +54,8 @@ their `spork.toml` equivalents (SCF-30).
 
 - **CFG-010** Settings shall be applied in this order. A later step
   overrides an earlier one.
-  1. Built-in defaults (§3, §4).
+  1. Built-in defaults (§3, §4), then the board's values for the keys of
+     BCF-22 (BCF-31).
   2. The system preset named by `[SCSI] System` (§5).
   3. Global keys in `[SCSI]`. These include the device defaults that apply
      to every ID.
@@ -283,8 +284,11 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
      §8.2.
   3. ROM drive activation (DSK-). The ROM drive is skipped when its ID is
      already in use.
-  4. If no device was configured and initiator mode is not requested: the
-     RAW fallback (§10).
+  4. If no image was configured from the card and initiator mode is not
+     requested: the RAW fallback (§10).
+
+  The RAM disk of the board configuration (BCF-40) is set up before step 1
+  and holds its ID (BCF-33).
 - **CFG-061** A directory that cannot be opened shall be logged
   (`Could not open directory: <dir>`) and skipped.
 - **CFG-062** Within a directory, entries shall be processed in on-card
@@ -465,25 +469,41 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 
 ## 10. RAW fallback
 
-- **CFG-110** If no image is configured after discovery and initiator mode
-  is not requested, the firmware shall present the whole SD card as a fixed
-  disk at ID 1 with 512-byte blocks (`RAW:0:0xFFFFFFFF`). On the SCA model
-  it uses the SCA connector ID instead. It shall log
-  `No images found, enabling RAW fallback partition` and show blink code 3
-  (PLT-LED).
-- **CFG-111** While any RAW mapping is active, the firmware shall not open
-  or write `log.txt` or `err.txt`, so the host's view of the card is not
-  disturbed.
+- **CFG-110** If discovery configures no image from the card (no
+  configured image, no image file found, no ROM drive) and initiator mode
+  is not requested:
+  - With SD card passthrough on in the board configuration (BCF-45), the
+    firmware shall present the whole SD card as a fixed disk at
+    `[passthrough] id` (default 1; on the SCA model the SCA connector ID)
+    with 512-byte blocks (`RAW:0:0xFFFFFFFF`), log `No images found,
+    enabling RAW fallback partition`, and show blink code 3 (PLT-083).
+  - With passthrough off, the default, the card shall not be presented on
+    the SCSI bus, so a host cannot overwrite a card that holds other data.
+    The firmware shall log:
+    - `No images found on the SD card, the card is not presented on the
+      SCSI bus`;
+    - the names it looked for: the image name prefixes of CFG-072 with the
+      board's ID characters (`HD0`–`HD7`, …), the scanned directories
+      (CFG-060), the image directories `HDn` to `ZPn` (CFG-090) and the
+      configuration file read, or `no configuration file`;
+    - `SD card passthrough is off (board configuration: passthrough.enabled)`.
+
+    It shows blink code 3. The web status says the same (WEB-82, WEB-85).
+  - The RAM disk (BCF-40) answers in both cases.
+- **CFG-111** While a RAW mapping is presented (the passthrough of
+  CFG-110 or a `RAW:` image path, CFG-085), the firmware shall not create,
+  write, rename or delete files on the card: no `log.txt` or `err.txt`, no
+  saves of the card configuration (the web interface shows it read-only),
+  no board configuration export (BCF-61) or import results (BCF-65), no
+  image creation (CFG-100). The host's view of the card stays as the host
+  left it.
 
 ## 11. Network
 
-- **CFG-115** When an `NE` or `AM` image is configured and the board has
-  Wi-Fi hardware, the firmware shall start Wi-Fi with the configured MAC
-  address. If an SSID is configured it shall join it; otherwise it logs a
-  hint to configure Wi-Fi with the Toolbox desk accessory.
-- **CFG-116** When an SSID is configured but no network device is,
-  the firmware shall log that no SCSI ID is assigned to a network device,
-  suggest creating `NEx.hda`, and shut the Wi-Fi hardware down.
+The WiFi keys (`WiFiSSID`, `WiFiPassword`, `WiFiSecurity`,
+`WiFiMACAddress`) are specified in NET-5 to NET-9. They are board
+configuration (BCF-50); the card's values apply while the board has no
+WiFi network (BCF-32). When the WiFi hardware starts is NET-3.
 
 ## 12. Hardware switches (Ultra, Ultra Wide)
 
@@ -622,10 +642,13 @@ writes it.
 | `[defaults]` | Device keys that apply to every ID | device keys in `[SCSI]` |
 | `[device.<id>]` | One SCSI ID, `<id>` decimal 0–15 | `[SCSIn]` |
 | `[device.<id>.lun.<n>]` | One LUN of that ID | LUN digit in image names |
-| `[wifi]` | Network, passphrase, security, MAC address | `WiFi*` keys |
-| `[web]` | Host name, password, USB link address, static WiFi address (WEB-) | – |
+| `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) | `WiFi*` keys |
 | `[initiator]` | Initiator mode | `Initiator*` keys |
 | `[timing]` | Custom speed grade | `bluescsi_timings.ini` |
+
+  The tables `[web]`, `[ramdisk]`, `[passthrough]` and `[board]` are board
+  configuration (BCF-11); on the card they are reported and ignored
+  (BCF-30).
 
 - SCF-12: Value types:
   - Enumerations are names, not numbers: `type = "cdrom"`,
@@ -641,9 +664,11 @@ writes it.
     (`eject-buttons = [1, 2]`, `debug-ids = [0, 3]`).
 - SCF-13: Images for an ID: `image = "path"` for one image, `images = [...]`
   for an ordered list (CFG-095), `image-dir = "path"` for a directory
-  (CFG-090), `image = "RAM:"` for the RAM disk (WEB-150). Image discovery by file name (CFG-060 to CFG-081) stays on
+  (CFG-090), `image = "RAW:<first>:<last>"` for a range of card sectors
+  (CFG-085). Image discovery by file name (CFG-060 to CFG-081) stays on
   and fills IDs without a `[device.<id>]` image; `[system] scan = false`
-  turns it off.
+  turns it off. The RAM disk is board configuration (BCF-40); an image
+  path `RAM:` is reported and ignored.
 - SCF-14: Precedence follows CFG-010 with `[system]` for `[SCSI]`,
   `[defaults]` for the device defaults and `[device.<id>]` for `[SCSIn]`.
 

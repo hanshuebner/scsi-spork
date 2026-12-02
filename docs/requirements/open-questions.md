@@ -259,6 +259,25 @@ Questions raised while implementing, with the source that resolved them.
   uses for the firmware's check and model, so both give the same
   messages.
 
+- OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
+  up to 400 ms by the flash datasheets (about 45 ms typical), and while
+  XIP is off code from flash cannot run. A selection during the erase
+  waits for it, beyond the 250 ms selection timeout SCSI-2 recommends.
+  Recommended: save only after the bus has been free for 1 s, measure
+  the erase time on the supported flash chips, and keep the selection
+  path in SRAM (PLT-153) so that it runs during the erase on builds where
+  the erase is issued from SRAM with interrupts on.
+- OQ-BCF-2 (BCF-70): the BOOTSEL reset needs a button the firmware can
+  read. Pico-family modules have one; the Ultra boards and the scsi-spork
+  board are not yet checked. Recommended: a user button on the
+  scsi-spork board (docs/hardware/new-board-requirements.md) that resets
+  the board configuration when held at power-up, and the
+  `spork-board-reset` file on every board.
+- OQ-BCF-3 (BCF-2, BCF-62): secrets are stored as plain text in flash,
+  readable with a debug probe or `picotool`. Recommended: accept, since
+  whoever holds the board can also reset it; state it in the user
+  documentation.
+
 - OQ-PLT-9 (platform PLT-073): log flushing happens once
   the bus is free after a command, not during the STATUS phase: the target
   engine sends STATUS and MESSAGE IN back to back, and an SD write between

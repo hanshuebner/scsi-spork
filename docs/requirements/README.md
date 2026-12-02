@@ -7,6 +7,7 @@
 | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | TAP-, PRN-, NET-, TBX- | Tape (incl. Tandberg TDC 3820 and COPY), printer, network devices, Toolbox vendor commands |
 | [sasi-acsi.md](sasi-acsi.md) | SAS-, ACS- | SASI targets and controller personalities, Atari ACSI |
 | [configuration-files.md](configuration-files.md) | CFG-, SCF- | Configuration on the SD card: `spork.toml`, `bluescsi.ini`, presets, image discovery, quirks selection, timing file |
+| [board-configuration.md](board-configuration.md) | BCF- | Configuration stored on the board: RAM disk, SD card passthrough, network, board defaults, import and export, reset, console commands |
 | [platform.md](platform.md) | BRD-, PLT- | Boards, builds, detection, pin maps, clocks, SD card, logging, LED, buttons, USB, firmware update, flash layout, watchdog, audio |
 | [front-panel.md](front-panel.md) | PNL- | External front panel: links, framing, commands, file relay |
 | [initiator.md](initiator.md) | INI-, MIX- | Initiator mode, imaging, USB MSC initiator, tape and DAT imaging, mixed initiator/target |
@@ -46,6 +47,9 @@ cited ID is defined exactly once.
   0–9, `A`–`F` (either case) for IDs 10–15.
 - **SD root**: the root directory of the first FAT12/16/32 or exFAT volume
   on the SD card.
+- **Card configuration**: the configuration on the SD card
+  (`configuration-files.md`). **Board configuration**: the configuration
+  in the board's flash (`board-configuration.md`).
 
 ## Sources
 

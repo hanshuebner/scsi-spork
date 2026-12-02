@@ -63,3 +63,9 @@ suite that checks the requirements.
 - TST-6: Host-system regression tests recorded as traces from real machines
   (TAMOS on the Nixdorf 8870, SunOS, VMS, Mac OS, AS/400) and replayed
   against the target implementation.
+- TST-7: The hardware-in-the-loop rig sets its board configuration (the
+  RAM disk at ID 3, `[ramdisk] id = 3`) through the USB console before
+  each run (`:board`, then `:set ramdisk.id 3` when it differs, BCF-81),
+  so a board with an empty or reset configuration recovers by itself. The
+  rig card carries the same settings as `spork-board-import.toml` for a
+  board set up without the runner (BCF-63).

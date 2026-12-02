@@ -23,6 +23,7 @@ or listed here.
 | ACS- | [sasi-acsi.md](sasi-acsi.md) | §2 |
 | CFG- | [configuration-files.md](configuration-files.md) | §1 to §14 |
 | SCF- | [configuration-files.md](configuration-files.md) | §15 |
+| BCF- | [board-configuration.md](board-configuration.md) | whole document |
 | BRD- | [platform.md](platform.md) | §1 |
 | PLT- | [platform.md](platform.md) | §1 to §16 |
 | PNL- | [front-panel.md](front-panel.md) | whole document |
@@ -80,4 +81,26 @@ documents name that requirement.
 | DSK-32 | CFG-092, CFG-095 | Next image on eject |
 | DSK-33 | CFG-092 | Empty image directory |
 | DSK-40 | CFG-085 | `RAW:` image paths |
+| CFG-115 | NET-3 | WiFi start-up with a network device |
+| CFG-116 | NET-3 | WiFi power-down without a network device |
 | CFG-131 | DSK-47 | Mac image checks |
+
+## Requirements with changed content
+
+These IDs keep their number; their content changed with the board
+configuration. The board-configuration work item of `docs/roadmap.md`
+brings the code and the tests named after them to this text.
+
+| ID | Change |
+|---|---|
+| CFG-010 | Board values of BCF-22 apply after the built-in defaults |
+| CFG-060 | The RAM disk is set up before discovery |
+| CFG-110 | A card without images is presented whole only with SD card passthrough on (BCF-45); otherwise it is not presented and the log says why |
+| CFG-111 | No file on the card is written while a RAW mapping is presented |
+| NET-3 | WiFi also starts for the web interface; absorbs CFG-115 and CFG-116 |
+| SCF-11 | `[web]` is board configuration; `[wifi]` on the card is a fallback (BCF-32) |
+| SCF-13 | The RAM disk is board configuration; `image = "RAM:"` is ignored |
+| PLT-055, PLT-057, PLT-058 | Card without a file system and card-less operation with the RAM disk |
+| PLT-083 | Blink code 2 (board configuration reset); blink code 3 covers both outcomes of CFG-110 |
+| PLT-102 | Console keys `c`, `i` and line commands (BCF-80) |
+| PLT-120 | The board configuration region at the end of the flash |

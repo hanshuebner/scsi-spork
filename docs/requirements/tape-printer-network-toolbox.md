@@ -797,15 +797,22 @@ conversion.
   `NE` + ID character (e.g. an empty `NE4.hda`), or `Type = 6`. An Amiga
   network device uses prefix `AM`, or `Type = 8`. The file contents are
   unused; empty files are valid.
-- NET-3: The WiFi interface shall be initialized only when at least one
-  network device is configured; otherwise it is powered down. When an SSID is
-  configured but no network device exists, the log shall say so and tell the
-  user to create `NEx.hda`.
+- NET-3: The WiFi hardware shall be started, with the effective MAC address
+  (NET-9), when a network device is configured or the web interface uses
+  WiFi (WEB-30); otherwise it is powered down. With an SSID configured
+  (BCF-32) it joins that network (NET-11). A network device without an
+  SSID logs a hint to configure WiFi through the board configuration or
+  the Toolbox. An SSID without a network device and with the web
+  interface off over WiFi logs that no SCSI ID is assigned to a network
+  device, suggests creating `NEx.hda`, and powers the WiFi hardware down.
 - NET-4: On Ultra boards with an RM2 present, the system clock shall be forced
   to the `WifiRM2` speed grade regardless of `SpeedGrade` (the module stops
   answering at higher clocks), with a log message.
 
-### 3.2 Configuration keys (section `[SCSI]`)
+### 3.2 Configuration keys
+
+The keys are board configuration (`[wifi]`, BCF-21); the card's
+`[SCSI]` keys below apply while the board has no WiFi network (BCF-32).
 
 - NET-5: `WiFiSSID` — SSID to join at startup (max 32 characters).
 - NET-6: `WiFiPassword` — passphrase (8–63 characters) or 64-hex-digit PSK,

@@ -23,8 +23,8 @@ prerequisites for mixed initiator/target operation are in
 - BRD-3: Each feature shall declare the board capabilities it needs
   (arbitration, ATN output, RST output, passive receivers, PSRAM, WiFi). A
   feature the board cannot support shall be reported in the log and the web
-  interface and shall stay disabled. Features that need the RP2350 (WEB-1)
-  are absent from RP2040 builds.
+  interface and shall stay disabled. Features not built for the RP2040 yet
+  (the web interface, WEB-1) are absent from RP2040 builds.
 
 - **PLT-001** The firmware shall support the following builds. The
   firmware name prefix is the leading part of the update image file name
@@ -388,8 +388,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   2. If that fails, try the whole card as a FAT volume with no partition
      table.
   3. If the card answers but has no usable file system, treat it as
-     present. Log `SD card without filesystem!`. Images can only be RAW
-     then (CFG-110).
+     present. Log `SD card without filesystem!`. The card is then presented
+     whole when SD card passthrough is on (BCF-47) and not presented
+     otherwise.
 - **PLT-056** After a successful mount the firmware shall log:
   - `=== SD Card Info ===`;
   - file system type and volume size in MB;
@@ -413,8 +414,10 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     to make sure it is in correctly`. In initiator mode it logs `... imaging
     to SD card not possible` instead.
   - Then it logs the SD error code and data.
-  - If a ROM drive is programmed, it shall configure SCSI with the ROM
-    drive alone and continue (`Enabled ROM drive without SD card`).
+  - If a ROM drive is programmed or the board configuration has a RAM
+    disk (BCF-40), it shall configure SCSI with those devices alone and
+    continue (`Enabled ROM drive without SD card`, `Enabled RAM disk
+    without SD card`), retrying the mount as on hot-plug (PLT-058).
   - Otherwise it shall repeat blink code 5 and retry the mount until a card
     appears, feeding the watchdog. It then logs `SD card init succeeded
     after retry`.
@@ -424,7 +427,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     row.
   - On removal it shall log `SD card removed, trying to reinit`, close all
     images, and retry the mount every 5 s, showing blink code 5. Exception:
-    with a ROM drive active, it keeps serving the ROM drive without
+    with a ROM drive or RAM disk active, it keeps serving them without
     blinking.
   - When the card is back, it logs `SD card reinit succeeded`, prints the
     card info, and reloads configuration and images. It does not reclock
@@ -530,7 +533,8 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | Code | Meaning |
 |---|---|
 | 1 | Initialization finished OK; also initiator mode ready |
-| 3 | No images found (RAW fallback active) |
+| 2 | Board configuration reset to defaults (BCF-70) |
+| 3 | No images found on the card (CFG-110; card presented whole or not presented) |
 | 4 | Reserved (direct/raw hardware-switch mode, unused) |
 | 5 | No SD card, repeated while waiting |
 | EjectBlinkTimes pulses of EjectBlinkPeriod/2 on and off | A device was ejected |
@@ -598,6 +602,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | `r` | Arm a normal reboot; `y` confirms (watchdog reboot after 2 s) |
 | `m` | Arm a reboot into USB mass storage; `y` confirms |
 | `b` | Arm a reboot into the ROM USB (UF2) bootloader; `y` confirms |
+| `c` | Convert `bluescsi.ini` to `spork.toml` (SCF-4) |
+| `i` | Print the network status and URLs (WEB-43) |
+| `:` | Start a line command for the board configuration (BCF-80 to BCF-83) |
 | any other | Clear an armed reboot, logging `Cleared reboot setting` |
 
   The reboot into mass storage shall, when `y` confirms, write 0x005EEDED
@@ -734,7 +741,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 |---|---|
 | Bootloader | 0 – 128 KiB |
 | Main firmware | up to 1,273,856 bytes from offset 0 on Pico / Pico 2 builds; up to 4 MiB on Ultra builds |
-| ROM drive (DSK-) | from the end of the main firmware region to the end of the flash chip; flash size from the JEDEC ID, assumed 2 MiB if that can't be read |
+| ROM drive (DSK-) | from the end of the main firmware region to the start of the board configuration region |
+| Board configuration (BCF-1) | the last 8 KiB (two 4 KiB sectors) of the flash chip |
+
+  The flash size comes from the JEDEC ID and is assumed 2 MiB if that
+  can't be read.
 
 - **PLT-121** ROM drive storage format:
   - A 4 KiB header page followed by the image data.
@@ -832,7 +843,8 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     which is set up on core 1 and falls back to core 0 with `ERROR: Failed
     to setup core1 SCSI DMA IRQ, falling back to core 0!` if core 1 doesn't
     take it within 1 ms.
-- **PLT-151** Flash programming (ROM drive, firmware update) shall block
+- **PLT-151** Flash programming (ROM drive, firmware update, board
+  configuration) shall block
   core 1 work and interrupts while XIP is off.
 - **PLT-152** PIO and DMA resource facts:
 
