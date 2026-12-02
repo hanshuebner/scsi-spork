@@ -43,10 +43,6 @@ bind_interrupts!(struct Irqs {
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
 });
 
-/// Target ID of the RAM disk the test rig uses; it takes precedence over
-/// an image on the card for this ID.
-const RAMDISK_ID: u8 = 3;
-
 /// Size of the RAM disk image: what the chip's RAM holds next to the
 /// firmware's own buffers.
 #[cfg(feature = "rp2040")]

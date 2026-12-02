@@ -17,7 +17,7 @@ use embassy_rp::flash::{Blocking, Flash};
 use embassy_rp::peripherals::FLASH;
 use embassy_time::{Duration, Instant};
 use portable_atomic::AtomicU32;
-use spork_config::board::{self, BoardConfig, Key, Toml, Val};
+use spork_config::board::{self, BoardConfig, CardLines, CardWifi, Key, Toml, Val};
 use spork_config::board_flash::{self, BoardFlash, Found, MAX_PAYLOAD, SECTOR, Stored};
 use spork_config::toml::Document;
 use spork_config::toml_edit;
@@ -121,6 +121,31 @@ pub fn board_mut() -> &'static mut BoardConfig {
     let p = &raw mut BOARD;
     // SAFETY: as `board`.
     unsafe { &mut *p }
+}
+
+/// What the card configuration says about board keys, from its last
+/// load: its file, the lines of the board-default and WiFi keys, and
+/// its WiFi keys (BCF-32, BCF-34).
+pub struct CardInfo {
+    pub file: &'static str,
+    pub lines: CardLines,
+    pub wifi: CardWifi,
+}
+
+static mut CARD: Option<CardInfo> = None;
+
+/// Records the card configuration's board keys; `None` without a card.
+pub fn set_card(info: Option<CardInfo>) {
+    let p = &raw mut CARD;
+    // SAFETY: the main task alone uses it, as `store`.
+    unsafe { *p = info };
+}
+
+/// The card configuration's board keys, from its last load.
+pub fn card() -> Option<&'static CardInfo> {
+    let p = &raw const CARD;
+    // SAFETY: as `set_card`.
+    unsafe { (*p).as_ref() }
 }
 
 /// The save count: the sequence number of the copy in use (BCF-6).

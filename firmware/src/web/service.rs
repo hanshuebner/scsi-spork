@@ -201,7 +201,7 @@ fn targets_part(
         let _ = out.push_str(",\"revision\":");
         json_str(out, trimmed(inq.revision));
         let _ = out.push_str(",\"image\":");
-        if id == crate::RAMDISK_ID {
+        if Some(id) == targets.ram_id() {
             json_str(out, b"RAM disk");
         } else {
             json_str(out, paths.get(usize::from(id)).map_or(&[], |p| p));

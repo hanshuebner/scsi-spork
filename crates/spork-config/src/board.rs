@@ -670,7 +670,7 @@ impl CardWifi {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct CardLines {
     /// Per key of [`KEYS`]; only `[system]` and `[wifi]` keys are filled.
-    lines: [Option<u32>; Key::COUNT],
+    lines: [Option<u16>; Key::COUNT],
 }
 
 impl CardLines {
@@ -679,14 +679,16 @@ impl CardLines {
         for k in Key::ALL {
             let d = k.def();
             if d.table == "system" || d.table == "wifi" {
-                c.lines[k as usize] = doc.get(&[d.table, d.key]).map(|e| doc.line(e.pos));
+                c.lines[k as usize] = doc
+                    .get(&[d.table, d.key])
+                    .map(|e| doc.line(e.pos).min(u32::from(u16::MAX)) as u16);
             }
         }
         c
     }
 
     pub fn line(&self, k: Key) -> Option<u32> {
-        self.lines[k as usize]
+        self.lines[k as usize].map(u32::from)
     }
 
     fn any_wifi(&self) -> bool {

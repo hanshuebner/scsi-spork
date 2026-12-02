@@ -222,7 +222,8 @@ impl Buffer for SharedBuffer {
 pub enum Image {
     Ram(RamImage),
     File(FileStore<SdHandle, EXTENTS>),
-    Raw(RawStore<SdHandle>),
+    /// Card sectors; `true` refuses writes.
+    Raw(RawStore<SdHandle>, bool),
 }
 
 impl ImageStore for Image {
@@ -230,7 +231,7 @@ impl ImageStore for Image {
         match self {
             Image::Ram(i) => i.size(),
             Image::File(i) => i.size(),
-            Image::Raw(i) => i.size(),
+            Image::Raw(i, _) => i.size(),
         }
     }
 
@@ -238,7 +239,7 @@ impl ImageStore for Image {
         match self {
             Image::Ram(i) => i.read_only(),
             Image::File(i) => i.read_only(),
-            Image::Raw(i) => i.read_only(),
+            Image::Raw(i, ro) => *ro || i.read_only(),
         }
     }
 
@@ -246,7 +247,7 @@ impl ImageStore for Image {
         match self {
             Image::Ram(i) => i.read(offset, buf).await,
             Image::File(i) => i.read(offset, buf).await,
-            Image::Raw(i) => i.read(offset, buf).await,
+            Image::Raw(i, _) => i.read(offset, buf).await,
         }
     }
 
@@ -254,7 +255,7 @@ impl ImageStore for Image {
         match self {
             Image::Ram(i) => i.write(offset, data).await,
             Image::File(i) => i.write(offset, data).await,
-            Image::Raw(i) => i.write(offset, data).await,
+            Image::Raw(i, _) => i.write(offset, data).await,
         }
     }
 
@@ -262,7 +263,7 @@ impl ImageStore for Image {
         match self {
             Image::Ram(i) => i.flush().await,
             Image::File(i) => i.flush().await,
-            Image::Raw(i) => i.flush().await,
+            Image::Raw(i, _) => i.flush().await,
         }
     }
 }

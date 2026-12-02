@@ -7,6 +7,7 @@ use embassy_rp::Peri;
 use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1, PWM_SLICE5};
 use embassy_rp::pio;
 use scsi_target::{BusDelays, Target, TargetConfig};
+use spork_config::board::{CardLines, CardWifi, RamDisk};
 use spork_config::convert;
 use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
@@ -92,6 +93,10 @@ pub struct Targets {
     /// IDs with the AS/400 quirk (TGT-55).
     as400: u16,
     tapes: TapeSlots,
+    /// The RAM disk being served (BCF-40).
+    ram: Option<RamDisk>,
+    /// The RAM disk buffer, `crate::RAMDISK_BYTES` long.
+    ram_buf: *mut u8,
 }
 
 impl Targets {
@@ -117,11 +122,69 @@ impl Targets {
         self.push(target, Unit::Disk(unit));
     }
 
+    /// The RAM disk's ID.
+    pub fn ram_id(&self) -> Option<u8> {
+        self.ram.map(|r| r.id)
+    }
+
+    fn remove(&mut self, id: u8) {
+        if let Some(i) = self.ids.iter().position(|&x| x == id) {
+            self.ids.remove(i);
+            self.targets.remove(i);
+        }
+    }
+
+    /// Serves the RAM disk of the board configuration (BCF-40 to BCF-42):
+    /// the disk keeps running, and its contents, while ID, size, type and
+    /// block size stay; a change starts a zeroed disk.
+    fn set_ramdisk(&mut self, plan: Option<(RamDisk, DiskConfig, TargetConfig)>) {
+        let new = plan.as_ref().map(|p| p.0);
+        if new.map(|r| r.shape()) == self.ram.map(|r| r.shape()) && self.ram.is_some() {
+            return;
+        }
+        if let Some(old) = self.ram.take() {
+            self.remove(old.id);
+            log_info!("SCSI ID {}: RAM disk removed", old.id);
+        }
+        let Some((ram, config, target)) = plan else {
+            return;
+        };
+        if ram.clamped {
+            log_warn!(
+                "[ramdisk] size is larger than the {}-byte buffer of this board, using the buffer",
+                crate::RAMDISK_BYTES
+            );
+        }
+        if ram.rounded {
+            log_info!(
+                "[ramdisk] size rounded down to whole {}-byte blocks",
+                ram.block_size
+            );
+        }
+        // An image of a card for this ID went with the card targets; the
+        // RAM disk takes the ID (BCF-33).
+        self.remove(ram.id);
+        // SAFETY: the buffer is `RAMDISK_BYTES` long and the RAM disk
+        // removed above was the one image using it.
+        let data = unsafe { core::slice::from_raw_parts_mut(self.ram_buf, ram.bytes as usize) };
+        data.fill(0);
+        log_info!(
+            "SCSI ID {}: RAM disk, {} bytes, {}-byte blocks, {}",
+            ram.id,
+            ram.bytes,
+            ram.block_size,
+            if ram.removable { "removable" } else { "fixed" }
+        );
+        self.ram = Some(ram);
+        self.push_disk(target, config, Image::Ram(RamImage::new(data)));
+    }
+
     /// Drops the targets of images on the card; the RAM disk stays.
     fn drop_card_targets(&mut self) {
+        let ram = self.ram_id();
         let mut i = 0;
         while i < self.ids.len() {
-            if self.ids[i] == crate::RAMDISK_ID {
+            if Some(self.ids[i]) == ram {
                 i += 1;
             } else {
                 self.ids.remove(i);
@@ -194,8 +257,10 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
         as400: 0,
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
+        ram: None,
+        ram_buf: image.as_mut_ptr(),
     };
-    run_load(card.shared, &mut targets, Some(image)).await;
+    run_load(card.shared, &mut targets).await;
     (card, targets)
 }
 
@@ -212,7 +277,7 @@ impl Card {
     pub async fn reload(&mut self, targets: &mut Targets) {
         textlog::detach();
         targets.drop_card_targets();
-        run_load(self.shared, targets, None).await;
+        run_load(self.shared, targets).await;
     }
 
     /// Checks the slot: two failed status queries in a row mean the card
@@ -249,6 +314,7 @@ impl Card {
                 log_warn!("SD card removed, trying to reinit");
                 count(3);
                 textlog::detach();
+                crate::bcf::set_card(None);
                 targets.drop_card_targets();
                 if let CardState::Ready(card) =
                     core::mem::replace(&mut *state, CardState::Absent(None))
@@ -266,7 +332,7 @@ impl Card {
                         *state = CardState::Ready(sd_card::SdCard(card));
                         self.failures = 0;
                         drop(state);
-                        run_load(self.shared, targets, None).await;
+                        run_load(self.shared, targets).await;
                     }
                     Err((sdio, _)) => *slot = Some(sdio),
                 }
@@ -294,17 +360,14 @@ struct Plan {
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
     raw: bool,
-    ram: Option<(DiskConfig, TargetConfig)>,
+    ram: Option<(RamDisk, DiskConfig, TargetConfig)>,
     images: heapless::Vec<(u8, Slot, UnitConfig, TargetConfig), 8>,
 }
 
-/// Mounts the card, reads the configuration (SCF-2), runs discovery and adds a target per disk image; with `ram`, the RAM
-/// disk too.
-async fn run_load(
-    shared: &'static SharedCard,
-    targets: &mut Targets,
-    ram: Option<&'static mut [u8]>,
-) {
+/// Mounts the card, reads the configuration (SCF-2), runs discovery and
+/// adds a target per disk image, and the RAM disk of the board
+/// configuration (BCF-40).
+async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     let mut handle = SdHandle(shared);
     let ready = matches!(&*shared.borrow(), CardState::Ready(_));
     let vol = if ready {
@@ -331,11 +394,10 @@ async fn run_load(
         Some(vol) => read_config(&vol, handle, text, ini).await,
         None => Config::Defaults,
     };
-    let with_ram = ram.is_some();
     #[cfg(feature = "rp2350")]
     let plan = {
         crate::stack::fill(stack);
-        let plan = crate::stack::on_stack(stack, || plan(text, ini, config, vol, handle, with_ram));
+        let plan = crate::stack::on_stack(stack, || plan(text, ini, config, vol, handle, ready));
         textlog::log_debug!(
             "Settings and discovery: {} of {} stack bytes never used",
             crate::stack::untouched(stack),
@@ -346,22 +408,16 @@ async fn run_load(
     #[cfg(feature = "rp2040")]
     let plan = {
         let _ = stack;
-        plan(text, ini, config, vol, handle, with_ram)
+        plan(text, ini, config, vol, handle, ready)
     };
     targets.scsi2 = plan.scsi2;
     targets.vms = plan.vms;
     targets.as400 = plan.as400;
     spork_log::configure(plan.debug.0, plan.debug.1);
-    if let (Some(data), Some((config, target))) = (ram, plan.ram) {
-        log_info!(
-            "SCSI ID {}: RAM disk, {} bytes",
-            crate::RAMDISK_ID,
-            crate::RAMDISK_BYTES
-        );
-        targets.push_disk(target, config, Image::Ram(RamImage::new(data)));
+    targets.set_ramdisk(plan.ram);
+    if let Some(vol) = vol {
+        textlog::attach(vol, handle, plan.raw);
     }
-    let Some(vol) = vol else { return };
-    textlog::attach(vol, handle, plan.raw);
     for (id, slot, config, target) in plan.images {
         #[cfg(feature = "rp2350")]
         crate::web::note_image(id, &slot.path);
@@ -377,7 +433,7 @@ async fn run_load(
                 if config.prefetch_bytes == 0 {
                     log_info!("---- Read prefetch disabled");
                 }
-                if let Some(img) = open(&vol, handle, &slot).await {
+                if let Some(img) = open(vol.as_ref(), handle, &slot).await {
                     targets.push_disk(target, config, img);
                 }
             }
@@ -389,6 +445,7 @@ async fn run_load(
                     );
                     continue;
                 }
+                let Some(vol) = vol else { continue };
                 let opened = targets.tapes.fill(|out| {
                     on_idle_stack(Some("Opening a tape"), || {
                         crate::tapes::open(&vol, handle, &slot, config, out)
@@ -441,7 +498,7 @@ fn plan(
     config: Config,
     vol: Option<Volume>,
     handle: SdHandle,
-    with_ram: bool,
+    card_ready: bool,
 ) -> Plan {
     let len = match config {
         Config::Toml(len) => len,
@@ -469,6 +526,21 @@ fn plan(
         report(converted, None, &mut reports, &Diagnostic::Syntax(e))
     });
     let settings = settings(&doc, converted, crate::BOARD);
+    let file = match config {
+        Config::Toml(_) => Some("spork.toml"),
+        Config::Ini(_) => Some("bluescsi.ini"),
+        Config::Defaults => None,
+    };
+    crate::bcf::set_card(file.map(|file| crate::bcf::CardInfo {
+        file,
+        lines: CardLines::from_doc(&doc),
+        wifi: CardWifi::from_doc(&doc, crate::HW),
+    }));
+    if !crate::bcf::board().has_wifi() && !settings.system.wifi_ssid.is_empty() {
+        log_info!(
+            "WiFi settings taken from the SD card; store them on the board with :wifi-from-card"
+        );
+    }
     let system = &settings.system;
     let vms = (0..crate::BOARD.ids)
         .filter(|&id| {
@@ -498,27 +570,57 @@ fn plan(
         ram: None,
         images: heapless::Vec::new(),
     };
-    if with_ram {
-        let id = crate::RAMDISK_ID;
-        let device = &settings.devices[usize::from(id)];
+    let board = crate::bcf::board();
+    if let Some(ram) = board.ramdisk(crate::HW) {
+        let device = &settings.devices[usize::from(ram.id)];
+        let t = if ram.removable {
+            DeviceType::Removable
+        } else {
+            DeviceType::Fixed
+        };
         let config = DiskConfig::from_settings(
             system,
             device,
-            DeviceType::Fixed,
-            512,
-            identity(
-                device,
-                DeviceType::Fixed,
-                device.profile(),
-                crate::PLATFORM,
-                b"RAMDISK",
-            ),
+            t,
+            ram.block_size,
+            identity(device, t, device.profile(), crate::PLATFORM, b"RAMDISK"),
             crate::FIRMWARE_ID,
         );
-        plan.ram = Some((config, target_config(id, &settings)));
+        plan.ram = Some((ram, config, target_config(ram.id, &settings)));
     }
-    let Some(vol) = vol else { return plan };
-    let found = discover(vol, handle, &settings, hw);
+    let passthrough = board.passthrough(crate::HW);
+    let ram_id = plan.ram.as_ref().map(|r| r.0.id);
+    let found = match vol {
+        Some(vol) => {
+            let opts = discovery::Options {
+                initiator: false,
+                ramdisk: ram_id,
+                passthrough: passthrough.enabled.then_some(passthrough.id),
+            };
+            let (found, no_images) = discover(vol, handle, &settings, hw, opts);
+            if no_images {
+                log_not_presented(&settings, config);
+            }
+            found
+        }
+        // A card without a usable file system is presented whole with
+        // passthrough on (BCF-47, PLT-055).
+        None if card_ready => {
+            let mut found = Discovery::default();
+            if !passthrough.enabled {
+                log_info!(
+                    "SD card without filesystem, SD card passthrough is off (board configuration: passthrough.enabled)"
+                );
+            } else if ram_id == Some(passthrough.id) {
+                log_event(&Event::PassthroughOnRamDisk(passthrough.id));
+            } else {
+                log_info!("SD card without filesystem, presenting the whole card (passthrough)");
+                found.slots[usize::from(passthrough.id)] = Some(discovery::raw_fallback());
+            }
+            found
+        }
+        None => return plan,
+    };
     plan.raw = found
         .slots
         .iter()
@@ -532,14 +634,6 @@ fn plan(
     {
         let Some(slot) = slot else { continue };
         let id = id as u8;
-        if id == crate::RAMDISK_ID {
-            log_info!(
-                "SCSI ID {}: {} skipped, the RAM disk has this ID",
-                id,
-                Text(&slot.path)
-            );
-            continue;
-        }
         let device = &settings.devices[usize::from(id)];
         let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
         log_info!("SCSI ID {}: quirks {}", id, device.quirks);
@@ -691,19 +785,52 @@ fn report(converted: bool, text: Option<&[u8]>, count: &mut u32, d: &Diagnostic<
 pub fn settings<'a>(doc: &Document<'a>, converted: bool, board: Board) -> Settings<'a> {
     let text = doc.text();
     let mut count = 0;
-    Settings::from_toml(doc, board, |d| {
+    Settings::from_toml_with(doc, board, crate::bcf::board(), crate::HW, |d| {
         report(converted, Some(text), &mut count, &d)
     })
 }
 
-/// Runs image discovery on the card (CFG-060).
-pub fn discover(vol: Volume, card: SdHandle, settings: &Settings<'_>, hw: Hardware) -> Discovery {
+/// Runs image discovery on the card (CFG-060); `true` with it when the
+/// card is not presented for lack of images (CFG-110).
+pub fn discover(
+    vol: Volume,
+    card: SdHandle,
+    settings: &Settings<'_>,
+    hw: Hardware,
+    opts: discovery::Options,
+) -> (Discovery, bool) {
     let mut fs = CardFs::new(card, vol);
-    let opts = discovery::Options {
-        passthrough: Some(1),
-        ..discovery::Options::default()
-    };
-    discovery::discover(&mut fs, settings, hw, opts, |e| log_event(&e))
+    let mut no_images = false;
+    let found = discovery::discover(&mut fs, settings, hw, opts, |e| {
+        no_images |= e == Event::NoImages;
+        log_event(&e)
+    });
+    (found, no_images)
+}
+
+/// The card is not presented (CFG-110): what discovery looked for.
+fn log_not_presented(settings: &Settings<'_>, config: Config) {
+    log_info!("No images found on the SD card, the card is not presented on the SCSI bus");
+    log_info!(
+        "-- Looked for image names HD, CD, RE, MO, TP, FD, ZP with IDs 0 to {} in:",
+        crate::BOARD.ids - 1
+    );
+    for dir in settings.system.dirs.iter().flatten() {
+        log_info!("--   {}", Text(dir));
+    }
+    log_info!(
+        "-- and in the image directories HD0 to ZP{}",
+        crate::BOARD.ids - 1
+    );
+    log_info!(
+        "-- Configuration: {}",
+        match config {
+            Config::Toml(_) => "spork.toml",
+            Config::Ini(_) => "bluescsi.ini",
+            Config::Defaults => "no configuration file",
+        }
+    );
+    log_info!("SD card passthrough is off (board configuration: passthrough.enabled)");
 }
 
 fn log_event(e: &Event<'_>) {
@@ -714,6 +841,16 @@ fn log_event(e: &Event<'_>) {
             id
         ),
         Event::RawFallback => log_info!("No images found, enabling RAW fallback partition"),
+        Event::NoImages => {}
+        Event::RamDiskId { path, id } => log_info!(
+            "SCSI ID {}: {} skipped, the RAM disk has this ID",
+            id,
+            Text(path)
+        ),
+        Event::PassthroughOnRamDisk(id) => log_info!(
+            "SD card passthrough at SCSI ID {} is not presented, the RAM disk has this ID",
+            id
+        ),
         Event::CouldNotOpenDir(d) => log_info!("Could not open directory: {}", Text(d)),
         Event::Empty(n) => log_info!("---- Error: image file {} is empty", Text(n)),
         other => log_info!("{:?}", other),
@@ -721,7 +858,7 @@ fn log_event(e: &Event<'_>) {
 }
 
 /// Opens the image of `slot`.
-pub async fn open(vol: &Volume, mut card: SdHandle, slot: &Slot) -> Option<Image> {
+pub async fn open(vol: Option<&Volume>, mut card: SdHandle, slot: &Slot) -> Option<Image> {
     if slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:") {
         let (first, last) = discovery::parse_raw(&slot.path).unwrap_or((0, card.sectors() - 1));
         let store = RawStore::new(card, first, last);
@@ -735,8 +872,12 @@ pub async fn open(vol: &Volume, mut card: SdHandle, slot: &Slot) -> Option<Image
                 ""
             }
         );
-        return Some(Image::Raw(store));
+        // `[passthrough] read-only` protects the whole-card disk (BCF-21).
+        let read_only = slot.source == Source::RawFallback
+            && crate::bcf::board().passthrough(crate::HW).read_only;
+        return Some(Image::Raw(store, read_only));
     }
+    let vol = vol?;
     match vol.open_file::<_, EXTENTS>(&mut card, &slot.path).await {
         Ok(file) => {
             if file.is_contiguous() {
