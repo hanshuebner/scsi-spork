@@ -936,7 +936,9 @@ pub fn hide_card_secrets(
 }
 
 /// Hides the value of `WiFiPassword` lines of a `bluescsi.ini` text in
-/// place (WEB-111): the value becomes asterisks of the same length.
+/// place (WEB-111): the value becomes asterisks of the same length. Lines
+/// commented out with `#` or `;` count too, so the original line a
+/// conversion keeps above a key (SCF-30) is hidden in `spork.toml`.
 pub fn hide_ini_secrets(text: &mut [u8]) {
     let mut start = 0;
     while start < text.len() {
@@ -945,7 +947,10 @@ pub fn hide_ini_secrets(text: &mut [u8]) {
             .position(|&b| b == b'\n')
             .map_or(text.len(), |i| start + i);
         let line = &text[start..end];
-        let lead = line.iter().take_while(|b| b.is_ascii_whitespace()).count();
+        let lead = line
+            .iter()
+            .take_while(|b| b.is_ascii_whitespace() || matches!(b, b'#' | b';'))
+            .count();
         let key = b"wifipassword";
         if line.len() >= lead + key.len() && line[lead..lead + key.len()].eq_ignore_ascii_case(key)
         {
@@ -1390,6 +1395,13 @@ mod tests {
         assert_eq!(
             &ini,
             b"[SCSI]\nWiFiSSID=lab\nWiFiPassword = ******\r\nQuirks=1\n"
+        );
+        // The original line a conversion keeps as a comment.
+        let mut toml = *b"[wifi]\n# WiFiPassword=s3cret\npassword = \"********\"\n";
+        hide_ini_secrets(&mut toml);
+        assert_eq!(
+            &toml,
+            b"[wifi]\n# WiFiPassword=******\npassword = \"********\"\n"
         );
     }
 

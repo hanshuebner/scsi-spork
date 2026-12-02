@@ -646,6 +646,7 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
                         if name == TOML {
                             done.len =
                                 spork_config::form::hide_card_secrets(mb, n, None).unwrap_or(n);
+                            spork_config::form::hide_ini_secrets(&mut mb[..done.len]);
                         } else {
                             spork_config::form::hide_ini_secrets(&mut mb[..n]);
                         }

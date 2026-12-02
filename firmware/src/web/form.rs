@@ -528,10 +528,16 @@ pub async fn card_converted(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> 
     };
     let ini = spork_config::Ini::new(&b[..n]);
     match spork_config::convert::convert(&ini, mb, true, |_| {}) {
-        Ok(len) => Done {
-            len: form::hide_card_secrets(mb, len, None).unwrap_or(len),
-            ..Done::default()
-        },
+        Ok(len) => {
+            // Passwords never leave the board (WEB-111), nor the original
+            // lines kept above the keys.
+            let len = form::hide_card_secrets(mb, len, None).unwrap_or(len);
+            form::hide_ini_secrets(&mut mb[..len]);
+            Done {
+                len,
+                ..Done::default()
+            }
+        }
         Err(_) => failed(flash!("the converted file is longer than 16 KiB")),
     }
 }
