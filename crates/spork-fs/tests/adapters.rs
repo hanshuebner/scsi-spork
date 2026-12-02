@@ -102,7 +102,7 @@ fn cfg_060_discovery_on_a_card() {
         let mut fs = card_fs(name);
         let s = settings("[SCSI3]\nImgDir=/Sub Dir\n");
         let mut events = Vec::new();
-        let d = discovery::discover(&mut fs, &s, NARROW, false, |e| {
+        let d = discovery::discover(&mut fs, &s, NARROW, discovery::Options::default(), |e| {
             events.push(format!("{e:?}"))
         });
         let slot1 = d.slots[1].as_ref().unwrap();
@@ -160,9 +160,13 @@ fn cfg_101_create_command_makes_image_and_removes_command_file() {
             .with_fill_buffer(buf)
             .with_hooks(Hooks::default());
         let mut events = Vec::new();
-        let d = discovery::discover(&mut fs, &settings(""), NARROW, false, |e| {
-            events.push(format!("{e:?}"))
-        });
+        let d = discovery::discover(
+            &mut fs,
+            &settings(""),
+            NARROW,
+            discovery::Options::default(),
+            |e| events.push(format!("{e:?}")),
+        );
         // The new image is found in the same scan.
         let slot2 = d.slots[2].as_ref().unwrap();
         assert_eq!(slot2.path.as_slice(), b"/HD20.bin", "{name}");
@@ -205,7 +209,13 @@ fn cfg_071_clear_rom_erases_the_header_then_deletes_the_file() {
         block_on(vol.create_file(&mut card, b"/", b"CLEAR_ROM", 0)).unwrap();
         let mut fs = CardFs::new(card, vol).with_hooks(Hooks::default());
         assert!(!fs.clear_rom_requested());
-        discovery::discover(&mut fs, &settings(""), NARROW, false, |_| {});
+        discovery::discover(
+            &mut fs,
+            &settings(""),
+            NARROW,
+            discovery::Options::default(),
+            |_| {},
+        );
         assert!(fs.clear_rom_requested());
         assert_eq!(fs.hooks().0, ["erase"]);
         let root = entries(&mut fs, b"/");

@@ -699,7 +699,11 @@ pub fn settings<'a>(doc: &Document<'a>, converted: bool, board: Board) -> Settin
 /// Runs image discovery on the card (CFG-060).
 pub fn discover(vol: Volume, card: SdHandle, settings: &Settings<'_>, hw: Hardware) -> Discovery {
     let mut fs = CardFs::new(card, vol);
-    discovery::discover(&mut fs, settings, hw, false, |e| log_event(&e))
+    let opts = discovery::Options {
+        passthrough: Some(1),
+        ..discovery::Options::default()
+    };
+    discovery::discover(&mut fs, settings, hw, opts, |e| log_event(&e))
 }
 
 fn log_event(e: &Event<'_>) {

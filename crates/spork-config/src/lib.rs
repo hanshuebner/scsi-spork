@@ -5,6 +5,8 @@
 
 #![cfg_attr(not(test), no_std)]
 
+pub mod board;
+pub mod board_flash;
 pub mod convert;
 pub mod discovery;
 pub mod identity;
@@ -14,6 +16,7 @@ pub mod quirks;
 pub mod scf;
 pub mod settings;
 pub mod toml;
+pub mod toml_edit;
 
 pub use image_name::{DeviceType, ImageName, NameKind};
 pub use ini::Ini;

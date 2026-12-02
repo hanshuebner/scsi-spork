@@ -459,3 +459,80 @@ fn scf_25_effective_quirks_display() {
         "vms, apple-identity, apple-mode-page, apple-image-check"
     );
 }
+
+mod board {
+    use super::*;
+    use spork_config::board::{BoardConfig, Hw};
+
+    const HW: Hw = Hw {
+        ids: 8,
+        ramdisk_max: 128 * 1024,
+    };
+
+    fn board(text: &str) -> &'static BoardConfig {
+        let mut buf = text.as_bytes().to_vec();
+        let doc = Document::parse(&mut buf, |e| panic!("{e}"));
+        let c = BoardConfig::from_toml(&doc, HW, |d| panic!("{d}"));
+        Box::leak(Box::new(c))
+    }
+
+    fn with(text: &str, b: &'static BoardConfig) -> (Settings<'static>, Vec<String>) {
+        let buf: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
+        let mut diags = Vec::new();
+        let doc = Document::parse(buf, |e| diags.push(Diagnostic::Syntax(e).to_string()));
+        let doc: &'static Document<'static> = Box::leak(Box::new(doc));
+        let s = Settings::from_toml_with(doc, V2, b, HW, |d| diags.push(d.to_string()));
+        (s, diags)
+    }
+
+    #[test]
+    fn bcf_31_card_overrides_board_overrides_default() {
+        let b = board("[system]\ndebug = true\ndisable-i2c = true\nspeed-grade = \"Turbo\"\n");
+        let (s, d) = with("[system]\ndisable-i2c = false\n", b);
+        assert!(d.is_empty(), "{d:?}");
+        assert!(s.system.debug, "board value");
+        assert!(!s.system.disable_i2c, "card value");
+        assert_eq!(s.system.speed_grade, b"Turbo");
+        assert!(!s.system.invert_status_led, "default");
+        // The MacPlus preset comes after the board's values (CFG-010).
+        let (s, _) = with("[system]\nsystem = \"mac-plus\"\n", b);
+        assert!(!s.system.debug);
+    }
+
+    #[test]
+    fn bcf_30_board_tables_on_the_card_are_ignored() {
+        let b = board("[web]\nhostname = \"board\"\n");
+        let (s, d) = with(
+            "[ramdisk]\nid = 3\n[web]\nhostname = \"card\"\n[passthrough]\nenabled = true\n[board]\nexport-on-change = false\n",
+            b,
+        );
+        assert_eq!(
+            d,
+            [
+                "line 2: ramdisk.id: board setting, ignored on the card",
+                "line 4: web.hostname: board setting, ignored on the card",
+                "line 6: passthrough.enabled: board setting, ignored on the card",
+                "line 8: board.export-on-change: board setting, ignored on the card",
+            ]
+        );
+        assert_eq!(s.system.web.hostname, b"board");
+    }
+
+    #[test]
+    fn bcf_32_card_wifi_until_the_board_has_a_network() {
+        let card = "[wifi]\nssid = \"card\"\npassword = \"cardpw\"\n";
+        let (s, d) = with(card, board(""));
+        assert!(d.is_empty());
+        assert_eq!(s.system.wifi_ssid, b"card");
+        let (s, d) = with(card, board("[wifi]\nssid = \"board\"\n"));
+        assert_eq!(
+            d,
+            [
+                "line 2: wifi.ssid: board setting, ignored on the card",
+                "line 3: wifi.password: board setting, ignored on the card",
+            ]
+        );
+        assert_eq!(s.system.wifi_ssid, b"board");
+        assert_eq!(s.system.wifi_password, b"");
+    }
+}

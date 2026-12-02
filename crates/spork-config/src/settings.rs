@@ -286,6 +286,13 @@ pub enum Diagnostic<'a> {
     NoSuchId { line: u32, id: u32 },
     /// `[device.<id>.lun.<n>]` with a LUN other than 0 (TGT-2); ignored.
     LunNotSupported { line: u32, id: u8, lun: u32 },
+    /// A board configuration key in the card configuration (BCF-30,
+    /// BCF-32); ignored.
+    BoardSetting {
+        line: u32,
+        table: &'static str,
+        key: &'a [u8],
+    },
     /// `[web]` `wifi-address`, `wifi-netmask` and `wifi-gateway` need each
     /// other; without all three the WiFi address comes from DHCP (WEB-30).
     IncompleteStaticAddress,
@@ -305,7 +312,8 @@ impl Diagnostic<'_> {
             | BusQuirkInDevice { line, .. }
             | QuirkConflict { line, .. }
             | NoSuchId { line, .. }
-            | LunNotSupported { line, .. } => Some(line),
+            | LunNotSupported { line, .. }
+            | BoardSetting { line, .. } => Some(line),
             _ => None,
         }
     }
@@ -450,6 +458,12 @@ impl<'a> Diagnostic<'a> {
                 f,
                 "{}LUN {lun} of SCSI ID {id} is not supported, only LUN 0",
                 At(line, lines)
+            ),
+            BoardSetting { line, table, key } => write!(
+                f,
+                "{}{table}.{}: board setting, ignored on the card",
+                At(line, lines),
+                Bytes(key)
             ),
             IncompleteStaticAddress => f.write_str(
                 "[web] wifi-address, wifi-netmask and wifi-gateway are needed together, using DHCP",

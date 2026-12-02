@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use spork_config::discovery::{
-    Discovery, EntryInfo, Event, Fs, Hardware, Name, NotFound, Slot, Source, discover, next_image,
-    parse_raw,
+    Discovery, EntryInfo, Event, Fs, Hardware, Name, NotFound, Options, Slot, Source, discover,
+    next_image, parse_raw,
 };
 use spork_config::image_name::CreateCommand;
 use spork_config::{Board, DeviceType, Ini, Settings};
@@ -125,7 +125,22 @@ fn settings(text: &'static str) -> Settings<'static> {
 fn run(card: &mut Card, ini: &'static str) -> (Discovery, Vec<String>) {
     let s = settings(ini);
     let mut events = Vec::new();
-    let d = discover(card, &s, NARROW, false, |e| events.push(render(e)));
+    let d = discover(card, &s, NARROW, PASSTHROUGH, |e| events.push(render(e)));
+    (d, events)
+}
+
+/// SD card passthrough on at its default ID 1 (BCF-45), as the RAW
+/// fallback of CFG-110 behaves with it.
+const PASSTHROUGH: Options = Options {
+    initiator: false,
+    ramdisk: None,
+    passthrough: Some(1),
+};
+
+fn run_with(card: &mut Card, ini: &'static str, opts: Options) -> (Discovery, Vec<String>) {
+    let s = settings(ini);
+    let mut events = Vec::new();
+    let d = discover(card, &s, NARROW, opts, |e| events.push(render(e)));
     (d, events)
 }
 
@@ -146,6 +161,9 @@ fn render(e: Event<'_>) -> String {
         Event::ImageDirectoryEmpty(d) => format!("imgdir empty {}", s(d)),
         Event::HiddenSkipped(n) => format!("hidden {}", s(n)),
         Event::RawFallback => "raw fallback".into(),
+        Event::NoImages => "no images".into(),
+        Event::RamDiskId { path, id } => format!("ram disk {} {id}", s(path)),
+        Event::PassthroughOnRamDisk(id) => format!("passthrough on ram disk {id}"),
         Event::PathTooLong(n) => format!("too long {}", s(n)),
     }
 }
@@ -402,14 +420,82 @@ fn cfg_096_eject_cycles_through_names_with_the_same_three_characters() {
 }
 
 #[test]
-fn cfg_110_raw_fallback_unless_initiator() {
+fn cfg_110_bcf_45_raw_fallback_with_passthrough_unless_initiator() {
     let mut card = Card::new(&[]);
     let (d, events) = run(&mut card, "");
     assert_eq!(path(&d, 1), "RAW:0:0xFFFFFFFF");
+    assert_eq!(slot(&d, 1).source, Source::RawFallback);
     assert_eq!(events, ["raw fallback"]);
-    let s = settings("");
-    let d = discover(&mut card, &s, NARROW, true, |_| {});
+    let opts = Options {
+        initiator: true,
+        ..PASSTHROUGH
+    };
+    let (d, events) = run_with(&mut card, "", opts);
     assert!(d.slots.iter().all(Option::is_none));
+    assert!(events.is_empty());
+}
+
+#[test]
+fn cfg_110_bcf_45_card_without_images_not_presented_by_default() {
+    let mut card = Card::new(&["/notes.txt"]);
+    let (d, events) = run_with(&mut card, "", Options::default());
+    assert!(d.slots.iter().all(Option::is_none));
+    assert_eq!(events, ["no images"]);
+}
+
+#[test]
+fn bcf_46_passthrough_id() {
+    let mut card = Card::new(&[]);
+    let opts = Options {
+        passthrough: Some(5),
+        ..Options::default()
+    };
+    let (d, _) = run_with(&mut card, "", opts);
+    assert_eq!(path(&d, 5), "RAW:0:0xFFFFFFFF");
+    let opts = Options {
+        ramdisk: Some(5),
+        passthrough: Some(5),
+        ..Options::default()
+    };
+    let (d, events) = run_with(&mut card, "", opts);
+    assert!(d.slots.iter().all(Option::is_none));
+    assert_eq!(events, ["passthrough on ram disk 5"]);
+}
+
+#[test]
+fn bcf_43_ramdisk_is_not_an_image_for_the_fallback() {
+    let mut card = Card::new(&[]);
+    let opts = Options {
+        ramdisk: Some(3),
+        ..PASSTHROUGH
+    };
+    let (d, events) = run_with(&mut card, "", opts);
+    assert_eq!(path(&d, 1), "RAW:0:0xFFFFFFFF");
+    assert_eq!(events, ["raw fallback"]);
+}
+
+#[test]
+fn bcf_33_images_for_the_ramdisk_id_are_skipped() {
+    let mut card = Card::new(&["/HD3.img", "/HDdisk.img", "/HD0.img", "/HD2.img"]);
+    let opts = Options {
+        ramdisk: Some(1),
+        ..PASSTHROUGH
+    };
+    let mut card2 = Card::new(&["/HD1.img"]);
+    let (d, events) = run_with(&mut card2, "", opts);
+    assert!(d.slots.iter().all(Option::is_none), "no passthrough either");
+    assert_eq!(events, ["ram disk /HD1.img 1"]);
+    // An image without an ID takes the lowest ID the RAM disk leaves free.
+    let (d, events) = run_with(&mut card, "", opts);
+    assert_eq!(path(&d, 3), "/HD3.img");
+    assert_eq!(path(&d, 4), "/HDdisk.img");
+    assert!(d.slots[1].is_none());
+    assert_eq!(events, ["assigned /HDdisk.img 4"]);
+    // An image list for that ID is skipped too.
+    let mut card3 = Card::new(&["/b.img"]);
+    let (d, events) = run_with(&mut card3, "[SCSI1]\nIMG0=b.img\n", opts);
+    assert!(d.slots[1].is_none());
+    assert_eq!(events, ["ram disk b.img 1"]);
 }
 
 #[test]

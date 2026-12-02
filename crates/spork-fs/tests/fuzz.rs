@@ -320,7 +320,7 @@ fn adapters(vol: Volume, card: Overlay<'_>, rng: &mut Rng) {
         ids: 8,
         wifi: false,
     };
-    let _ = discovery::discover(&mut fs, &s, hw, false, |_| {});
+    let _ = discovery::discover(&mut fs, &s, hw, discovery::Options::default(), |_| {});
     let card = fs.into_inner();
     let path: &[u8] = rng.pick(&[&b"/"[..], b"/Sub Dir", b"/Sub Dir/Nested"]);
     let _ = block_on(CardTape::<_, 4, 8>::folder(&vol, card, path));

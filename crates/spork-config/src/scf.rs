@@ -5,6 +5,7 @@
 //! The keys mean what their `bluescsi.ini` equivalents mean (SCF-30); the
 //! [`crate::convert`] module holds the mapping.
 
+use crate::board::{BoardConfig, Hw};
 use crate::image_name::{BLOCK_SIZES, DeviceType};
 use crate::quirks::{BUS, EXCLUSIVE, QuirkSet};
 use crate::settings::{
@@ -240,6 +241,52 @@ pub fn closest(
     best.map(|(_, c)| c)
 }
 
+/// A size (SCF-12) in bytes: an integer, or a string of digits with
+/// `K`, `M` or `G`.
+pub fn size_bytes(v: Value<'_>) -> Option<i64> {
+    match v {
+        Value::Int(n) => Some(n),
+        Value::Str(s) => {
+            let digits = s.iter().take_while(|b| b.is_ascii_digit()).count();
+            let scale = match s[digits..].trim_ascii() {
+                b"" => Some(1),
+                b"K" | b"k" => Some(1 << 10),
+                b"M" | b"m" => Some(1 << 20),
+                b"G" | b"g" => Some(1 << 30),
+                _ => None,
+            };
+            match (
+                crate::ini::parse_int(&s[..digits]).filter(|_| digits > 0),
+                scale,
+            ) {
+                (Some(n), Some(scale)) => n.checked_mul(scale),
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
+/// A dotted IPv4 address: four decimal numbers 0 to 255.
+pub fn parse_ipv4(s: &[u8]) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut parts = s.split(|&b| b == b'.');
+    for o in &mut out {
+        let p = parts.next().unwrap_or(&[]);
+        match crate::ini::parse_int(p) {
+            Some(n)
+                if (1..=3).contains(&p.len())
+                    && p.iter().all(u8::is_ascii_digit)
+                    && (0..=255).contains(&n) =>
+            {
+                *o = n as u8
+            }
+            _ => return None,
+        }
+    }
+    parts.next().is_none().then_some(out)
+}
+
 /// Where a key is: for its diagnostics.
 struct Cx<'d, 'a> {
     doc: &'d Document<'a>,
@@ -371,28 +418,7 @@ impl<'a> Cx<'_, 'a> {
         unit: i64,
         range: core::ops::RangeInclusive<i64>,
     ) -> Option<i64> {
-        let bytes = match v {
-            Value::Int(n) => Some(n),
-            Value::Str(s) => {
-                let digits = s.iter().take_while(|b| b.is_ascii_digit()).count();
-                let scale = match s[digits..].trim_ascii() {
-                    b"" => Some(1),
-                    b"K" | b"k" => Some(1 << 10),
-                    b"M" | b"m" => Some(1 << 20),
-                    b"G" | b"g" => Some(1 << 30),
-                    _ => None,
-                };
-                match (
-                    crate::ini::parse_int(&s[..digits]).filter(|_| digits > 0),
-                    scale,
-                ) {
-                    (Some(n), Some(scale)) => n.checked_mul(scale),
-                    _ => None,
-                }
-            }
-            _ => None,
-        };
-        match bytes
+        match size_bytes(v)
             .filter(|b| *b >= 0 && b % unit == 0)
             .map(|b| b / unit)
             .filter(|n| range.contains(n))
@@ -441,26 +467,10 @@ impl<'a> Cx<'_, 'a> {
     }
 
     fn ipv4(&mut self, v: Value<'a>) -> Option<[u8; 4]> {
-        let Value::Str(s) = v else { return self.bad() };
-        let mut out = [0u8; 4];
-        let mut parts = s.split(|&b| b == b'.');
-        for o in &mut out {
-            let p = parts.next().unwrap_or(&[]);
-            match crate::ini::parse_int(p) {
-                Some(n)
-                    if (1..=3).contains(&p.len())
-                        && p.iter().all(u8::is_ascii_digit)
-                        && (0..=255).contains(&n) =>
-                {
-                    *o = n as u8
-                }
-                _ => return self.bad(),
-            }
+        match v {
+            Value::Str(s) => parse_ipv4(s).or_else(|| self.bad()),
+            _ => self.bad(),
         }
-        if parts.next().is_some() {
-            return self.bad();
-        }
-        Some(out)
     }
 
     /// Applies a `quirks` array to `set` (SCF-21 to SCF-23). In a device
@@ -570,15 +580,35 @@ impl<'a> Settings<'a> {
         board: Board,
         mut diag: impl FnMut(Diagnostic<'a>),
     ) -> Self {
-        Self::from_toml_dyn(doc, board, &mut diag)
+        Self::from_toml_dyn(doc, board, None, &mut diag)
+    }
+
+    /// Settings from a card's `spork.toml` document on a board with the
+    /// board configuration `bcf` (BCF-30 to BCF-32): the board's values
+    /// follow the built-in defaults, the card's board tables are reported
+    /// and ignored, and the card's `[wifi]` applies only while the board
+    /// has no WiFi network.
+    pub fn from_toml_with(
+        doc: &Document<'a>,
+        board: Board,
+        bcf: &'a BoardConfig,
+        hw: Hw,
+        mut diag: impl FnMut(Diagnostic<'a>),
+    ) -> Self {
+        Self::from_toml_dyn(doc, board, Some((bcf, hw)), &mut diag)
     }
 
     fn from_toml_dyn(
         doc: &Document<'a>,
         board: Board,
+        bcf: Option<(&'a BoardConfig, Hw)>,
         diag: &mut dyn FnMut(Diagnostic<'a>),
     ) -> Self {
         let mut s = SystemSettings::defaults(board);
+        if let Some((b, hw)) = bcf {
+            b.apply(&mut s, hw);
+        }
+        let board_wifi = bcf.is_some_and(|(b, _)| b.has_wifi());
         let mut defaults = DeviceSettings::default();
         let mut cx = Cx {
             doc,
@@ -624,6 +654,20 @@ impl<'a> Settings<'a> {
                 continue;
             }
             let table = segs[0];
+            if bcf.is_some()
+                && segs.len() > 1
+                && let Some(&t) = crate::board::TABLES.iter().find(|t| t.as_bytes() == table)
+                && t != "system"
+                && (t != "wifi" || board_wifi)
+            {
+                let d = Diagnostic::BoardSetting {
+                    line: cx.line(),
+                    table: t,
+                    key: segs[1],
+                };
+                cx.report(d);
+                continue;
+            }
             if segs.len() == 1 {
                 let d = Diagnostic::UnknownKey {
                     line: cx.line(),

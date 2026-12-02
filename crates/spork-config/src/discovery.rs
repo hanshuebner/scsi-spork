@@ -1,6 +1,7 @@
 //! Image discovery (CFG-060 to CFG-096, CFG-110): which
 //! image each SCSI ID uses, from image directories, image lists and the
-//! scanned directories.
+//! scanned directories, around the RAM disk's ID (BCF-33) and with SD
+//! card passthrough (BCF-45).
 //!
 //! Discovery decides names and types; opening the files is the caller's.
 //! It reads directories through [`Fs`], so it runs against the SD card in
@@ -115,6 +116,14 @@ pub enum Event<'a> {
     HiddenSkipped(&'a [u8]),
     /// CFG-110: `No images found, enabling RAW fallback partition`.
     RawFallback,
+    /// CFG-110: no image on the card and passthrough off; the card is not
+    /// presented on the SCSI bus.
+    NoImages,
+    /// BCF-33: an image for the RAM disk's ID is skipped.
+    RamDiskId { path: &'a [u8], id: u8 },
+    /// BCF-46: the passthrough ID is the RAM disk's; the card is not
+    /// presented.
+    PassthroughOnRamDisk(u8),
     /// A path longer than [`PATH_MAX`].
     PathTooLong(&'a [u8]),
 }
@@ -128,15 +137,31 @@ pub struct Hardware {
     pub wifi: bool,
 }
 
+/// What the board configuration and the mode decide for discovery.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Initiator mode: no RAW fallback (CFG-110).
+    pub initiator: bool,
+    /// The RAM disk's ID (BCF-33): images for it are skipped, and images
+    /// without an ID do not take it.
+    pub ramdisk: Option<u8>,
+    /// The passthrough ID while SD card passthrough is on (BCF-45).
+    pub passthrough: Option<u8>,
+}
+
 /// The image of every ID.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Discovery {
     pub slots: [Option<Slot>; 16],
+    /// The RAM disk's ID, held while discovery runs.
+    reserved: Option<u8>,
+    /// An image was found, including one skipped for the RAM disk.
+    any: bool,
 }
 
 impl Discovery {
     fn taken(&self, id: u8) -> bool {
-        self.slots[usize::from(id)].is_some()
+        self.slots[usize::from(id)].is_some() || self.reserved == Some(id)
     }
 }
 
@@ -197,21 +222,34 @@ pub fn parse_raw(path: &[u8]) -> Option<(u64, u64)> {
     (parts.next().is_none() && first >= 0 && last >= first).then_some((first as u64, last as u64))
 }
 
-/// Runs discovery (CFG-060). `initiator` suppresses the RAW fallback.
+/// Runs discovery (CFG-060) with the RAM disk and the RAW fallback of
+/// `opts` (CFG-110, BCF-33, BCF-45, BCF-46).
 pub fn discover<F: Fs>(
     fs: &mut F,
     settings: &Settings<'_>,
     hw: Hardware,
-    initiator: bool,
+    opts: Options,
     mut event: impl FnMut(Event<'_>),
 ) -> Discovery {
-    let mut found = Discovery::default();
+    let mut found = Discovery {
+        reserved: opts.ramdisk,
+        ..Discovery::default()
+    };
 
     // Step 1: image directories and lists per ID.
     for id in 0..hw.ids {
-        if let Some(slot) = image_directory(fs, settings, hw, id, &mut event) {
-            found.slots[usize::from(id)] = Some(slot);
-        } else if let Some(slot) = image_list(settings, id) {
+        let slot = match image_directory(fs, settings, hw, id, &mut event) {
+            Some(slot) => Some(slot),
+            None => image_list(settings, id),
+        };
+        let Some(slot) = slot else { continue };
+        found.any = true;
+        if opts.ramdisk == Some(id) {
+            event(Event::RamDiskId {
+                path: &slot.path,
+                id,
+            });
+        } else {
             found.slots[usize::from(id)] = Some(slot);
         }
     }
@@ -226,17 +264,29 @@ pub fn discover<F: Fs>(
     }
 
     // Step 4: RAW fallback (the ROM drive, step 3, is the caller's).
-    if !initiator && found.slots.iter().all(Option::is_none) {
-        event(Event::RawFallback);
-        found.slots[1] = Some(Slot {
-            path: path_of(b"RAW:0:0xFFFFFFFF").expect("fits"),
-            device_type: DeviceType::Fixed,
-            block_size: 512,
-            source: Source::RawFallback,
-            rom: false,
-        });
+    if !opts.initiator && !found.any && found.slots.iter().all(Option::is_none) {
+        match opts.passthrough {
+            Some(id) if opts.ramdisk == Some(id) => event(Event::PassthroughOnRamDisk(id)),
+            Some(id) if id < hw.ids => {
+                event(Event::RawFallback);
+                found.slots[usize::from(id)] = Some(raw_fallback());
+            }
+            _ => event(Event::NoImages),
+        }
     }
     found
+}
+
+/// The whole card as a fixed disk with 512-byte blocks (CFG-110,
+/// BCF-46).
+pub fn raw_fallback() -> Slot {
+    Slot {
+        path: path_of(b"RAW:0:0xFFFFFFFF").expect("fits"),
+        device_type: DeviceType::Fixed,
+        block_size: 512,
+        source: Source::RawFallback,
+        rom: false,
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -340,6 +390,11 @@ fn claim(
     event: &mut impl FnMut(Event<'_>),
 ) {
     let id = match img.id {
+        Some(id) if found.reserved == Some(id) => {
+            found.any = true;
+            event(Event::RamDiskId { path, id });
+            return;
+        }
         Some(id) => {
             if found.taken(id) {
                 event(Event::IdInUse { path, id });
