@@ -34,13 +34,14 @@ cited ID is defined exactly once.
 
 ## Terms
 
-- **v2 board**: the v2 carrier board with a Raspberry Pi Pico-family module
-  plugged in. The module can be a Pico (RP2040), Pico W (RP2040 + CYW43
+- **v2 board**: the BlueSCSI v2 carrier board with a Raspberry Pi
+  Pico-family module plugged in. The module can be a Pico (RP2040), Pico W (RP2040 + CYW43
   Wi-Fi), Pico 2 (RP2350A) or Pico 2 W (RP2350A + CYW43). Covers desktop,
   internal 50-pin, DB25 and other v2 form factors.
 - **Pre-09a board**: a v2 board revision older than 2023_09a.
-- **Ultra**: the Ultra narrow board (RP2350B, 50-pin SCSI).
-- **Ultra Wide**: the Ultra Wide board (RP2350B, 68-pin, 16-bit bus). The
+- **Ultra**: the BlueSCSI Ultra narrow board (RP2350B, 50-pin SCSI).
+- **Ultra Wide**: the BlueSCSI Ultra Wide board (RP2350B, 68-pin, 16-bit
+  bus). The
   SCA variant is an Ultra Wide with an 80-pin SCA connector.
 - **N**: number of SCSI IDs: 8 on narrow builds, 16 on Ultra Wide.
 - **ID character**: a single character encoding a SCSI ID: `0`–`9` for IDs

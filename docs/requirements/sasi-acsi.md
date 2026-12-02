@@ -45,6 +45,6 @@ the device number (bits 7–5) and the opcode (bits 4–0).
 - ACS-4: Native ACSI uses a mode selected in the configuration file; the
   firmware refuses ACSI mode unless the board revision supports it and the
   ACSI adapter is detected.
-- ACS-5: Native ACSI is not offered on the v2 Desktop board: its control
-  lines change direction together with BSY, and IRQ and DRQ need open-drain
-  drivers it does not have for those lines.
+- ACS-5: Native ACSI is not offered on the BlueSCSI v2 Desktop board: its
+  control lines change direction together with BSY, and IRQ and DRQ need
+  open-drain drivers it does not have for those lines.

@@ -63,7 +63,7 @@ AHA-2940UW: AIC-7880, PCI ID 9004:8178, adapter BIOS 1.25, driver report
 
 ### Board under test
 
-One v2 Desktop 50-pin board, jumpered for target mode (J10 on the
+One BlueSCSI v2 Desktop 50-pin board, jumpered for target mode (J10 on the
 SEL receiver, J11 open), at the end of a 50-pin ribbon routed out of the PC
 case.
 

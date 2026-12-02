@@ -1,4 +1,4 @@
-//! Target-mode bus PHY of the v2 Desktop board
+//! Target-mode bus PHY of the BlueSCSI v2 Desktop board
 //! (`board::v2_desktop`), jumpered for target mode (J10 on SEL, J11 open).
 //!
 //! PIO0 runs the three programs of `spork_pio::v2_desktop::target`, which

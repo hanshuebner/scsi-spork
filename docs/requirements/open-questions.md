@@ -349,7 +349,7 @@ before implementing the affected requirement.
 
 ### OQ-PLT-3: Ultra Wide front panel SPI pins
 - Document: platform.md (PLT-030), front-panel.md (PNL-020)
-- Question: The panel CS is on GPIO41 while RX/SCK/TX are on 44/46/47, and GPIO44 is also listed as reserved for a future eject button. Which wiring does the Ultra Wide board actually have?
+- Question: The panel CS is on GPIO41 while RX/SCK/TX are on 44/46/47, and GPIO44 is also listed as reserved for a future eject button. Which wiring does the BlueSCSI Ultra Wide board actually have?
 - Options: a) confirm GPIO41/44/46/47 from the board schematic and drop the eject-button reservation of GPIO44; b) move one of the functions if the schematic differs.
 - Decision (adopted recommendation): a), check the Ultra Wide schematic in `hardware/` and update the pin table to match it.
 
@@ -361,7 +361,7 @@ before implementing the affected requirement.
 
 ### OQ-PLT-5: RST output in initiator mode on v2 boards (resolved)
 - Document: initiator.md (INI-018), platform.md (PLT-020)
-- Resolution: the v2 Desktop netlist has no RST driver. The bus RST line connects only to the reset switch and the RST receiver; GPIO 22 drives the I/O driver input and receives the I/O receiver. A v2 board cannot assert RST. In initiator mode on v2 the firmware logs that it cannot reset the bus and recovers from a hung target by releasing all its signals and waiting for bus free; boards with an RST driver (Ultra, the new board) pulse RST.
+- Resolution: the BlueSCSI v2 Desktop netlist has no RST driver. The bus RST line connects only to the reset switch and the RST receiver; GPIO 22 drives the I/O driver input and receives the I/O receiver. A v2 board cannot assert RST. In initiator mode on v2 the firmware logs that it cannot reset the bus and recovers from a hung target by releasing all its signals and waiting for bus free; boards with an RST driver (Ultra, the new board) pulse RST.
 
 ### OQ-PLT-6: File offset for InitiatorStartSector
 - Document: initiator.md (INI-055, INI-070)

@@ -194,7 +194,7 @@ async fn main(_spawner: Spawner) {
         flash_serial(p.FLASH),
     );
     log_info!(
-        "scsi-spork {} (commit {}) on the v2 Desktop board",
+        "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT")
     );

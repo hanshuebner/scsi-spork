@@ -1,7 +1,7 @@
 # Web interface over USB: how to try it
 
-The RP2350 firmware (Pico 2 on the v2 Desktop board) serves a status,
-log and configuration page over a USB network link (WEB-1). RP2040
+The RP2350 firmware (Pico 2 on the BlueSCSI v2 Desktop board) serves a
+status, log and configuration page over a USB network link (WEB-1). RP2040
 builds have no web interface yet (WEB-1).
 
 ## Setup

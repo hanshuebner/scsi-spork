@@ -15,7 +15,7 @@ lands.
 
 ## Milestones
 
-1. **Bus PHY for the v2 Desktop board, target mode.** PIO programs and DMA
+1. **Bus PHY for the BlueSCSI v2 Desktop board, target mode.** PIO programs and DMA
    implementing `TargetPhy`: selection detection (SEL on GPIO 18 with the
    board's target-mode jumpering), asynchronous REQ/ACK transfers with
    parity, synchronous transfers up to the board's floor (TGT-38), ATN
