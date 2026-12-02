@@ -1,5 +1,5 @@
 //! SIMH TAP and TPC record images through the engine
-//! (docs/requirements/tape-printer-network-toolbox.md section 1.5).
+//! (docs/requirements/tape-printer-network.md section 1.5).
 
 mod common;
 

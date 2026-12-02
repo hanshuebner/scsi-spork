@@ -352,19 +352,12 @@ fn cdr_57_apple_scan_is_not_handled() {
 }
 
 #[test]
-fn cdr_59_toolbox_takes_d0_to_da() {
-    let mut c = config();
-    c.vendor_extensions = 1;
-    c.toolbox = true;
-    let mut t = iso(c, 16);
-    // A 10-byte Toolbox CDB, not handled by the CD-ROM itself.
-    assert_eq!(
-        check(&mut t, &[0xD8, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-        (0x05, 0x20, 0x00)
-    );
-    // Without Toolbox and vendor extension, D8 is an unknown opcode.
+fn cdr_59_other_vendor_opcodes_are_unsupported() {
     let mut t = iso(config(), 16);
-    assert_eq!(check(&mut t, &[0xD8, 0, 0, 0, 0, 0]), (0x05, 0x20, 0x00));
+    // D0h to DAh are 6-byte CDBs with invalid command operation code.
+    for op in [0xD0, 0xD2, 0xD8, 0xDA] {
+        assert_eq!(check(&mut t, &[op, 0, 0, 0, 0, 0]), (0x05, 0x20, 0x00));
+    }
 }
 
 #[test]

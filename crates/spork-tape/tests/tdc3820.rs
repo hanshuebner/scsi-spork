@@ -1,5 +1,5 @@
 //! The Tandberg TDC 3820 personality
-//! (docs/requirements/tape-printer-network-toolbox.md section 1.10).
+//! (docs/requirements/tape-printer-network.md section 1.10).
 
 mod common;
 

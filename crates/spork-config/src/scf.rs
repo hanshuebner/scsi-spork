@@ -14,7 +14,7 @@ use crate::settings::{
 use crate::toml::{Array, Document, Entry, Value};
 
 /// Keys of `[system]`.
-pub static SYSTEM_KEYS: [&str; 36] = [
+pub static SYSTEM_KEYS: [&str; 34] = [
     "system",
     "quirks",
     "selection-delay",
@@ -47,8 +47,6 @@ pub static SYSTEM_KEYS: [&str; 36] = [
     "debug-ignore-busy-free",
     "disable-rom-drive",
     "rom-drive-scsi-id",
-    "enable-toolbox",
-    "toolbox-shared-dir",
     "sca-model-led-enable",
     "disable-i2c",
 ];
@@ -1006,12 +1004,6 @@ fn system_key<'a>(
         "rom-drive-scsi-id" => {
             if let Some(id) = cx.int(v, 0..=i64::from(board.ids) - 1) {
                 s.rom_drive_scsi_id = Some(id);
-            }
-        }
-        "enable-toolbox" => cx.set_bool(v, &mut s.enable_toolbox),
-        "toolbox-shared-dir" => {
-            if let Some(Some(d)) = cx.str(v) {
-                s.toolbox_shared_dir = d;
             }
         }
         "sca-model-led-enable" => cx.set_bool(v, &mut s.sca_model_led_enable),

@@ -1,5 +1,5 @@
 //! Raw tapes, single-file and folder, through the engine
-//! (docs/requirements/tape-printer-network-toolbox.md sections 1.4 and 1.6).
+//! (docs/requirements/tape-printer-network.md sections 1.4 and 1.6).
 
 mod common;
 

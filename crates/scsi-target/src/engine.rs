@@ -438,7 +438,7 @@ impl<L: LogicalUnit> Target<L> {
             Err(CommandError::Unsupported) => {}
             done => return done,
         }
-        // TGT-73 step 15.
+        // TGT-73 step 14.
         match op {
             opcode::SEND_DIAGNOSTIC => return self.send_diagnostic(phy, slot, cdb).await,
             opcode::RECEIVE_DIAGNOSTIC_RESULTS => {
@@ -446,7 +446,7 @@ impl<L: LogicalUnit> Target<L> {
             }
             _ => {}
         }
-        // TGT-73 step 16.
+        // TGT-73 step 15.
         if let Some(params) = self.unit.mode_parameters() {
             match op {
                 opcode::MODE_SENSE_6 | opcode::MODE_SENSE_10 => {

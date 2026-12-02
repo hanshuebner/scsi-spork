@@ -277,7 +277,6 @@ fn random_config(rng: &mut Rng) -> CdConfig {
         Quirks::As400,
     ]);
     c.scsi2 = !rng.one_in(4);
-    c.toolbox = rng.bool();
     c.unit_attention = rng.bool();
     c.reinsert_after_eject = rng.bool();
     c.reinsert_on_inquiry = rng.bool();

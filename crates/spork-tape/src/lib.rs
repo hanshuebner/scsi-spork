@@ -1,5 +1,5 @@
 //! Sequential-access device personality
-//! (`docs/requirements/tape-printer-network-toolbox.md` section 1): raw
+//! (`docs/requirements/tape-printer-network.md` section 1): raw
 //! tapes in a single image file or a folder of tape files, SIMH TAP and
 //! TPC record images, the Tandberg TDC 3820 personality, COPY between
 //! the tape and a disk of the same device, and the volume that follows an

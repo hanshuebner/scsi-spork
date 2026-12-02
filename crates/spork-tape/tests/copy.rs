@@ -1,5 +1,5 @@
 //! COPY between the tape and a disk of the same device
-//! (docs/requirements/tape-printer-network-toolbox.md section 1.7).
+//! (docs/requirements/tape-printer-network.md section 1.7).
 
 mod common;
 

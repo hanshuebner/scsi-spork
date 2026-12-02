@@ -4,7 +4,7 @@ Behavior of the SCSI target core shared by all emulated device types: bus
 protocol, messages, generic commands, sense handling, MODE SENSE/SELECT
 framework, host quirk modes and the configuration keys that change protocol
 behavior. Device-specific commands (READ/WRITE, READ CAPACITY, START STOP
-UNIT, CD-ROM, tape, printer, network, Toolbox) are specified in the other
+UNIT, CD-ROM, tape, printer, network) are specified in the other
 requirement documents and are only referenced here by name.
 
 Conventions:
@@ -358,8 +358,7 @@ Conventions:
   | C0h-FFh | 6 |
 
   with these overrides:
-  - Toolbox enabled (`EnableToolbox`, default Yes): D0h-DAh are 10 bytes;
-  - otherwise, optical device with Apple quirk: D8h and D9h are 12 bytes;
+  - optical device with Apple quirk: D8h and D9h are 12 bytes;
   - otherwise, optical device with Plextor vendor extension
     (`VendorExtensions` bit 0): D8h is 12 bytes;
   - AS/400 quirk on a fixed disk: E8h and EAh are 10 bytes (TGT-168).
@@ -416,16 +415,15 @@ Conventions:
      SUPPORTED). Opcodes D0h-FFh reach their handlers with any LUN.
   10. RESERVE(6) 16h / RELEASE(6) 17h (Section 11).
   11. Target reserved by another initiator: RESERVATION CONFLICT.
-  12. Toolbox vendor commands, when enabled.
-  13. Device-type handlers (optical, tape, network, printer, MO).
-  14. The common block-device handler (all device types fall through to it).
-  15. RECEIVE DIAGNOSTIC RESULTS 1Ch, SEND DIAGNOSTIC 1Dh, WRITE BUFFER 3Bh,
+  12. Device-type handlers (optical, tape, network, printer, MO).
+  13. The common block-device handler (all device types fall through to it).
+  14. RECEIVE DIAGNOSTIC RESULTS 1Ch, SEND DIAGNOSTIC 1Dh, WRITE BUFFER 3Bh,
       READ BUFFER 3Ch (Section 12).
-  16. MODE SENSE(6) 1Ah, MODE SENSE(10) 5Ah, MODE SELECT(6) 15h, MODE
+  15. MODE SENSE(6) 1Ah, MODE SENSE(10) 5Ah, MODE SELECT(6) 15h, MODE
       SELECT(10) 55h (Section 14).
-  17. Generic vendor commands (Section 12).
-  18. TEST UNIT READY 00h: readiness check (TGT-75).
-  19. Any other opcode: if the readiness check fails, its NOT READY result;
+  16. Generic vendor commands (Section 12).
+  17. TEST UNIT READY 00h: readiness check (TGT-75).
+  18. Any other opcode: if the readiness check fails, its NOT READY result;
       otherwise CHECK CONDITION `5/20/00` (INVALID COMMAND OPERATION CODE).
 - TGT-74: INQUIRY, REQUEST SENSE and REPORT LUNS shall therefore succeed
   even with a pending unit attention, a reservation conflict, or a LUN ≠ 0.
@@ -574,7 +572,7 @@ Conventions:
   Bytes 36 onward for all device types except DaynaPORT network, Zip and
   printer: the
   ASCII string `<platform name>v<firmware version>` (no space before `v`)
-  followed by one byte Toolbox API version (0); byte 4 = 31 + string length
+  followed by one 00h byte; byte 4 = 31 + string length
   + 1. Platform names: `scsi-spork Pico`, `scsi-spork Pico DaynaPORT`,
   `scsi-spork Pico 2`, `scsi-spork Pico 2 DaynaPORT`, `scsi-spork Ultra`,
   `scsi-spork`, `scsi-spork RP2040` (per board build). The firmware version is a
@@ -721,7 +719,7 @@ be selected on its own and per device (SCF-20 to SCF-25).
 - TGT-115: MODE SENSE shall add the Apple vendor page 30h (TGT-136); optical
   devices report medium type 00h and density 00h in MODE SENSE.
 - TGT-116: Optical devices interpret D8h/D9h as 12-byte Apple CD audio
-  commands when the Toolbox is disabled (TGT-64). Image sanity checks and
+  commands (TGT-64). Image sanity checks and
   other Apple CD behaviors are in the block/optical document.
 
 ### OMTI (2)
@@ -913,7 +911,6 @@ This section states what the protocol keys do in the target core.
   | `BusFreeDelay` | µs, TGT-8 |
   | `InitPreDelay`, `InitPostDelay` | ms, TGT-34 |
   | `PhyMode` | Read and logged, no effect |
-  | `EnableToolbox` | TGT-64, TGT-73 |
 
 - TGT-147: Parity checking applies to COMMAND and DATA OUT; a DATA OUT parity
   error ends the command with CHECK CONDITION `B/47/00` (device handlers
@@ -1006,7 +1003,7 @@ types under the AS/400 preset behave as standard (except where noted).
   bits in byte 1 are ignored.
 - TGT-168: SKIP READ(10) E8h and SKIP WRITE(10) EAh, on AS/400 fixed disks
   only (10-byte CDB per TGT-64; on any other target these opcodes are
-  unknown commands, TGT-73 rule 19): LBA bytes 2-5, mask
+  unknown commands, TGT-73 rule 18): LBA bytes 2-5, mask
   length byte 6 (0 = 256), transfer length bytes 7-8 (> 256: `5/24/00`),
   control byte 9. The target enters DATA OUT and receives mask-length bytes
   of skip mask without parity check. The number of 1 bits must equal the

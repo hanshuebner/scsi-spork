@@ -5,8 +5,8 @@ between documents; the tables below say where each prefix lives and which
 IDs were merged into another requirement. `tools/check-req-ids.py` checks
 that every ID cited in the repository (documents, code comments, test
 names) is defined exactly once in `docs/requirements/`, and, with
-`--baseline <rev>`, that every ID defined at that revision is still defined
-or listed here.
+`--baseline <rev>`, that every ID defined at that revision is still defined,
+listed here, or carries a removed prefix.
 
 ## Prefixes
 
@@ -15,10 +15,9 @@ or listed here.
 | TGT- | [target-core.md](target-core.md) | whole document |
 | DSK- | [block-and-optical.md](block-and-optical.md) | §1 to §8 |
 | CDR- | [block-and-optical.md](block-and-optical.md) | §9 |
-| TAP- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §1 |
-| PRN- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §2 |
-| NET- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §3 |
-| TBX- | [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | §4 |
+| TAP- | [tape-printer-network.md](tape-printer-network.md) | §1 |
+| PRN- | [tape-printer-network.md](tape-printer-network.md) | §2 |
+| NET- | [tape-printer-network.md](tape-printer-network.md) | §3 |
 | SAS- | [sasi-acsi.md](sasi-acsi.md) | §1 |
 | ACS- | [sasi-acsi.md](sasi-acsi.md) | §2 |
 | CFG- | [configuration-files.md](configuration-files.md) | §1 to §14 |
@@ -40,6 +39,15 @@ follows: §1.n is `configuration-files.md` §n, §2.17.n is `front-panel.md`
 §n, §2.n is `platform.md` §n, §3.n is `initiator.md` §n. The requirements
 of the former `new-capabilities.md` keep their IDs in the documents listed
 above.
+
+## Removed prefixes
+
+Every ID with one of these prefixes, including its open questions
+(`OQ-<prefix>-n`), was removed with the requirements it named.
+
+| Prefix | Date | Note |
+|---|---|---|
+| TBX- | 2026-12-02 | removed: Toolbox vendor commands are not provided |
 
 ## Merged IDs
 

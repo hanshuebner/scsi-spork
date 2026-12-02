@@ -1,9 +1,9 @@
-# Tape, printer, network and Toolbox
+# Tape, printer and network
 
 Behavioral requirements for the sequential-access (tape) device, the
 LaserWriter-style printer, the network devices (DaynaPORT SCSI/Link
-emulation and the Amiga network variant, with their WiFi control commands),
-and the Toolbox vendor commands.
+emulation and the Amiga network variant, with their WiFi control
+commands).
 
 Conventions:
 
@@ -19,8 +19,7 @@ Conventions:
   `configuration-files.md`. This document states only what is specific
   to the device classes below, or where they differ.
 - Questions that the standards cannot settle are listed in
-  `open-questions.md` and referenced as "open question OQ-TAP-n" or
-  "OQ-TBX-n".
+  `open-questions.md` and referenced as "open question OQ-TAP-n".
 
 ---
 
@@ -36,7 +35,7 @@ Conventions:
   quirks, the defaults shall be vendor `SPORK`, product `APPLE_TAPE`. The
   per-device `Vendor`, `Product`, `Version` keys shall override them.
 - TAP-3: Standard INQUIRY for a tape shall carry the firmware identification
-  suffix described in TBX-2 (it is not suppressed for tapes).
+  suffix described in TGT-97 (it is not suppressed for tapes).
 - TAP-4: A target shall become a tape when any of the following holds
   (ID character `n` is `0`–`9`, or `A`–`F` for IDs 10–15 on wide boards):
   - an image file in the image search directory whose name starts with `TP`
@@ -72,7 +71,8 @@ Conventions:
 - TAP-9: Tape devices shall participate in eject-button assignment like other
   removable devices.
 - TAP-10: Every time a tape image is (re)opened — at startup, on an image
-  switch by eject button, LOAD UNLOAD or the Toolbox — the tape state shall
+  switch by eject button, LOAD UNLOAD or another image selection — the tape
+  state shall
   be reset:
   head at beginning of tape, filemark/EOM sense flags cleared, current tape
   file = first, record-format detection (TAP-40) re-run.
@@ -438,8 +438,7 @@ Conventions:
   handling applies: byte 4 bit 0 (LOAD) set → load/close; clear → eject and
   switch to the next image of the tape image directory (TAP-11).
 - TAP-76: INQUIRY, REQUEST SENSE, TEST UNIT READY, MODE SENSE/SELECT,
-  RESERVE/RELEASE and the Toolbox opcodes (D0h–DAh, when enabled) shall be
-  handled by the generic layers before the tape handler.
+  RESERVE/RELEASE shall be handled by the generic layers before the tape handler.
 - TAP-77: Opcodes not listed for tapes shall fall through to the generic
   command handling.
 
@@ -801,8 +800,8 @@ conversion.
   (NET-9), when a network device is configured or the web interface uses
   WiFi (WEB-30); otherwise it is powered down. With an SSID configured
   (BCF-32) it joins that network (NET-11). A network device without an
-  SSID logs a hint to configure WiFi through the board configuration or
-  the Toolbox. An SSID without a network device and with the web
+  SSID logs a hint to configure WiFi through the board configuration.
+  An SSID without a network device and with the web
   interface off over WiFi logs that no SCSI ID is assigned to a network
   device, suggests creating `NEx.hda`, and powers the WiFi hardware down.
 - NET-4: On Ultra boards with an RM2 present, the system clock shall be forced
@@ -865,8 +864,8 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
 
 - NET-17: INQUIRY: peripheral device type 03h (processor); byte 2 = 01h;
   vendor `Dayna`, product `SCSI/Link`, revision `2.0f`; no firmware
-  identification suffix. INQUIRY, REQUEST SENSE, RESERVE/RELEASE and the
-  Toolbox opcodes (when enabled) are handled generically; every other opcode
+  identification suffix. INQUIRY, REQUEST SENSE and RESERVE/RELEASE are
+  handled generically; every other opcode
   goes to the network handler, which completes unknown
   opcodes (including TEST UNIT READY and READ CAPACITY) with GOOD and no data.
 - NET-18 READ(6) 08h — receive packets. Allocation size = CDB bytes 3–4.
@@ -934,7 +933,7 @@ Shared by DaynaPORT and Amiga devices. Size = CDB bytes 3–4.
 
 - NET-40: INQUIRY: type 03h, byte 2 = 01h, vendor `AmigaNET`, product
   `SCSI/Link`, revision `1.0f`, followed by the firmware identification
-  suffix (TBX-2). Unknown opcodes go to the generic handlers.
+  suffix (TGT-97). Unknown opcodes go to the generic handlers.
 - NET-41 READ(6) 08h: size = CDB bytes 3–4; size < 1520 →
   `ILLEGAL REQUEST` / `24 00`.
   - Batch mode (CDB byte 2 bit 6): queue empty → 4 zero bytes. Else a 4-byte
@@ -957,130 +956,3 @@ Shared by DaynaPORT and Amiga devices. Size = CDB bytes 3–4.
   buffer (min(buffer size, FFFCh)), bytes 2–3 maximum packets per batch (16),
   bytes 4–5 zero, bytes 6–11 MAC.
 
----
-
-## 4. Toolbox (TBX-)
-
-Vendor commands used by the Toolbox host applications (classic Mac,
-DOS, etc.) for file exchange, CD image switching and device discovery.
-
-### 4.1 Enablement and discovery
-
-- TBX-1: `[SCSI] EnableToolbox` (boolean, default on; default off under the
-  AS400 system preset). When enabled, opcodes
-  D0h–DAh shall be handled by the Toolbox on every target and every device
-  type, after INQUIRY, REQUEST SENSE, LUN checks (opcodes ≥ D0h are accepted on
-  any LUN), unit attention and reservation checks, and before any
-  device-specific handling.
-- TBX-2: Standard INQUIRY for every device type except network (DaynaPORT),
-  Zip and printer shall append, at byte 36, the ASCII string
-  `<platform name>v<firmware version>` (e.g. `scsi-spork Pico 2v2026.08.18`;
-  platform names as in TGT-97), followed by one byte =
-  Toolbox API version (0); the additional length (byte 4) = 1Fh + string
-  length + 1. This is independent of `EnableToolbox`.
-- TBX-3: MODE SENSE page 31h is not provided: a request for page 31h is
-  rejected like any unsupported page (TGT-131), and 3Fh does not include it.
-
-### 4.2 Directories
-
-- TBX-4: The shared directory is `[SCSI] ToolBoxSharedDir` (default
-  `/shared`). A working-directory override set with SET_WORKING_DIR replaces
-  it until reset or reboot (not persisted).
-- TBX-5: COUNT_FILES, LIST_FILES and SEND_FILE_PREP shall create the effective
-  directory if missing; on failure → CHECK CONDITION `ILLEGAL REQUEST`
-  (ASC 0). LIST_CDS and COUNT_CDS shall not create directories.
-- TBX-6: The CD directory of a target is its image directory when it has one
-  (`ImgDir`, or the `CDn` directory found at startup, CFG-090); otherwise
-  `CDn` (relative to the SD root, n = the addressed target's ID character
-  `0`–`9`/`A`–`F`).
-
-### 4.3 Listing and counting rules
-
-- TBX-7: Directory entries are enumerated in directory order. A shared-dir
-  listing includes files and sub-directories; it excludes empty names and
-  names starting with `.`. A CD listing excludes directories and names failing
-  the generic image filename filter (CFG-076), and names starting with `.`.
-- TBX-8: Names longer than 32 characters shall be truncated to 32 characters.
-  Validation shall be applied to the truncated name, identically in counting,
-  listing and index lookup, so that index k means the same file in COUNT,
-  LIST, GET_FILE and SET_NEXT_CD. A directory read error ends the
-  enumeration at that point, identically in all of them.
-- TBX-9: At most 100 entries are listed.
-
-### 4.4 Commands
-
-All CDBs are 10 bytes. "CHECK CONDITION ILLEGAL REQUEST" below means sense
-key 05h with ASC 00h unless stated.
-
-- TBX-10 D2h COUNT_FILES: count entries of the effective directory (TBX-7/8);
-  return 1 byte. More than 100 entries → CHECK CONDITION `ILLEGAL REQUEST`
-  with ASC/ASCQ `00 01` ("too many files"). Toolbox host applications test
-  for this vendor code; the sense key ILLEGAL REQUEST distinguishes it from
-  the tape FILEMARK code `NO SENSE` / `00 01`.
-- TBX-11 D0h LIST_FILES: return 40 bytes per entry, up to 100 entries
-  (data length = 40 × count, independent of the CDB allocation length):
-  byte 0 = index (0-based); byte 1 = type (00h directory, 01h file);
-  bytes 2–34 = name, NUL-terminated and NUL-padded (max 32 characters +
-  NUL); bytes 35–39 = file size, 40-bit big-endian.
-- TBX-12 D1h GET_FILE: byte 1 = file index; bytes 2–5 = offset in 4096-byte
-  units; byte 6 = number of 4096-byte blocks (0 means 1). When the offset is
-  0, or no file is open, or the open file is not the one with that index, the
-  file with that index is opened (closing any open transfer); an index
-  beyond the listing, an index naming a directory, or a file that cannot be
-  opened for reading → CHECK CONDITION `ILLEGAL REQUEST`. Return the bytes
-  at offset × 4096, up to blocks × 4096 bytes, capped by the file end and
-  the 64 KiB transfer buffer; file sizes and offsets are handled as 64-bit
-  values. When the transfer reaches the file end, the file is closed.
-- TBX-13 D3h SEND_FILE_PREP: receive 33 bytes in DATA OUT: a file name (max 32
-  characters, NUL-terminated). Create or truncate that file in the effective
-  directory for writing. Refuse (CHECK CONDITION `ILLEGAL REQUEST`) when the
-  file is the image or cue sheet currently mounted by any target (identity by
-  file, not by name, so same-named files in other folders are allowed), or
-  when it cannot be opened writable.
-- TBX-14 D4h SEND_FILE_10: requires an open upload file, else CHECK CONDITION
-  `ILLEGAL REQUEST`. Byte count = CDB byte 6 × 512 when byte 6 ≠ 0 (1–128
-  blocks, up to 65,536 bytes), else CDB bytes 1–2 (short form, 1–65535). Bytes
-  3–5 = offset in 512-byte units. A byte count above the 64 KiB buffer →
-  close the file, CHECK CONDITION. Receive the bytes and write them at the
-  offset (reference point: open question OQ-TBX-1); a write error → close
-  the file, CHECK CONDITION. GOOD otherwise.
-- TBX-15 D5h SEND_FILE_END: flush and close the upload file. GOOD.
-- TBX-16 D6h TOGGLE_DEBUG: byte 1 = 0 → set debug logging to byte 2 (non-zero
-  = on), GOOD; byte 1 ≠ 0 → return 1 byte, 01h if debug logging is on else
-  00h.
-- TBX-17 D7h LIST_CDS: as LIST_FILES on the target's CD directory with CD
-  rules (TBX-6/7). Missing directory → zero entries.
-- TBX-18 DAh COUNT_CDS: as COUNT_FILES on the CD directory with CD rules.
-- TBX-19 D8h SET_NEXT_CD: byte 1 = index into the CD listing. Switch the
-  addressed target's image to `CDn/<name>`; on success the drive shall appear
-  ejected until the host next queries it, then reinserted with a media-change
-  event (new media) for CD-ROMs, and a "start ejected" setting is cleared. An
-  index beyond the CD listing, or a failed switch → CHECK CONDITION
-  `ILLEGAL REQUEST`, with the current image unchanged.
-- TBX-20 D9h METADATA: byte 1 = sub-command; byte 8 = allocation length
-  (sub-commands 00h/01h: 0 means 8; above 8 for 01h, or above the number of
-  SCSI IDs of the board (8, or 16 on wide boards) for 00h → CHECK CONDITION
-  `ILLEGAL REQUEST`). Unknown sub-command → CHECK CONDITION `ILLEGAL
-  REQUEST`.
-  - 00h LIST_DEVICES: one byte per SCSI ID (8, or 16 on wide boards): the
-    device type code of the enabled target (0 fixed, 1 removable, 2 optical,
-    3 floppy, 4 MO, 5 tape, 6 network, 7 Zip, 8 Amiga network, 9 printer) or
-    FFh when not enabled; truncated to the allocation length.
-  - 01h GET_CAPABILITIES: 8 bytes: byte 0 = API version (0); byte 1 = flags:
-    01h large transfers (> 512 bytes), 02h large send chunks (32 KiB), 04h
-    SET_WORKING_DIR supported (firmware reports 07h); bytes 2–7 = 0.
-  - 02h SET_WORKING_DIR: byte 8 = path length. 0 → no data phase, no change,
-    GOOD. Otherwise receive exactly `length` bytes; an empty string (first
-    byte NUL) resets to the shared directory; a path of up to 63 characters
-    (up to the first NUL) becomes the new working directory, GOOD; a longer
-    path → CHECK CONDITION `ILLEGAL REQUEST` with the working directory
-    unchanged.
-  - 03h GET_WORKING_DIR: byte 8 = allocation length (0 → 64, capped at 64).
-    Return exactly that many bytes: the effective directory path,
-    NUL-terminated (truncated if needed), zero-padded.
-- TBX-21: A file named `scsi-spork_update.zip` (or a `scsi-spork_v*.zip` package)
-  uploaded to the SD root (via SET_WORKING_DIR `/`) is applied as a firmware
-  update at the next boot (see the firmware-update requirements in
-  `platform.md`, PLT-110 to PLT-118).
-- TBX-22: Any file upload or image switch shall invalidate read caches that
-  might hold stale data of the affected file.

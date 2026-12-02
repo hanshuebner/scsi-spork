@@ -238,7 +238,7 @@ fn cdr_65_start_ejected_holds_the_tray_open() {
     assert_eq!(check(&mut t, &TUR), NOT_PRESENT);
     good(&mut t, &TUR);
 
-    // So does a Toolbox image selection.
+    // So does an image selection.
     let mut t = iso(c, 8);
     block_on(t.unit_mut().switch_disc(other_disc()));
     assert_eq!(check(&mut t, &TUR), NOT_PRESENT);
@@ -389,7 +389,7 @@ fn cdr_72_capabilities_page() {
 
 fn configs() -> Vec<CdConfig> {
     let mut all = Vec::new();
-    for bits in 0..8 {
+    for bits in 0..4 {
         let mut c = config();
         c.audio = bits & 1 != 0;
         c.quirks = if bits & 2 != 0 {
@@ -397,7 +397,6 @@ fn configs() -> Vec<CdConfig> {
         } else {
             Quirks::None
         };
-        c.toolbox = bits & 4 != 0;
         all.push(c);
     }
     all

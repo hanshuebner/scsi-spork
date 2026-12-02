@@ -24,8 +24,8 @@ pub const REWIND: u8 = 0x01;
 /// Delay of LOCATE on a raw tape (TAP-54).
 const LOCATE_DELAY_US: u32 = 10_000;
 
-/// Room for `<platform name>v<firmware version>` and the Toolbox API
-/// version byte (TAP-3).
+/// Room for `<platform name>v<firmware version>` and the 00h byte after
+/// it (TAP-3).
 const FIRMWARE_ID_MAX: usize = 63;
 
 /// Block length of the TDC 3820 (TAP-103).
@@ -383,7 +383,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
             events: Events::default(),
             detail: None,
             firmware_tail,
-            // The Toolbox API version byte (0) follows the string.
+            // A 00h byte follows the string.
             firmware_tail_len: len + 1,
             tdc_tail,
             buf,

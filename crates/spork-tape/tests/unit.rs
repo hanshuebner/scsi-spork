@@ -1,5 +1,5 @@
 //! INQUIRY, MODE SENSE/SELECT and sense data of a generic tape
-//! (docs/requirements/tape-printer-network-toolbox.md sections 1.1–1.3).
+//! (docs/requirements/tape-printer-network.md sections 1.1–1.3).
 
 mod common;
 

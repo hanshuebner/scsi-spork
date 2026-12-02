@@ -16,8 +16,7 @@ Coverage specified in the requirement documents: fixed disk,
 removable disk, Zip, floppy (as removable disk with floppy identity),
 magneto-optical (as removable direct-access), CD-ROM with audio, tape (raw
 and SIMH TAP/TPC images, QIC/DDS density codes, COPY to and from an emulated
-disk), printer (type 02, Mac-oriented), DaynaPORT network, Amiga network,
-Toolbox vendor commands.
+disk), printer (type 02, Mac-oriented), DaynaPORT network, Amiga network.
 
 ## 1. Direct-access devices (peripheral device type 00h)
 
@@ -392,7 +391,7 @@ Uses:
 - **Host-to-host link**: two hosts on one bus (or a host and the firmware)
   exchange data; Atari "SCSI Link", Mac "SCSI networking" products, and the
   firmware's own control channel (file transfer to SD, configuration,
-  logging) as a cleaner alternative to Toolbox vendor opcodes on hosts whose
+  logging) for hosts whose
   drivers forbid unknown opcodes but allow type 03 devices (Linux `sg`, ASPI,
   Mac SCSI Manager, Amiga `scsi.device`).
 - **Target-mode bridge** to the web interface or USB: SEND data appears as a

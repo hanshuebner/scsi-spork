@@ -42,8 +42,8 @@ pub const PREFETCH_MAX: u32 = 8192;
 /// answer a selection between the pieces.
 const PREFETCH_PIECE: usize = 4096;
 
-/// Room for `<platform name>v<firmware version>` and the Toolbox API
-/// version byte (DSK-10).
+/// Room for `<platform name>v<firmware version>` and the 00h byte after
+/// it (DSK-10).
 const FIRMWARE_ID_MAX: usize = 63;
 
 /// Vendor-specific INQUIRY bytes of the Zip 100, offsets 36–121 (DSK-11).
@@ -395,7 +395,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             events: Events::default(),
             geometry_checked: false,
             firmware_tail,
-            // The Toolbox API version byte (0) follows the string.
+            // A 00h byte follows the string.
             firmware_tail_len: len + 1,
             ahead: None,
             buf,
@@ -456,7 +456,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     }
 
     /// Ejects the medium of a removable type, regardless of a removal lock
-    /// (eject button, Toolbox image selection; DSK-73a, DSK-80).
+    /// (eject button, image selection; DSK-73a, DSK-80).
     pub fn eject(&mut self) {
         if self.is_removable() && !self.ejected {
             self.drop_read_ahead();

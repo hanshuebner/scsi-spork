@@ -749,6 +749,8 @@ fn dsk_76_unsupported_opcodes() {
         vec![0x3F, 0, 0, 0, 0, 0, 0, 0, 1, 0],
         vec![0x07, 0, 0, 0, 0, 0],
         vec![0x2C, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![0xD0, 0, 0, 0, 0, 0],
+        vec![0xDA, 0, 0, 0, 0, 0],
     ] {
         let ini = select(&mut t, cmd(&c));
         assert_eq!(ini.status(), CHECK);

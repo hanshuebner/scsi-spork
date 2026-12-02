@@ -122,8 +122,6 @@ their `spork.toml` equivalents (SCF-30).
 | `DebugIgnoreBusyFree` | bool | No | With debug on, suppress BUS_FREE/BUS_BUSY trace lines. |
 | `DisableROMDrive` | bool | No | Do not activate a programmed ROM drive (DSK-). |
 | `ROMDriveSCSIID` | int 0 to N−1 | from ROM header | Override the ROM drive SCSI ID. A value outside the board's ID range is logged and ignored. |
-| `EnableToolbox` | bool | Yes (No under the `AS400` preset) | Enable the Toolbox vendor commands (TBX-). |
-| `ToolBoxSharedDir` | path | `/shared` | Toolbox shared-file directory (TBX-). |
 | `WiFiSSID` | string ≤ 32 | empty | Wi-Fi network (NET-). Logged. |
 | `WiFiPassword` | string ≤ 64 | empty | Wi-Fi passphrase of 8–63 characters, or a 64-hex-digit PSK (NET-). Logged as `[set]`. |
 | `WiFiSecurity` | `WPA2`, `WPA2AES`, `WPA3`, `WPA3WPA2` | `WPA2` | Wi-Fi security mode (NET-). Unknown values log a message and use WPA2. |
@@ -226,7 +224,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `NeXT` | Quirks = None; SectorsPerTrack = 139; HeadsPerCylinder = 4 |
 | `PC-9801-55` | Quirks = PC-9801-55; EnableSCSI2 = No; SectorsPerTrack = 25; HeadsPerCylinder = 8; default Vendor = `NECBLUE` (the host requires Vendor to start with `NEC`) |
 | `Generic` | Quirks = None |
-| `AS400` | Quirks = AS/400; EnableUnitAttention = Yes; EnableSCSI2 = Yes; EnableToolbox = No (IBM AS/400 hosts, TGT- Section 16) |
+| `AS400` | Quirks = AS/400; EnableUnitAttention = Yes; EnableSCSI2 = Yes (IBM AS/400 hosts, TGT- Section 16) |
 
 - **CFG-041** When a non-empty known preset is active, the firmware shall
   log `Using system preset "<name>"`.
@@ -415,7 +413,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
   - For optical IDs, if the directory contains any `.cue` file, `.cue`
     files shall be the candidates and `.bin` files shall be skipped.
 - **CFG-092** Moving to the next image, on eject (PLT-BTN, DSK-, CDR-) or a
-  Toolbox or panel request, shall select the entry that sorts next after
+  web interface or panel request, shall select the entry that sorts next after
   the current one, case-insensitively. After the last entry it wraps to the
   first. The current entry is the image file, the `.cue` file or the cue
   folder as listed in the directory, never the image directory itself.
@@ -722,6 +720,8 @@ writes it.
     `images`.
   - The full mapping is a table in the configuration documentation and is
     checked by a test that converts every CFG- key.
+  - Other keys, among them `EnableToolbox` and `ToolBoxSharedDir`, are
+    reported as unknown keys and not converted.
 - SCF-31: Conversion preserves meaning: the converted configuration
   produces the same effective settings per ID as `bluescsi.ini` (tested
   per key and on sample files).

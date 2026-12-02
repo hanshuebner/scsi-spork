@@ -339,7 +339,7 @@ fn tgt_136_page_38_only_when_requested() {
 }
 
 #[test]
-fn tgt_136_tbx_3_apple_page_and_no_page_31h() {
+fn tgt_136_apple_page_and_no_page_31h() {
     let mut u = unit();
     u.options.apple = true;
     let mut t = target(u);

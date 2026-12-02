@@ -153,7 +153,6 @@ pub fn config() -> CdConfig {
         firmware_id: b"scsi-spork Picov2026.12.01",
         scsi2: true,
         quirks: Quirks::None,
-        toolbox: false,
         unit_attention: false,
         reinsert_after_eject: true,
         reinsert_on_inquiry: true,

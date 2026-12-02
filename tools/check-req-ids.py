@@ -10,8 +10,9 @@ in the tracked files of the repository, and test-name forms such as
 Checks:
   1. every ID is defined in exactly one place;
   2. every referenced ID is defined;
-  3. with --baseline REV, every ID defined at REV is still defined or is
-     listed in docs/requirements/traceability.md.
+  3. with --baseline REV, every ID defined at REV is still defined, is
+     listed in docs/requirements/traceability.md, or has a prefix listed
+     there under "Removed prefixes" (which covers its OQ- IDs too).
 
 Exit status 1 when a check fails.
 """
@@ -81,6 +82,26 @@ def definitions(files):
     return defs
 
 
+REMOVED_ROW = re.compile(r"^\| ([A-Z]+)- \|")
+
+
+def removed_prefixes(trace):
+    """Prefixes in the "Removed prefixes" table of the traceability file."""
+    found, inside = set(), False
+    for line in trace.splitlines():
+        if line.startswith("## "):
+            inside = line.strip() == "## Removed prefixes"
+        elif inside and (m := REMOVED_ROW.match(line)):
+            found.add(m.group(1))
+    return found
+
+
+def is_removed(i, removed):
+    parts = i.split("-")
+    pfx = parts[1] if parts[0] == "OQ" else parts[0]
+    return pfx in removed
+
+
 def req_files_now():
     for p in sorted((ROOT / REQ_DIR).glob("*.md")):
         yield f"{REQ_DIR}/{p.name}", p.read_text(encoding="utf-8")
@@ -142,9 +163,10 @@ def main():
     if args.baseline:
         trace = (ROOT / TRACE).read_text(encoding="utf-8") if (ROOT / TRACE).exists() else ""
         traced = set(REF.findall(trace))
+        removed = removed_prefixes(trace)
         old = definitions(req_files_at(args.baseline))
         for i in sorted(old):
-            if i not in defs and i not in traced:
+            if i not in defs and i not in traced and not is_removed(i, removed):
                 ok = False
                 print(f"{i} defined at {args.baseline} is gone and not in {TRACE}")
         print(f"baseline {args.baseline}: {len(old)} IDs")

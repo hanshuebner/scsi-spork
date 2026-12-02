@@ -48,8 +48,8 @@ Conventions:
   product `ST32430N`, and a raw SD sector range 0–4397055.
 - DSK-10: The standard INQUIRY response for all block and optical types shall
   append, after the 36 standard bytes, the ASCII string
-  `<platform name>v<firmware version>` followed by one byte holding the
-  Toolbox API version (0), and the additional length shall cover these bytes.
+  `<platform name>v<firmware version>` followed by one 00h byte, and the
+  additional length shall cover these bytes.
 - DSK-11: For Zip 100 the INQUIRY response shall instead append 86 Iomega
   vendor bytes: `08/20/96` at offset 36, zeros through offset 95, and
   `(c) Copyright IOMEGA 1995 ` at offset 96; additional length shall be 75 and
@@ -253,7 +253,7 @@ fallback for CD-ROM commands not handled in section 9.
   returns GOOD without effect. The lock is cleared by bus reset, BUS DEVICE
   RESET and power-on. While locked, an eject requested by START STOP UNIT
   shall fail with `05/5302` (MEDIUM REMOVAL PREVENTED); eject buttons and
-  Toolbox image selection override the lock, as the emergency eject of a
+  image selection override the lock, as the emergency eject of a
   real drive does.
 - DSK-74: READ DEFECT DATA 37 shall return a 4-byte header: 00, CDB byte 2
   echoed, defect list length 0000, truncated to the allocation length (bytes
@@ -312,8 +312,8 @@ fallback for CD-ROM commands not handled in section 9.
   (MEDIUM NOT PRESENT) before any data phase. INQUIRY, REQUEST SENSE, REPORT
   LUNS, MODE SENSE, MODE SELECT, START STOP UNIT, PREVENT ALLOW MEDIUM
   REMOVAL, RESERVE, RELEASE, SEND/RECEIVE DIAGNOSTIC, READ/WRITE BUFFER, GET
-  CONFIGURATION, GET EVENT STATUS NOTIFICATION, MECHANISM STATUS and Toolbox
-  commands work without a medium.
+  CONFIGURATION, GET EVENT STATUS NOTIFICATION and MECHANISM STATUS work
+  without a medium.
 
 ## 6. Mode parameters
 
@@ -668,7 +668,7 @@ fallback for CD-ROM commands not handled in section 9.
 
 ### 9.6 Vendor commands
 
-- CDR-56: With the Apple quirk and the Toolbox disabled, D8 (12-byte CDB: LBA
+- CDR-56: With the Apple quirk, D8 (12-byte CDB: LBA
   bytes 2–5, block count bytes 6–9, sub-sector type byte 10) shall return raw
   2352-byte audio sectors read at file offset (LBA − LBA at which the
   containing data file starts) × 2352. D9 shall do the same with start MSF in
@@ -676,15 +676,16 @@ fallback for CD-ROM commands not handled in section 9.
   accepted and logged.
 - CDR-57: With the Apple quirk, CD (AppleCD Audio Player fast-forward/rewind)
   shall not be handled and shall end with `05/2000`.
-- CDR-58: With `VendorExtensions` bit 0 set and the Toolbox disabled, D8
+- CDR-58: With `VendorExtensions` bit 0 set, D8
   (Plextor READ CD-DA, 12-byte CDB: LUN byte 1 bits 0–2, LBA bytes 2–5,
   count bytes 6–9, sub-code byte 10) shall return raw 2352-byte sectors of
   the addressed LBAs (the same LBA numbering as READ(10), LBA 0 = 00:02:00),
   read from file offset (LBA − file start LBA) × 2352. A non-zero LUN or
   sub-code shall fail with `05/2400`; an LBA range beyond the lead-out with
   `05/2100`. The vendor extension does not change READ CD (CDR-16…20).
-- CDR-59: With the Toolbox enabled (default), D0–DA shall be Toolbox commands
-  with 10-byte CDBs and shall take precedence over CDR-56/58.
+- CDR-59: Opcodes D0–DA other than those of CDR-56 and CDR-58 shall have
+  6-byte CDBs (TGT-64) and fail with `05/2000` (INVALID COMMAND OPERATION
+  CODE).
 
 ### 9.7 Tray, media change and image switching
 
@@ -701,14 +702,14 @@ fallback for CD-ROM commands not handled in section 9.
 - CDR-63: TEST UNIT READY on an ejected drive shall report `02/3A00` and, with
   `ReinsertAfterEject=1`, close the tray (DSK-82). Completing INQUIRY shall
   close it with `ReinsertCDOnInquiry=1` (DSK-83).
-- CDR-64: Switching to a host- or Toolbox-selected image shall mount it,
+- CDR-64: Switching to a newly selected image shall mount it,
   present the drive as ejected with `ReinsertAfterEject` forced on and media
   event 02 queued, so that the next TEST UNIT READY reports `02/3A00` once and
   the following commands see the new disc (needed by MSCDEX and SHSUCDX to
   detect the change).
 - CDR-65: `StartEjected=1` shall start a CD-ROM with the tray open and keep it
   open against automatic reinsertion, INQUIRY reinsertion and bus-reset
-  reinsertion until an image is selected through the Toolbox or an eject
+  reinsertion until an image is selected or an eject
   button press or START STOP UNIT load or eject request occurs; any of
   these clears the `StartEjected` state and is then carried out.
 - CDR-66: A bus reset, BUS DEVICE RESET or ABORT message shall stop all audio

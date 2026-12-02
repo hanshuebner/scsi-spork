@@ -43,15 +43,13 @@ const APPLE_SCAN: u8 = 0xCD;
 /// CDR-58).
 const READ_CD_DA: u8 = 0xD8;
 const READ_CD_DA_MSF: u8 = 0xD9;
-/// Toolbox commands when the Toolbox is enabled (CDR-59).
-const TOOLBOX: core::ops::RangeInclusive<u8> = 0xD0..=0xDA;
 
 /// Seek delays of DSK-72.
 const SLOW_DELAY_US: u32 = 10_000;
 const SEEK_DELAY_US: u32 = 10;
 
-/// Room for `<platform name>v<firmware version>` and the Toolbox API
-/// version byte (DSK-10).
+/// Room for `<platform name>v<firmware version>` and the 00h byte after
+/// it (DSK-10).
 const FIRMWARE_ID_MAX: usize = 63;
 
 /// Configuration of one CD-ROM target.
@@ -68,8 +66,6 @@ pub struct CdConfig {
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
     pub quirks: Quirks,
-    /// `EnableToolbox`: D0h–DAh are Toolbox commands (CDR-59).
-    pub toolbox: bool,
     /// `EnableUnitAttention`: closing the tray posts a unit attention
     /// (CDR-62).
     pub unit_attention: bool,
@@ -106,7 +102,6 @@ impl CdConfig {
             firmware_id,
             scsi2: system.enable_scsi2,
             quirks: device.profile(),
-            toolbox: system.enable_toolbox,
             unit_attention: system.enable_unit_attention,
             reinsert_after_eject: device.reinsert_after_eject,
             reinsert_on_inquiry: device.reinsert_cd_on_inquiry,
@@ -558,7 +553,7 @@ pub struct CdRom<F: CdFiles, T, B = [u8; 8192]> {
     /// `StartEjected` holds the tray open against automatic reinsertion
     /// (CDR-65).
     held_open: bool,
-    /// A host- or Toolbox-selected disc reinserts after the next `02/3A00`
+    /// A newly selected disc reinserts after the next `02/3A00`
     /// whatever `ReinsertAfterEject` says (CDR-64).
     force_reinsert: bool,
     /// One bit per initiator slot (IDs 0–15, 16 unidentified) that
@@ -601,7 +596,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
             audio: Audio::new(config.cda_volume),
             events: Events::default(),
             firmware_tail,
-            // The Toolbox API version byte (0) follows the string.
+            // A 00h byte follows the string.
             firmware_tail_len: len + 1,
             buf,
             config,
@@ -650,7 +645,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         })
     }
 
-    /// Mounts a host- or Toolbox-selected disc (CDR-64): the drive reports
+    /// Mounts a newly selected disc (CDR-64): the drive reports
     /// the tray open once, then closes it whatever `ReinsertAfterEject`
     /// says, with media event 02 queued. Clears `StartEjected` (CDR-65).
     pub async fn switch_disc(&mut self, disc: Disc<F>) -> Option<Disc<F>> {
@@ -671,8 +666,8 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         self.prevent != 0
     }
 
-    /// Ejects the disc regardless of a removal lock (eject button, Toolbox;
-    /// DSK-73a, CDR-61).
+    /// Ejects the disc regardless of a removal lock (eject button, image
+    /// selection; DSK-73a, CDR-61).
     pub fn eject(&mut self) {
         self.audio.stop();
         if !self.ejected {
@@ -787,16 +782,11 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         self.config.quirks == Quirks::Apple
     }
 
-    /// Plextor READ CD-DA (CDR-58) and Apple READ CD-DA (CDR-56) apply
-    /// while the Toolbox is off. D8h follows the Plextor layout when the
-    /// per-device `VendorExtensions` bit is set, whatever the system-wide
-    /// quirk (OQ-CDR-5).
+    /// Plextor READ CD-DA (CDR-58). D8h follows the Plextor layout when
+    /// the per-device `VendorExtensions` bit is set, whatever the
+    /// system-wide quirk (OQ-CDR-5).
     fn plextor(&self) -> bool {
-        !self.config.toolbox && self.config.vendor_extensions & 1 != 0
-    }
-
-    fn apple_cd_da(&self) -> bool {
-        !self.config.toolbox && self.apple()
+        self.config.vendor_extensions & 1 != 0
     }
 
     /// The readiness check of TEST UNIT READY and medium access (DSK-75,
@@ -1675,9 +1665,8 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
 
     fn vendor_cdb_length(&self, op: u8) -> Option<usize> {
         match op {
-            _ if self.config.toolbox && TOOLBOX.contains(&op) => Some(10),
-            READ_CD_DA if self.plextor() || self.apple_cd_da() => Some(12),
-            READ_CD_DA_MSF if self.apple_cd_da() => Some(12),
+            READ_CD_DA if self.plextor() || self.apple() => Some(12),
+            READ_CD_DA_MSF if self.apple() => Some(12),
             APPLE_SCAN if self.apple() => Some(10),
             _ => None,
         }
@@ -1759,9 +1748,8 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
             }
             opcode::READ_DEFECT_DATA_10 => self.read_defect_data(cdb, data).await,
             opcode::START_STOP_UNIT => self.start_stop(cdb),
-            op if self.config.toolbox && TOOLBOX.contains(&op) => Err(CommandError::Unsupported),
-            READ_CD_DA if self.plextor() || self.apple_cd_da() => self.read_cd_da(cdb, data).await,
-            READ_CD_DA_MSF if self.apple_cd_da() => self.read_cd_da(cdb, data).await,
+            READ_CD_DA if self.plextor() || self.apple() => self.read_cd_da(cdb, data).await,
+            READ_CD_DA_MSF if self.apple() => self.read_cd_da(cdb, data).await,
             APPLE_SCAN if self.apple() => Err(illegal(asc::INVALID_COMMAND_OPERATION_CODE)),
             _ => Err(CommandError::Unsupported),
         }

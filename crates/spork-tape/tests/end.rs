@@ -1,5 +1,5 @@
 //! Tape end and multi-volume sets through the engine
-//! (docs/requirements/tape-printer-network-toolbox.md section 1.9):
+//! (docs/requirements/tape-printer-network.md section 1.9):
 //! early warning on raw, folder and record images, VOLUME OVERFLOW at the
 //! end of partition, REW on reads, and the volume after an unload.
 

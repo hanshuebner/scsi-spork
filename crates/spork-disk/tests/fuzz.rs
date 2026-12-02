@@ -124,7 +124,6 @@ fn random_config(rng: &mut Rng) -> (DiskConfig, Quirks) {
     let quirks = *rng.pick(&QUIRKS);
     device.quirks = QuirkSet::of(quirks);
     system.enable_scsi2 = !rng.one_in(4);
-    system.enable_toolbox = rng.bool();
     system.enable_unit_attention = rng.bool();
     if rng.one_in(4) {
         device.sectors_per_track = Some(rng.range(1, 255) as u32);

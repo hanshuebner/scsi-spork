@@ -1,7 +1,7 @@
 # Inherited limits in the requirements
 
 The requirement documents in `docs/requirements/` (target-core,
-block-and-optical, tape-printer-network-toolbox, configuration-files,
+block-and-optical, tape-printer-network, configuration-files,
 platform, front-panel, initiator)
 were written from the observed behavior of the existing firmware. Where that
 firmware stops, the requirements stop too, often without saying why. This
@@ -103,7 +103,7 @@ notes say so.
 | CDR-57 | Apple CDh (AppleCD scan) rejected `05/2000` | a | Fast-forward/rewind in AppleCD Audio Player fails |
 | CDR-36 | SET CD SPEED without effect | c | Nothing to set |
 
-## 5. Tape (tape-printer-network-toolbox)
+## 5. Tape (tape-printer-network)
 
 | Req | Limit | Class | Evidence |
 |---|---|---|---|
@@ -119,7 +119,7 @@ notes say so.
 | TAP-83 | COPY only between targets of the same board | b on v2; d on the new board | v2 cannot act as initiator with a host present; MIX-4 lifts it |
 | OQ-TAP-1 | Bus held during COPY | b, d | Needs reselection (TGT-7); decided a) until a timeout is seen |
 
-## 6. Printer, network, Toolbox
+## 6. Printer and network
 
 | Req | Limit | Class | Evidence |
 |---|---|---|---|
@@ -131,9 +131,6 @@ notes say so.
 | NET-15 | 20-frame receive ring; frames > 1516 bytes dropped | b/a | RAM; Ethernet frame size |
 | NET-24 | Set MAC (40h) ignored | a | DaynaPORT drivers that set a MAC keep the default |
 | NET-34 | Scan results at most 10 | a | Host tools read whatever count the reply carries |
-| TBX-8, TBX-9, TBX-10, TBX-11 | Names ≤ 32 characters; at most 100 entries | c | Toolbox wire format (40-byte entries, 1-byte count and index) and host applications |
-| TBX-12, TBX-14 | Transfers ≤ 64 KiB | b, c | Shared buffer; capability flags in TBX-20 |
-| TBX-20 | Working directory ≤ 63 characters | c | 64-byte GET_WORKING_DIR reply |
 
 ## 7. Initiator mode (initiator)
 

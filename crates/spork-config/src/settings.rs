@@ -537,8 +537,6 @@ pub struct SystemSettings<'a> {
     pub debug_ignore_busy_free: bool,
     pub disable_rom_drive: bool,
     pub rom_drive_scsi_id: Option<u8>,
-    pub enable_toolbox: bool,
-    pub toolbox_shared_dir: &'a [u8],
     pub wifi_ssid: &'a [u8],
     pub wifi_password: &'a [u8],
     pub wifi_security: WifiSecurity,
@@ -733,8 +731,6 @@ impl<'a> SystemSettings<'a> {
             debug_ignore_busy_free: false,
             disable_rom_drive: false,
             rom_drive_scsi_id: None,
-            enable_toolbox: true,
-            toolbox_shared_dir: b"/shared",
             wifi_ssid: b"",
             wifi_password: b"",
             wifi_security: WifiSecurity::Wpa2,
@@ -957,7 +953,6 @@ pub(crate) fn apply_system_preset(
             s.quirks = Quirks::As400;
             s.enable_unit_attention = true;
             s.enable_scsi2 = true;
-            s.enable_toolbox = false;
         }
     }
 }
@@ -1083,10 +1078,6 @@ fn read_system<'a, F: FnMut(Diagnostic<'a>)>(
     r.bool("DisableROMDrive", &mut s.disable_rom_drive);
     if let Some(id) = r.int("ROMDriveSCSIID", 0..=i64::from(board.ids) - 1) {
         s.rom_drive_scsi_id = Some(id);
-    }
-    r.bool("EnableToolbox", &mut s.enable_toolbox);
-    if let Some(v) = r.str("ToolBoxSharedDir") {
-        s.toolbox_shared_dir = v;
     }
     if let Some(v) = r.str("WiFiSSID") {
         if v.len() <= 32 {

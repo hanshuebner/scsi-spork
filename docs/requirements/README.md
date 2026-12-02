@@ -4,7 +4,7 @@
 |---|---|---|
 | [target-core.md](target-core.md) | TGT- | Bus protocol as target, messages, generic commands, sense, mode parameter framework, host quirks, AS/400 |
 | [block-and-optical.md](block-and-optical.md) | DSK-, CDR- | Disks, removable, MO, floppy, ROM drive, CD-ROM, CD audio |
-| [tape-printer-network-toolbox.md](tape-printer-network-toolbox.md) | TAP-, PRN-, NET-, TBX- | Tape (incl. Tandberg TDC 3820 and COPY), printer, network devices, Toolbox vendor commands |
+| [tape-printer-network.md](tape-printer-network.md) | TAP-, PRN-, NET- | Tape (incl. Tandberg TDC 3820 and COPY), printer, network devices |
 | [sasi-acsi.md](sasi-acsi.md) | SAS-, ACS- | SASI targets and controller personalities, Atari ACSI |
 | [configuration-files.md](configuration-files.md) | CFG-, SCF- | Configuration on the SD card: `spork.toml`, `bluescsi.ini`, presets, image discovery, quirks selection, timing file |
 | [board-configuration.md](board-configuration.md) | BCF- | Configuration stored on the board: RAM disk, SD card passthrough, network, board defaults, import and export, reset, console commands |

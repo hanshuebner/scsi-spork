@@ -572,6 +572,6 @@ Both are candidate features (see the introduction).
   device on the bus (pass-through with logging), e.g. to expose a real tape
   drive under another identity or to log a host's traffic with a device.
 - MIX-6: Initiator jobs (imaging, copying, verifying) shall be startable from
-  the configuration file, the web interface and Toolbox vendor commands.
+  the configuration file and the web interface.
 - MIX-7: On boards without arbitration support, initiator mode shall work as
   the only initiator on the bus, and the firmware shall refuse mixed mode.

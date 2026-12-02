@@ -345,3 +345,17 @@ fn scf_30_the_mapping_table_lists_every_key() {
         );
     }
 }
+
+#[test]
+fn scf_30_toolbox_keys_are_reported_and_not_converted() {
+    let (text, notes) = converted(
+        "[SCSI]\nEnableToolbox=1\nToolBoxSharedDir=/shared\nDebug=1\n",
+        true,
+    );
+    assert_eq!(
+        notes,
+        [(2, NoteKind::UnknownKey), (3, NoteKind::UnknownKey)]
+    );
+    assert!(text.contains("# EnableToolbox=1  (unknown key, not converted)\n"));
+    assert!(!text.contains("toolbox"), "{text}");
+}

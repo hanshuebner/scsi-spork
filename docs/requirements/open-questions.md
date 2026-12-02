@@ -312,7 +312,7 @@ before implementing the affected requirement.
 - Decision (adopted recommendation): a), and add c) when a host turns out to depend on the padding.
 
 ### OQ-DSK-1: Supported block size range
-- Document: block-and-optical.md (DSK-94), tape-printer-network-toolbox.md (TAP-13), configuration-files.md (CFG-012, CFG-075, `BlockSize`)
+- Document: block-and-optical.md (DSK-94), tape-printer-network.md (TAP-13), configuration-files.md (CFG-012, CFG-075, `BlockSize`)
 - Question: Block sizes from file names are accepted from 8 to 65536 bytes, MODE SELECT accepts 64 to 8192, and the data path must handle whatever is accepted. Which single range applies to file names, the `BlockSize` key and MODE SELECT?
 - Options: a) 64–8192 everywhere; b) 256–8192 everywhere; c) 64–32768 or larger, if a host needs blocks above 8 KiB.
 - Decision (adopted recommendation): a), one range for all three sources, widened only for a host that needs it.
@@ -330,16 +330,10 @@ before implementing the affected requirement.
 - Decision (adopted recommendation): a), which keeps the clean-room boundary simple; CDR-4 is complete enough to implement from.
 
 ### OQ-TAP-1: Disconnect during COPY
-- Document: tape-printer-network-toolbox.md (TAP-107, TGT-7)
+- Document: tape-printer-network.md (TAP-107, TGT-7)
 - Question: A real TDC 3820 disconnects after receiving the COPY parameter list and reselects the host when the copy ends (manual appendix A); this personality holds the bus for the whole copy. Does TAMOS time out on long copies without disconnect?
 - Options: a) keep holding the bus; b) disconnect and reselect for COPY, using the reselection support of the mixed initiator/target work (MIX-3).
 - Decision (adopted recommendation): a) until a long TAMOS backup shows a timeout, then b).
-
-### OQ-TBX-1: SEND_FILE_10 offset reference
-- Document: tape-printer-network-toolbox.md (TBX-14)
-- Question: Is the offset in SEND_FILE_10 (bytes 3–5, 512-byte units) an absolute file offset, or relative to the current file position (current + offset × 512)? The Toolbox host applications work with relative positioning; their actual offsets are not recorded.
-- Options: a) absolute file offset; b) relative to the current position.
-- Decision (adopted recommendation): a) if the client sources or a bus trace of a multi-chunk upload show absolute offsets (or offsets of 0 for sequential chunks, which work either way); verify before implementing.
 
 ### OQ-PLT-1: First ID for image names without an ID character
 - Document: configuration-files.md (CFG-073)

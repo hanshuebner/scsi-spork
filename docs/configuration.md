@@ -97,7 +97,8 @@ name the original line.
 `[SCSI]` sets both `[system]` and `[defaults]`. A value the CFG- rules
 reject is left out, so the default stays as with `bluescsi.ini` (SCF-31).
 The test `scf_30_the_mapping_table_lists_every_key` checks this table
-against the converter.
+against the converter. Keys outside the table, among them `EnableToolbox`
+and `ToolBoxSharedDir`, are reported as unknown keys and not converted.
 
 | bluescsi.ini | Table | Key | Value |
 |---|---|---|---|
@@ -132,8 +133,6 @@ against the converter.
 | `DebugIgnoreBusyFree` | `[system]` | `debug-ignore-busy-free` | boolean |
 | `DisableROMDrive` | `[system]` | `disable-rom-drive` | boolean |
 | `ROMDriveSCSIID` | `[system]` | `rom-drive-scsi-id` | integer |
-| `EnableToolbox` | `[system]` | `enable-toolbox` | boolean |
-| `ToolBoxSharedDir` | `[system]` | `toolbox-shared-dir` | string |
 | `SCAModelLEDEnable` | `[system]` | `sca-model-led-enable` | boolean |
 | `DisableI2C` | `[system]` | `disable-i2c` | boolean |
 | `WiFiSSID` | `[wifi]` | `ssid` | string |

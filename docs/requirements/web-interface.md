@@ -342,7 +342,7 @@ mailbox, and the main stack has about 16 KiB of headroom. Hence:
   (parity, SCSI-2, unit attention, selection latch, selection and phase
   delays, sync speed, bus width, LUN mapping); image discovery (`scan`,
   `dirs`); logging (`debug`, `debug-ids`); LED; USB mass storage; speed
-  grade; Toolbox; ROM drive.
+  grade; ROM drive.
 - WEB-107: Each field shows the effective value. A value set in the scope
   is shown as set, with an action that removes the key; an inherited
   value is shown as a placeholder with its source ("from preset

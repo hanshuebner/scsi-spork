@@ -133,8 +133,8 @@ lands.
    host from an emulated disk.
    - In place (host-tested): the MODE SENSE/SELECT framework in
      `scsi-target` (TGT-131 to TGT-144) with the common pages, SCSI-1 and
-     SCSI-2 page forms, changeable values and the Apple, Toolbox and
-     PC-9801-55 variations; REPORT LUNS, RESERVE/RELEASE and
+     SCSI-2 page forms, changeable values and the Apple and PC-9801-55
+     variations; REPORT LUNS, RESERVE/RELEASE and
      SEND/RECEIVE DIAGNOSTIC with address translation in the engine.
      `crates/spork-disk` holds the disk unit for fixed, removable, floppy,
      MO and Zip 100 types over a byte-addressed `ImageStore`: all
@@ -228,8 +228,7 @@ lands.
      and `.bin`/`.cue` pairs, cue discovery and the CDR-6 name check,
      next image on eject, first image after reset, log lines for the
      `Events`); the audio outputs (I2S, S/PDIF) and the one-player rule
-     across targets (CDR-50); Toolbox commands D0h–DAh (CDR-59);
-     removable, MO, floppy and SASI personalities.
+     across targets (CDR-50); removable, MO, floppy and SASI personalities.
 7. **USB** mass storage and console; firmware update from SD.
 8. **Web interface** (WEB-, RP2350 first, WEB-1) on core 1: the USB network link
    and HTTP server first, on the design the USB network spike confirmed

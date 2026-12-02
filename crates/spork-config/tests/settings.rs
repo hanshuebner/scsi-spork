@@ -37,7 +37,6 @@ fn cfg_002_cfg_020_defaults_without_a_file() {
     assert_eq!(s.system.dirs[0], Some(&b"/"[..]));
     assert_eq!(s.system.debug_log_mask, 0xFF);
     assert_eq!(s.system.initiator.id, 7);
-    assert_eq!(s.system.toolbox_shared_dir, b"/shared");
     let d = &s.devices[3];
     assert_eq!(d.prefetch_bytes, 8192);
     assert_eq!(d.cda_volume, 0x3F);
@@ -159,7 +158,7 @@ fn cfg_040_system_presets() {
 
     let (s, _) = settings("[SCSI]\nSystem=AS400\n");
     assert_eq!(s.system.quirks, Quirks::As400);
-    assert!(s.system.enable_unit_attention && !s.system.enable_toolbox);
+    assert!(s.system.enable_unit_attention && s.system.enable_scsi2);
 
     let (s, _) = settings("[SCSI]\nSystem=MPC3000\n");
     assert_eq!(s.system.init_pre_delay_ms, 700);

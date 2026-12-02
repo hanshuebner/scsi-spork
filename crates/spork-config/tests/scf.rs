@@ -59,7 +59,6 @@ fn scf_11_system_keys() {
          debug = true\n\
          debug-ids = [0, 3, 9]\n\
          rom-drive-scsi-id = 5\n\
-         toolbox-shared-dir = \"/share\"\n\
          phy-mode = 1\n",
     );
     assert_eq!(d, Vec::<String>::new());
@@ -78,7 +77,6 @@ fn scf_11_system_keys() {
     assert!(s.debug);
     assert_eq!(s.debug_log_mask, 0b1001, "ID 9 is beyond the board");
     assert_eq!(s.rom_drive_scsi_id, Some(5));
-    assert_eq!(s.toolbox_shared_dir, b"/share");
 }
 
 #[test]
