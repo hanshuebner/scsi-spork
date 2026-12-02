@@ -4,10 +4,11 @@
 //! WEB-44).
 //!
 //! Core 0 detects the module at boot and decides from the board
-//! configuration whether WiFi runs ([`wanted`]). WiFi and the RAM disk
-//! share one buffer, which the board configuration gives to one of them
-//! at boot (BCF-48): the driver state, the network stack and the buffers
-//! of the WiFi link are placed in it ([`region::Region`]). When WiFi runs,
+//! configuration whether WiFi runs (`crate::region::decide`). WiFi shares
+//! the RAM disk's buffer, which the board configuration gives to one use
+//! at boot (BCF-48, WEB-25): the driver state, the network stack and the
+//! buffers of the WiFi link are placed in it (`crate::region::Region`).
+//! When WiFi runs,
 //! core 0 sets up the gSPI program on PIO 0 state machine 3 with DMA
 //! channel 5 ([`prepare`]); only then is the chip powered (WEB-39). Core 1
 //! loads the chip's firmware, joins `[wifi] ssid` (BCF-52), obtains its
@@ -21,7 +22,6 @@
 
 mod link;
 mod mdns;
-mod region;
 pub mod report;
 
 use embassy_rp::Peri;
@@ -30,7 +30,7 @@ use embassy_rp::gpio::Pull;
 use embassy_rp::peripherals::{ADC, PIN_29};
 use spork_config::board::{BoardConfig, Hw};
 
-use crate::textlog::{log_info, log_warn};
+use crate::textlog::log_info;
 
 /// HTTP workers on the WiFi link: two on both chips (WEB-16,
 /// OQ-WEB-14).
@@ -64,32 +64,6 @@ pub fn detect(adc: Peri<'_, ADC>, pin: Peri<'_, PIN_29>) -> bool {
         raw
     );
     wireless
-}
-
-/// Decides at boot whether WiFi runs and takes the RAM disk's buffer
-/// (BCF-48, BRD-3, WEB-32, WEB-39, NET-3), and logs why it does not.
-pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
-    let link = board.wifi(hw);
-    if !wireless {
-        if link.is_some() {
-            log_warn!("WiFi off: [wifi] ssid is set, but this module has no WiFi chip");
-        }
-        return false;
-    }
-    match link {
-        None => log_info!("WiFi: no [wifi] ssid on the board"),
-        Some(l) if !l.serves_web() => log_info!("WiFi waits for [web] password; chip off"),
-        Some(_) => {}
-    }
-    if let Some(r) = board.ramdisk(hw) {
-        log_warn!(
-            "WiFi off: the RAM disk at SCSI ID {} holds the RAM WiFi needs; \
-             unset ramdisk.id for WiFi (BCF-48)",
-            r.id
-        );
-        return false;
-    }
-    true
 }
 
 pub use link::{SCAN, SCANNED, START, with_networks};
@@ -159,11 +133,7 @@ pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
         j.security = l.security;
     })
 }
-#[cfg(feature = "rp2350")]
-pub use radio::spawn;
-#[cfg(feature = "rp2040")]
-pub use radio::spawn_when_decided;
-pub use radio::{Parts, decided, prepare};
+pub use radio::{Parts, prepare, spawn};
 
 mod radio {
     use core::net::Ipv4Addr;
@@ -175,14 +145,12 @@ mod radio {
     use embassy_rp::gpio::{Level, Output};
     use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
     use embassy_rp::pio::{Common, Irq, StateMachine};
-    use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-    use embassy_sync::signal::Signal;
     use heapless::String;
     use spork_config::board::WifiLink;
     use spork_config::settings::WifiSecurity;
     use static_cell::StaticCell;
 
-    use super::region::Region;
+    use crate::region::Region;
     use crate::textlog::log_info;
     use crate::web::{CsCell, Identity};
 
@@ -239,7 +207,7 @@ mod radio {
 
     /// Loads the gSPI program into PIO 0, powers the chip and hands the
     /// link with `buffer` to core 1, which picks it up in [`spawn`]. For
-    /// a board where [`super::wanted`] holds.
+    /// a board whose region goes to WiFi (`crate::region::decide`).
     #[inline(never)]
     pub fn prepare(
         common: &mut Common<'static, PIO0>,
@@ -287,27 +255,10 @@ mod radio {
         });
     }
 
-    /// Core 0 has decided at boot whether WiFi runs, and prepared it if
-    /// so.
-    static DECIDED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
-
-    /// Marks the decision of [`super::wanted`] and [`prepare`] as made.
-    pub fn decided() {
-        DECIDED.signal(());
-    }
-
     /// Starts the WiFi link on core 1 when core 0 prepared it.
     pub fn spawn(spawner: Spawner, id: &'static Identity) {
         if let Some(p) = PREPARED.with(|p| p.take()) {
             spawner.spawn(super::link::start_task(spawner, p, id).unwrap());
         }
-    }
-
-    /// Waits for core 0's decision, then starts the WiFi link if it was
-    /// prepared (RP2040, whose core 1 runs before the decision).
-    #[cfg(feature = "rp2040")]
-    pub async fn spawn_when_decided(spawner: Spawner, id: &'static Identity) {
-        DECIDED.wait().await;
-        spawn(spawner, id);
     }
 }

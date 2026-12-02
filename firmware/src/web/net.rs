@@ -2,20 +2,17 @@
 //! WEB-24, WEB-40 to WEB-45) in an executor of its own.
 
 use core::fmt::Write as _;
-use core::net::{Ipv4Addr, Ipv6Addr};
+use core::net::Ipv4Addr;
 use core::sync::atomic::AtomicU32;
 
 use embassy_executor::{Executor, InterruptExecutor, Spawner};
-use embassy_net::{
-    ConfigV6, Ipv4Cidr, Ipv6Cidr, Stack, StackResources, StaticConfigV4, StaticConfigV6,
-};
+use embassy_net::StackResources;
 use embassy_rp::Peri;
 use embassy_rp::interrupt::{InterruptExt, Priority};
 use embassy_rp::multicore::{Stack as CoreStack, spawn_core1};
 use embassy_rp::peripherals::{CORE1, USB, WATCHDOG};
 use embassy_rp::usb::{Driver, InterruptHandler};
 use embassy_rp::{bind_interrupts, interrupt};
-use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::class::cdc_acm::{self, CdcAcmClass};
 use embassy_usb::class::cdc_ncm::embassy_net::{Device, Runner, State as NetState};
 use embassy_usb::class::cdc_ncm::{self, CdcNcmClass};
@@ -23,16 +20,14 @@ use embassy_usb::{Builder, UsbDevice};
 use heapless::String;
 use static_cell::StaticCell;
 
+use super::usb_link::{self, MTU, link_watch, mac_address};
+pub(crate) use super::usb_link::{announce_urls, link_local};
 use super::{Identity, console, dhcp, http, launch, mdns};
-use crate::say;
 use crate::usb::{UsbDriver, UsbEvents, device_config};
 
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
 });
-
-/// Ethernet MTU of the link: 1500 bytes of payload plus the 14-byte header.
-pub const MTU: usize = 1514;
 
 /// Stack of core 1: interrupt handlers and the polls of its tasks, whose
 /// state lives in static task storage.
@@ -115,19 +110,6 @@ async fn net_task(mut runner: embassy_net::Runner<'static, Device<'static, MTU>>
     runner.run().await
 }
 
-/// Locally administered MAC address from the chip ID; `tag` tells the
-/// host side (0) and the device side (1) apart.
-fn mac_address(chip_id: u64, tag: u8) -> [u8; 6] {
-    let b = chip_id.to_le_bytes();
-    [0x02, tag, b[0], b[1], b[2], b[3]]
-}
-
-/// fe80::/64 address with the modified EUI-64 interface ID of `mac`
-/// (WEB-44).
-pub(crate) fn link_local(m: [u8; 6]) -> Ipv6Addr {
-    spork_web::net::link_local(m)
-}
-
 fn identity() -> &'static Identity {
     let chip_id = embassy_rp::otp::get_chipid().unwrap_or(0);
     let mut serial = String::<16>::new();
@@ -195,17 +177,7 @@ async fn main_task(spawner: Spawner, usb: Peri<'static, USB>, watchdog: Peri<'st
     );
     spawner.spawn(ncm_task(ncm_runner).unwrap());
 
-    // Fixed device address and no gateway (WEB-22, WEB-23).
-    let mut net_config = embassy_net::Config::ipv4_static(StaticConfigV4 {
-        address: Ipv4Cidr::new(id.device_ip, 24),
-        gateway: None,
-        dns_servers: heapless::Vec::new(),
-    });
-    net_config.ipv6 = ConfigV6::Static(StaticConfigV6 {
-        address: Ipv6Cidr::new(id.device_ip6, 64),
-        gateway: None,
-        dns_servers: heapless::Vec::new(),
-    });
+    let net_config = usb_link::config(id);
     // The HTTP workers' sockets, DHCP and mDNS.
     static RESOURCES: StaticCell<StackResources<{ http::WORKERS + 3 }>> = StaticCell::new();
     let (stack, runner) = embassy_net::new(
@@ -225,52 +197,4 @@ async fn main_task(spawner: Spawner, usb: Peri<'static, USB>, watchdog: Peri<'st
     }
     crate::wifi::spawn(spawner, id);
     link_watch(stack, id).await;
-}
-
-/// Logs the URLs the device answers at (WEB-42), to the text log too.
-pub fn announce_urls(id: &Identity) {
-    super::note(format_args!(
-        "Web interface: http://{}/  http://{}.local/  http://{}.local/",
-        id.device_ip,
-        id.hostname,
-        id.unique_name.as_str()
-    ));
-    say!(
-        "URLs: http://{}/  http://{}.local/  http://{}.local/",
-        id.device_ip,
-        id.hostname,
-        id.unique_name.as_str()
-    );
-}
-
-/// Logs link state changes of the network interface. When the link comes
-/// up, mDNS announces the names three times, 1 s and 2 s apart (RFC 6762
-/// 8.3), so the computer resolves them without asking first.
-async fn link_watch(stack: Stack<'static>, id: &Identity) -> ! {
-    let mut up = false;
-    let mut announce_at: [Option<Instant>; 3] = [None; 3];
-    loop {
-        if stack.is_link_up() != up {
-            up = !up;
-            say!("USB network link {}", if up { "up" } else { "down" });
-            if up {
-                announce_urls(id);
-                let now = Instant::now();
-                announce_at = [
-                    Some(now),
-                    Some(now + Duration::from_secs(1)),
-                    Some(now + Duration::from_secs(3)),
-                ];
-            } else {
-                announce_at = [None; 3];
-            }
-        }
-        for at in announce_at.iter_mut() {
-            if at.is_some_and(|t| Instant::now() >= t) {
-                *at = None;
-                mdns::ANNOUNCE.signal(());
-            }
-        }
-        Timer::after_millis(200).await;
-    }
 }

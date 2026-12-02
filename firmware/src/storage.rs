@@ -187,7 +187,6 @@ impl SharedBuffer {
     }
 }
 
-#[cfg(feature = "rp2350")]
 impl SharedBuffer {
     /// The PHY's chunk buffers as scratch space while no bus phase runs;
     /// the transfer buffer behind them keeps its contents.

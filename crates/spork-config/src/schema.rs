@@ -1168,7 +1168,7 @@ pub const FIELDS: [Field; 114] = [
         "web",
         "usb",
         "USB network link",
-        "Serve the page over USB (RP2350)",
+        "Serve the page over USB",
         Ty::Bool,
     )
     .def("true")

@@ -6,13 +6,12 @@
 
 use core::net::{Ipv4Addr, Ipv6Addr};
 
-use edge_mdns::buf::VecBufAccess;
 use edge_mdns::domain::base::Ttl;
 use edge_mdns::host::{Host, Service, ServiceAnswers};
 use edge_mdns::io::{IPV6_DEFAULT_SOCKET, Mdns};
 use edge_mdns::{HostAnswersMdnsHandler, NoHostAnswers};
 use edge_nal::UdpSplit;
-use edge_nal_embassy::{Udp, UdpBuffers};
+use edge_nal_embassy::Udp;
 use embassy_futures::select::{Either3, select3};
 use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::NoopRawMutex;
@@ -20,27 +19,9 @@ use embassy_sync::signal::Signal;
 use embassy_time::Timer;
 
 use super::radio::Settings;
-use super::region::Region;
 use crate::say;
 use crate::web::Identity;
-use crate::web::mdns::{Logged, XorShift};
-
-/// The UDP socket's and the responder's buffers, in the WiFi region.
-pub struct Buffers {
-    udp: UdpBuffers<1, 1472, 1472, 4>,
-    recv: VecBufAccess<NoopRawMutex, 1500>,
-    send: VecBufAccess<NoopRawMutex, 1500>,
-}
-
-impl Buffers {
-    pub fn take(region: &mut Region) -> &'static mut Self {
-        region.take(|| Buffers {
-            udp: UdpBuffers::new(),
-            recv: VecBufAccess::new(),
-            send: VecBufAccess::new(),
-        })
-    }
-}
+use crate::web::mdns::{Buffers, Logged, XorShift};
 
 fn address(stack: Stack<'_>) -> Option<Ipv4Addr> {
     stack.config_v4().map(|c| c.address.address())

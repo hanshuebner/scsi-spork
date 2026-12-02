@@ -33,6 +33,23 @@ test("web_80_board_at_a_glance", () => {
   assert.match(n, /Board settingsfactory defaults/);
 });
 
+test("web_25_web_80_network_links_and_region", () => {
+  const s = data("status.json");
+  s.network = Object.assign({}, s.network, {ip: "10.83.0.1"});
+  s.region = {now: "usb", next: "usb", usb_off: null, wifi_off: "no [wifi] ssid on the board"};
+  const t = text(page.boardRows(s));
+  assert.match(t, /NetworkUSB 10\.83\.0\.1 · WiFi off \(no \[wifi\] ssid on the board\)/);
+  assert.doesNotMatch(t, /After a restart/);
+  s.region = {now: "usb", next: "wifi", usb_off: null, wifi_off: "x"};
+  assert.match(text(page.boardRows(s)), /After a restart the RAM region goes to WiFi/);
+  s.region = {now: "wifi", next: "wifi", usb_off: "WiFi holds the 64 KiB of RAM it needs (BCF-48)", wifi_off: null};
+  s.wifi = {state: 2, ip: "192.168.1.9"};
+  assert.match(text(page.boardRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\) · WiFi 192\.168\.1\.9/);
+  const w = text(page.wifiSetup({module: true, ready: false}, {}, null, {now: "usb"}));
+  assert.match(w, /USB network link holds the RAM WiFi needs/);
+  assert.match(w, /Enter a network/);
+});
+
 test("web_81_rows_in_id_order_with_words", () => {
   const s = data("status.json");
   s.targets.reverse();

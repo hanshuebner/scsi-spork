@@ -2,9 +2,7 @@
 //! link (WEB-30, WEB-33, WEB-34, WEB-42, NET-11, NET-13).
 
 use core::fmt::Write as _;
-use core::future::Future;
 use core::net::Ipv4Addr;
-use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, Ordering};
 
 use cyw43::{
@@ -26,7 +24,6 @@ use spork_config::settings::WifiSecurity;
 
 use super::HTTP_WORKERS;
 use super::radio::{Prepared, Settings};
-use super::region::Region;
 use crate::say;
 use crate::web::http::{Buffers, worker};
 use crate::web::net::link_local;
@@ -168,32 +165,6 @@ const WHY_PASSPHRASE: u8 = 4;
 const WHY_NO_ANSWER: u8 = 5;
 const WHY_NO_START: u8 = 6;
 
-/// A future of the WiFi link, placed in the region and pinned there.
-type Job = Pin<&'static mut dyn Future<Output = ()>>;
-
-/// Jobs: the driver, the network stack, mDNS and the HTTP workers.
-const JOBS: usize = HTTP_WORKERS + 3;
-
-/// Runs one job. The futures live in the WiFi region, so the task storage
-/// outside it holds only the reference (OQ-WEB-13).
-#[embassy_executor::task(pool_size = JOBS)]
-async fn job_task(job: Job) {
-    job.await
-}
-
-/// Places `fut` in the region and runs it in a task of its own.
-fn spawn_job<F: Future<Output = ()> + 'static>(
-    spawner: Spawner,
-    region: &mut Region,
-    fut: impl FnOnce() -> F,
-) {
-    let f: &'static mut F = region.take(fut);
-    // SAFETY: the region is never freed and the future never moves out of
-    // it, so it stays pinned.
-    let job: Job = unsafe { Pin::new_unchecked(f) };
-    spawner.spawn(job_task(job).unwrap());
-}
-
 /// A text log line from core 1.
 macro_rules! log {
     ($($arg:tt)*) => {
@@ -273,7 +244,7 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
             Ok(Err(())) => return chip_fault(WHY_NO_START),
             Err(_) => return chip_fault(WHY_NO_ANSWER),
         };
-    spawn_job(spawner, &mut region, || async move {
+    region.spawn(spawner, || async move {
         let _ = select(runner.run(), STOP.wait()).await;
     });
     let configured = with_timeout(START_TIMEOUT, async {
@@ -335,7 +306,7 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     });
     let resources = region.take(StackResources::<SOCKETS>::new);
     let (stack, mut net_runner) = embassy_net::new(device, config, resources, id.chip_id ^ 0x3713);
-    spawn_job(spawner, &mut region, || async move {
+    region.spawn(spawner, || async move {
         net_runner.run().await;
     });
 
@@ -343,15 +314,15 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     // workers wait while none is set, and take a new one at once.
     for _ in 0..HTTP_WORKERS {
         let b = region.take(Buffers::new);
-        spawn_job(spawner, &mut region, || async move {
+        region.spawn(spawner, || async move {
             worker(stack, id, b, Some(b"")).await;
         });
     }
     SERVING.store(true, Ordering::Relaxed);
     let networks = region.take(Networks::new);
     NETWORKS.with(|n| *n = Some(networks));
-    let mdns = super::mdns::Buffers::take(&mut region);
-    spawn_job(spawner, &mut region, || async move {
+    let mdns = region.take(crate::web::mdns::Buffers::new);
+    region.spawn(spawner, || async move {
         super::mdns::run(stack, id, settings, ip6, mdns).await;
     });
     log!(

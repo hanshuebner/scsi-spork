@@ -293,6 +293,17 @@ Questions raised while implementing, with the source that resolved them.
   bytes of the WiFi region in use`, and the stack high-water marks
   (`main_stack_unused`, `core1_stack_unused` in `/api/status`) with
   the page open.
+  Measured for the USB network link on a Pico W (2026-12-02, WEB-25,
+  WEB-26): static data 174,460 bytes (`.data` 7,204, `.bss` 166,232,
+  `.uninit` 1,024), which leaves the main stack 87,680 bytes; start-up
+  and serving left 22,956 of them unused. The link takes 40,276 of the
+  48 KiB of the region in front of core 1's stack; of that 16 KiB stack
+  10,196 bytes stayed unused after 900 requests and a 35-minute run with
+  the page's polling (ping every 1 s, status every 2 s, an event request
+  always waiting), so core 1 peaks at about 6 KiB. The lowest 32 bytes
+  of core 1's stack are the guard region `spawn_core1` sets up in the
+  memory protection unit; `core1_stack_unused` counts above them, since
+  core 1 faults on any access to the guard.
 - OQ-WEB-14 (WEB-16, WEB-73): two HTTP workers on the RP2040. The event
   request holds one; a browser's speculative connection can hold the
   other until the 3 s header timeout, and the page's next request is

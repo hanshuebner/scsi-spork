@@ -307,9 +307,11 @@ pub fn saves() -> u32 {
 }
 
 /// The board configuration was changed: it is saved once the bus has
-/// been free for 1 s and no further change came within that second.
+/// been free for 1 s and no further change came within that second. A
+/// change of the RAM region's use is logged (BCF-48).
 /// With `replace` the saved text is written anew from the configuration.
 pub fn changed(replace: bool) {
+    crate::region::board_changed(board(), crate::HW);
     advance();
     let p = pending();
     let replace = replace || p.is_some_and(|p| p.replace);

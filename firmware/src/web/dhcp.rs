@@ -13,6 +13,7 @@ use edge_dhcp::{DhcpOption, MessageType, Options, Packet};
 use edge_nal::{UdpBind, UdpReceive, UdpSend};
 use edge_nal_embassy::{Udp, UdpBuffers};
 use embassy_net::Stack;
+#[cfg(feature = "rp2350")]
 use static_cell::StaticCell;
 
 use super::Identity;
@@ -43,10 +44,20 @@ fn message_type(p: &Packet) -> Option<MessageType> {
     })
 }
 
+/// The UDP socket's buffers: static on the RP2350, in the region of
+/// BCF-48 on the RP2040.
+pub type Buffers = UdpBuffers<1, 1024, 1024, 2>;
+
+#[cfg(feature = "rp2350")]
 #[embassy_executor::task]
 pub async fn dhcp_task(stack: Stack<'static>, id: &'static Identity) -> ! {
-    static BUFFERS: StaticCell<UdpBuffers<1, 1024, 1024, 2>> = StaticCell::new();
-    let udp = Udp::new(stack, BUFFERS.init(UdpBuffers::new()));
+    static BUFFERS: StaticCell<Buffers> = StaticCell::new();
+    run(stack, id, BUFFERS.init(UdpBuffers::new())).await
+}
+
+/// The server on the USB link.
+pub async fn run(stack: Stack<'static>, id: &'static Identity, b: &'static Buffers) -> ! {
+    let udp = Udp::new(stack, b);
     let mut socket = udp
         .bind(SocketAddr::V4(SocketAddrV4::new(
             Ipv4Addr::UNSPECIFIED,

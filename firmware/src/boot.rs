@@ -155,8 +155,9 @@ impl Targets {
         };
         if self.ram_buf.is_null() {
             log_warn!(
-                "SCSI ID {}: no RAM disk, WiFi holds its RAM until the next restart (BCF-48)",
-                ram.id
+                "SCSI ID {}: no RAM disk, {} holds its RAM until the next restart (BCF-48)",
+                ram.id,
+                crate::region::now().name()
             );
             return;
         }
@@ -293,7 +294,8 @@ pub struct Card {
 
 /// Brings up the card, reads the settings and opens the images; the RAM
 /// disk `image` serves its ID. The SD measurement borrows `image` first.
-/// Without `ramdisk` the buffer is handed back for WiFi (BCF-48).
+/// Without `ramdisk` the buffer is handed back for the other uses of the
+/// region (BCF-48, WEB-25).
 #[inline(never)]
 pub async fn start(
     sd: SdPeripherals,

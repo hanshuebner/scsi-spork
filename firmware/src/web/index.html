@@ -341,7 +341,22 @@ function boardRows(s) {
     const m = b.messages ? ` <span class="warn">⚠ ${plural(b.messages, "message")}</span>` : "";
     rows.push(["Board settings", `${st}${m} · <a href="#board">show</a>`]);
   }
+  const net = networkText(s);
+  if (net) rows.push(["Network", net]);
   return dl(rows);
+}
+// WEB-25, WEB-80: the links that serve the page and why one is off.
+const USES = {usb: "the USB network link", wifi: "WiFi", ramdisk: "the RAM disk", none: "nothing"};
+function networkText(s) {
+  const r = s.region;
+  if (!r) return "";
+  const w = s.wifi || {}, parts = [];
+  parts.push(r.usb_off ? `USB off <span class="dim">(${esc(r.usb_off)})</span>` : `USB <span class="mono">${esc((s.network || {}).ip)}</span>`);
+  if (r.wifi_off) parts.push(`WiFi off <span class="dim">(${esc(r.wifi_off)})</span>`);
+  else parts.push(w.state === 2 && w.ip && w.ip !== "0.0.0.0" ? `WiFi <span class="mono">${esc(w.ip)}</span>` : "WiFi not joined");
+  let t = parts.join(" · ");
+  if (r.next && r.next !== r.now) t += `<br><span class="warn">After a restart the RAM region goes to ${esc(USES[r.next] || r.next)}</span>`;
+  return t;
 }
 function cardText(s) {
   const c = s.card || {};
@@ -539,7 +554,7 @@ function renderBoardForm(schema, b, status) {
     }
     if (sec === "wifi") note = `<p class="note" id="wifiState">${wifiState(status && status.wifi, model)}</p>` +
       (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note">The WiFi settings come from the SD card (${esc(model["wifi.ssid"].cf || "spork.toml")} line ${model["wifi.ssid"].cl}). <button id="wifiFromCard">Store on the board</button></p>` : "") +
-      wifiSetup(status && status.wifi, model, b.scan);
+      wifiSetup(status && status.wifi, model, b.scan, status && status.region);
     if (sec === "passthrough") {
       const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
       note = imgs ? `<p class="note">${imgs}</p>` : "";
@@ -583,9 +598,14 @@ function wifiState(w, model) {
 }
 // WiFi setup (WEB-154 to WEB-157): find networks, pick one, connect.
 const bars = (rssi) => "▂▄▆█".slice(0, rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1);
-function wifiSetup(w, model, scan) {
+function wifiSetup(w, model, scan, region) {
   const ramdisk = model["ramdisk.id"] && model["ramdisk.id"].v != null;
   if (w && !w.module) return '<p class="note">This module has no WiFi chip.</p>';
+  if (w && !w.ready && region && region.now === "usb") {
+    return `<p class="note">The USB network link holds the RAM WiFi needs; the RP2040 runs one of them.
+      WiFi starts after a restart once a network is set, and the USB network link is off from then on.</p>
+      <p><button id="wifiOther">Enter a network…</button></p>`;
+  }
   if (w && !w.ready) {
     return ramdisk ? `<p class="warn">The RAM disk holds the buffer WiFi needs (BCF-48).
       <button id="wifiSwitch">Switch the board to WiFi</button></p><p class="note">This removes the RAM disk, saves and restarts.</p>`
@@ -994,7 +1014,10 @@ async function connect() {
   catch (e) { out.innerHTML = '<p class="bad">Not connected; the settings may not be saved.</p>'; return; }
   if (j.error) { out.innerHTML = `<p class="bad">Not saved: ${esc(j.conflict ? "the board configuration changed meanwhile; reload the tab" : j.error)}</p>`; return; }
   if (!j.joining) {
-    out.innerHTML = '<p class="note">Saved. The board restarts to start WiFi; this page reconnects over USB by itself.</p>';
+    const host = plain((model["web.hostname"] || {}).e) || "spork";
+    out.innerHTML = status && status.region && status.region.now === "usb"
+      ? `<p class="note">Saved. The board restarts with WiFi, and its USB network link is off from then on. Open <a href="http://${esc(host)}.local/">http://${esc(host)}.local/</a> on the WiFi network.</p>`
+      : '<p class="note">Saved. The board restarts to start WiFi; this page reconnects over USB by itself.</p>';
     restarting = true; showConn();
     await api("/api/restart", {method: "POST"}, 3000).catch(() => {});
     return;
@@ -1633,7 +1656,7 @@ function start() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, networkText, cardText, noImagesPanel, diagRows, opName,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport};

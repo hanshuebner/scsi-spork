@@ -14,6 +14,7 @@ mod latency;
 mod phy;
 mod profile;
 mod ram_image;
+mod region;
 mod sd_card;
 mod sdio;
 mod stack;
@@ -24,6 +25,14 @@ mod unit;
 mod usb;
 mod web;
 mod wifi;
+
+/// Records progress mark `n` of core 1 for the diagnostic build
+/// (`diag::mark`); nothing in other builds.
+#[inline(always)]
+pub(crate) fn core1_mark(_n: u32) {
+    #[cfg(feature = "diag-bootsel")]
+    diag::mark(_n);
+}
 
 use defmt_rtt as _;
 use embassy_executor::Spawner;
@@ -180,16 +189,6 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "diag-bootsel")]
     diag::arm();
     let (flash, flash_bytes, _serial) = bcf::flash_init(p.FLASH);
-    // The USB console runs on core 1 from here on (PLT-101).
-    #[cfg(feature = "rp2040")]
-    usb::start(
-        usb::Usb {
-            core1: p.CORE1,
-            usb: p.USB,
-            watchdog: p.WATCHDOG,
-        },
-        _serial,
-    );
     #[cfg(feature = "diag-bootsel")]
     diag::stage(10);
     log_info!(
@@ -206,10 +205,34 @@ async fn main(_spawner: Spawner) {
     diag::stage(20);
     let wireless = wifi::detect(p.ADC, pin29.reborrow());
     // The board configuration comes first: it decides the bus reset
-    // sensing, the RAM disk and passthrough (BCF-90).
+    // sensing, the RAM disk, passthrough (BCF-90) and the use of the RAM
+    // region (BCF-48), and with it the USB device's functions.
     #[cfg(feature = "diag-bootsel")]
     diag::stage(30);
     bcf::init(flash, flash_bytes);
+    let holder = region::decide(wireless, bcf::board(), HW);
+    let image: &'static mut [u8] = IMAGE.take();
+    // With the USB network link, core 1's stack is the end of the region
+    // (WEB-26); the start-up's SD measurement uses its first eighth.
+    #[cfg(feature = "rp2040")]
+    let (image, net_stack) = if holder == region::Use::Usb {
+        let (head, tail) = image.split_at_mut(RAMDISK_BYTES - usb::NET_STACK_BYTES);
+        (head, Some(tail))
+    } else {
+        (image, None)
+    };
+    // The USB console runs on core 1 from here on (PLT-101).
+    #[cfg(feature = "rp2040")]
+    usb::start(
+        usb::Usb {
+            core1: p.CORE1,
+            usb: p.USB,
+            watchdog: p.WATCHDOG,
+        },
+        _serial,
+        holder,
+        net_stack,
+    );
     let reset_sense = match bcf::board().reset_sensing(HW) {
         1 => ResetSense::Gpio17(p.PIN_17),
         2 => ResetSense::Off,
@@ -250,10 +273,8 @@ async fn main(_spawner: Spawner) {
         unsafe { storage::phy_words() },
     );
 
-    // WiFi or the RAM disk gets the buffer (BCF-48).
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
-    let wifi = wifi::wanted(wireless, bcf::board(), HW);
     let (mut card, mut targets, _spare) = boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
@@ -268,11 +289,20 @@ async fn main(_spawner: Spawner) {
             },
             dma: (p.DMA_CH2, p.DMA_CH3, p.DMA_CH4),
         },
-        IMAGE.take(),
-        !wifi,
+        image,
+        holder == region::Use::RamDisk,
     )
     .await;
-    if let Some(buffer) = _spare {
+    // The RAM region goes to the use decided above (BCF-48, WEB-25).
+    #[cfg(feature = "rp2040")]
+    let _spare = match _spare {
+        Some(buffer) if holder == region::Use::Usb => {
+            web::net::prepare(buffer);
+            None
+        }
+        s => s,
+    };
+    if let Some(buffer) = _spare.filter(|_| holder == region::Use::Wifi) {
         let link = wifi::link(bcf::board(), HW);
         wifi::prepare(
             &mut common,
@@ -291,7 +321,7 @@ async fn main(_spawner: Spawner) {
     }
     #[cfg(feature = "diag-bootsel")]
     diag::stage(50);
-    wifi::decided();
+    region::decided();
 
     phy.self_test();
     textlog::log_debug!(

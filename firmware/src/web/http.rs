@@ -70,8 +70,12 @@ use crate::textlog;
 use crate::usb::{USB_CONFIGURED_MS, now_ms};
 use crate::{say, say_debug};
 
-/// Listening sockets; each holds one connection.
+/// Listening sockets of the USB link; each holds one connection: four on
+/// the RP2350, two on the RP2040 (WEB-16).
+#[cfg(feature = "rp2350")]
 pub const WORKERS: usize = 4;
+#[cfg(feature = "rp2040")]
+pub const WORKERS: usize = 2;
 const RX_BUF: usize = 1024;
 const TX_BUF: usize = 1024;
 const HEADER_MAX: usize = 1024;
@@ -430,7 +434,8 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
-         \"core1_stack_unused\":{},\"selection_gap_us\":{},\"wifi\":",
+         \"core1_stack_unused\":{},\"selection_gap_us\":{},\"region\":{{\"now\":\"{}\",\
+         \"next\":\"{}\",\"usb_off\":",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -453,7 +458,20 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
         MDNS_ANSWERS.load(Ordering::Relaxed),
         core1_stack_unused(),
         crate::latency::longest_us(),
+        crate::region::now().key(),
+        crate::region::next().key(),
     );
+    // WEB-25, WEB-80: the link that runs and why the other is off.
+    let why = |w: &mut SliceWriter<'_>, s: Option<&str>| match s {
+        Some(s) => spork_web::json::string(w, s.as_bytes()),
+        None => {
+            let _ = w.write_str("null");
+        }
+    };
+    why(&mut w, crate::region::usb_off());
+    let _ = w.write_str(",\"wifi_off\":");
+    why(&mut w, crate::region::wifi_off());
+    let _ = w.write_str("},\"wifi\":");
     crate::wifi::report::status_json(&mut w, id.unique_name.as_str());
     let _ = w.write_str(",");
     let at = w.len;
@@ -585,7 +603,13 @@ async fn serve(
         }
         ("GET", "/api/wifi/scan") => {
             if !crate::wifi::READY.load(Ordering::Relaxed) {
-                json_error(sock, "409 Conflict", "WiFi is not available").await?;
+                let why = if crate::region::now() == crate::region::Use::Usb {
+                    "WiFi starts after a restart: the USB network link holds its RAM; \
+                     enter the network by name"
+                } else {
+                    "WiFi is not available"
+                };
+                json_error(sock, "409 Conflict", why).await?;
                 return Ok(what);
             }
             crate::wifi::START.signal(());
@@ -836,6 +860,7 @@ pub async fn worker(
     password: Option<&'static [u8]>,
 ) -> ! {
     let Buffers { rx, tx, header } = b;
+    let tag = rx.as_ptr() as u32 >> 4 & 0xff;
     loop {
         // Over WiFi the server listens only with a web password (WEB-32).
         while password.is_some() && !super::wifi_password_set() {
@@ -846,6 +871,7 @@ pub async fn worker(
         if sock.accept(80).await.is_err() {
             continue;
         }
+        crate::core1_mark(0x300 + tag);
         let result = serve(&mut sock, header, id, password).await;
         let n = HTTP_REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
         match result {

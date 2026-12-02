@@ -6,10 +6,6 @@
 //! start and whenever [`ANNOUNCE`] is signalled (the link came up), so a
 //! computer that plugs the device in again resolves the names at once.
 
-// The RP2040 uses the answer counting and the random delays of this
-// module for its WiFi responder; the USB responder is RP2350 only.
-#![cfg_attr(feature = "rp2040", allow(unused_imports))]
-
 use core::sync::atomic::Ordering;
 
 use edge_mdns::buf::VecBufAccess;
@@ -25,6 +21,7 @@ use edge_nal_embassy::{Udp, UdpBuffers};
 use embassy_net::Stack;
 use embassy_sync::blocking_mutex::raw::{CriticalSectionRawMutex, NoopRawMutex};
 use embassy_sync::signal::Signal;
+#[cfg(feature = "rp2350")]
 use static_cell::StaticCell;
 
 use super::Identity;
@@ -32,8 +29,25 @@ use super::net::MDNS_ANSWERS;
 use crate::{say, say_debug};
 
 /// Sends the unsolicited announcement of the records.
-#[cfg(feature = "rp2350")]
 pub static ANNOUNCE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// The UDP socket's and the responder's buffers: static on the RP2350,
+/// in the region of BCF-48 on the RP2040 and for the WiFi link.
+pub struct Buffers {
+    pub(crate) udp: UdpBuffers<1, 1472, 1472, 4>,
+    pub(crate) recv: VecBufAccess<NoopRawMutex, 1500>,
+    pub(crate) send: VecBufAccess<NoopRawMutex, 1500>,
+}
+
+impl Buffers {
+    pub fn new() -> Self {
+        Buffers {
+            udp: UdpBuffers::new(),
+            recv: VecBufAccess::new(),
+            send: VecBufAccess::new(),
+        }
+    }
+}
 
 /// Seeded from the chip ID; mDNS uses it only to spread its reply delays.
 pub(crate) struct XorShift(pub(crate) u64);
@@ -112,8 +126,13 @@ impl<H: MdnsHandler> MdnsHandler for Logged<H> {
 #[cfg(feature = "rp2350")]
 #[embassy_executor::task]
 pub async fn mdns_task(stack: Stack<'static>, id: &'static Identity) -> ! {
-    static BUFFERS: StaticCell<UdpBuffers<1, 1472, 1472, 4>> = StaticCell::new();
-    let udp = Udp::new(stack, BUFFERS.init(UdpBuffers::new()));
+    static BUFFERS: StaticCell<Buffers> = StaticCell::new();
+    run(stack, id, BUFFERS.init(Buffers::new())).await
+}
+
+/// The responder on the USB link at the device's fixed address.
+pub async fn run(stack: Stack<'static>, id: &'static Identity, b: &'static Buffers) -> ! {
+    let udp = Udp::new(stack, &b.udp);
     let mut socket = edge_mdns::io::bind(&udp, IPV6_DEFAULT_SOCKET, Some(id.device_ip), Some(0))
         .await
         .unwrap();
@@ -145,15 +164,13 @@ pub async fn mdns_task(stack: Stack<'static>, id: &'static Identity) -> ! {
     let service_answers = ServiceAnswers::new(&unique, &service);
     let answers = NoHostAnswers.chain(&host).chain(&service_answers);
 
-    let recv_buf = VecBufAccess::<NoopRawMutex, 1500>::new();
-    let send_buf = VecBufAccess::<NoopRawMutex, 1500>::new();
     let mdns = Mdns::<_, _, _, _, _, CriticalSectionRawMutex>::new(
         Some(id.device_ip),
         Some(0),
         recv,
         send,
-        &recv_buf,
-        &send_buf,
+        &b.recv,
+        &b.send,
         XorShift(id.chip_id | 1),
         &ANNOUNCE,
     );

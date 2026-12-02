@@ -20,8 +20,13 @@ use crate::textlog::{log_info, log_warn};
 
 /// Card time one piece takes at most (WEB-163).
 const SLICE: Duration = Duration::from_millis(4);
-/// Bytes written or read per device call.
-const CHUNK: usize = 16 * 1024;
+/// Bytes written or read per device call: 16 KiB, or the transfer buffer
+/// where it is smaller (8 KiB on the RP2040).
+const CHUNK: usize = if crate::storage::TRANSFER < 16 * 1024 {
+    crate::storage::TRANSFER
+} else {
+    16 * 1024
+};
 
 /// The card's free space (WEB-161).
 #[derive(Clone, Copy)]

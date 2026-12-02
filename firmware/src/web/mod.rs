@@ -1,14 +1,14 @@
-//! The web interface (WEB-1): over the USB network link on the RP2350 and
-//! over WiFi on W modules of both chips (`crate::wifi`).
+//! The web interface (WEB-1): over the USB network link and over WiFi on
+//! W modules (`crate::wifi`).
 //!
 //! On the RP2350, core 1 runs the USB device (CDC-NCM network adapter,
 //! the CDC ACM console of `crate::usb::console` with the network status
 //! key, launch drive), the network stack, the DHCP server, the mDNS
 //! responder and the HTTP server in its own executor (`net`). On the
-//! RP2040, core 1 runs the USB console (`crate::usb`) and, on a W module,
-//! the WiFi link with two HTTP workers (`net` stands for the parts of the
-//! USB link the server reports). Core 0 keeps the SCSI loop and owns the
-//! SD card (WEB-3):
+//! RP2040, core 1 runs the USB console (`crate::usb`) and, in the region
+//! of BCF-48, either the USB network link (`net`) or, on a W module, the
+//! WiFi link, each with two HTTP workers (WEB-25). Core 0 keeps the SCSI
+//! loop and owns the SD card (WEB-3):
 //!
 //! - It publishes a status snapshot (card, targets, configuration source)
 //!   after start-up, after every slot check and after every reload; core 1
@@ -24,9 +24,7 @@
 //!
 //! The code of this module runs from the flash (`memory/rp2350.x`).
 
-#[cfg(feature = "rp2350")]
-mod console;
-#[cfg(feature = "rp2350")]
+pub(crate) mod console;
 mod dhcp;
 mod form;
 pub(crate) mod http;
@@ -40,6 +38,7 @@ pub(crate) mod net;
 #[path = "net_rp2040.rs"]
 pub(crate) mod net;
 pub mod service;
+pub(crate) mod usb_link;
 
 use core::cell::UnsafeCell;
 use core::fmt::Write as _;
@@ -138,13 +137,13 @@ unsafe impl Sync for Mailbox {}
 #[cfg(feature = "rp2350")]
 static MAILBOX: Mailbox = Mailbox(UnsafeCell::new([0; MAILBOX_BYTES / 4]));
 
-/// On the RP2040 the mailbox lives in the WiFi region (BCF-48, WEB-56),
-/// placed when the WiFi link starts; null before.
+/// On the RP2040 the mailbox lives in the region of BCF-48 (WEB-56),
+/// placed when the USB or the WiFi link starts; null before.
 #[cfg(feature = "rp2040")]
 static MAILBOX: portable_atomic::AtomicPtr<u32> =
     portable_atomic::AtomicPtr::new(core::ptr::null_mut());
 
-/// Hands the mailbox to the web interface (RP2040: from the WiFi region).
+/// Hands the mailbox to the web interface (RP2040: from the region).
 #[cfg(feature = "rp2040")]
 pub fn set_mailbox(mb: &'static mut [u32; MAILBOX_BYTES / 4]) {
     MAILBOX.store(mb.as_mut_ptr(), Ordering::Release);
@@ -173,7 +172,7 @@ pub unsafe fn mailbox() -> &'static mut [u8] {
         if p.is_null() {
             return &mut [];
         }
-        // SAFETY: as above; the WiFi region keeps the buffer for good.
+        // SAFETY: as above; the region keeps the buffer for good.
         unsafe { core::slice::from_raw_parts_mut(p, MAILBOX_BYTES) }
     }
 }
@@ -293,7 +292,8 @@ pub fn start(
 }
 
 /// Readies the web interface on the RP2040, whose core 1 runs the USB
-/// console from the start; the WiFi link starts it on a W module.
+/// console from the start; the USB or the WiFi link starts it once the
+/// region is handed over (WEB-25).
 #[cfg(feature = "rp2040")]
 pub fn start() {
     BOOT_ID.store(embassy_rp::clocks::RoscRng.next_u32(), Ordering::Relaxed);

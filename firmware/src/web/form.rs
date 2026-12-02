@@ -22,17 +22,21 @@ const TEXT_MAX: usize = spork_config::board_flash::MAX_PAYLOAD;
 /// The board's RAM disk and WiFi share one region on the RP2040 (BCF-48).
 const SHARED_RAM: bool = cfg!(feature = "rp2040");
 
-/// Three text buffers in the transfer buffer.
+/// Three text buffers: two in the transfer buffer, the third behind them
+/// (RP2350) or, where the 8 KiB transfer buffer holds two, in the PHY's
+/// chunk buffers, which jobs leave alone on the RP2040 since they run on
+/// the main stack (`boot::on_idle_stack`).
 fn texts() -> [&'static mut [u8]; 3] {
     // SAFETY: jobs run while the bus is free and no disk runs a command.
     let all = unsafe { SharedBuffer::transfer_scratch() };
     let (a, rest) = all.split_at_mut(4096);
-    let (b, rest) = rest.split_at_mut(4096);
-    [
-        &mut a[..TEXT_MAX],
-        &mut b[..TEXT_MAX],
-        &mut rest[..TEXT_MAX],
-    ]
+    let (b, _rest) = rest.split_at_mut(4096);
+    #[cfg(feature = "rp2350")]
+    let c = _rest;
+    // SAFETY: as above; the PHY runs no bus phase during a job.
+    #[cfg(feature = "rp2040")]
+    let c = unsafe { SharedBuffer::chunk_scratch() };
+    [&mut a[..TEXT_MAX], &mut b[..TEXT_MAX], &mut c[..TEXT_MAX]]
 }
 
 fn failed(error: &'static str) -> Done {
