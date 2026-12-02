@@ -195,9 +195,16 @@ async fn command(line: &[u8]) -> bool {
                     let _ = write!(out, "{e}\r\n");
                 })
                 .and_then(|v| {
-                    board_mut().set(key, v).map_err(|_| {
+                    let mut new = board().clone();
+                    new.set(key, v).map_err(|_| {
                         let _ = write!(out, "{}: value too long\r\n", key.def().name);
-                    })
+                    })?;
+                    if let Some(k) = super::shared_buffer_conflict(&new) {
+                        let _ = write!(out, "{}\r\n", super::shared_buffer_message(k));
+                        return Err(());
+                    }
+                    *board_mut() = new;
+                    Ok(())
                 });
             if r.is_ok() {
                 changed(false);
@@ -239,8 +246,13 @@ async fn command(line: &[u8]) -> bool {
             files::reset("console").await;
         }
         Command::WifiFromCard => {
-            let stored = card().is_some_and(|c| board_mut().wifi_from_card(&c.wifi));
-            if stored {
+            let mut new = board().clone();
+            let stored = card().is_some_and(|c| new.wifi_from_card(&c.wifi));
+            let conflict = super::shared_buffer_conflict(&new);
+            if let Some(k) = conflict.filter(|_| stored) {
+                let _ = write!(out, "{}\r\n", super::shared_buffer_message(k));
+            } else if stored {
+                *board_mut() = new;
                 changed(false);
                 let _ = out.write_str(
                     "WiFi settings of the card stored on the board; they take effect after a restart (r, then y)\r\n",

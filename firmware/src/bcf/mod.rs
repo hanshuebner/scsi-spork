@@ -183,6 +183,41 @@ pub fn board() -> &'static BoardConfig {
     unsafe { &*p }
 }
 
+/// The key `new` must not take over the board configuration because
+/// the RAM disk and WiFi share one buffer, on a module with WiFi (BCF-48,
+/// BCF-49).
+pub fn shared_buffer_conflict(new: &BoardConfig) -> Option<Key> {
+    if !crate::wifi::MODULE.load(Ordering::Relaxed) {
+        return None;
+    }
+    new.shared_buffer_conflict(board())
+}
+
+/// The message of BCF-49 for a rejected key.
+pub fn shared_buffer_message(k: Key) -> &'static str {
+    macro_rules! messages {
+        ($share:literal) => {
+            match k {
+                Key::RamdiskId => concat!(
+                    "ramdisk.id: the RAM disk and WiFi share ",
+                    $share,
+                    "; unset wifi.ssid first"
+                ),
+                _ => concat!(
+                    "wifi.ssid: WiFi and the RAM disk share ",
+                    $share,
+                    "; unset ramdisk.id first"
+                ),
+            }
+        };
+    }
+    #[cfg(feature = "rp2040")]
+    let m = messages!("64 KiB of RAM on the RP2040");
+    #[cfg(feature = "rp2350")]
+    let m = messages!("128 KiB of RAM on the RP2350");
+    m
+}
+
 /// The board configuration to change; [`changed`] schedules the save.
 pub fn board_mut() -> &'static mut BoardConfig {
     let p = &raw mut BOARD;

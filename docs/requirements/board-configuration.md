@@ -174,10 +174,11 @@ devices and the host system.
   keys (BCF-32) are reported with the hint to store them on the board
   (`:wifi-from-card`), which BCF-49 then checks. A change of either key
   takes effect after a restart.
-- BCF-49: On the RP2040, setting `[ramdisk] id` while `[wifi] ssid` is
-  set, or `[wifi] ssid` while `[ramdisk] id` is set, is rejected and the
-  key keeps its board value. The message names the reason and the way
-  out:
+- BCF-49: On a module with WiFi (PLT-010), setting `[ramdisk] id` while
+  `[wifi] ssid` is set, or `[wifi] ssid` while `[ramdisk] id` is set, is
+  rejected and the key keeps its board value. The message names the
+  reason and the way out (on the RP2350 with `128 KiB of RAM on the
+  RP2350`):
   - `ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040;
     unset wifi.ssid first`;
   - `wifi.ssid: WiFi and the RAM disk share 64 KiB of RAM on the RP2040;

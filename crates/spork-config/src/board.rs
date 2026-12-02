@@ -529,6 +529,21 @@ impl BoardConfig {
         matches!(self.get(Key::WifiSsid), Some(Val::Str(s)) if !s.is_empty())
     }
 
+    /// The key this configuration must not take over `current` because
+    /// the RAM disk and WiFi share one buffer (BCF-48, BCF-49): with both
+    /// `[ramdisk] id` and `[wifi] ssid` set, the one `current` lacks, or
+    /// `[ramdisk] id` when `current` has neither or both.
+    pub fn shared_buffer_conflict(&self, current: &BoardConfig) -> Option<Key> {
+        if !self.is_set(Key::RamdiskId) || !self.has_wifi() {
+            return None;
+        }
+        Some(if current.is_set(Key::RamdiskId) && !current.has_wifi() {
+            Key::WifiSsid
+        } else {
+            Key::RamdiskId
+        })
+    }
+
     /// The WiFi network in effect (BCF-32): the board's, else the card's
     /// WiFi keys with the board's web interface settings; `None` without
     /// an SSID on either.
@@ -1504,6 +1519,24 @@ mod tests {
 
         let (c, _) = parse("[wifi]\nssid = \"lab\"\n[web]\nenabled = false\npassword = \"pw\"\n");
         assert!(!c.wifi(HW).unwrap().serves_web());
+    }
+
+    #[test]
+    fn bcf_49_ramdisk_and_wifi_exclude_each_other() {
+        let (none, _) = parse("");
+        let (ram, _) = parse("[ramdisk]\nid = 3\n");
+        let (wifi, _) = parse("[wifi]\nssid = \"lab\"\n");
+        let (both, _) = parse("[ramdisk]\nid = 3\n[wifi]\nssid = \"lab\"\n");
+        // Setting the other key is rejected; the board keeps its value.
+        assert_eq!(both.shared_buffer_conflict(&ram), Some(Key::WifiSsid));
+        assert_eq!(both.shared_buffer_conflict(&wifi), Some(Key::RamdiskId));
+        // An import setting both on a board with neither applies the SSID.
+        assert_eq!(both.shared_buffer_conflict(&none), Some(Key::RamdiskId));
+        assert_eq!(ram.shared_buffer_conflict(&wifi), None);
+        assert_eq!(wifi.shared_buffer_conflict(&ram), None);
+        // An empty SSID is no network.
+        let (empty, _) = parse("[ramdisk]\nid = 3\n[wifi]\nssid = \"\"\n");
+        assert_eq!(empty.shared_buffer_conflict(&ram), None);
     }
 
     #[test]

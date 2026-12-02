@@ -224,6 +224,19 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
             false,
         );
     }
+    // The RAM disk and WiFi share one buffer (BCF-49).
+    if let Some(k) = bcf::shared_buffer_conflict(&new) {
+        let _ = w.write_str("}");
+        let error = bcf::shared_buffer_message(k);
+        return (
+            Done {
+                error,
+                len: w.len,
+                ..Done::default()
+            },
+            false,
+        );
+    }
     let reload = Key::ALL.into_iter().any(|k| {
         bcf::cmd::apply_class(k) == bcf::cmd::Apply::Reload && new.get(k) != bcf::board().get(k)
     });
@@ -713,6 +726,17 @@ pub fn board_import(mb: &mut [u8], len: usize, apply: bool) -> (Done, bool) {
             }
         }
     });
+    // The RAM disk and WiFi share one buffer (BCF-49): the key the board
+    // lacks keeps its board value.
+    let (mut new, mut counts) = (new, counts);
+    if let Some(k) = bcf::shared_buffer_conflict(&new) {
+        new.copy_key(bcf::board(), k);
+        counts.rejected += 1;
+        let _ = w.write_str(if first { "" } else { "," });
+        let _ = w.write_str("{\"sev\":\"e\",\"m\":");
+        spork_web::json::string(&mut w, bcf::shared_buffer_message(k).as_bytes());
+        let _ = w.write_str("}");
+    }
     let _ = pieces!(
         &mut w,
         "],\"applied\":",

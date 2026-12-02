@@ -140,6 +140,13 @@ pub async fn import(fallback: bool) -> Result<bool, &'static str> {
                 ),
             };
         });
+        let mut new = new;
+        let mut counts = counts;
+        if let Some(k) = super::shared_buffer_conflict(&new) {
+            new.copy_key(board(), k);
+            counts.rejected += 1;
+            let _ = writeln!(w, "rejected: {}", super::shared_buffer_message(k));
+        }
         *board_mut() = new;
         let _ = writeln!(
             w,
