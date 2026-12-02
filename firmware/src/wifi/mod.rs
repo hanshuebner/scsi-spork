@@ -101,6 +101,8 @@ pub fn wanted(wireless: bool, board: &BoardConfig, hw: Hw) -> bool {
 }
 
 #[cfg(feature = "rp2350")]
+pub use link::{ADDRESS, STATE, WHY};
+#[cfg(feature = "rp2350")]
 pub use radio::{Parts, prepare, spawn};
 
 #[cfg(feature = "rp2350")]

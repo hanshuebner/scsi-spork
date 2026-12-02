@@ -16,3 +16,4 @@ defmt = ["dep:defmt", "heapless/defmt"]
 
 [dev-dependencies]
 spork-fuzz.workspace = true
+flate2 = "1.1"

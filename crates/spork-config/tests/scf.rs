@@ -272,7 +272,9 @@ fn scf_10_syntax_errors_leave_the_rest_of_the_file() {
     let (s, d) = settings("[system]\ndebug = tru\nenable-parity = false\n");
     assert_eq!(
         d,
-        ["line 2, column 9: invalid value; the statement is skipped"]
+        [
+            "line 2, column 9: not a value; write text in quotes (\"...\"), or true, false or a number; the statement is skipped"
+        ]
     );
     assert!(!s.system.debug && !s.system.enable_parity);
 }

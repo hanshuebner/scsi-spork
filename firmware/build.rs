@@ -59,5 +59,11 @@ fn main() {
         gz.write_all(&page).unwrap();
         fs::write(out.join("index.html.gz"), gz.finish().unwrap()).unwrap();
         println!("cargo:rerun-if-changed=src/web/index.html");
+        // The configuration schema of the forms (WEB-100).
+        let mut schema = String::new();
+        spork_config::schema::write_json(&mut schema).unwrap();
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        gz.write_all(schema.as_bytes()).unwrap();
+        fs::write(out.join("schema.json.gz"), gz.finish().unwrap()).unwrap();
     }
 }

@@ -68,6 +68,8 @@ SECTIONS {
         *(.text._R*4boot*)
         *(.text._R*12spork_config*)
         *(.rodata.*12spork_config*)
+        /* Strings of the configuration messages (`spork_config::flash!`). */
+        *(.rodata.flash.*)
         /* Merged string constants: format templates and names, read by
          * the formatting and configuration code, which runs from here. */
         *(.rodata.str1.*)

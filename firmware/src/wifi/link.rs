@@ -5,7 +5,7 @@ use core::fmt::Write as _;
 use core::future::Future;
 use core::net::Ipv4Addr;
 use core::pin::Pin;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 use cyw43::{A4, Aligned, Control, JoinAuth, JoinError, JoinOptions, PowerManagementMode};
 use embassy_executor::Spawner;
@@ -53,6 +53,20 @@ const DHCP_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The WiFi IPv4 address as u32, 0 while there is none.
 pub static ADDRESS: AtomicU32 = AtomicU32::new(0);
+
+/// The station link for the status page (WEB-80): 0 off, 1 joining,
+/// 2 joined, 3 the last attempt failed for [`WHY`] and the next one waits.
+pub static STATE: AtomicU8 = AtomicU8::new(0);
+/// Why the last attempt failed: an index into [`WHYS`].
+pub static WHY: AtomicU8 = AtomicU8::new(0);
+
+/// The reasons a join fails (NET-13).
+pub const WHYS: [&str; 4] = [
+    "network not found",
+    "authentication failed; check [wifi] password and [wifi] security",
+    "connection failed",
+    "no answer within 30 s; check [wifi] security",
+];
 
 /// A future of the WiFi link, placed in the region and pinned there.
 type Job = Pin<&'static mut dyn Future<Output = ()>>;
@@ -217,25 +231,28 @@ async fn station(
     let mut retry = RETRY_FIRST;
     loop {
         say!("WiFi: joining \"{}\"", ssid);
+        STATE.store(1, Ordering::Relaxed);
         let why = match with_timeout(JOIN_TIMEOUT, control.join(ssid, join_options(s))).await {
             Ok(Ok(())) => {
                 retry = RETRY_FIRST;
                 log!("WiFi: joined \"{}\"", ssid);
+                STATE.store(2, Ordering::Relaxed);
                 while_joined(stack, id, s).await;
                 log!("WiFi: connection to \"{}\" lost, joining again", ssid);
                 ADDRESS.store(0, Ordering::Relaxed);
                 continue;
             }
-            Ok(Err(JoinError::NetworkNotFound)) => "network not found",
-            Ok(Err(JoinError::AuthenticationFailure)) => {
-                "authentication failed; check [wifi] password and [wifi] security"
-            }
-            Ok(Err(JoinError::JoinFailure(_))) => "connection failed",
+            Ok(Err(JoinError::NetworkNotFound)) => 0,
+            Ok(Err(JoinError::AuthenticationFailure)) => 1,
+            Ok(Err(JoinError::JoinFailure(_))) => 2,
             Err(_) => {
                 control.leave().await;
-                "no answer within 30 s; check [wifi] security"
+                3
             }
         };
+        WHY.store(why, Ordering::Relaxed);
+        STATE.store(3, Ordering::Relaxed);
+        let why = WHYS[usize::from(why)];
         log!(
             "WiFi: joining \"{}\" failed: {}; next attempt in {} s",
             ssid,

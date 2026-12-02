@@ -9,7 +9,7 @@ const assert = require("assert");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
-const sandbox = {module: {exports: {}}, AbortController, setTimeout, Date, Promise};
+const sandbox = {module: {exports: {}}, AbortController, setTimeout, Date, Promise, TextEncoder, TextDecoder};
 vm.runInNewContext(script, sandbox);
 const page = sandbox.module.exports;
 const data = (name) =>
@@ -99,23 +99,97 @@ test("web_75_no_card_said_once", () => {
   assert.strictEqual(text(page.deviceRows(data("status-noimages.json"))), "No devices");
 });
 
-test("web_151_board_settings_read_only", () => {
-  const t = page.boardSettingRows({settings: [
-    {key: "ramdisk.id", value: "5", src: "board"},
-    {key: "system.debug", value: null, src: "card", line: 4},
-    {key: "passthrough.enabled", value: "false", src: "default"},
-  ]});
-  assert.match(text(t), /ramdisk\.id 5 board/);
-  assert.match(text(t), /system\.debug not set card line 4/);
-  assert.match(text(t), /passthrough\.enabled false default/);
-});
-
 test("web_86_details", () => {
   const t = text(page.diagRows(data("status.json")));
   assert.match(t, /RP2350, 150\.0 MHz/);
   assert.match(t, /core 0 14\.7 KiB, core 1 1\.76 KiB/);
   assert.match(t, /120 checks, 0 removals, 0 insertions/);
   assert.match(t, /Board configuration4 saves/);
+});
+
+test("web_100_web_150_board_form_from_schema", () => {
+  const schema = data("schema.json"), b = data("board.json");
+  const html = page.renderBoardForm(schema, b, data("status.json"));
+  const t = text(html);
+  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "WiFi", "Board", "System and LED", "Import, export and reset"]) {
+    assert.ok(t.includes(title), title);
+  }
+  // A set value is shown as set, with an action that removes it (WEB-107).
+  const id = html.slice(html.indexOf('data-k="ramdisk.id"'));
+  assert.match(id.slice(0, 1200), /<option selected value="3">3/);
+  assert.match(id.slice(0, 1200), /data-unset="ramdisk.id"/);
+  // An inherited value is a placeholder naming its source.
+  assert.match(html, /placeholder="10\.83\.0\.1 \(built-in default\)"/);
+  // The RAM disk switch is on; IDs the card uses are marked (WEB-150).
+  assert.match(html, /data-switch="ramdisk" checked/);
+  assert.match(html, /value="0">0 \(used by the SD card\)/);
+  // Passwords are write-only (WEB-111): their state and actions, no value.
+  const pw = html.slice(html.indexOf('data-k="web.password"'));
+  assert.match(text(pw.slice(0, 900)), /Web passwordsetsetchangeclear/);
+  assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
+  const editing = page.renderBoardForm(schema, Object.assign({}, b, {editing: {"web.password": true}, secrets: {"web.password": "typed"}}), null);
+  assert.match(editing, /type="password" id="f-bweb-password" data-f="web.password" value="typed"/);
+  assert.match(editing, /data-show="f-bweb-password"/);
+  assert.match(text(editing), /new password, not saved yet/);
+  // Messages sit next to their field (WEB-127).
+  const host = html.slice(html.indexOf('data-k="web.hostname"'));
+  assert.match(text(host.slice(0, 1500)), /hostname must be 1 to 32 letters, digits or -/);
+  assert.match(html, /class="fld set err" data-k="web.hostname"/);
+  // Board defaults of [system] are in Board settings.
+  assert.match(html, /data-k="system.debug"/);
+  // Advanced keys are collapsed (WEB-103).
+  assert.match(html, /<details><summary>Advanced<\/summary><div class="fields">[^]*data-k="web.wifi-address"/);
+});
+
+test("web_150_ramdisk_off_with_wifi_on_rp2040", () => {
+  const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
+  b.hw.shared_ram = true;
+  b.model.find((m) => m.k === "wifi.ssid").v = '"lab"';
+  const t = page.renderBoardForm(schema, b, null);
+  assert.match(t, /data-switch="ramdisk" checked disabled/);
+  assert.match(text(t), /the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first/);
+});
+
+test("web_115_values_and_splices", () => {
+  const f = (ty, extra) => Object.assign({ty, l: "Value"}, extra);
+  assert.strictEqual(page.tomlValue(f("str"), "lab \"1\""), '"lab \\"1\\""');
+  assert.strictEqual(page.tomlValue(f("size"), "64K"), '"64K"');
+  assert.strictEqual(page.tomlValue(f("size"), "4096"), "4096");
+  assert.strictEqual(page.tomlValue(f("name"), "Removable"), '"removable"');
+  assert.strictEqual(page.tomlValue(f("bool"), "true"), "true");
+  assert.strictEqual(page.plain('"a\\"b"'), 'a"b');
+  assert.strictEqual(page.applySplice("id = 3\nä = 1\n", [5, 6, "12"]), "id = 12\nä = 1\n");
+  assert.strictEqual(page.applySplice("ä = 1\n", [5, 6, "2"]), "ä = 2\n");
+});
+
+test("web_125_input_checks", () => {
+  const schema = data("schema.json");
+  const fld = (t, k) => schema.fields.find((x) => x.t === t && x.k === k && x.s !== "c");
+  assert.match(page.checkInput(fld("web", "hostname"), "lab_1", 8), /letters, digits or -/);
+  assert.strictEqual(page.checkInput(fld("web", "hostname"), "lab-1", 8), "");
+  assert.match(page.checkInput(fld("web", "usb-address"), "10.83.0", 8), /IPv4/);
+  assert.match(page.checkInput(fld("ramdisk", "block-size"), "520", 8), /power of two/);
+  assert.strictEqual(page.checkInput(fld("ramdisk", "size"), "64K", 8), "");
+  assert.match(page.checkInput(fld("ramdisk", "size"), "64KB", 8), /size/);
+  assert.match(page.checkInput(fld("wifi", "ssid"), "x".repeat(33), 8), /at most 32/);
+});
+
+test("web_117_web_131_changes_by_class", () => {
+  const schema = data("schema.json");
+  const a = [{k: "ramdisk.id", v: null}, {k: "web.hostname", v: null}, {k: "system.debug", v: null}];
+  const b = [{k: "ramdisk.id", v: "3"}, {k: "web.hostname", v: '"lab"'}, {k: "system.debug", v: null}];
+  const keys = page.changedKeys(a, b);
+  assert.deepStrictEqual(keys, ["ramdisk.id", "web.hostname"]);
+  const g = page.applyGroups(schema, keys);
+  assert.strictEqual(JSON.stringify(g), '{"apply":["ramdisk.id"],"neg":[],"restart":["web.hostname"]}');
+});
+
+test("web_121_text_view_marks_lines", () => {
+  const b = data("board.json");
+  const g = page.gutter(b.text, b.messages).split("\n");
+  assert.strictEqual(g[6], "<b>7</b>");
+  assert.strictEqual(g[0], "1");
+  assert.match(page.messageList(b.messages, true), /<a data-line="7" data-col="12">line 7: \[web\] hostname/);
 });
 
 let failed = 0;

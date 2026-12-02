@@ -84,14 +84,14 @@ impl fmt::Write for Reply {
 
 /// How a changed key takes effect (WEB-131).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Apply {
+pub(crate) enum Apply {
     /// The targets are set up again now.
     Reload,
     /// After a restart.
     Restart,
 }
 
-fn apply_class(k: Key) -> Apply {
+pub(crate) fn apply_class(k: Key) -> Apply {
     match (k.def().table, k) {
         ("ramdisk" | "passthrough", _) => Apply::Reload,
         (

@@ -13,7 +13,15 @@
 //! - `PUT /api/config` stores the body as `spork.toml`;
 //! - `DELETE /api/config` removes `spork.toml`;
 //! - `POST /api/reload` applies the configuration on the card;
-//! - `GET /api/board` the board settings with their sources (BCF-34).
+//! - `GET /api/board` the board configuration's working copy with its
+//!   messages and model, values with their sources (BCF-34, WEB-151);
+//! - `POST /api/board/check` applies operations to a working copy and
+//!   checks it (WEB-115, WEB-126);
+//! - `PUT /api/board?rev=N` saves a working copy (WEB-116, WEB-130);
+//! - `GET /api/config/schema` the configuration schema (WEB-100);
+//! - `GET /api/ping` the boot identifier, answered by core 1 (WEB-62);
+//! - `POST /api/restart` restarts the device once the bus is free
+//!   (WEB-134).
 //!
 //! API responses allow every origin, so a page loaded under a name can
 //! reach the device by its address when the name stops resolving.
@@ -286,6 +294,63 @@ async fn run_job(job: Job) -> Done {
     DONE.wait().await
 }
 
+/// The configuration schema (WEB-100), generated from `spork-config` and
+/// gzipped by `build.rs`, in the flash.
+#[unsafe(link_section = ".flash_rodata.web_schema")]
+static SCHEMA: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/schema.json.gz")).len()] =
+    *include_bytes!(concat!(env!("OUT_DIR"), "/schema.json.gz"));
+
+/// Reads the request body into the mailbox; its length. The caller holds
+/// the mailbox lock and no job is in flight.
+async fn read_body(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> Result<usize> {
+    let len = req.content_length;
+    if len > MAILBOX_BYTES {
+        json_error(
+            sock,
+            "413 Content Too Large",
+            "the body is limited to 16 KiB",
+        )
+        .await?;
+        return Err("body too large");
+    }
+    // SAFETY: the caller holds the lock and no job is in flight.
+    let mb = unsafe { mailbox() };
+    let mut got = have.len().min(len);
+    mb[..got].copy_from_slice(&have[..got]);
+    while got < len {
+        let n = read(sock, &mut mb[got..len], IO_TIMEOUT).await?;
+        if n == 0 {
+            return Err("body cut short");
+        }
+        got += n;
+    }
+    Ok(len)
+}
+
+/// Answers with the JSON a job left in the mailbox; a failed job with
+/// `status` and its JSON with `"error"` added, or `{"error":…}` alone.
+async fn answer_job(sock: &mut TcpSocket<'_>, done: Done, status: &str) -> Result<()> {
+    let (error, len) = (done.error, done.len);
+    // SAFETY: the job is done and the caller holds the lock.
+    let mb = unsafe { mailbox() };
+    if error.is_empty() {
+        return respond(sock, "200 OK", "application/json", &mb[..len]).await;
+    }
+    let mut w = SliceWriter {
+        buf: &mut mb[..],
+        len: len.saturating_sub(1),
+    };
+    let _ = w.write_str(if len == 0 {
+        "{\"error\":\""
+    } else {
+        ",\"error\":\""
+    });
+    let _ = w.write_str(error);
+    let _ = w.write_str("\"}");
+    let n = w.len;
+    respond(sock, status, "application/json", &mb[..n]).await
+}
+
 /// `fmt::Write` into a byte slice; fails when it is full.
 struct SliceWriter<'a> {
     buf: &'a mut [u8],
@@ -315,7 +380,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
-         \"core1_stack_unused\":{},",
+         \"core1_stack_unused\":{},\"wifi\":{{\"state\":{},\"why\":{},\"ip\":\"{}\"}},",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -332,6 +397,9 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
         HTTP_REQUESTS.load(Ordering::Relaxed),
         MDNS_ANSWERS.load(Ordering::Relaxed),
         core1_stack_unused(),
+        crate::wifi::STATE.load(Ordering::Relaxed),
+        crate::wifi::WHY.load(Ordering::Relaxed),
+        core::net::Ipv4Addr::from(crate::wifi::ADDRESS.load(Ordering::Relaxed)),
     );
     let at = w.len;
     let n = SNAPSHOT.with(|s| {
@@ -452,12 +520,50 @@ async fn serve(
             );
             respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
         }
+        ("POST", "/api/restart") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            run_job(Job::Restart).await;
+            respond(sock, "200 OK", "application/json", b"{\"restarting\":true}").await?;
+        }
+        ("GET", "/api/ping") => {
+            let mut b = String::<32>::new();
+            let _ = write!(
+                b,
+                "{{\"boot\":\"{:08x}\"}}",
+                BOOT_ID.load(Ordering::Relaxed)
+            );
+            respond(sock, "200 OK", "application/json", b.as_bytes()).await?;
+        }
+        ("GET", "/api/config/schema") => {
+            head_with(
+                sock,
+                "200 OK",
+                "application/json",
+                "Content-Encoding: gzip\r\n",
+                SCHEMA.len(),
+            )
+            .await?;
+            write_all(sock, &SCHEMA).await?;
+        }
         ("GET", "/api/board") => {
             let _lock = MAILBOX_LOCK.lock().await;
             let done = run_job(Job::Board).await;
-            // SAFETY: the job is done and the lock is held.
-            let mb = unsafe { mailbox() };
-            respond(sock, "200 OK", "application/json", &mb[..done.len]).await?;
+            answer_job(sock, done, "503 Service Unavailable").await?;
+        }
+        ("POST", "/api/board/check") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::BoardCheck { len }).await;
+            answer_job(sock, done, "400 Bad Request").await?;
+        }
+        ("PUT" | "POST", "/api/board") => {
+            let rev = query_value(req.query, "rev")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let _lock = MAILBOX_LOCK.lock().await;
+            let len = read_body(sock, &req, body_have).await?;
+            let done = run_job(Job::BoardSave { len, rev }).await;
+            answer_job(sock, done, "409 Conflict").await?;
         }
         ("OPTIONS", _) => {
             head_with(

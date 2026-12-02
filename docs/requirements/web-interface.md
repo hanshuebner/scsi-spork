@@ -232,18 +232,26 @@ Hence:
 
 - WEB-60: The page is, top to bottom: a header line (product name, the
   unique name of WEB-41, firmware version, connection state), the tab bar
-  (Status, Log, Configuration), and the selected tab's content. Header
+  (Status, Board, SD card, Log), and the selected tab's content. The SD
+  card tab is shown dimmed and cannot be selected while the slot holds no
+  card; it becomes selectable by itself when the firmware records a card
+  insertion (WEB-70, WEB-74). Header
   line and tab bar have the content's width and centering, sit directly
   above the content and stay at the top of the window while the content
   scrolls.
-- WEB-61: The selected tab is kept in the URL fragment (`#status`, `#log`,
-  `#config`, and `#board` for the board section of the Configuration
-  tab); reloading the page or opening a bookmark shows that tab.
+- WEB-61: The selected tab is kept in the URL fragment (`#status`,
+  `#board`, `#card`, `#log`); reloading the page or opening a bookmark
+  shows that tab. `#config` opens the SD card tab. `#card` without a card
+  in the slot opens the Status tab.
 - WEB-62: Connection state in the header: `connected`, `reconnecting…`
   when the device has not answered for 3 s, `restarting…` after a restart
   (WEB-134). Every request has a time limit (the event request 25 s, the
-  others 5 s), so a link that is gone counts as a failure. A failed
-  request is retried at once; while the device stays unreachable the page
+  others 5 s), so a link that is gone counts as a failure. On every tab
+  the page sends a heartbeat, `GET /api/ping`, every second, which core 1
+  answers without core 0; a heartbeat without an answer within 1.5 s or
+  a network error counts as a miss, and two misses in a row show
+  `reconnecting…`, so the header shows it within 3 s of the link going
+  away. A failed request is retried at once; while the device stays unreachable the page
   retries every 2 s, alternating between the page's host name and the
   device address from the last status (`network.ip`), so a name that no
   longer resolves does not keep it away. While not connected the content
@@ -253,6 +261,19 @@ Hence:
   says that the device restarted.
 - WEB-63: At a width of 360 px the page needs no horizontal scrolling;
   tables become one block per row.
+- WEB-64: Sub-tabs: a tab whose content has views of its own shows them
+  as a second row of tabs directly under the tab bar, with the content's
+  width, sticky together with the header line and the tab bar. The
+  selected sub-tab is part of the URL fragment (`#log/ram`, `#log/file`);
+  the tab alone selects its first sub-tab. Controls that act on every
+  view of the tab sit at the end of the sub-tab row.
+- WEB-65: The Log tab has the sub-tabs "RAM log" and "log.txt" (WEB-64)
+  and the toggle "Follow new lines" in the sub-tab row. With follow on,
+  the selected log updates by itself (the RAM log when the event request
+  reports a new log end, WEB-71; `log.txt` every 5 s while the tab is
+  shown) and scrolls to its end as lines arrive. With follow off the view
+  stays where it is; selecting a sub-tab, also the one already selected,
+  reads its log once.
 
 ## 10. Live updates
 
@@ -280,14 +301,18 @@ Hence:
 - WEB-75: Without a card:
   - Status says "No SD card" once, in the SD card panel; the device table
     lists what the board still answers (WEB-81) or says "No devices".
-  - Configuration says "No SD card: the card configuration is stored on
-    the card" above the card group, keeps its unsaved edits, and disables
-    its Save and Apply; the board group (WEB-103) stays editable.
+  - The SD card tab cannot be selected (WEB-60). When it is shown as the
+    card is removed, the page switches to the Status tab and says "SD card
+    removed"; the card form's unsaved edits stay in the page. The Board
+    tab (WEB-103) stays editable.
   - The image picker (WEB-161) is empty; the log tab shows the RAM log and
     says that `log.txt` needs a card.
   - On insertion the page reloads status, configuration and images by
-    itself; unsaved edits are checked against the inserted card's file as
-    in WEB-116.
+    itself. Unsaved card edits kept from before the removal are offered
+    again when the SD card tab is next opened: they are checked against
+    the inserted card's file as in WEB-116, and when they do not apply to
+    it the page says that they cannot be saved and offers to discard
+    them.
 - WEB-76: The activity counters refresh every 2 s while the Status tab is
   shown and the browser shows the page; a hidden page keeps only the event
   request (WEB-71) open.
@@ -308,7 +333,8 @@ Hence:
   - RAM disk and Passthrough: on with ID and size, or off, each with a
     badge naming the value's source (default, board, card; BCF-34);
   - Board settings: stored or factory defaults, messages of the load
-    (BCF-91), and a link to the board section (`#board`).
+    (BCF-91), and a link to the Board tab (`#board`).
+  The card configuration line links to the SD card tab (`#card`).
 - WEB-81: The table "Devices on the SCSI bus" has one row per SCSI ID the
   board answers, in ascending ID order. Columns:
   - ID;
@@ -355,8 +381,8 @@ Hence:
 
 ## 12. Configuration: schema and model
 
-- WEB-100: The Configuration tab is a form generated by the page from the
-  configuration schema, `GET /api/config/schema`. The schema is generated
+- WEB-100: The Board and SD card tabs are forms generated by the page
+  from the configuration schema, `GET /api/config/schema`. The schema is generated
   at build time from the key tables of `spork-config`; a test checks that
   the schema, the parser and `docs/configuration.md` list the same tables
   and keys. Per key it holds: where it is stored (card, board, or board
@@ -366,8 +392,8 @@ Hence:
   character set, built-in default, the device types it applies to, its
   apply class (WEB-131) and whether it is an advanced setting. Gzipped, it
   is at most 8 KiB.
-- WEB-101: The Configuration tab works on two working copies held by the
-  page: one of `spork.toml` and one of the board configuration. The
+- WEB-101: The SD card tab and the Board tab each work on a working copy
+  held by the page: `spork.toml` and the board configuration. The
   firmware applies edits to them, checks them and computes their model
   (WEB-115, WEB-126); the page renders.
 - WEB-102: The model of the working copies, per scope (card: `[system]`,
@@ -382,17 +408,17 @@ Hence:
 
 ## 13. Configuration: form
 
-- WEB-103: The form has two groups, each with its own header, save state
-  and actions:
-  - "SD card (spork.toml)": Devices, Defaults for all devices, System,
+- WEB-103: Two tabs hold the configuration, each with its own form,
+  header, save state and actions:
+  - "SD card" (`spork.toml`): Devices, Defaults for all devices, System,
     Quirks, Initiator, Timing;
-  - "Board (stored on this board)": RAM disk, SD card passthrough, Network
-    (`[web]`, `[wifi]`), Board settings (`[board]` and the board defaults
-    of BCF-22), Import, export and reset (WEB-152).
+  - "Board" (stored on this board): RAM disk, SD card passthrough,
+    Network (`[web]`, `[wifi]`), Board settings (`[board]` and the board
+    defaults of BCF-22), Import, export and reset (WEB-152).
 
-  The group header says where the settings are stored and that board
-  settings stay when the card is changed. Timing and the advanced keys of
-  every section are collapsed by default.
+  Each tab's header says where its settings are stored; the Board tab's
+  says that board settings stay when the card is changed. Timing and the
+  advanced keys of every section are collapsed by default.
 - WEB-104: Devices holds one panel per SCSI ID from 0 to the board's
   highest ID. The panel's header shows the ID and its state: not used,
   configured, found by file name, RAM disk (board), whole SD card
@@ -435,8 +461,12 @@ Hence:
     added, removed. Bus quirks (SCF-22) are shown disabled with the reason.
   - Each device panel shows its effective quirk set (SCF-25).
   - The page writes the shortest `quirks` array that gives the chosen set.
-- WEB-111: Passwords (`[wifi] password`, `[web] password`) are password
-  fields with a show button.
+- WEB-111: Passwords (`[wifi] password`, `[web] password`) are
+  write-only: the field says whether one is set, "change" opens a
+  password input with a show button for a new one, and "clear" removes
+  it. The board never sends a stored password: its texts show
+  `"********"` in its place, and a new password goes to the board as an
+  operation that its answers hide as well (BCF-62).
 - WEB-112: Unknown tables and keys in the file (SCF-10) are listed in
   their scope with line number and the closest known name, with actions
   to rename to that name or remove; otherwise they are kept.
@@ -458,15 +488,17 @@ Hence:
     and durations as strings with the unit the user chose.
 - WEB-116: Every read and write of `spork.toml` carries the file's
   revision (CRC-32 of its content); every read and write of the board
-  configuration carries its sequence number (BCF-2). A write against another revision is
+  configuration carries its revision, a number the firmware advances on
+  every change and save of the board configuration (BCF-2, BCF-6). A write against another revision is
   refused; the page then offers to load the file from the card and apply
   its pending operations again, listing the ones that do not apply to it.
-- WEB-117: The tab bar shows the number of unsaved changes on the
-  Configuration tab, and each group header its own. Switching tabs keeps them; leaving the page with
-  unsaved changes asks first; Discard returns to the file on the card.
-- WEB-120: The text view ("Edit as text") is the expert view of each group,
-  opened from a link next to the group's Save button; the forms are the
-  primary configuration UI for both groups. It shows its working
+- WEB-117: The tab bar shows the number of unsaved changes on the Board
+  and SD card tabs, each its own. Switching tabs keeps them; leaving the
+  page with unsaved changes asks first; Discard returns to the stored
+  configuration (the file on the card, the board's flash).
+- WEB-120: The text view ("Edit as text") is the expert view of each of
+  the Board and SD card tabs, opened from a link next to the tab's Save
+  button; the forms are the primary configuration UI of both tabs. It shows its working
   copy as text: `spork.toml`, or the board configuration in
   `spork-board.toml` syntax with secrets hidden. Form and text view edit the same working copy:
   switching to text shows the form's edits; switching back parses the
@@ -513,8 +545,8 @@ Hence:
 
 ## 16. Configuration: saving and applying
 
-- WEB-130: Actions per group: Save, Save and apply, Discard. The board
-  group saves to flash (BCF-4) and needs no card. Saving the card group
+- WEB-130: Actions per tab: Save, Save and apply, Discard. The Board tab
+  saves to flash (BCF-4) and needs no card. Saving the SD card tab
   writes `spork.new`, removes `spork.toml` and renames `spork.new` to
   `spork.toml`, so a power loss or card removal leaves the old or the new
   content. At (re)initialization a `spork.new` without a `spork.toml` is
@@ -565,7 +597,7 @@ Hence:
 
 ## 18. Board configuration
 
-- WEB-150: RAM disk section: an on/off switch, the SCSI ID (a list of
+- WEB-150: RAM disk section of the Board tab: an on/off switch, the SCSI ID (a list of
   0 to N−1 that marks IDs the card configuration or a file name uses),
   size with unit (default and maximum the board's buffer, BCF-41), type
   (fixed, removable) and block size. It writes `[ramdisk]` (BCF-21). The
@@ -587,7 +619,7 @@ Hence:
   board configuration" (BCF-70) after a confirmation that names what is
   lost. Export and import are disabled without a card or while a RAW
   mapping is presented (CFG-111).
-- WEB-153: SD card passthrough section: the switch `[passthrough]
+- WEB-153: SD card passthrough section of the Board tab: the switch `[passthrough]
   enabled`, the ID and read-only. Turning it on asks for confirmation:
   "A card without image files will be presented to the host as one disk.
   The host can then overwrite everything on the card." The section shows

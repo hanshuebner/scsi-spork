@@ -15,7 +15,7 @@ use crate::settings::{
 use crate::toml::{Array, Document, Entry, Value};
 
 /// Keys of `[system]`.
-pub static SYSTEM_KEYS: [&str; 34] = [
+pub static SYSTEM_KEYS: [&str; 35] = [
     "system",
     "quirks",
     "selection-delay",
@@ -50,6 +50,7 @@ pub static SYSTEM_KEYS: [&str; 34] = [
     "rom-drive-scsi-id",
     "sca-model-led-enable",
     "disable-i2c",
+    "enable-front-panel",
 ];
 
 /// Keys of `[defaults]` and `[device.<id>]`. `image` counts as `images`.

@@ -275,12 +275,25 @@ pub fn saves() -> u32 {
 /// been free for 1 s and no further change came within that second.
 /// With `replace` the saved text is written anew from the configuration.
 pub fn changed(replace: bool) {
+    advance();
     let p = pending();
     let replace = replace || p.is_some_and(|p| p.replace);
     *p = Some(Pending {
         at: Instant::now(),
         replace,
     });
+}
+
+static REVISION: AtomicU32 = AtomicU32::new(1);
+
+/// The board configuration's revision (WEB-116): it advances on every
+/// change and every save.
+pub fn revision() -> u32 {
+    REVISION.load(Ordering::Relaxed)
+}
+
+fn advance() {
+    REVISION.fetch_add(1, Ordering::Relaxed);
 }
 
 /// When the pending save is due, given the end of the last bus activity;
@@ -522,13 +535,58 @@ fn save(replace: bool) -> bool {
             return false;
         }
     };
-    let result = board_flash::save(&mut region, store.current, &a[..len]);
+    write_copy(&a[..len])
+}
+
+/// The text the next save writes, into `a` (`b` is scratch): the stored
+/// text with the changes not yet saved (WEB-101). Runs on the idle stack
+/// while the bus is free; `a` and `b` are outside [`buffers`].
+pub fn working_text(a: &mut [u8], b: &mut [u8]) -> Result<usize, &'static str> {
+    let store = store().ok_or("no board configuration store")?;
+    let replace = pending().is_some_and(|p| p.replace);
+    let mut region = Region {
+        flash: &mut store.flash,
+        base: store.base,
+        erase_us: 0,
+        program_us: 0,
+    };
+    text_to_save(&mut region, store.current, replace, a, b)
+}
+
+/// Writes `text` as the next copy now (WEB-130): the text of the web
+/// interface's working copy, whose comments, unknown keys and order the
+/// save keeps. The configuration in effect must already be the one the
+/// text describes. With `[board] export-on-change` it goes to the card
+/// too (BCF-61). Runs on the idle stack while the bus is free.
+pub fn save_text(text: &[u8]) -> bool {
+    pending().take();
+    let saved = write_copy(text);
+    if saved && board().export_on_change(crate::HW) {
+        let _ = embassy_futures::block_on(files::export(false, true));
+    }
+    saved
+}
+
+/// Writes `text` into the sector the copy in use is not in (BCF-4).
+fn write_copy(text: &[u8]) -> bool {
+    let Some(store) = store() else {
+        return false;
+    };
+    let mut region = Region {
+        flash: &mut store.flash,
+        base: store.base,
+        erase_us: 0,
+        program_us: 0,
+    };
+    let len = text.len();
+    let result = board_flash::save(&mut region, store.current, text);
     let (erase_us, program_us) = (region.erase_us, region.program_us);
     SPORK_BCF_STATS[2].store(erase_us as u32, Ordering::Relaxed);
     SPORK_BCF_STATS[3].store(program_us as u32, Ordering::Relaxed);
     match result {
         Ok(copy) => {
             store.current = Some(copy);
+            advance();
             SPORK_BCF_STATS[0].fetch_add(1, Ordering::Relaxed);
             SPORK_BCF_STATS[4].store(copy.sequence, Ordering::Relaxed);
             log_info!(

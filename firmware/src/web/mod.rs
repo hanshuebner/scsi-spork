@@ -22,6 +22,7 @@
 
 mod console;
 mod dhcp;
+mod form;
 pub(crate) mod http;
 mod launch;
 pub(crate) mod mdns;
@@ -124,8 +125,17 @@ pub enum Job {
     ConfigDelete,
     /// Reloads settings and images as after a card insertion.
     Reload,
-    /// The board settings with their sources as JSON into the mailbox.
+    /// The board configuration's working copy, messages and model as
+    /// JSON into the mailbox (WEB-151).
     Board,
+    /// Applies the operations of the first `len` mailbox bytes to their
+    /// text and checks it (WEB-115, WEB-126).
+    BoardCheck { len: usize },
+    /// Saves the first `len` mailbox bytes as the board configuration
+    /// when its revision is `rev` (WEB-116, WEB-130).
+    BoardSave { len: usize, rev: u32 },
+    /// Restarts the device (WEB-134).
+    Restart,
 }
 
 /// Core 0's answer to a [`Job`].

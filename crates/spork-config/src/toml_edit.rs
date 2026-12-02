@@ -1,9 +1,13 @@
-//! Format-preserving edits of a TOML text (SCF-41) for keys with
-//! single-line values: setting a key changes the value on its line and
-//! keeps the comment behind it; a new key goes after the last key of its
-//! table, a new table to the end; removing a key removes its line. Every
-//! other line stays as it is. The board configuration (BCF-12, BCF-81)
-//! is edited this way.
+//! Format-preserving edits of a TOML text (SCF-41, WEB-115) for keys
+//! with single-line values: setting a key changes the value on its line
+//! and keeps the comment behind it; a new key goes after the last key of
+//! its table; a new `[device.<id>]` table goes before the first device
+//! table with a higher ID, else after the last device table, other new
+//! tables to the end. Removing a key removes its line with the comment
+//! lines directly above it, and the table header when no key or comment
+//! is left in the table. Every other line stays as it is. The board
+//! configuration (BCF-12, BCF-81) and the web interface's forms edit
+//! this way.
 //!
 //! The text is in a buffer of fixed capacity: `buf[..len]` holds it,
 //! the rest is room to grow.
@@ -234,6 +238,25 @@ pub fn set(
             }
         }
         None => {
+            let at = new_table_at(&buf[..len], table);
+            if at < len {
+                return splice(
+                    buf,
+                    len,
+                    at,
+                    at,
+                    &[
+                        b"[",
+                        table.as_bytes(),
+                        b"]\n",
+                        line[0],
+                        line[1],
+                        line[2],
+                        line[3],
+                        b"\n",
+                    ],
+                );
+            }
             let sep: &[u8] = match len {
                 0 => b"",
                 _ if buf[len - 1] != b'\n' => b"\n\n",
@@ -260,14 +283,140 @@ pub fn set(
     }
 }
 
-/// Removes every line of `table.key` from `buf[..len]`; the new length.
+/// The ID of a `device.<id>` table name.
+fn device_id(name: &[u8]) -> Option<u32> {
+    let id = name.strip_prefix(b"device.")?;
+    if id.is_empty() || id.len() > 3 || !id.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    Some(id.iter().fold(0, |n, d| n * 10 + u32::from(d - b'0')))
+}
+
+/// Where a new table `[table]` goes (WEB-115): for a device table before
+/// the first device table with a higher ID (and the comment lines
+/// directly above its header), else after the last device table; the
+/// text's length for the end.
+fn new_table_at(text: &[u8], table: &str) -> usize {
+    let Some(id) = device_id(table.as_bytes()) else {
+        return text.len();
+    };
+    let mut after_last_device: Option<usize> = None;
+    let mut in_device = false;
+    for l in lines(text) {
+        if let Some(name) = header(text, l) {
+            match device_id(name) {
+                Some(other) if other > id => return comments_above(text, l.start),
+                Some(_) => in_device = true,
+                None if in_device => {
+                    in_device = false;
+                    after_last_device = Some(comments_above(text, l.start));
+                }
+                None => {}
+            }
+        }
+    }
+    match after_last_device {
+        Some(at) if !in_device => at,
+        _ => text.len(),
+    }
+}
+
+/// The start of the comment lines directly above the line at `start`
+/// (no blank line between), or `start`.
+fn comments_above(text: &[u8], start: usize) -> usize {
+    let mut at = start;
+    while at > 0 {
+        let end = at - 1;
+        let mut s = end;
+        while s > 0 && text[s - 1] != b'\n' {
+            s -= 1;
+        }
+        let p = trim_start(text, s, end);
+        if text.get(p) != Some(&b'#') {
+            break;
+        }
+        at = s;
+    }
+    at
+}
+
+/// Whether the line holds nothing but blanks.
+fn is_blank(text: &[u8], l: Line) -> bool {
+    text[l.start..l.end]
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t'))
+}
+
+/// The header line of `[table]` and whether the table has a key or
+/// comment line.
+fn table_lines(text: &[u8], table: &[u8]) -> Option<(Line, bool)> {
+    let mut found: Option<(Line, bool)> = None;
+    for l in lines(text) {
+        if let Some(name) = header(text, l) {
+            if found.is_some() {
+                break;
+            }
+            if name == table {
+                found = Some((l, false));
+            }
+            continue;
+        }
+        let p = trim_start(text, l.start, l.end);
+        if text.get(p) == Some(&b'[') && text.get(p + 1) == Some(&b'[') && found.is_some() {
+            break;
+        }
+        if let Some((_, used)) = found.as_mut()
+            && !is_blank(text, l)
+        {
+            *used = true;
+        }
+    }
+    found
+}
+
+/// Removes every line of `table.key` from `buf[..len]` with the comment
+/// lines directly above each, and the header of `[table]` when no key
+/// or comment is left in it; the new length.
 pub fn unset(buf: &mut [u8], len: usize, table: &str, key: &str) -> usize {
     let f = find(&buf[..len], table, key);
+    if f.lines[0].is_none() {
+        return len;
+    }
     let mut len = len;
     for l in f.lines.iter().rev().flatten() {
-        len = splice(buf, len, l.start, l.next, &[]).expect("shrinks");
+        let start = comments_above(&buf[..len], l.start);
+        len = splice(buf, len, start, l.next, &[]).expect("shrinks");
+    }
+    if let Some((h, false)) = table_lines(&buf[..len], table.as_bytes()) {
+        len = splice(buf, len, h.start, h.next, &[]).expect("shrinks");
     }
     len
+}
+
+/// Removes `[table]`: its header, the comment lines directly above it
+/// and every line up to the next table's header and the comment lines
+/// directly above that one; the new length.
+pub fn remove_table(buf: &mut [u8], len: usize, table: &str) -> usize {
+    let text = &buf[..len];
+    let mut span: Option<(usize, usize)> = None;
+    for l in lines(text) {
+        let p = trim_start(text, l.start, l.end);
+        let is_header = text.get(p) == Some(&b'[');
+        match (span, is_header) {
+            (Some((start, _)), true) => {
+                span = Some((start, comments_above(text, l.start)));
+                break;
+            }
+            (None, true) if header(text, l) == Some(table.as_bytes()) => {
+                span = Some((comments_above(text, l.start), len));
+            }
+            _ => {}
+        }
+    }
+    match span {
+        Some((start, end)) => splice(buf, len, start, end.max(start), &[]).expect("shrinks"),
+        None => len,
+    }
 }
 
 #[cfg(test)]
@@ -381,6 +530,56 @@ mod tests {
             "[ramdisk]\nsize = 1\n"
         );
         assert_eq!(edit(t, |b, n| unset(b, n, "ramdisk", "type")), t);
+    }
+
+    #[test]
+    fn web_115_unset_removes_comments_above_and_empty_table() {
+        let t = "[system]\n# the preset\nsystem = \"mac\"\n\n[device.3]\n# disk\ntype = \"fixed\" # x\n";
+        assert_eq!(
+            edit(t, |b, n| unset(b, n, "system", "system")),
+            "\n[device.3]\n# disk\ntype = \"fixed\" # x\n"
+        );
+        assert_eq!(
+            edit(t, |b, n| unset(b, n, "device.3", "type")),
+            "[system]\n# the preset\nsystem = \"mac\"\n\n"
+        );
+        // A comment that is not directly above the key keeps the table.
+        let t = "[web]\n# keep\n\nusb = true\n";
+        assert_eq!(
+            edit(t, |b, n| unset(b, n, "web", "usb")),
+            "[web]\n# keep\n\n"
+        );
+    }
+
+    #[test]
+    fn web_115_new_device_table_in_id_order() {
+        let t = "[system]\ndebug = true\n\n[device.2]\ntype = \"cdrom\"\n\n# five\n[device.5]\ntype = \"tape\"\n\n[initiator]\nid = 7\n";
+        assert_eq!(
+            set_s(t, "device.3", "type", "\"fixed\""),
+            "[system]\ndebug = true\n\n[device.2]\ntype = \"cdrom\"\n\n[device.3]\ntype = \"fixed\"\n\n# five\n[device.5]\ntype = \"tape\"\n\n[initiator]\nid = 7\n"
+        );
+        assert_eq!(
+            set_s(t, "device.6", "type", "\"mo\""),
+            "[system]\ndebug = true\n\n[device.2]\ntype = \"cdrom\"\n\n# five\n[device.5]\ntype = \"tape\"\n\n[device.6]\ntype = \"mo\"\n\n[initiator]\nid = 7\n"
+        );
+        assert_eq!(
+            set_s("[system]\n", "device.0", "type", "\"mo\""),
+            "[system]\n\n[device.0]\ntype = \"mo\"\n"
+        );
+    }
+
+    #[test]
+    fn web_115_remove_table() {
+        let t = "[system]\ndebug = true\n\n# three\n[device.3]\ntype = \"fixed\"\n\n# five\n[device.5]\n";
+        assert_eq!(
+            edit(t, |b, n| remove_table(b, n, "device.3")),
+            "[system]\ndebug = true\n\n# five\n[device.5]\n"
+        );
+        assert_eq!(
+            edit(t, |b, n| remove_table(b, n, "device.5")),
+            "[system]\ndebug = true\n\n# three\n[device.3]\ntype = \"fixed\"\n\n"
+        );
+        assert_eq!(edit(t, |b, n| remove_table(b, n, "device.9")), t);
     }
 
     #[test]

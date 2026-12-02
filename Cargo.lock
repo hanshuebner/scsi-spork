@@ -1734,6 +1734,7 @@ name = "spork-config"
 version = "0.1.0"
 dependencies = [
  "defmt 1.2.0",
+ "flate2",
  "heapless",
  "spork-fuzz",
 ]

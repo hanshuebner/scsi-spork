@@ -69,20 +69,38 @@ pub enum ErrorKind {
 impl fmt::Display for ErrorKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
-            ErrorKind::ExpectedKey => "expected a key",
-            ErrorKind::ExpectedEquals => "expected `=` after the key",
-            ErrorKind::ExpectedValue => "expected a value",
-            ErrorKind::ExpectedNewline => "expected the end of the line",
-            ErrorKind::ExpectedBracket => "expected `]`",
-            ErrorKind::ExpectedComma => "expected `,` or the closing bracket",
-            ErrorKind::UnterminatedString => "unterminated string",
-            ErrorKind::InvalidEscape => "invalid escape sequence",
-            ErrorKind::ControlCharacter => "control character",
-            ErrorKind::InvalidNumber => "invalid number",
-            ErrorKind::IntegerOverflow => "integer out of range",
-            ErrorKind::InvalidValue => "invalid value",
-            ErrorKind::DateTime => "date and time values are not supported",
-            ErrorKind::TooDeep => "nested too deeply",
+            ErrorKind::ExpectedKey => {
+                crate::flash!("expected a key name (letters, digits, - and _) or a [table] header")
+            }
+            ErrorKind::ExpectedEquals => crate::flash!("expected \"=\" after the key name"),
+            ErrorKind::ExpectedValue => crate::flash!(
+                "expected a value after \"=\": a number, true, false, \"text\" or [a, list]"
+            ),
+            ErrorKind::ExpectedNewline => {
+                crate::flash!("expected the end of the line; each key goes on a line of its own")
+            }
+            ErrorKind::ExpectedBracket => crate::flash!("expected \"]\" to close the table name"),
+            ErrorKind::ExpectedComma => {
+                crate::flash!("expected \",\" between list items or the closing bracket")
+            }
+            ErrorKind::UnterminatedString => {
+                crate::flash!("the text has no closing quote on this line")
+            }
+            ErrorKind::InvalidEscape => crate::flash!(
+                "unknown escape after \\; write \\\\ for a backslash or use 'single quotes'"
+            ),
+            ErrorKind::ControlCharacter => crate::flash!("a control character is not allowed here"),
+            ErrorKind::InvalidNumber => {
+                crate::flash!("not a number; write numbers like 512 or 0x1F, and text in quotes")
+            }
+            ErrorKind::IntegerOverflow => crate::flash!("the number is too large"),
+            ErrorKind::InvalidValue => crate::flash!(
+                "not a value; write text in quotes (\"...\"), or true, false or a number"
+            ),
+            ErrorKind::DateTime => {
+                crate::flash!("dates and times are not supported; write them in quotes")
+            }
+            ErrorKind::TooDeep => crate::flash!("nested too deeply"),
         })
     }
 }

@@ -29,8 +29,16 @@ header .sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 #conn.ok::before { background: var(--ok); } #conn.bad::before { background: var(--bad); }
 nav { display: flex; border-top: 1px solid var(--line); }
 nav a { flex: 1; text-align: center; padding: 8px 6px; color: var(--muted); text-decoration: none;
-  border-bottom: 2px solid transparent; }
+  border-bottom: 2px solid transparent; white-space: nowrap; }
 nav a.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+nav a.off { opacity: .4; pointer-events: none; }
+nav a .n { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 9px;
+  background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; }
+/* Sub-tabs (WEB-64): a second row under the tab bar, sticky with it. */
+.subtabs { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 6px 10px; }
+.subtabs a { padding: 3px 12px; border-radius: 14px; color: var(--muted); text-decoration: none; font-size: 14px; }
+.subtabs a.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
+.subtabs .end { margin-left: auto; }
 main { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; transition: opacity .2s; }
 body.offline main { opacity: .45; }
 section { display: none; } section.on { display: block; }
@@ -74,11 +82,36 @@ button { font: inherit; padding: 5px 13px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
-#msg { min-height: 1.4em; }
+button.link { border: 0; background: none; color: var(--accent); padding: 0 2px; text-decoration: underline; font-size: 13px; }
 label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+/* Forms (WEB-100 to WEB-112). */
+.fhead { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
+.fhead h2 { margin: 0; }
+.fhead .state { font-size: 13px; }
+.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px 22px; }
+.fld { min-width: 0; }
+.fld > label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
+.fld .in { display: flex; gap: 6px; align-items: center; }
+.fld input[type=text], .fld input[type=password], .fld select { flex: 1; min-width: 0; font: inherit; font-size: 14px;
+  padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
+.fld input::placeholder { color: var(--muted); font-style: italic; }
+.fld.set input, .fld.set select { border-color: var(--accent); }
+.fld .help { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
+.fld .fmsg { font-size: 12.5px; margin-top: 2px; }
+.fld.err input, .fld.err select { border-color: var(--bad); }
+.fmsg .e, .msgs .e { color: var(--bad); } .fmsg .w, .msgs .w { color: var(--warn); }
+.msgs { margin: 0 0 12px; padding: 0; list-style: none; font-size: 13.5px; }
+.msgs li { padding: 2px 0; } .msgs a { cursor: pointer; }
+.switch { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; font-weight: 600; }
+.editor { display: grid; grid-template-columns: max-content minmax(0, 1fr); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.editor pre { margin: 0; padding: 12px 6px 12px 10px; text-align: right; color: var(--muted); background: var(--panel);
+  user-select: none; overflow: hidden; line-height: 1.45; }
+.editor pre b { color: var(--bad); }
+.editor textarea { border: 0; border-radius: 0; line-height: 1.45; white-space: pre; overflow: auto; }
 @media (max-width: 700px) {
   .top { padding: 0 16px; } main { padding: 12px 16px 32px; }
   #conn { margin-left: 0; width: 100%; }
+  nav a { padding: 8px 2px; font-size: 14px; }
   table.rows thead { display: none; }
   table.rows tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
   table.rows tr:last-child { border-bottom: 0; }
@@ -96,9 +129,15 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
   </header>
   <nav>
     <a href="#status" data-tab="status">Status</a>
+    <a href="#board" data-tab="board">Board<span class="n" id="nBoard" hidden></span></a>
+    <a href="#card" data-tab="card">SD card<span class="n" id="nCard" hidden></span></a>
     <a href="#log" data-tab="log">Log</a>
-    <a href="#config" data-tab="config">Configuration</a>
   </nav>
+  <div class="subtabs" id="sub-log" hidden>
+    <a href="#log/ram" data-sub="ram">RAM log</a>
+    <a href="#log/file" data-sub="file">log.txt</a>
+    <label class="chk end"><input type="checkbox" id="follow" checked> Follow new lines</label>
+  </div>
 </div></div>
 <main>
 <div id="notice" hidden></div>
@@ -116,39 +155,48 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
   <details class="card" id="details"><summary>Details</summary><dl id="diag"></dl></details>
 </section>
 
-<section id="log">
-  <div class="bar">
-    <button id="logRam">RAM log</button>
-    <button id="logFile">log.txt on the card</button>
-    <span class="grow"></span>
-    <label class="chk"><input type="checkbox" id="follow" checked> follow</label>
-    <button id="logReload">Refresh</button>
+<section id="board-tab">
+  <div class="card">
+    <div class="fhead">
+      <h2>Board</h2>
+      <span class="state" id="bState"></span>
+      <span class="grow" style="flex:1"></span>
+      <button class="link" id="bText">Edit as text</button>
+      <button id="bDiscard">Discard</button>
+      <button class="primary" id="bSave">Save</button>
+    </div>
+    <p class="note">Stored in this board's flash. Board settings stay when the SD card is changed.</p>
+    <div id="bResult"></div>
   </div>
-  <pre class="log" id="logText"></pre>
-  <p class="note" id="logNote"></p>
+  <ul class="msgs" id="bMsgs"></ul>
+  <div id="bForm"></div>
+  <div id="bTextView" hidden>
+    <div class="editor"><pre id="bGutter"></pre><textarea id="bTextArea" spellcheck="false" autocomplete="off"></textarea></div>
+    <p class="note">The board configuration in <span class="mono">spork-board.toml</span> syntax; passwords show as
+      <span class="mono">"********"</span> and keep their value unless replaced.</p>
+  </div>
 </section>
 
-<section id="config">
-  <div class="card" id="cfgBoard">
-    <h2>Board (stored on this board)</h2>
-    <table><tbody id="boardSettings"></tbody></table>
-    <p class="note">Change board settings on the USB console: <span class="mono">:set ramdisk.id 3</span> sets a
-    key, <span class="mono">:unset ramdisk.id</span> returns it to its default, <span class="mono">:board</span> lists them.</p>
-  </div>
+<section id="card-tab">
   <div class="card">
-    <h2>SD card (spork.toml)</h2>
-    <p class="warn" id="cfgNoCard" hidden>No SD card: the card configuration is stored on the card.</p>
-    <div class="bar">
-      <span id="cfgSrc"></span>
-      <span class="grow"></span>
+    <div class="fhead">
+      <h2>SD card</h2>
+      <span class="state" id="cfgSrc"></span>
+      <span class="grow" style="flex:1"></span>
       <button id="cfgShowIni" hidden>Show bluescsi.ini</button>
-      <button id="cfgRevert">Reload from card</button>
+      <button id="cfgRevert">Discard</button>
       <button id="cfgSave">Save</button>
       <button class="primary" id="cfgApply">Save and apply</button>
     </div>
-    <textarea id="cfgText" spellcheck="false" autocomplete="off"></textarea>
+    <p class="note">Stored on the SD card as <span class="mono">spork.toml</span>.</p>
     <p class="note" id="msg"></p>
   </div>
+  <textarea id="cfgText" spellcheck="false" autocomplete="off"></textarea>
+</section>
+
+<section id="log">
+  <pre class="log" id="logText"></pre>
+  <p class="note" id="logNote"></p>
 </section>
 </main>
 <script>
@@ -275,7 +323,7 @@ function boardRows(s) {
     const what = src === "spork.toml" ? '<span class="mono">spork.toml</span>'
       : src === "bluescsi.ini" ? '<span class="mono">bluescsi.ini</span> (converted)' : "built-in defaults";
     const m = s.load ? s.load.messages : 0;
-    rows.push(["Card configuration", what + (m ? ` <a class="warn" href="#log">⚠ ${plural(m, "message")}</a>` : ' <span class="ok">✓</span>')]);
+    rows.push(["Card configuration", `<a href="#card">${what}</a>` + (m ? ` <a class="warn" href="#log">⚠ ${plural(m, "message")}</a>` : ' <span class="ok">✓</span>')]);
   }
   const b = s.board;
   if (b) {
@@ -327,19 +375,221 @@ function diagRows(s) {
   rows.push(["State", `generation ${s.gen ?? "–"}, boot <span class="mono">${esc(s.boot)}</span>`]);
   return dl(rows);
 }
-// WEB-151 until the form exists: the board settings, read-only.
-function boardSettingRows(b) {
-  const rows = (b.settings || []).map((x) => `<tr><td class="mono">${esc(x.key)}</td>
-    <td class="mono">${x.value == null ? '<span class="dim">not set</span>' : esc(x.value)}</td>
-    <td>${badge(x.src, x.src === "card" ? x.line : null)}</td></tr>`);
-  return rows.join("") || '<tr><td class="dim">No board settings.</td></tr>';
+
+// ---- Forms from the schema (WEB-100 to WEB-112) ----
+// A TOML value text of the model as the form shows it: strings without
+// quotes, everything else as written.
+function plain(v) {
+  if (v == null) return "";
+  if (v[0] === '"') { try { return JSON.parse(v); } catch (e) { return v.slice(1, -1); } }
+  if (v[0] === "'") return v.slice(1, -1);
+  return v;
+}
+// The TOML value text of an input for an operation (WEB-115): strings in
+// quotes, names in lower case, sizes and durations with the unit typed.
+function tomlValue(f, raw) {
+  const s = String(raw).trim();
+  switch (f.ty) {
+    case "bool": return s === "true" ? "true" : "false";
+    case "int": case "id": return s;
+    case "name": return JSON.stringify(s.toLowerCase());
+    case "size": case "dur": case "sync": return /^\d+$/.test(s) ? s : JSON.stringify(s);
+    case "boolauto": return s === "true" || s === "false" ? s : JSON.stringify(s);
+    default: return JSON.stringify(s);
+  }
+}
+const quoted = (l) => l.map((n) => `"${n}"`).join(", ");
+// The input check while typing (WEB-125): an error text or "".
+function checkInput(f, raw, ids) {
+  const s = String(raw).trim();
+  if (s === "") return "";
+  const range = f.min != null ? ` from ${f.min} to ${f.max}` : "";
+  const inRange = (n) => f.min == null || (n >= f.min && n <= f.max);
+  switch (f.ty) {
+    case "int": {
+      if (!/^(-?\d+|0x[0-9a-f]+)$/i.test(s)) return `${f.l} must be a whole number${range}`;
+      const n = Number(s);
+      if (f.s === "b" && f.k === "block-size" && (n & (n - 1))) return "block size must be a power of two from 64 to 8192";
+      return inRange(n) ? "" : `${f.l} must be${range ? range.slice(1) : " in range"}`;
+    }
+    case "id": return /^\d+$/.test(s) && +s < ids ? "" : `SCSI ID must be from 0 to ${ids - 1}`;
+    case "str": return [...s].length <= f.max ? "" : `at most ${f.max} characters`;
+    case "host": return /^[A-Za-z0-9-]{1,32}$/.test(s) ? "" : "1 to 32 letters, digits or -";
+    case "ip": return /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(s) ? "" : "an IPv4 address like 10.83.0.1";
+    case "mac": return /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s) ? "" : "a MAC address like 02:12:34:56:78:9a";
+    case "size": {
+      const m = /^(\d+)\s*([KMG]?)$/i.exec(s);
+      if (!m) return 'a size in bytes, or with K, M or G like "64K"';
+      const n = +m[1] * {"": 1, k: 1024, m: 1048576, g: 1073741824}[m[2].toLowerCase()];
+      return f.u === "bytes" && !inRange(n) ? `${f.l} must be${range} bytes` : "";
+    }
+    case "dur":
+      if (s === "auto" && f.d === '"auto"') return "";
+      return /^\d+\s*(us|ms|s)?$/.test(s) ? "" : `a number of ${f.u}, or with a unit like "400us", "1ms", "2s"`;
+    case "sync": return /^\d+$/.test(s) && +s < 256 || ["async", "fast-5", "fast-10", "fast-20"].includes(s) ? "" : 'MB/s, or "async", "fast-5", "fast-10", "fast-20"';
+  }
+  return "";
+}
+// Byte-wise change of a text (WEB-115): the firmware's splice is in UTF-8
+// bytes of the text it was sent.
+const enc = new TextEncoder(), dec = new TextDecoder();
+function applySplice(text, sp) {
+  if (!sp) return text;
+  const b = enc.encode(text), r = enc.encode(sp[2]);
+  const out = new Uint8Array(sp[0] + r.length + b.length - sp[1]);
+  out.set(b.subarray(0, sp[0]), 0); out.set(r, sp[0]); out.set(b.subarray(sp[1]), sp[0] + r.length);
+  return dec.decode(out);
+}
+const SRC = {default: "built-in default", board: "board", card: "from the SD card"};
+// One field: label, input, source of the effective value, help, messages.
+function fieldHtml(f, m, opt) {
+  const id = "f-" + opt.prefix + f.t + "-" + f.k;
+  const set = m && m.v != null;
+  const eff = m ? plain(m.e) : "";
+  let ph = m && m.src === "card" ? `overridden by ${m.cf || "spork.toml"} line ${m.cl}`
+    : m && m.src === "default" ? (eff ? eff + " (built-in default)" : "not set") : "";
+  const val = set ? plain(m.v) : "";
+  let input;
+  const dis = opt.disabled ? " disabled" : "";
+  if (f.sec) {
+    // WEB-111: write-only; the page never sees a stored password.
+    const pending = opt.secrets && opt.secrets[f.t + "." + f.k] != null;
+    const state = pending ? "new password, not saved yet" : set ? "set" : "not set";
+    input = `<span class="dim">${state}</span>` + (opt.disabled ? "" : opt.editing && opt.editing[f.t + "." + f.k]
+      ? `<input type="password" id="${id}" data-f="${esc(f.t + "." + f.k)}" value="${esc((opt.secrets || {})[f.t + "." + f.k] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false"><button class="link" data-show="${id}">show</button>`
+      : `<button class="link" data-change="${esc(f.t + "." + f.k)}">${set || pending ? "change" : "set"}</button>`) +
+      (set && !opt.disabled ? `<button class="link" data-clear="${esc(f.t + "." + f.k)}">clear</button>` : "");
+  } else if (f.ty === "bool") {
+    const on = (set ? plain(m.v) : eff) === "true";
+    input = `<label class="chk"><input type="checkbox" id="${id}" data-f="${esc(f.t + "." + f.k)}"${on ? " checked" : ""}${dis}> ${on ? "on" : "off"}</label>`;
+  } else if (f.ty === "name" || f.ty === "id") {
+    const names = f.ty === "id" ? [...Array(opt.ids).keys()].map(String) : (opt.lists[f.n] || []);
+    const cur = set ? plain(m.v) : "";
+    const marks = opt.marks || {};
+    input = `<select id="${id}" data-f="${esc(f.t + "." + f.k)}"${dis}><option value="">${esc(set ? "default" : ph || "default")}</option>` +
+      names.map((n) => `<option${n === cur ? " selected" : ""} value="${esc(n)}">${esc(n)}${marks[n] ? " (" + esc(marks[n]) + ")" : ""}</option>`).join("") + "</select>";
+  } else {
+    input = `<input type="text" id="${id}" data-f="${esc(f.t + "." + f.k)}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"${dis}>` +
+      (f.u && f.u !== "bytes" ? `<span class="dim">${esc(f.u)}</span>` : "");
+  }
+  const reset = set && !opt.disabled && !f.sec ? `<button class="link" data-unset="${esc(f.t + "." + f.k)}" title="Remove the key; the default applies">reset</button>` : "";
+  const src = m ? (m.src === "card" ? `<span class="badge card">card line ${m.cl}</span>` : set ? `<span class="badge board">set</span>` : `<span class="badge">${esc(SRC[m.src] || m.src)}</span>`) : "";
+  const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
+  return `<div class="fld${set ? " set" : ""}${(opt.msgs || []).some((x) => x.sev === "e") ? " err" : ""}" data-k="${esc(f.t + "." + f.k)}">
+    <label for="${id}">${esc(f.l)}${src}</label><div class="in">${input}${reset}</div>
+    <div class="help">${esc(f.h)}</div><div class="fmsg">${msgs}</div></div>`;
+}
+
+// The board's sections (WEB-103, WEB-150 to WEB-153).
+const BOARD_SECTIONS = [
+  ["ramdisk", "RAM disk", (f) => f.t === "ramdisk"],
+  ["passthrough", "SD card passthrough", (f) => f.t === "passthrough"],
+  ["web", "Web interface", (f) => f.t === "web"],
+  ["wifi", "WiFi", (f) => f.t === "wifi"],
+  ["board", "Board", (f) => f.t === "board"],
+  ["system", "System and LED", (f) => f.s === "bd"],
+];
+const boardFields = (schema) => schema.fields.filter((f) => f.s === "b" || f.s === "bd")
+  .map((f) => f.s === "bd" ? Object.assign({}, f, {t: "system"}) : f);
+// Messages per key and those without a field (WEB-127).
+function splitMessages(msgs, known) {
+  const per = {}, loose = [];
+  for (const m of msgs || []) {
+    const k = m.t + "." + m.k;
+    if (m.k && known.has(k)) (per[k] = per[k] || []).push(m); else loose.push(m);
+  }
+  return {per, loose};
+}
+// IDs the card uses, for the RAM disk's ID list (WEB-150).
+function usedIds(status) {
+  const marks = {};
+  for (const t of (status && status.targets) || []) if (t.medium && t.medium.kind !== "ram") marks[t.id] = "used by the SD card";
+  return marks;
+}
+function renderBoardForm(schema, b, status) {
+  const fields = boardFields(schema);
+  const model = Object.fromEntries((b.model || []).map((m) => [m.k, m]));
+  const {per} = splitMessages(b.messages, new Set(fields.map((f) => f.t + "." + f.k)));
+  const ids = (b.hw && b.hw.ids) || 8;
+  const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing};
+  const html = [];
+  for (const [sec, title, pick] of BOARD_SECTIONS) {
+    const fs = fields.filter(pick);
+    let head = "", disabled = false, note = "";
+    if (sec === "ramdisk") {
+      const on = model["ramdisk.id"] && model["ramdisk.id"].v != null;
+      const wifi = model["wifi.ssid"] && model["wifi.ssid"].v != null;
+      disabled = !!(b.hw && b.hw.shared_ram && wifi);
+      head = `<div class="switch"><label class="chk"><input type="checkbox" data-switch="ramdisk"${on ? " checked" : ""}${disabled ? " disabled" : ""}> RAM disk on</label></div>`;
+      if (disabled) note = '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
+      note += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off. It works without an SD card.</p>`;
+    }
+    if (sec === "wifi") note = `<p class="note">${wifiState(status && status.wifi, model)}</p>`;
+    if (sec === "passthrough") {
+      const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
+      note = imgs ? `<p class="note">${imgs}</p>` : "";
+    }
+    const one = (f) => fieldHtml(f, model[f.t + "." + f.k], Object.assign({}, base, {
+      msgs: per[f.t + "." + f.k], disabled,
+      marks: sec === "ramdisk" && f.k === "id" ? usedIds(status) : null,
+    }));
+    const basic = fs.filter((f) => !f.adv).map(one).join(""), adv = fs.filter((f) => f.adv).map(one).join("");
+    html.push(`<div class="card" id="b-${sec}"><h2>${esc(title)}</h2>${head}${note}<div class="fields">${basic}</div>` +
+      (adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : "") + "</div>");
+  }
+  html.push(`<div class="card"><h2>Import, export and reset</h2>
+    <p><button id="bDownload">Download spork-board.toml</button></p>
+    <p class="note">The download leaves out passwords. Export to and import from the SD card and the reset to factory
+    defaults are on the USB console: <span class="mono">:export</span>, <span class="mono">:import</span>,
+    <span class="mono">:reset-board</span>.</p></div>`);
+  return html.join("");
+}
+// The WiFi link's live state (WEB-80).
+const WHYS = ["network not found", "wrong password, or the security setting does not match the network",
+  "connection failed", "no answer from the network; check the security setting"];
+function wifiState(w, model) {
+  const ssid = model["wifi.ssid"] && model["wifi.ssid"].v != null ? plain(model["wifi.ssid"].v) : "";
+  const pw = model["web.password"] && model["web.password"].v != null;
+  if (!w || !w.state) {
+    if (!ssid) return "WiFi is off: no network set.";
+    if (!pw) return "WiFi is off: the web interface over WiFi needs a web password (Web interface section).";
+    if (model["ramdisk.id"] && model["ramdisk.id"].v != null) return "WiFi is off: the RAM disk holds the buffer WiFi needs.";
+    return "WiFi is off; saved changes take effect after a restart.";
+  }
+  if (w.state === 1) return `Joining “${esc(ssid)}”…`;
+  if (w.state === 2) return w.ip && w.ip !== "0.0.0.0" ? `<span class="ok">Joined</span> “${esc(ssid)}”, address <span class="mono">${esc(w.ip)}</span>` +
+    ` · <a href="http://${esc(w.ip)}/">http://${esc(w.ip)}/</a>` : `Joined “${esc(ssid)}”, waiting for an address (DHCP)…`;
+  return `<span class="warn">Not connected</span>: ${esc(WHYS[w.why] || "joining failed")}; the board tries again.`;
+}
+// Keys whose value differs between two models (WEB-117).
+function changedKeys(a, b) {
+  const va = Object.fromEntries((a || []).map((m) => [m.k, m.v]));
+  return (b || []).filter((m) => va[m.k] !== m.v).map((m) => m.k);
+}
+// The changed keys grouped by apply class (WEB-131).
+function applyGroups(schema, keys) {
+  const g = {apply: [], neg: [], restart: []};
+  for (const k of keys) {
+    const [t, key] = [k.slice(0, k.indexOf(".")), k.slice(k.indexOf(".") + 1)];
+    const f = schema.fields.find((f) => f.k === key && (f.t === t || (t === "system" && f.s === "bd")) && f.s !== "c");
+    g[(f && f.a) || "apply"].push(k);
+  }
+  return g;
+}
+const messageList = (msgs, textView) => (msgs || []).map((m) =>
+  `<li class="${m.sev}">${textView && m.line ? `<a data-line="${m.line}" data-col="${m.col}">${esc(m.m)}</a>` : esc(m.m)}</li>`).join("");
+// Line numbers with the lines that have messages marked (WEB-121).
+function gutter(text, msgs) {
+  const bad = new Set((msgs || []).map((m) => m.line));
+  const n = text.split("\n").length;
+  return [...Array(n).keys()].map((i) => bad.has(i + 1) ? `<b>${i + 1}</b>` : String(i + 1)).join("\n");
 }
 
 // ---- Page ----
 const $ = (id) => document.getElementById(id);
-let tab = "status", status = null, bootSeen = null, gen = null, busy = false;
-let connected = false, lastOk = null, downSince = null, base = "", deviceIp = null;
-let logMode = "ram", logPos = 0, cfgLoaded = false, cfg = null, cfgDirty = false;
+let tab = "status", logSub = "ram", status = null, bootSeen = null, gen = null, busy = false;
+let connected = false, lastOk = null, misses = 0, base = "", deviceIp = null;
+let logPos = 0, cfgLoaded = false, cfg = null, cfgDirty = false, schema = null;
 
 // Every request ends after `ms` (WEB-62): a request on a link that is gone
 // gets no answer and no error otherwise.
@@ -354,38 +604,44 @@ async function api(path, opts, ms, ctl) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const hhmmss = (d) => d.toTimeString().slice(0, 8);
 
-// Connection state (WEB-62). A failed request is retried at once; the
-// page dims only when the device stays unreachable for 3 s. While it is
-// unreachable, requests alternate between the page's own host name and
-// the device's address, for a name that no longer resolves.
-const DOWN_MS = 3000;
+// Connection state (WEB-62): a heartbeat every second; two misses in a
+// row show "reconnecting…". While the device is unreachable, requests
+// alternate between the page's host name and the device's address.
 function online(boot) {
   if (bootSeen && boot && boot !== bootSeen) restarted();
   if (boot) bootSeen = boot;
-  lastOk = new Date(); downSince = null;
-  if (!connected) { connected = true; document.body.classList.remove("offline"); }
+  lastOk = new Date(); misses = 0;
+  if (!connected) { connected = true; document.body.classList.remove("offline"); if (bootSeen) reconnected(); }
   showConn();
 }
 function fail() {
-  if (downSince == null) { downSince = Date.now(); setTimeout(showConn, DOWN_MS + 50); }
-  if (deviceIp && location.hostname !== deviceIp) base = base ? "" : "http://" + deviceIp;
+  misses++;
+  if (deviceIp && location.hostname !== deviceIp && misses >= 2) base = base ? "" : "http://" + deviceIp;
+  if (misses >= 2 && connected) { connected = false; document.body.classList.add("offline"); }
   showConn();
 }
-function down() { return downSince != null && Date.now() - downSince >= DOWN_MS; }
 function showConn() {
-  if (down() || (!connected && downSince != null)) { connected = false; document.body.classList.add("offline"); }
   const c = $("conn");
   if (connected) { c.className = "ok"; c.textContent = "connected"; return; }
   c.className = "bad";
-  c.textContent = lastOk ? `reconnecting… (last update ${hhmmss(lastOk)})` : "connecting…";
+  c.textContent = restarting ? "restarting…" : lastOk ? `reconnecting… (last update ${hhmmss(lastOk)})` : "connecting…";
 }
+let restarting = false;
+function heartbeat() {
+  setInterval(async () => {
+    if (navigator.onLine === false) { fail(); return; }
+    try { const j = await api("/api/ping", null, 1500); online(j.boot); } catch (e) { fail(); }
+  }, 1000);
+}
+function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
-  gen = null; logPos = 0;
+  gen = null; logPos = 0; restarting = false;
   $("notice").innerHTML = `<div><span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span><button id="noticeOk">OK</button></div>`;
   $("notice").hidden = false;
   $("noticeOk").onclick = () => { $("notice").hidden = true; };
   if (tab === "log") loadLog(true);
   if (cfgLoaded && !cfgDirty) loadConfig();
+  if (!boardDirty()) loadBoard();
 }
 
 // Status.
@@ -399,6 +655,7 @@ async function loadStatus() {
   renderStatus(s);
   cardChanged(before, s);
 }
+const hasCard = () => !status || !!(status.card && status.card.present);
 function renderStatus(s) {
   const n = s.network || {};
   $("hdr").textContent = `${n.unique_name || ""} · firmware ${s.firmware ? s.firmware.version : "?"}`;
@@ -407,22 +664,34 @@ function renderStatus(s) {
   $("noimg").innerHTML = noImagesPanel(s);
   $("devs").innerHTML = deviceRows(s);
   $("diag").innerHTML = diagRows(s);
-  $("logFile").disabled = !(s.card && s.card.present);
-  $("cfgNoCard").hidden = !!(s.card && s.card.present);
+  document.querySelector('nav a[data-tab="card"]').classList.toggle("off", !hasCard());
   cfgButtons();
 }
-// WEB-75: insertion reloads configuration and log; edits are kept.
+// WEB-75: without a card the SD card tab cannot be selected; its edits
+// stay in the page and are offered again when a card returns.
 function cardChanged(before, s) {
   const was = before && before.card && before.card.present, is = s.card && s.card.present;
   if (!before || was === is) return;
-  if (is && cfgDirty) setMsg("A card was inserted. Your edits are kept; “Reload from card” shows the card's file.", "warn");
-  else if (is && (cfgLoaded || tab === "config")) loadConfig();
-  if (tab === "log" && logMode === "file") loadLog(true);
+  if (!is) {
+    if (tab === "card") {
+      location.hash = "#status";
+      note("SD card removed" + (cfgDirty ? "; your unsaved edits of the SD card tab are kept." : "."));
+    }
+  } else {
+    if (cfgDirty) note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's file.");
+    else if (cfgLoaded) loadConfig();
+  }
+  if (tab === "log" && logSub === "file") loadLog(true);
+}
+function note(t) {
+  $("notice").innerHTML = `<div><span>${esc(t)}</span><button id="noticeOk">OK</button></div>`;
+  $("notice").hidden = false;
+  $("noticeOk").onclick = () => { $("notice").hidden = true; };
 }
 
 // Live updates (WEB-71 to WEB-73): one event request at a time; when the
 // firmware has no place for it, the status is polled every 2 s.
-const watchLog = () => tab === "log" && logMode === "ram";
+const watchLog = () => tab === "log" && logSub === "ram" && $("follow").checked;
 let evCtl = null;
 // What the page watches changed: the waiting request starts over.
 function rewatch() { if (evCtl) { evCtl.kicked = true; evCtl.abort(); } }
@@ -440,7 +709,7 @@ async function events() {
       if (busy) { await sleep(2000); continue; }
       if (ev.gen !== gen) {
         await loadStatus();
-        if (tab === "config") loadBoard();
+        if (tab === "board" && !boardDirty()) loadBoard();
       }
       if (watchLog() && ev.log > logPos) await loadLog(false);
     } catch (e) {
@@ -448,71 +717,236 @@ async function events() {
       evCtl = null;
       if (kicked) continue;
       fail();
-      await sleep(down() ? 2000 : 300);
+      await sleep(connected ? 300 : 2000);
       gen = null;
     }
   }
 }
-// WEB-76: activity counters every 2 s while the Status tab is visible.
-function activityTimer() {
+// WEB-76: activity counters every 2 s while the Status tab is visible;
+// WEB-65: log.txt every 5 s while followed.
+function timers() {
   setInterval(() => {
     if (tab === "status" && connected && !busy && document.visibilityState === "visible") loadStatus().catch(fail);
   }, 2000);
+  setInterval(() => {
+    if (tab === "log" && logSub === "file" && $("follow").checked && connected && document.visibilityState === "visible") loadLog(false);
+  }, 5000);
 }
 
-// Tabs (WEB-61); `#board` is the board section of the Configuration tab.
-function show(t) {
-  const section = t === "board" ? "config" : ["status", "log", "config"].includes(t) ? t : "status";
-  tab = section;
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === section));
-  document.querySelectorAll("section").forEach((s) => s.classList.toggle("on", s.id === section));
-  if (section === "log") loadLog(true);
-  if (section === "config") { loadBoard(); if (!cfgLoaded) loadConfig(); }
-  if (t === "board") $("cfgBoard").scrollIntoView({block: "start"});
-  if (section === "status" && connected) loadStatus().catch(fail);
-  rewatch();
+// Tabs (WEB-60, WEB-61) and sub-tabs (WEB-64).
+const SECTION = {status: "status", board: "board-tab", card: "card-tab", log: "log"};
+function show(hash) {
+  let [t, sub] = hash.split("/");
+  if (t === "config") t = "card";
+  if (!SECTION[t]) t = "status";
+  if (t === "card" && !hasCard()) { t = "status"; if (location.hash !== "#status") history.replaceState(null, "", "#status"); }
+  const again = t === tab && t === "log" && (sub || "ram") === logSub;
+  tab = t;
+  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === t));
+  document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === SECTION[t]));
+  $("sub-log").hidden = t !== "log";
+  if (t === "log") {
+    logSub = sub === "file" ? "file" : "ram";
+    document.querySelectorAll("#sub-log a").forEach((a) => a.classList.toggle("on", a.dataset.sub === logSub));
+    loadLog(true);
+  }
+  if (t === "board") { loadSchema().then(() => { if (!board || !boardDirty()) loadBoard(); else renderBoard(); }); }
+  if (t === "card" && !cfgLoaded) loadConfig();
+  if (t === "status" && connected) loadStatus().catch(fail);
+  if (!again) rewatch();
 }
+async function loadSchema() {
+  if (schema) return;
+  const j = await api("/api/config/schema");
+  if (!j.error) schema = j;
+}
+
+// ---- Board tab (WEB-150 to WEB-153) ----
+let board = null, boardSaved = null, boardText = false, bOps = [], bTimer = null, bBusy = Promise.resolve();
+// New passwords stay in the page until saved: each check and the save
+// send them as operations, and the board's answers hide them (WEB-111).
+let bSecrets = {}, bEditing = {};
+const secretOps = () => Object.entries(bSecrets).map(([k, v]) => `set ${k.replace(".", " ")} ${JSON.stringify(v)}`);
+const boardDirty = () => !!board && !!boardSaved && (board.text !== boardSaved.text || bOps.length > 0 || Object.keys(bSecrets).length > 0);
 async function loadBoard() {
   try {
     const b = await api("/api/board");
-    if (!b.error) $("boardSettings").innerHTML = boardSettingRows(b);
+    if (b.error) { $("bState").textContent = b.error; return; }
+    board = b; boardSaved = b; bOps = []; bSecrets = {}; bEditing = {};
+    $("bResult").innerHTML = "";
+    renderBoard();
   } catch (e) { fail(); }
 }
+function boardCount() {
+  if (!board || !boardSaved) return 0;
+  const keys = new Set(changedKeys(boardSaved.model, board.model).concat(Object.keys(bSecrets)));
+  return keys.size || (board.text !== boardSaved.text ? 1 : 0);
+}
+function renderBoard() {
+  if (!board || !schema) return;
+  const n = boardCount();
+  $("nBoard").hidden = !n; $("nBoard").textContent = n;
+  const errs = board.errors || 0;
+  $("bState").innerHTML = (n ? `<span class="warn">${plural(n, "unsaved change")}</span>` : '<span class="ok">saved</span>') +
+    (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "") +
+    ` · <span class="dim">save ${board.saves}</span>`;
+  $("bSave").disabled = !n || errs > 0;
+  $("bDiscard").disabled = !n;
+  $("bText").textContent = boardText ? "Back to the form" : "Edit as text";
+  $("bForm").hidden = boardText; $("bTextView").hidden = !boardText;
+  const fields = boardFields(schema);
+  const {loose} = splitMessages(board.messages, new Set(fields.map((f) => f.t + "." + f.k)));
+  $("bMsgs").innerHTML = messageList(boardText ? board.messages : loose, boardText);
+  if (boardText) {
+    const ta = $("bTextArea");
+    if (document.activeElement !== ta) ta.value = board.text;
+    $("bGutter").textContent = "";
+    $("bGutter").innerHTML = gutter(ta.value, board.messages);
+  } else {
+    const focus = document.activeElement && document.activeElement.id;
+    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing}), status);
+    if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.setSelectionRange && el.type !== "checkbox") el.setSelectionRange(el.value.length, el.value.length); }
+  }
+}
+// Sends the waiting operations, or the text alone, to be applied and
+// checked (WEB-115, WEB-126); at most every 400 ms while typing.
+function boardEdit(op) {
+  if (op) bOps.push(op);
+  clearTimeout(bTimer);
+  bTimer = setTimeout(() => { bBusy = bBusy.then(boardCheck); }, op ? 50 : 400);
+  $("bState").innerHTML = '<span class="dim">checking…</span>';
+}
+async function boardCheck() {
+  const ops = bOps.splice(0);
+  const text = boardText ? $("bTextArea").value : board.text;
+  try {
+    const j = await api("/api/board/check", {method: "POST", body: ops.concat(secretOps()).join("\n") + "\n\n" + text}, 10000);
+    if (j.error) { $("bState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
+    j.text = applySplice(text, j.splice);
+    board = j;
+    renderBoard();
+  } catch (e) { bOps.unshift(...ops); fail(); }
+}
+function boardInput(el, now) {
+  const [t, k] = [el.dataset.f.slice(0, el.dataset.f.indexOf(".")), el.dataset.f.slice(el.dataset.f.indexOf(".") + 1)];
+  const f = boardFields(schema).find((f) => f.t === t && f.k === k);
+  const raw = el.type === "checkbox" ? String(el.checked) : el.value;
+  const box = el.closest(".fld");
+  const err = el.type === "checkbox" ? "" : checkInput(f, raw, board.hw.ids);
+  box.querySelector(".fmsg").innerHTML = err ? `<div class="e">${esc(err)}</div>` : "";
+  box.classList.toggle("err", !!err);
+  if (err) return;
+  if (!now) { clearTimeout(el._t); el._t = setTimeout(() => boardInput(el, true), 400); return; }
+  if (f.sec) {
+    if (raw === "") delete bSecrets[t + "." + k]; else bSecrets[t + "." + k] = raw;
+    boardEdit();
+    return;
+  }
+  boardEdit(raw.trim() === "" ? `unset ${t} ${k}` : `set ${t} ${k} ${tomlValue(f, raw)}`);
+}
+async function boardSave() {
+  await bBusy;
+  if (board.errors) return;
+  const keys = [...new Set(changedKeys(boardSaved.model, board.model).concat(Object.keys(bSecrets)))];
+  const g = applyGroups(schema, keys);
+  $("bSave").disabled = true;
+  $("bResult").innerHTML = '<p class="note">Saving…</p>';
+  try {
+    const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: secretOps().join("\n") + "\n\n" + board.text}, 15000);
+    if (j.conflict) {
+      $("bResult").innerHTML = '<p class="warn">The board configuration was changed meanwhile (console or another page). <button id="bReload">Load it</button> Your edits are discarded then.</p>';
+      $("bReload").onclick = loadBoard; renderBoard(); return;
+    }
+    if (j.error) { $("bResult").innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; if (j.messages) { board.messages = j.messages; board.errors = j.errors; } renderBoard(); return; }
+    const out = [];
+    if (g.apply.length) out.push(`<span class="ok">Applied</span>: ${esc(g.apply.join(", "))}.`);
+    if (g.neg.length) out.push(`${esc(g.neg.join(", "))}: takes effect when the host negotiates again, usually after its next bus reset.`);
+    if (g.restart.length) out.push(`<span class="warn">Restart needed</span> for ${esc(g.restart.join(", "))}. <button id="bRestart">Restart</button>`);
+    await loadBoard();
+    $("bResult").innerHTML = `<p class="note">Saved (save ${j.saves}). ${out.join(" ")}</p>`;
+    if ($("bRestart")) $("bRestart").onclick = restart;
+  } catch (e) { fail(); $("bResult").innerHTML = '<p class="bad">Not connected; the change may not be saved.</p>'; renderBoard(); }
+}
+// WEB-134: restart once the bus is free; the page reconnects by itself.
+async function restart() {
+  if (!confirm("Restart the device? Hosts lose their SCSI devices until it is back.")) return;
+  restarting = true; showConn();
+  try { await api("/api/restart", {method: "POST"}, 3000); } catch (e) { /* the device is going away */ }
+}
+function boardDownload() {
+  const text = board.text.split("\n").filter((l) => !/^\s*password\s*=/.test(l)).join("\n");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"}));
+  a.download = "spork-board.toml"; a.click();
+}
+function boardEvents() {
+  const form = $("bForm");
+  form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") boardInput(e.target, false); });
+  form.addEventListener("change", (e) => {
+    const el = e.target;
+    if (el.dataset.switch === "ramdisk") {
+      if (el.checked) { const used = usedIds(status); const id = [...Array(board.hw.ids).keys()].find((i) => !used[i]) ?? 0; boardEdit(`set ramdisk id ${id}`); }
+      else boardEdit("unset ramdisk id");
+      return;
+    }
+    if (el.dataset.f === "passthrough.enabled" && el.checked &&
+        !confirm("A card without image files will be presented to the host as one disk. The host can then overwrite everything on the card.")) {
+      el.checked = false; return;
+    }
+    if (el.dataset.f && (el.type === "checkbox" || el.tagName === "SELECT")) boardInput(el, true);
+  });
+  form.addEventListener("click", (e) => {
+    const u = e.target.dataset.unset, s = e.target.dataset.show, c = e.target.dataset.change, x = e.target.dataset.clear;
+    if (c) { bEditing[c] = true; renderBoard(); const el = document.querySelector(`input[data-f="${c}"]`); if (el) el.focus(); }
+    if (x && confirm("Clear this password?")) { delete bSecrets[x]; delete bEditing[x]; const i = x.indexOf("."); boardEdit(`unset ${x.slice(0, i)} ${x.slice(i + 1)}`); }
+    if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+    if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
+    if (e.target.id === "bDownload") boardDownload();
+  });
+  $("bText").onclick = () => { boardText = !boardText; if (!boardText) boardEdit(); renderBoard(); };
+  $("bTextArea").oninput = () => { $("bGutter").innerHTML = gutter($("bTextArea").value, board.messages); boardEdit(); };
+  $("bTextArea").onscroll = () => { $("bGutter").scrollTop = $("bTextArea").scrollTop; };
+  $("bMsgs").onclick = (e) => {
+    const l = e.target.dataset.line;
+    if (!l) return;
+    const ta = $("bTextArea"), lines = ta.value.split("\n");
+    const at = lines.slice(0, l - 1).join("\n").length + (l > 1 ? 1 : 0) + Math.max(0, (e.target.dataset.col || 1) - 1);
+    ta.focus(); ta.setSelectionRange(at, at);
+  };
+  $("bSave").onclick = boardSave;
+  $("bDiscard").onclick = () => { if (confirm("Discard your board changes?")) loadBoard(); };
+}
 
-// Log: one read at a time, each from where the last ended.
+// Log (WEB-65): one read at a time, each from where the last ended.
 let logChain = Promise.resolve();
 function loadLog(fresh) {
   logChain = logChain.then(() => readLog(fresh));
   return logChain;
 }
 async function readLog(fresh) {
-  $("logRam").classList.toggle("primary", logMode === "ram");
-  $("logFile").classList.toggle("primary", logMode === "file");
   const pre = $("logText");
-  const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
   try {
-    if (logMode === "ram") {
+    if (logSub === "ram") {
       if (fresh) { logPos = 0; pre.textContent = ""; }
       const j = await api("/api/log?from=" + logPos);
       if (j.error) { $("logNote").textContent = j.error; return; }
       if (j.start > logPos && logPos) pre.textContent += `\n[… ${j.start - logPos} bytes dropped …]\n`;
       pre.textContent += j.text;
       logPos = j.end;
-      $("logNote").textContent = "The last 16 KiB of the log in RAM; new lines appear as they are written.";
+      $("logNote").textContent = "The last 16 KiB of the log in RAM.";
     } else {
-      if (status && !(status.card && status.card.present)) {
-        pre.textContent = ""; $("logNote").textContent = "log.txt needs an SD card."; return;
-      }
+      if (!hasCard()) { pre.textContent = ""; $("logNote").textContent = "log.txt needs an SD card."; return; }
       const j = await api("/api/logfile");
       if (j.error) { pre.textContent = ""; $("logNote").textContent = j.error; return; }
-      pre.textContent = (j.offset ? "[… " + j.offset + " earlier bytes …]\n" : "") + j.text;
+      const t = (j.offset ? "[… " + j.offset + " earlier bytes …]\n" : "") + j.text;
+      if (t !== pre.textContent) pre.textContent = t;
       $("logNote").textContent = `log.txt, ${bytes(j.size)}; showing the last ${bytes(j.text.length)}.`;
     }
   } catch (e) { fail(); return; }
-  if ((fresh || atEnd) && $("follow").checked) pre.scrollTop = pre.scrollHeight;
+  if ($("follow").checked) pre.scrollTop = pre.scrollHeight;
 }
 
-// Configuration.
+// ---- SD card tab ----
 const TEMPLATE = `# spork.toml: scsi-spork configuration (SD card root).
 # With this file present, bluescsi.ini is ignored.
 
@@ -520,19 +954,19 @@ const TEMPLATE = `# spork.toml: scsi-spork configuration (SD card root).
 
 [device.4]
 `;
-const hasCard = () => !status || (status.card && status.card.present);
 function cfgButtons() {
   const off = !hasCard();
   ["cfgSave", "cfgApply", "cfgRevert"].forEach((b) => { $(b).disabled = off; });
+  $("nCard").hidden = !cfgDirty; $("nCard").textContent = cfgDirty ? 1 : "";
 }
 function setMsg(t, cls) { $("msg").className = "note " + (cls || ""); $("msg").textContent = t; }
 async function loadConfig(file) {
-  if (!hasCard()) { cfgButtons(); if (!cfgLoaded) setMsg(""); return; }
+  if (!hasCard()) { cfgButtons(); return; }
   setMsg("Reading from the card…");
   let j;
   try { j = await api("/api/config" + (file ? "?file=" + file : "")); } catch (e) { fail(); setMsg("Not connected.", "bad"); return; }
   if (j.error) { setMsg(j.error, "bad"); return; }
-  cfg = j; cfgLoaded = true; cfgDirty = false;
+  cfg = j; cfgLoaded = true; cfgDirty = false; cfgButtons();
   const cfgText = $("cfgText");
   const src = `Active: <span class="mono">${esc(j.source)}</span>`;
   if (j.file === "bluescsi.ini") {
@@ -552,7 +986,7 @@ async function loadConfig(file) {
 function newToml() {
   $("cfgSrc").innerHTML = `Active: <span class="mono">${esc(cfg.source)}</span> · new <span class="mono">spork.toml</span>`;
   const cfgText = $("cfgText");
-  cfgText.readOnly = false; cfgText.value = TEMPLATE; cfgDirty = true;
+  cfgText.readOnly = false; cfgText.value = TEMPLATE; cfgDirty = true; cfgButtons();
   $("cfgShowIni").hidden = !cfg.ini; $("cfgShowIni").textContent = "Show bluescsi.ini";
   $("cfgShowIni").onclick = () => loadConfig("bluescsi.ini");
   setMsg("No spork.toml on the card yet; this text is not saved.");
@@ -560,7 +994,7 @@ function newToml() {
 async function save(apply) {
   const cfgText = $("cfgText");
   if (cfgText.readOnly) { setMsg("Switch to spork.toml to edit.", "warn"); return; }
-  const body = new TextEncoder().encode(cfgText.value);
+  const body = enc.encode(cfgText.value);
   if (body.length > 16384) { setMsg(`${bytes(body.length)} is more than 16 KiB.`, "bad"); return; }
   ["cfgSave", "cfgApply"].forEach((b) => { $(b).disabled = true; });
   try {
@@ -584,21 +1018,24 @@ async function save(apply) {
 
 function start() {
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
-  $("logRam").onclick = () => { logMode = "ram"; loadLog(true); rewatch(); };
-  $("logFile").onclick = () => { logMode = "file"; loadLog(true); rewatch(); };
-  $("logReload").onclick = () => loadLog(true);
-  $("cfgText").oninput = () => { cfgDirty = true; setMsg(""); };
+  // Selecting the sub-tab already shown reads its log again (WEB-65).
+  $("sub-log").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
+  $("follow").onchange = () => { rewatch(); if ($("follow").checked) loadLog(false); };
+  $("cfgText").oninput = () => { cfgDirty = true; cfgButtons(); setMsg(""); };
   $("cfgRevert").onclick = () => { if (!cfgDirty || confirm("Discard your changes?")) loadConfig(); };
   $("cfgSave").onclick = () => save(false);
   $("cfgApply").onclick = () => save(true);
-  window.addEventListener("beforeunload", (e) => { if (cfgDirty && !$("cfgText").readOnly) e.preventDefault(); });
+  boardEvents();
+  window.addEventListener("beforeunload", (e) => { if ((cfgDirty && !$("cfgText").readOnly) || boardDirty()) e.preventDefault(); });
   show(location.hash.slice(1));
   events();
-  activityTimer();
+  heartbeat();
+  timers();
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName, boardSettingRows};
+  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, cardText, noImagesPanel, diagRows, opName,
+    plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList};
 } else {
   start();
 }

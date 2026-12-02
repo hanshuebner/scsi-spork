@@ -47,6 +47,39 @@ Settings apply in the order of CFG-010: built-in defaults, the preset of
 preset (`device` in `[device.<id>]`, else in `[defaults]`), then
 `[device.<id>]` (SCF-14).
 
+## Keys without a bluescsi.ini equivalent
+
+| Table | Key | Value |
+|---|---|---|
+| `[system]` | `scan` | boolean, default `true`: find images by file name (SCF-13) |
+| `[system]` | `enable-front-panel` | boolean: drive the front panel (CFG-022) |
+| `[defaults / device.<n>]` | `image` | path, or `"RAW:<first>:<last>"`: a one-image `images` list |
+| `[timing]` | `extends-speed-grade`, `boot-with-sync-value`, `boot-with-offset-value`, `clk-hz`, `disable` | the `[settings]` keys of `bluescsi_timings.ini` |
+
+## Board keys
+
+The board configuration (`spork-board.toml` syntax, BCF-21) has these
+keys; `[system]` holds the board defaults listed above.
+
+| Table | Key | Value | Default |
+|---|---|---|---|
+| `[ramdisk]` | `id` | SCSI ID | unset: no RAM disk |
+| `[ramdisk]` | `size` | size | the board's RAM disk buffer |
+| `[ramdisk]` | `type` | `"fixed"`, `"removable"` | `"fixed"` |
+| `[ramdisk]` | `block-size` | power of two, 64 to 8192 | 512 |
+| `[passthrough]` | `enabled` | boolean | `false` |
+| `[passthrough]` | `id` | SCSI ID | 1 |
+| `[passthrough]` | `read-only` | boolean | `false` |
+| `[web]` | `enabled` | boolean | `true` |
+| `[web]` | `usb` | boolean | `true` |
+| `[web]` | `hostname` | letters, digits, `-`, up to 32 | `"spork"` |
+| `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` |
+| `[web]` | `password` | string up to 64 | empty |
+| `[web]` | `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 addresses, all three or none | DHCP |
+| `[wifi]` | `ssid`, `password`, `security`, `mac-address` | as on the card | none |
+| `[board]` | `reset-sensing` | `"shared"`, `"gpio17"`, `"off"` | `"shared"` |
+| `[board]` | `export-on-change` | boolean | `true` |
+
 ## Value types
 
 - Booleans are `true` and `false`; integers are decimal or `0x`, `0o`,
