@@ -50,7 +50,7 @@ use embassy_rp::peripherals::{
     PIN_20, PIN_21, PIN_22, PIN_26, PIN_27, PIN_28, PIO0,
 };
 use embassy_rp::pio::{
-    Common, Config, Direction, FifoJoin, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
+    Common, Config, Direction, FifoJoin, Pin, ShiftConfig, ShiftDirection, StateMachine,
 };
 use embassy_time::{Duration, Instant, Timer};
 use fixed::FixedU32;
@@ -245,22 +245,21 @@ pub struct V2TargetPhy<'d> {
 }
 
 impl<'d> V2TargetPhy<'d> {
+    /// Takes state machines 0 to 2 of PIO 0 and loads their programs;
+    /// state machine 3 and the instructions left stay free (WEB-38).
     pub fn new(
-        pio: Pio<'d, PIO0>,
+        common: &mut Common<'d, PIO0>,
+        (mut send, mut recv, mut sel): (
+            StateMachine<'d, PIO0, 0>,
+            StateMachine<'d, PIO0, 1>,
+            StateMachine<'d, PIO0, 2>,
+        ),
         dma: dma::Channel<'d>,
         dma2: dma::Channel<'d>,
         p: Pins<'d>,
         reset: ResetSense<'d>,
         words: Words,
     ) -> Self {
-        let Pio {
-            mut common,
-            sm0: mut send,
-            sm1: mut recv,
-            sm2: mut sel,
-            ..
-        } = pio;
-
         // Idle: BSY released, transceiver receiving, phase lines read the bus.
         let bsy = Output::new(p.bsy, Level::High);
         let dir = Output::new(p.data_dir, Level::Low);
@@ -318,38 +317,15 @@ impl<'d> V2TargetPhy<'d> {
         let bypass = u32::from(bus::WORD_MASK);
         common.set_input_sync_bypass(bypass, bypass);
 
-        let (send_cfg, _) = configure(
-            &mut common,
-            &pins::target::send(),
-            &data_refs,
-            &req,
-            divider,
-        );
-        let (recv_cfg, _) = configure(
-            &mut common,
-            &pins::target::receive(),
-            &data_refs,
-            &req,
-            divider,
-        );
-        let (sel_cfg, _) = configure(
-            &mut common,
-            &pins::target::select(),
-            &data_refs,
-            &req,
-            divider,
-        );
+        let (send_cfg, _) = configure(common, &pins::target::send(), &data_refs, &req, divider);
+        let (recv_cfg, _) = configure(common, &pins::target::receive(), &data_refs, &req, divider);
+        let (sel_cfg, _) = configure(common, &pins::target::select(), &data_refs, &req, divider);
         let sync_req = pins::target::sync_req();
         let sync_req_code = [sync_req.program.code[0], sync_req.program.code[1]];
         let (sync_req_cfg, sync_req_origin) =
-            configure(&mut common, &sync_req, &data_refs, &req, divider);
-        let (sync_ack_cfg, _) = configure(
-            &mut common,
-            &pins::target::sync_ack(),
-            &data_refs,
-            &req,
-            divider,
-        );
+            configure(common, &sync_req, &data_refs, &req, divider);
+        let (sync_ack_cfg, _) =
+            configure(common, &pins::target::sync_ack(), &data_refs, &req, divider);
 
         send.set_config(&send_cfg);
         recv.set_config(&recv_cfg);

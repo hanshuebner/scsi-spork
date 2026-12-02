@@ -148,6 +148,14 @@ SECTIONS {
         *(.text._R*8edge_raw*)
         *(.text._R*6domain*)
         *(.text._R*6octseq*)
+        /* WiFi on W modules (module `wifi`): the CYW43439 driver, its
+         * gSPI program's driver and the chip's firmware (.flash_rodata). */
+        *(.text._R*5spork4wifi*)
+        *(.text._R*_4wifi*)
+        *(.rodata._R*5spork4wifi*)
+        *(.text._R*5cyw43*)
+        *(.rodata._R*5cyw43*)
+        *(.text._R*9cyw43_pio*)
     } > RAM_TEXT_LOAD
 } INSERT BEFORE .ram_text;
 

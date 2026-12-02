@@ -22,10 +22,10 @@
 
 mod console;
 mod dhcp;
-mod http;
+pub(crate) mod http;
 mod launch;
-mod mdns;
-mod net;
+pub(crate) mod mdns;
+pub(crate) mod net;
 pub mod service;
 
 use core::cell::UnsafeCell;

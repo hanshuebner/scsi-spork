@@ -95,7 +95,8 @@ pub struct Targets {
     tapes: TapeSlots,
     /// The RAM disk being served (BCF-40).
     ram: Option<RamDisk>,
-    /// The RAM disk buffer, `crate::RAMDISK_BYTES` long.
+    /// The RAM disk buffer, `crate::RAMDISK_BYTES` long; null while WiFi
+    /// holds it (BCF-48).
     ram_buf: *mut u8,
 }
 
@@ -149,6 +150,13 @@ impl Targets {
         let Some((ram, config, target)) = plan else {
             return;
         };
+        if self.ram_buf.is_null() {
+            log_warn!(
+                "SCSI ID {}: no RAM disk, WiFi holds its RAM until the next restart (BCF-48)",
+                ram.id
+            );
+            return;
+        }
         if ram.clamped {
             log_warn!(
                 "[ramdisk] size is larger than the {}-byte buffer of this board, using the buffer",
@@ -220,8 +228,13 @@ pub struct Card {
 
 /// Brings up the card, reads the settings and opens the images; the RAM
 /// disk `image` serves its ID. The SD measurement borrows `image` first.
+/// Without `ramdisk` the buffer is handed back for WiFi (BCF-48).
 #[inline(never)]
-pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Targets) {
+pub async fn start(
+    sd: SdPeripherals,
+    image: &'static mut [u8],
+    ramdisk: bool,
+) -> (Card, Targets, Option<&'static mut [u8]>) {
     let sdio = Sdio::new(pio::Pio::new(sd.pio, Irqs), sd.pwm, sd.pins, sd.dma);
     let state = match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
         Ok(card) => {
@@ -260,10 +273,16 @@ pub async fn start(sd: SdPeripherals, image: &'static mut [u8]) -> (Card, Target
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
         ram: None,
-        ram_buf: image.as_mut_ptr(),
+        ram_buf: core::ptr::null_mut(),
+    };
+    let spare = if ramdisk {
+        targets.ram_buf = image.as_mut_ptr();
+        None
+    } else {
+        Some(image)
     };
     run_load(card.shared, &mut targets).await;
-    (card, targets)
+    (card, targets, spare)
 }
 
 impl Card {

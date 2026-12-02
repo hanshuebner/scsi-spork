@@ -164,7 +164,10 @@ devices and the host system.
 - BCF-48: On the RP2040 the RAM disk and WiFi exclude each other. They
   share one 64 KiB RAM region, and the board configuration decides at boot
   which one gets it: the RAM disk when `[ramdisk] id` is set, WiFi when
-  `[wifi] ssid` is set, neither by factory default (BCF-20). Only the
+  `[wifi] ssid` is set, neither by factory default (BCF-20). With both
+  set (by import or an older configuration) the RAM disk gets it and the
+  log says that WiFi is off and why. The RP2350 shares its 128 KiB RAM
+  disk buffer with WiFi by the same rule (OQ-WEB-19). Only the
   board's own `[wifi] ssid` enables WiFi on the RP2040; the card's WiFi
   keys (BCF-32) are reported with the hint to store them on the board
   (`:wifi-from-card`), which BCF-49 then checks. A change of either key
@@ -300,4 +303,4 @@ cancels it. Line commands work on every build.
   from its default, as CFG-008 (secrets as `[set]`).
 - BCF-91: The status page (WEB-80) shows the board configuration state:
   the RAM disk, passthrough on or off, and the number of messages of the
-  last load, with a link to the board section of the Configuration tab.
+  last load, with a link to the Board tab of the web interface.

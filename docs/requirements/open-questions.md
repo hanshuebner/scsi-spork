@@ -325,6 +325,26 @@ Questions raised while implementing, with the source that resolved them.
   Desktop board treat "no VBUS" as "powered from the bus" once its
   schematic (`hardware/`) confirms there is no other supply input, and
   log the WEB-39 warning then; on the scsi-spork board use HW-22.
+- OQ-WEB-18 (WEB-32): how a request carries the WiFi password. Resolved
+  (2026-12-02): HTTP Basic authentication (RFC 7617). Over WiFi every
+  request without the password of `[web] password` gets `401
+  Unauthorized` with a `WWW-Authenticate: Basic` challenge; the browser
+  asks once per site and sends the password with every request of the
+  page, so the page needs no login view. The user name is not checked.
+  The password crosses the network in clear text, as all of HTTP does
+  (OQ-WEB-7).
+- OQ-WEB-19 (WEB-1, BCF-41, BCF-48): RAM for WiFi on the RP2350. Its
+  static data leaves about 29 KiB for the main stack, of which the stack
+  uses about 13 KiB; the WiFi link needs about 30 KiB for the driver,
+  the network stack and its buffers. Implemented: WiFi on the Pico 2 W
+  takes its RAM from the RAM disk buffer as on the RP2040 (BCF-48), so a
+  board runs either the RAM disk or WiFi, and the WiFi code outside that
+  buffer (task storage, code in RAM) takes about 6 KiB of the stack's
+  room. Options: keep the rule on both chips; shrink the RP2350 RAM disk
+  buffer to 96 KiB and give WiFi the rest; move cold code of the SCSI
+  path from RAM to the flash. Recommended: keep the shared buffer until
+  the measured stack use on the Pico 2 W with the page open is known,
+  then decide.
 
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while

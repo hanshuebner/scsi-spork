@@ -31,7 +31,7 @@ use crate::say;
 pub static ANNOUNCE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 
 /// Seeded from the chip ID; mDNS uses it only to spread its reply delays.
-struct XorShift(u64);
+pub(crate) struct XorShift(pub(crate) u64);
 
 impl rand_core::TryRng for XorShift {
     type Error = core::convert::Infallible;
@@ -59,7 +59,7 @@ impl rand_core::TryRng for XorShift {
 }
 
 /// Counts and logs the queries the inner handler answers.
-struct Logged<H>(H);
+pub(crate) struct Logged<H>(pub(crate) H);
 
 impl<H: MdnsHandler> Logged<H> {
     fn note(request: &MdnsRequest<'_>, response: &MdnsResponse<'_>) {

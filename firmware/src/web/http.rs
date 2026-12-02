@@ -74,7 +74,7 @@ pub struct Buffers {
 }
 
 impl Buffers {
-    const fn new() -> Self {
+    pub const fn new() -> Self {
         Self {
             rx: [0; RX_BUF],
             tx: [0; TX_BUF],
@@ -371,8 +371,14 @@ async fn wait_for_change(sock: &mut TcpSocket<'_>, known: Known) -> bool {
     false
 }
 
-/// Serves one request; returns a short description for the log.
-async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Result<String<64>> {
+/// Serves one request; returns a short description for the log. With a
+/// `password` (the WiFi link, WEB-32) every request needs it.
+async fn serve(
+    sock: &mut TcpSocket<'_>,
+    header: &mut [u8],
+    id: &Identity,
+    password: Option<&[u8]>,
+) -> Result<String<64>> {
     let mut have = 0;
     let head_end = loop {
         if have == header.len() {
@@ -397,6 +403,19 @@ async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Re
     let head_text = core::str::from_utf8(&header[..head_end]).map_err(|_| "header not UTF-8")?;
     let req = parse(head_text).ok_or("unparsable header")?;
     let body_have = &header[head_end..have];
+    if let Some(pw) = password
+        && !spork_web::auth::authorized(head_text, pw)
+    {
+        head_with(
+            sock,
+            "401 Unauthorized",
+            "text/plain",
+            spork_web::auth::CHALLENGE,
+            0,
+        )
+        .await?;
+        return Err("no password");
+    }
 
     let mut what = String::<64>::new();
     let _ = write!(what, "{} {}", req.method, req.path);
@@ -588,6 +607,17 @@ async fn serve(sock: &mut TcpSocket<'_>, header: &mut [u8], id: &Identity) -> Re
 
 #[embassy_executor::task(pool_size = WORKERS)]
 pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static mut Buffers) -> ! {
+    worker(stack, id, b, None).await
+}
+
+/// One worker on `stack`; `password` is the one of WEB-32 on the WiFi
+/// link, `None` on the USB link.
+pub async fn worker(
+    stack: Stack<'static>,
+    id: &'static Identity,
+    b: &'static mut Buffers,
+    password: Option<&'static [u8]>,
+) -> ! {
     let Buffers { rx, tx, header } = b;
     loop {
         let mut sock = TcpSocket::new(stack, &mut rx[..], &mut tx[..]);
@@ -595,7 +625,7 @@ pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static
         if sock.accept(80).await.is_err() {
             continue;
         }
-        let result = serve(&mut sock, header, id).await;
+        let result = serve(&mut sock, header, id, password).await;
         let n = HTTP_REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
         match result {
             Ok(what) => say!("HTTP #{} {}", n, what.as_str()),

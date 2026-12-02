@@ -29,6 +29,8 @@ rp2350 = [
     "dep:edge-mdns",
     "dep:rand_core",
     "dep:spork-web",
+    "dep:cyw43",
+    "dep:cyw43-pio",
 ]
 
 [dependencies]
@@ -58,7 +60,10 @@ static_cell = "2"
 portable-atomic = { version = "1", features = ["critical-section"] }
 critical-section = "1"
 embassy-usb = { version = "0.6", optional = true, default-features = false, features = ["defmt", "max-interface-count-8", "max-handler-count-8"] }
-embassy-net = { version = "0.9", optional = true, features = ["defmt", "proto-ipv4", "proto-ipv6", "medium-ethernet", "tcp", "udp", "multicast", "auto-icmp-echo-reply"] }
+embassy-net = { version = "0.9", optional = true, features = ["defmt", "proto-ipv4", "proto-ipv6", "medium-ethernet", "tcp", "udp", "multicast", "auto-icmp-echo-reply", "dhcpv4", "dhcpv4-hostname"] }
+# The CYW43439 of W modules (WEB-1, WEB-38); its firmware is in `cyw43/`.
+cyw43 = { version = "0.7", optional = true }
+cyw43-pio = { version = "0.10", optional = true }
 edge-nal = { version = "0.7", optional = true }
 edge-nal-embassy = { version = "0.9", optional = true, default-features = false, features = ["proto-ipv4", "proto-ipv6", "medium-ethernet", "udp", "tcp", "multicast", "defmt"] }
 edge-dhcp = { version = "0.8", optional = true, features = ["defmt"] }

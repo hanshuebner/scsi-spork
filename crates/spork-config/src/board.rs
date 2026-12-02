@@ -529,6 +529,34 @@ impl BoardConfig {
         matches!(self.get(Key::WifiSsid), Some(Val::Str(s)) if !s.is_empty())
     }
 
+    /// The board's WiFi network and the web interface's settings on it
+    /// (BCF-50, BCF-52, WEB-30, WEB-32), `None` without `[wifi] ssid`.
+    pub fn wifi(&self, hw: Hw) -> Option<WifiLink<'_>> {
+        if !self.has_wifi() {
+            return None;
+        }
+        Some(WifiLink {
+            ssid: self.str(Key::WifiSsid, hw),
+            passphrase: self.str(Key::WifiPassword, hw),
+            security: WifiSecurity::TOML_NAMES[usize::from(self.name(Key::WifiSecurity, hw))].1,
+            mac: match self.get(Key::WifiMac) {
+                Some(Val::Mac(m)) => Some(m),
+                _ => None,
+            },
+            hostname: self.str(Key::WebHostname, hw),
+            web_password: self.str(Key::WebPassword, hw),
+            web_enabled: self.bool(Key::WebEnabled, hw),
+            static_address: match (
+                self.get(Key::WebWifiAddress),
+                self.get(Key::WebWifiNetmask),
+                self.get(Key::WebWifiGateway),
+            ) {
+                (Some(Val::Ip(a)), Some(Val::Ip(m)), Some(Val::Ip(g))) => Some([a, m, g]),
+                _ => None,
+            },
+        })
+    }
+
     /// Sets the board's values in the card settings `s`, right after the
     /// built-in defaults (CFG-010 step 1, BCF-31): the defaults of BCF-22,
     /// the network (BCF-50) and, when the board has one, the WiFi network
@@ -616,6 +644,33 @@ impl RamDisk {
     /// new disk (BCF-42).
     pub fn shape(&self) -> (u8, u32, u32, bool) {
         (self.id, self.bytes, self.block_size, self.removable)
+    }
+}
+
+/// The board's WiFi network with the web interface's keys for it
+/// (BCF-21, BCF-52).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WifiLink<'a> {
+    pub ssid: &'a [u8],
+    /// Empty for an open network (NET-6).
+    pub passphrase: &'a [u8],
+    pub security: WifiSecurity,
+    /// `[wifi] mac-address`; `None` keeps the module's own address.
+    pub mac: Option<[u8; 6]>,
+    /// DHCP and mDNS host name (WEB-30, WEB-40).
+    pub hostname: &'a [u8],
+    /// Empty turns the web server over WiFi off (WEB-32).
+    pub web_password: &'a [u8],
+    /// `[web] enabled` (WEB-1).
+    pub web_enabled: bool,
+    /// Address, netmask and gateway; `None` for DHCP (WEB-30).
+    pub static_address: Option<[[u8; 4]; 3]>,
+}
+
+impl WifiLink<'_> {
+    /// The web server listens on WiFi (WEB-32).
+    pub fn serves_web(&self) -> bool {
+        self.web_enabled && !self.web_password.is_empty()
     }
 }
 
@@ -1309,6 +1364,47 @@ mod tests {
         assert_eq!(c.get(Key::WifiPassword), Some(Val::Str(b"pw123456")));
         assert_eq!(c.get(Key::WifiSecurity), Some(Val::Name(2)));
         assert!(!c.wifi_from_card(&CardWifi::default()));
+    }
+
+    #[test]
+    fn bcf_52_web_30_web_32_wifi_link() {
+        assert_eq!(BoardConfig::default().wifi(HW), None);
+        let (c, d) = parse("[wifi]\nssid = \"\"\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(c.wifi(HW), None);
+
+        let (c, d) = parse("[wifi]\nssid = \"home\"\n");
+        assert!(d.is_empty(), "{d:?}");
+        let w = c.wifi(HW).unwrap();
+        assert_eq!(w.ssid, b"home");
+        assert_eq!(w.passphrase, b"");
+        assert_eq!(w.security, WifiSecurity::Wpa2);
+        assert_eq!(w.mac, None);
+        assert_eq!(w.hostname, b"spork");
+        assert_eq!(w.static_address, None);
+        assert!(w.web_enabled);
+        assert!(!w.serves_web(), "no web password, no server over WiFi");
+
+        let (c, d) = parse(
+            "[wifi]\nssid = \"lab\"\npassword = \"secret12\"\nsecurity = \"wpa3-wpa2\"\n\
+             mac-address = \"02:00:00:00:00:01\"\n\
+             [web]\nhostname = \"lab-1\"\npassword = \"pw\"\nwifi-address = \"192.168.1.9\"\n\
+             wifi-netmask = \"255.255.255.0\"\nwifi-gateway = \"192.168.1.1\"\n",
+        );
+        assert!(d.is_empty(), "{d:?}");
+        let w = c.wifi(HW).unwrap();
+        assert_eq!(w.passphrase, b"secret12");
+        assert_eq!(w.security, WifiSecurity::Wpa3Wpa2);
+        assert_eq!(w.mac, Some([2, 0, 0, 0, 0, 1]));
+        assert_eq!(w.hostname, b"lab-1");
+        assert_eq!(
+            w.static_address,
+            Some([[192, 168, 1, 9], [255, 255, 255, 0], [192, 168, 1, 1]])
+        );
+        assert!(w.serves_web());
+
+        let (c, _) = parse("[wifi]\nssid = \"lab\"\n[web]\nenabled = false\npassword = \"pw\"\n");
+        assert!(!c.wifi(HW).unwrap().serves_web());
     }
 
     #[test]

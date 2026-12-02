@@ -124,7 +124,7 @@ fn mac_address(chip_id: u64, tag: u8) -> [u8; 6] {
 
 /// fe80::/64 address with the modified EUI-64 interface ID of `mac`
 /// (WEB-44).
-fn link_local(m: [u8; 6]) -> Ipv6Addr {
+pub(crate) fn link_local(m: [u8; 6]) -> Ipv6Addr {
     Ipv6Addr::new(
         0xfe80,
         0,
@@ -232,6 +232,7 @@ async fn main_task(spawner: Spawner, usb: Peri<'static, USB>, watchdog: Peri<'st
     for b in http::take_buffers().iter_mut() {
         spawner.spawn(http::http_task(stack, id, b).unwrap());
     }
+    crate::wifi::spawn(spawner, id);
     link_watch(stack, id).await;
 }
 

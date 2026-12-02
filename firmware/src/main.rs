@@ -22,10 +22,11 @@ mod unit;
 mod usb;
 #[cfg(feature = "rp2350")]
 mod web;
+mod wifi;
 
 use embassy_executor::Spawner;
 use embassy_futures::select::{Either, select};
-use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, PIO0, PIO1};
+use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, DMA_CH5, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::{Instant, Timer};
 use profile::Stage;
@@ -41,7 +42,8 @@ use spork_config::identity::Platform;
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
-    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>;
+    DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>,
+        dma::InterruptHandler<DMA_CH5>;
 });
 
 /// Size of the RAM disk image: what the chip's RAM holds next to the
@@ -192,6 +194,8 @@ async fn main(_spawner: Spawner) {
         "System clock {} kHz",
         embassy_rp::clocks::clk_sys_freq() / 1000
     );
+    let mut pin29 = p.PIN_29;
+    let wireless = wifi::detect(p.ADC, pin29.reborrow());
     // The board configuration comes first: it decides the bus reset
     // sensing, the RAM disk and passthrough (BCF-90).
     bcf::init(flash, flash_bytes);
@@ -201,8 +205,18 @@ async fn main(_spawner: Spawner) {
         _ => ResetSense::Shared,
     };
 
+    let pio::Pio {
+        mut common,
+        sm0,
+        sm1,
+        sm2,
+        sm3: _sm3,
+        irq0: _irq0,
+        ..
+    } = pio::Pio::new(p.PIO0, Irqs);
     let mut phy = V2TargetPhy::new(
-        pio::Pio::new(p.PIO0, Irqs),
+        &mut common,
+        (sm0, sm1, sm2),
         dma::Channel::new(p.DMA_CH0, Irqs),
         dma::Channel::new(p.DMA_CH1, Irqs),
         Pins {
@@ -224,8 +238,12 @@ async fn main(_spawner: Spawner) {
         // insertion use them as scratch only while the bus is free.
         unsafe { storage::phy_words() },
     );
+    #[cfg(feature = "rp2040")]
+    let _ = pin29;
 
-    let (mut card, mut targets) = boot::start(
+    // WiFi or the RAM disk gets the buffer (BCF-48).
+    let wifi = wifi::wanted(wireless, bcf::board(), HW);
+    let (mut card, mut targets, _spare) = boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
             pwm: p.PWM_SLICE5,
@@ -240,8 +258,26 @@ async fn main(_spawner: Spawner) {
             dma: (p.DMA_CH2, p.DMA_CH3, p.DMA_CH4),
         },
         IMAGE.take(),
+        !wifi,
     )
     .await;
+    #[cfg(feature = "rp2350")]
+    if let (Some(buffer), Some(link)) = (_spare, bcf::board().wifi(HW)) {
+        wifi::prepare(
+            &mut common,
+            wifi::Parts {
+                sm: _sm3,
+                irq: _irq0,
+                pwr: p.PIN_23,
+                dio: p.PIN_24,
+                cs: p.PIN_25,
+                clk: pin29,
+                dma: dma::Channel::new(p.DMA_CH5, Irqs),
+            },
+            buffer,
+            link,
+        );
+    }
 
     phy.self_test();
     #[cfg(feature = "rp2350")]
