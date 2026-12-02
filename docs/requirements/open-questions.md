@@ -336,15 +336,13 @@ Questions raised while implementing, with the source that resolved them.
 - OQ-WEB-19 (WEB-1, BCF-41, BCF-48): RAM for WiFi on the RP2350. Its
   static data leaves about 29 KiB for the main stack, of which the stack
   uses about 13 KiB; the WiFi link needs about 30 KiB for the driver,
-  the network stack and its buffers. Implemented: WiFi on the Pico 2 W
-  takes its RAM from the RAM disk buffer as on the RP2040 (BCF-48), so a
-  board runs either the RAM disk or WiFi, and the WiFi code outside that
-  buffer (task storage, code in RAM) takes about 6 KiB of the stack's
-  room. Options: keep the rule on both chips; shrink the RP2350 RAM disk
-  buffer to 96 KiB and give WiFi the rest; move cold code of the SCSI
-  path from RAM to the flash. Recommended: keep the shared buffer until
-  the measured stack use on the Pico 2 W with the page open is known,
-  then decide.
+  the network stack and its buffers. Resolved 2026-12-02: on every board
+  with WiFi, WiFi takes its RAM from the RAM disk buffer (BCF-48). The RAM
+  disk is a test and diagnostic device (BCF-40): it gives a disk without
+  the SD card for measuring the bus apart from the card and for the HIL
+  suite, and its 64 to 128 KiB hold no useful user data. A board runs
+  either the RAM disk or WiFi; with both configured, WiFi stays off and
+  the log says why.
 
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while

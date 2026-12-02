@@ -145,9 +145,11 @@ devices and the host system.
 
 - BCF-40: With `[ramdisk] id` set, the firmware shall present a RAM disk
   at that ID: a direct-access device of `[ramdisk] type` whose image is a
-  buffer in RAM. Without the key there is no RAM disk.
-- BCF-41: The buffer is 128 KiB on the RP2350 and 64 KiB on the RP2040,
-  where it is the region RAM disk and WiFi share (BCF-48). A
+  buffer in RAM. Without the key there is no RAM disk. The RAM disk is a
+  test and diagnostic device: a disk without the SD card, for measuring
+  the bus apart from the card and for the HIL suite (TST-7).
+- BCF-41: The buffer is 128 KiB on the RP2350 and 64 KiB on the RP2040.
+  On boards with WiFi it is the region RAM disk and WiFi share (BCF-48). A
   larger `size` is reported and the buffer size used; a size that the
   block size does not divide is rounded down to a whole number of blocks.
 - BCF-42: The contents start as zeros at power-up. They are kept across
@@ -161,13 +163,13 @@ devices and the host system.
 - BCF-44: The RAM disk works on RP2040 and RP2350 builds and needs no
   network: on boards without the web interface it is set with the console
   (§10) or by import (§8).
-- BCF-48: On the RP2040 the RAM disk and WiFi exclude each other. They
-  share one 64 KiB RAM region, and the board configuration decides at boot
-  which one gets it: the RAM disk when `[ramdisk] id` is set, WiFi when
-  `[wifi] ssid` is set, neither by factory default (BCF-20). With both
-  set (by import or an older configuration) the RAM disk gets it and the
-  log says that WiFi is off and why. The RP2350 shares its 128 KiB RAM
-  disk buffer with WiFi by the same rule (OQ-WEB-19). Only the
+- BCF-48: On boards with WiFi the RAM disk and WiFi exclude each other.
+  They share the RAM disk buffer (64 KiB on the RP2040, 128 KiB on the
+  RP2350), and the board configuration decides at boot which one gets it:
+  the RAM disk when `[ramdisk] id` is set, WiFi when `[wifi] ssid` is
+  set, neither by factory default (BCF-20). With both set (by import or
+  an older configuration) the RAM disk gets it and the log says that WiFi
+  is off and why (OQ-WEB-19). Only the
   board's own `[wifi] ssid` enables WiFi on the RP2040; the card's WiFi
   keys (BCF-32) are reported with the hint to store them on the board
   (`:wifi-from-card`), which BCF-49 then checks. A change of either key
