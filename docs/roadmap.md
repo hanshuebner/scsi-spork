@@ -314,6 +314,18 @@ lands.
         `OPEN-SPORK.html` and `README.TXT` with the WiFi URL (USB-10,
         USB-11).
 
+     Done (2026-12-02, waiting for hardware tests): steps 1 to 5 and the
+     TERMPWR finding of step 6 (the v2 Desktop board cannot tell; OQ-WEB-17).
+     The CYW43439 driver is vendored with its panics turned into errors
+     (`vendor/cyw43/PATCHES.md`), so a chip fault leaves WiFi off and the
+     rest running (WEB-39a). The WiFi state is in `/api/status`, on the
+     console's `i` key and in the RP2350 launch drive's `README.TXT`.
+     Open: the RP2040 has no generated USB drive yet (USB-1 to USB-51),
+     so `OPEN-SPORK.html` and `README.TXT` with the WiFi URL wait for it;
+     the RP2040 throughput comparison (OQ-WEB-15) and its RAM use with the
+     page open (OQ-WEB-13) wait for a Pico and a Pico W; access-point mode
+     (WEB-31) is not built.
+
      Testing: the owner has a Pico 2 W (same CYW43439) for developing the
      WiFi path on the RP2350, and no Pico 1 W. A tester (Bernhard) has a
      Pico 1 W soldered to his board; RP2040 WiFi verification depends on

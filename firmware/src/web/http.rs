@@ -91,6 +91,9 @@ static INDEX: [u8; include_bytes!(concat!(env!("OUT_DIR"), "/index.html.gz")).le
 
 /// The event requests that wait (WEB-73).
 static WAITERS: Waiters = Waiters::new(events::wait_limit(WORKERS));
+/// The event requests that wait on the WiFi link, half of its two
+/// workers (WEB-73).
+static WIFI_WAITERS: Waiters = Waiters::new(events::wait_limit(crate::wifi::HTTP_WORKERS));
 
 /// Per-worker buffers: socket windows and the request header.
 pub struct Buffers {
@@ -471,12 +474,12 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
 /// Waits until the state differs from what the page knows, for at most
 /// 20 s, while the page stays connected (WEB-71). `true` when the request
 /// may not wait because half the workers hold waiting requests (WEB-73).
-async fn wait_for_change(sock: &mut TcpSocket<'_>, known: Known) -> bool {
+async fn wait_for_change(sock: &mut TcpSocket<'_>, known: Known, waiters: &Waiters) -> bool {
     let changed = || known.changed(GENERATION.load(Ordering::Acquire), textlog::shared_end());
     if changed() {
         return false;
     }
-    let Some(_place) = WAITERS.enter() else {
+    let Some(_place) = waiters.enter() else {
         return true;
     };
     // The page sends nothing while it waits; the idle timeout of the
@@ -558,7 +561,12 @@ async fn serve(
         }
         ("GET", "/api/events") => {
             let known = Known::parse(req.query);
-            let busy = wait_for_change(sock, known).await;
+            let waiters = if password.is_some() {
+                &WIFI_WAITERS
+            } else {
+                &WAITERS
+            };
+            let busy = wait_for_change(sock, known, waiters).await;
             let mut b = String::<96>::new();
             events::answer(
                 &mut b,
