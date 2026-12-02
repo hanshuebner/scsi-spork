@@ -112,24 +112,44 @@ fn fast_ram_init() {
     cortex_m::asm::isb();
 }
 
+/// The RP2040's system PLL: 12 MHz / 1 × 100 / (6 × 1), VCO 1200 MHz,
+/// 200 MHz (5 ns cycle). The reference divider stays 1 because the PLL
+/// needs a reference of at least 5 MHz.
+#[cfg(feature = "rp2040")]
+const RP2040_PLL: embassy_rp::clocks::PllConfig = embassy_rp::clocks::PllConfig {
+    refdiv: 1,
+    fbdiv: 100,
+    post_div1: 6,
+    post_div2: 1,
+};
+
+// The PLL limits of the RP2040 datasheet, which embassy-rp asserts at
+// start-up: reference 5 to 800 MHz, VCO 750 to 1600 MHz, feedback divider
+// 16 to 320, post dividers 1 to 7 with the second not above the first.
+#[cfg(feature = "rp2040")]
+const _: () = {
+    let p = RP2040_PLL;
+    let reference = 12_000_000 / p.refdiv as u32;
+    let vco = reference * p.fbdiv as u32;
+    assert!(reference >= 5_000_000 && reference <= 800_000_000);
+    assert!(vco >= 750_000_000 && vco <= 1_600_000_000);
+    assert!(p.fbdiv >= 16 && p.fbdiv <= 320);
+    assert!(p.post_div1 >= 1 && p.post_div1 <= 7);
+    assert!(p.post_div2 >= 1 && p.post_div2 <= p.post_div1);
+};
+
 /// The system clock: 150 MHz on the RP2350, where the Fast-20 period 18
-/// (72 ns) is exactly 11 PIO cycles (OQ-PLT-12); the base clock of PLT-040,
-/// 203.2 MHz, on the RP2040 (12 MHz / 3 × 254 / (5 × 1), VCO 1016 MHz, core
-/// at 1.15 V).
+/// (72 ns) is exactly 11 PIO cycles (OQ-PLT-12); 200 MHz on the RP2040
+/// ([`RP2040_PLL`], core at 1.15 V), the PIO at half of it.
 fn clock_config() -> embassy_rp::config::Config {
     #[cfg(feature = "rp2350")]
     let config = embassy_rp::config::Config::default();
     #[cfg(feature = "rp2040")]
     let config = {
-        use embassy_rp::clocks::{ClockConfig, CoreVoltage, PllConfig};
+        use embassy_rp::clocks::{ClockConfig, CoreVoltage};
         let mut clocks = ClockConfig::crystal(12_000_000);
         if let Some(xosc) = &mut clocks.xosc {
-            xosc.sys_pll = Some(PllConfig {
-                refdiv: 3,
-                fbdiv: 254,
-                post_div1: 5,
-                post_div2: 1,
-            });
+            xosc.sys_pll = Some(RP2040_PLL);
         }
         clocks.core_voltage = CoreVoltage::V1_15;
         embassy_rp::config::Config::new(clocks)
