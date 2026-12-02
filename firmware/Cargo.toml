@@ -15,7 +15,7 @@ bench = false
 
 [features]
 default = []
-rp2040 = ["embassy-rp/rp2040", "embassy-rp/boot2-w25q080"]
+rp2040 = ["embassy-rp/rp2040", "embassy-rp/boot2-w25q080", "dep:embassy-usb"]
 # The RP2350 adds the USB network link and the web interface (WEB-1).
 rp2350 = [
     "embassy-rp/rp235xa",

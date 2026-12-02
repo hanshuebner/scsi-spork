@@ -69,6 +69,24 @@ impl<const N: usize> Ring<N> {
         }
     }
 
+    /// Where a reader at `from` continues (PLT-075): `from` while the
+    /// buffer still holds it; after a reader fell behind, the start of
+    /// the first line beginning at least `SKIP` bytes past the oldest
+    /// byte held, or the end when no line break follows.
+    pub fn resume(&self, from: u64) -> u64 {
+        const SKIP: u64 = 512;
+        let oldest = self.end.saturating_sub(N as u64);
+        if from >= oldest {
+            return from.min(self.end);
+        }
+        let u = self.since((oldest + SKIP).min(self.end));
+        u.first
+            .iter()
+            .chain(u.second)
+            .position(|&b| b == b'\n')
+            .map_or(self.end, |i| u.start + i as u64 + 1)
+    }
+
     /// Copies the bytes from position `from` (or the oldest one held)
     /// into `out`; the number copied.
     pub fn read(&self, from: u64, out: &mut [u8]) -> usize {
@@ -118,6 +136,28 @@ mod tests {
         assert_eq!(&out, b"fghij");
         assert_eq!(r.read(0, &mut out[..3]), 3);
         assert_eq!(&out[..3], b"cde");
+    }
+
+    #[test]
+    fn plt_075_reader_behind_skips_to_a_line_start() {
+        let mut r = Ring::<1024>::new();
+        assert_eq!(r.resume(0), 0);
+        let line = b"0123456789abcdefghijklmnopqrstuvwxyz0123456789abcdefghijklmnopqrstuv\r\n";
+        assert_eq!(line.len(), 70);
+        for _ in 0..30 {
+            r.push(line);
+        }
+        // 2100 bytes logged; the buffer holds 1076..2100.
+        assert_eq!(r.resume(1500), 1500);
+        assert_eq!(r.resume(5000), 2100);
+        let at = r.resume(3);
+        assert_eq!(at % 70, 0);
+        assert!((1076 + 512..1076 + 512 + 70).contains(&at));
+        r.push(b"no line break at the end");
+        assert_eq!(r.resume(0) % 70, 0);
+        let mut s = Ring::<1024>::new();
+        s.push(&[b'x'; 2000]);
+        assert_eq!(s.resume(0), 2000);
     }
 
     #[test]

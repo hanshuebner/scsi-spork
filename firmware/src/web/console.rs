@@ -1,74 +1,17 @@
-//! The USB serial console (CDC ACM): the text log and the network events
-//! while a terminal holds DTR; `i` prints the network status and URLs
-//! (WEB-43).
-//!
-//! Lines wait in a pipe for the console task. While no terminal is
-//! attached, the text log is not copied, and network events wait until
-//! the pipe is full; later ones are dropped, so the first events after
-//! power-up are kept.
+//! The network status key of the USB console (`i`, WEB-43) and the
+//! console task of the composite device.
 
 use core::fmt::Write as _;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::Ordering;
 
-use embassy_futures::select::{Either, select};
-use embassy_rp::peripherals::USB;
-use embassy_rp::usb::Driver;
-use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
-use embassy_sync::pipe::Pipe;
-use embassy_time::Timer;
-use embassy_usb::class::cdc_acm::CdcAcmClass;
-use embassy_usb::driver::EndpointError;
+use embassy_rp::Peri;
+use embassy_rp::peripherals::WATCHDOG;
 use heapless::String;
 
 use super::Identity;
-use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, USB_CONFIGURED_MS, now_ms};
-
-static PIPE: Pipe<CriticalSectionRawMutex, 768> = Pipe::new();
-/// A terminal is attached: the text log is copied to the console.
-static ATTACHED: AtomicBool = AtomicBool::new(false);
-
-/// Writes one network event line to the console and to defmt.
-pub fn log_line(args: core::fmt::Arguments) {
-    let mut line = String::<160>::new();
-    let ms = now_ms();
-    let _ = write!(line, "[{:>6}.{:03}] ", ms / 1000, ms % 1000);
-    let _ = line.write_fmt(args);
-    defmt::info!("{=str}", line.as_str());
-    let _ = line.push_str("\r\n");
-    if PIPE.free_capacity() >= line.len() {
-        let _ = PIPE.try_write(line.as_bytes());
-    }
-}
-
-/// A line of the text log (core 0), copied while a terminal is attached.
-#[inline(always)]
-pub fn mirror(line: &[u8]) {
-    if ATTACHED.load(Ordering::Relaxed) && PIPE.free_capacity() >= line.len() {
-        let _ = PIPE.try_write(line);
-    }
-}
-
-#[macro_export]
-macro_rules! say {
-    ($($arg:tt)*) => {
-        $crate::web::console_line(format_args!($($arg)*))
-    };
-}
-
-type Acm = CdcAcmClass<'static, Driver<'static, USB>>;
-
-async fn write_all(acm: &mut Acm, mut data: &[u8]) -> Result<(), EndpointError> {
-    let max = acm.max_packet_size() as usize;
-    while !data.is_empty() {
-        let n = data.len().min(max);
-        acm.write_packet(&data[..n]).await?;
-        if n == max && data.len() == max {
-            acm.write_packet(&[]).await?;
-        }
-        data = &data[n..];
-    }
-    Ok(())
-}
+use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS};
+use crate::usb::USB_CONFIGURED_MS;
+use crate::usb::console::{self, Acm, Keys};
 
 fn status_text(id: &Identity) -> String<600> {
     let mut s = String::new();
@@ -103,44 +46,23 @@ fn status_text(id: &Identity) -> String<600> {
     s
 }
 
-#[embassy_executor::task]
-pub async fn console_task(mut acm: Acm, id: &'static Identity) -> ! {
-    loop {
-        acm.wait_connection().await;
-        while !acm.dtr() {
-            Timer::after_millis(50).await;
-        }
-        ATTACHED.store(true, Ordering::Relaxed);
-        let _ = write_all(&mut acm, status_text(id).as_bytes()).await;
-        let _ = write_all(&mut acm, b"keys: i = network status\r\n").await;
+/// `i` prints the network status and URLs; so does attaching a terminal.
+struct NetKeys(&'static Identity);
 
-        let mut out = [0u8; 64];
-        let mut inp = [0u8; 64];
-        loop {
-            if !acm.dtr() {
-                break;
-            }
-            let r = match select(
-                PIPE.read(&mut out),
-                select(acm.read_packet(&mut inp), Timer::after_millis(200)),
-            )
-            .await
-            {
-                Either::First(n) => write_all(&mut acm, &out[..n]).await,
-                Either::Second(Either::First(Ok(n))) => {
-                    if inp[..n].iter().any(|&c| c == b'i' || c == b'I') {
-                        write_all(&mut acm, status_text(id).as_bytes()).await
-                    } else {
-                        Ok(())
-                    }
-                }
-                Either::Second(Either::First(Err(e))) => Err(e),
-                Either::Second(Either::Second(())) => Ok(()),
-            };
-            if r.is_err() {
-                break;
-            }
-        }
-        ATTACHED.store(false, Ordering::Relaxed);
+impl Keys for NetKeys {
+    type Text = String<600>;
+    const HELP: &'static str = "  i  network status and URLs\r\n";
+
+    fn key(&self, c: u8) -> Option<String<600>> {
+        (c == b'i').then(|| status_text(self.0))
     }
+
+    fn greeting(&self) -> Option<String<600>> {
+        Some(status_text(self.0))
+    }
+}
+
+#[embassy_executor::task]
+pub async fn console_task(acm: Acm, id: &'static Identity, watchdog: Peri<'static, WATCHDOG>) -> ! {
+    console::run(acm, NetKeys(id), watchdog).await
 }

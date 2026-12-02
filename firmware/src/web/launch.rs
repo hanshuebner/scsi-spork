@@ -16,7 +16,7 @@ use embassy_rp::peripherals::USB;
 use embassy_rp::usb::Driver;
 use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
 use embassy_usb::driver::{Endpoint, EndpointError, EndpointIn, EndpointOut};
-use embassy_usb::types::InterfaceNumber;
+use embassy_usb::types::{InterfaceNumber, StringIndex};
 use embassy_usb::{Builder, Handler};
 use heapless::String;
 use static_cell::StaticCell;
@@ -284,6 +284,7 @@ fn readme_text(id: &Identity) -> String<512> {
 /// Answers the bulk-only transport's class requests on the control pipe.
 struct Control {
     iface: InterfaceNumber,
+    name: StringIndex,
 }
 
 const REQ_GET_MAX_LUN: u8 = 0xfe;
@@ -301,6 +302,10 @@ impl Control {
 }
 
 impl Handler for Control {
+    fn get_string(&mut self, index: StringIndex, _lang_id: u16) -> Option<&str> {
+        (index == self.name).then_some("scsi-spork drive")
+    }
+
     fn control_out(&mut self, req: Request, _data: &[u8]) -> Option<OutResponse> {
         if !self.ours(&req) {
             return None;
@@ -351,11 +356,15 @@ impl LaunchDrive {
         let mut func = builder.function(0x08, 0x06, 0x50);
         let mut iface = func.interface();
         let number = iface.interface_number();
-        let mut alt = iface.alt_setting(0x08, 0x06, 0x50, None);
+        let name = iface.string();
+        let mut alt = iface.alt_setting(0x08, 0x06, 0x50, Some(name));
         let ep_out = alt.endpoint_bulk_out(None, PACKET as u16);
         let ep_in = alt.endpoint_bulk_in(None, PACKET as u16);
         drop(func);
-        builder.handler(CONTROL.init(Control { iface: number }));
+        builder.handler(CONTROL.init(Control {
+            iface: number,
+            name,
+        }));
 
         LaunchDrive {
             ep_in,

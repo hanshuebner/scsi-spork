@@ -6,9 +6,10 @@
 //! The SCSI engine's command trace and warnings arrive through
 //! `spork_log`, the hook of `spork_log::hook`.
 //!
-//! The ring buffer and the file state are used from the main task only;
-//! a line that arrives while another is being formatted (an interrupt
-//! handler) is dropped.
+//! The ring buffer and the file state are written from the main task
+//! only; a line that arrives while another is being formatted (an
+//! interrupt handler) is dropped. The USB console on core 1 reads the
+//! ring (`console_read`).
 
 use core::fmt::{Arguments, Write};
 use core::sync::atomic::Ordering;
@@ -99,9 +100,8 @@ pub fn log(level: Level, args: Arguments<'_>, rtt: bool) {
         }
     }
     if ring {
-        buf.push(line.bytes());
-        #[cfg(feature = "rp2350")]
-        crate::web::console_mirror(line.bytes());
+        // The USB console on core 1 reads the ring in critical sections.
+        critical_section::with(|_| buf.push(line.bytes()));
     }
     BUSY.store(false, Ordering::Release);
 }
@@ -119,6 +119,17 @@ pub fn spork_log(level: Level, args: Arguments<'_>) {
 pub fn read_ring(from: u64, out: &mut [u8]) -> (u64, usize) {
     let r = ring();
     (r.since(from).start, r.read(from, out))
+}
+
+/// Copies the ring from position `from` into `out`, for the USB console
+/// on core 1: the position of the first byte copied and the count. A
+/// position the ring no longer holds continues at a line start (PLT-075).
+pub fn console_read(from: u64, out: &mut [u8]) -> (u64, usize) {
+    critical_section::with(|_| {
+        let r = ring();
+        let at = r.resume(from);
+        (at, r.read(at, out))
+    })
 }
 
 /// `log.txt` while it is open.
@@ -174,7 +185,8 @@ fn state() -> &'static mut State {
 
 fn ring() -> &'static Ring<RING_BYTES> {
     let p = &raw const RING;
-    // SAFETY: reads from the main task, which alone writes the ring; no
+    // SAFETY: reads from the main task, which alone writes the ring, or
+    // from core 1 in a critical section, which excludes the write; no
     // reference is kept across a line being logged.
     unsafe { &*p }
 }

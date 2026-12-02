@@ -1,8 +1,9 @@
 //! The web interface over the USB network link (WEB-1, RP2350 only).
 //!
-//! Core 1 runs the USB device (CDC-NCM network adapter, CDC ACM console,
-//! launch drive), the network stack, the DHCP server, the mDNS responder
-//! and the HTTP server in its own executor (`net`). Core 0 keeps the SCSI
+//! Core 1 runs the USB device (CDC-NCM network adapter, the CDC ACM
+//! console of `crate::usb::console` with the network status key, launch
+//! drive), the network stack, the DHCP server, the mDNS responder and the
+//! HTTP server in its own executor (`net`). Core 0 keeps the SCSI
 //! loop and owns the SD card (WEB-3):
 //!
 //! - It publishes a status snapshot (card, targets, configuration source)
@@ -30,7 +31,7 @@ use core::fmt::Write as _;
 use core::net::{Ipv4Addr, Ipv6Addr};
 
 use embassy_rp::Peri;
-use embassy_rp::peripherals::{CORE1, USB};
+use embassy_rp::peripherals::{CORE1, USB, WATCHDOG};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::mutex::Mutex;
@@ -155,18 +156,11 @@ pub struct Identity {
     pub host_ip: Ipv4Addr,
 }
 
-/// A network event line for the USB console and defmt (`say!`).
-pub fn console_line(args: core::fmt::Arguments<'_>) {
-    console::log_line(args);
-}
-
-/// A text log line (core 0) for the USB console.
-#[inline(always)]
-pub fn console_mirror(line: &[u8]) {
-    console::mirror(line);
-}
-
 /// Starts core 1 with the USB device, the network and the web server.
-pub fn start(core1: Peri<'static, CORE1>, usb: Peri<'static, USB>) {
-    net::start(core1, usb);
+pub fn start(
+    core1: Peri<'static, CORE1>,
+    usb: Peri<'static, USB>,
+    watchdog: Peri<'static, WATCHDOG>,
+) {
+    net::start(core1, usb, watchdog);
 }

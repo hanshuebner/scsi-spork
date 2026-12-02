@@ -17,6 +17,7 @@ mod storage;
 mod tapes;
 mod textlog;
 mod unit;
+mod usb;
 #[cfg(feature = "rp2350")]
 mod web;
 
@@ -157,6 +158,24 @@ fn clock_config() -> embassy_rp::config::Config {
     config
 }
 
+/// The flash chip's unique ID in hex, the USB serial number on the
+/// RP2040. Read before core 1 starts, while nothing else runs from the
+/// flash.
+#[cfg(feature = "rp2040")]
+fn flash_serial(
+    flash: embassy_rp::Peri<'static, embassy_rp::peripherals::FLASH>,
+) -> heapless::String<16> {
+    use core::fmt::Write as _;
+    use embassy_rp::flash::{Blocking, Flash};
+    const FLASH_BYTES: usize = 2 * 1024 * 1024;
+    let mut flash = Flash::<_, Blocking, FLASH_BYTES>::new_blocking(flash);
+    let mut id = [0u8; 8];
+    let _ = flash.blocking_unique_id(&mut id);
+    let mut s = heapless::String::new();
+    let _ = write!(s, "{:016X}", u64::from_be_bytes(id));
+    s
+}
+
 #[embassy_executor::main]
 async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
@@ -164,6 +183,16 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     stack::guard();
     let p = embassy_rp::init(clock_config());
+    // The USB console runs on core 1 from here on (PLT-101).
+    #[cfg(feature = "rp2040")]
+    usb::start(
+        usb::Usb {
+            core1: p.CORE1,
+            usb: p.USB,
+            watchdog: p.WATCHDOG,
+        },
+        flash_serial(p.FLASH),
+    );
     log_info!(
         "scsi-spork {} (commit {}) on the v2 Desktop board",
         env!("CARGO_PKG_VERSION"),
@@ -227,7 +256,7 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     {
         web::publish(&card, &targets);
-        web::start(p.CORE1, p.USB);
+        web::start(p.CORE1, p.USB, p.WATCHDOG);
     }
 
     // TGT-34: start with a bus reset cycle.

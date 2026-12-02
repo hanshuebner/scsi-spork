@@ -27,13 +27,12 @@ use embassy_time::{Duration, with_timeout};
 use heapless::String;
 use static_cell::ConstStaticCell;
 
-use super::net::{
-    DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, USB_CONFIGURED_MS, core1_stack_unused, now_ms,
-};
+use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, core1_stack_unused};
 use super::{
     ConfigFile, DONE, Done, Identity, JOBS, Job, MAILBOX_BYTES, MAILBOX_LOCK, SNAPSHOT, mailbox,
 };
 use crate::say;
+use crate::usb::{USB_CONFIGURED_MS, now_ms};
 
 /// Listening sockets; each holds one connection.
 pub const WORKERS: usize = 4;

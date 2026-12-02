@@ -103,9 +103,13 @@ SECTIONS {
         *(.text._R*5defmt*)
         /* The web interface: core 1's USB device, network stack and HTTP
          * server, and core 0's service of its requests between commands
-         * (module `web`). The application page is read from here. */
+         * (module `web`), and the USB console (module `usb`). The
+         * application page is read from here. */
         *(.text._R*5spork3web*)
         *(.text._R*_3web*)
+        *(.text._R*5spork3usb*)
+        *(.text._R*_3usb*)
+        *(.rodata._R*5spork3usb*)
         *(.rodata._R*5spork3web*)
         *(.rodata._R*_3web*)
         *(.text.USBCTRL_IRQ)

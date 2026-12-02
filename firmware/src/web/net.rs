@@ -3,7 +3,7 @@
 
 use core::fmt::Write as _;
 use core::net::{Ipv4Addr, Ipv6Addr};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::AtomicU32;
 
 use embassy_executor::{Executor, InterruptExecutor, Spawner};
 use embassy_net::{
@@ -12,19 +12,20 @@ use embassy_net::{
 use embassy_rp::Peri;
 use embassy_rp::interrupt::{InterruptExt, Priority};
 use embassy_rp::multicore::{Stack as CoreStack, spawn_core1};
-use embassy_rp::peripherals::{CORE1, USB};
+use embassy_rp::peripherals::{CORE1, USB, WATCHDOG};
 use embassy_rp::usb::{Driver, InterruptHandler};
 use embassy_rp::{bind_interrupts, interrupt};
-use embassy_time::{Instant, Timer};
+use embassy_time::Timer;
 use embassy_usb::class::cdc_acm::{self, CdcAcmClass};
 use embassy_usb::class::cdc_ncm::embassy_net::{Device, Runner, State as NetState};
 use embassy_usb::class::cdc_ncm::{self, CdcNcmClass};
-use embassy_usb::{Builder, Handler, UsbDevice};
+use embassy_usb::{Builder, UsbDevice};
 use heapless::String;
 use static_cell::StaticCell;
 
 use super::{Identity, console, dhcp, http, launch, mdns};
 use crate::say;
+use crate::usb::{UsbDriver, UsbEvents, device_config};
 
 bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
@@ -32,10 +33,6 @@ bind_interrupts!(struct Irqs {
 
 /// Ethernet MTU of the link: 1500 bytes of payload plus the 14-byte header.
 pub const MTU: usize = 1514;
-
-/// pid.codes test VID/PID until the product has its own (OQ-WEB-5).
-const USB_VID: u16 = 0x1209;
-const USB_PID: u16 = 0x0001;
 
 /// Stack of core 1: interrupt handlers and the polls of its tasks, whose
 /// state lives in static task storage.
@@ -58,18 +55,12 @@ unsafe fn SWI_IRQ_0() {
 }
 static IDENTITY: StaticCell<Identity> = StaticCell::new();
 
-/// Milliseconds since boot when the host configured the USB device, 0 before.
-pub static USB_CONFIGURED_MS: AtomicU32 = AtomicU32::new(0);
 /// HTTP requests served.
 pub static HTTP_REQUESTS: AtomicU32 = AtomicU32::new(0);
 /// mDNS queries answered.
 pub static MDNS_ANSWERS: AtomicU32 = AtomicU32::new(0);
 /// Address last handed out by the DHCP server, as u32, 0 before.
 pub static DHCP_LEASED: AtomicU32 = AtomicU32::new(0);
-
-pub fn now_ms() -> u32 {
-    Instant::now().as_millis() as u32
-}
 
 /// Bytes of core 1's stack never used.
 pub fn core1_stack_unused() -> usize {
@@ -84,7 +75,11 @@ pub fn core1_stack_unused() -> usize {
 }
 
 /// Starts core 1.
-pub fn start(core1: Peri<'static, CORE1>, usb: Peri<'static, USB>) {
+pub fn start(
+    core1: Peri<'static, CORE1>,
+    usb: Peri<'static, USB>,
+    watchdog: Peri<'static, WATCHDOG>,
+) {
     // SAFETY: core 1 is not running yet; this is the one reference.
     let p = &raw mut CORE1_STACK;
     // SAFETY: as above.
@@ -93,30 +88,9 @@ pub fn start(core1: Peri<'static, CORE1>, usb: Peri<'static, USB>) {
     stack.mem[..CORE1_STACK_BYTES - 256].fill(FILL);
     spawn_core1(core1, stack, move || {
         let executor = EXECUTOR.init(Executor::new());
-        executor.run(|spawner| spawner.spawn(main_task(spawner, usb).unwrap()))
+        executor.run(|spawner| spawner.spawn(main_task(spawner, usb, watchdog).unwrap()))
     });
 }
-
-/// Records USB state changes on the console.
-struct UsbEvents;
-
-impl Handler for UsbEvents {
-    fn reset(&mut self) {
-        say!("USB bus reset");
-    }
-
-    fn configured(&mut self, configured: bool) {
-        if configured {
-            USB_CONFIGURED_MS.store(now_ms().max(1), Ordering::Relaxed);
-            say!("USB configured by the host");
-        } else {
-            USB_CONFIGURED_MS.store(0, Ordering::Relaxed);
-            say!("USB deconfigured");
-        }
-    }
-}
-
-type UsbDriver = Driver<'static, USB>;
 
 /// A value handed from core 1's thread executor to its interrupt executor.
 struct OnCore1<T>(T);
@@ -181,22 +155,13 @@ fn identity() -> &'static Identity {
 }
 
 #[embassy_executor::task]
-async fn main_task(spawner: Spawner, usb: Peri<'static, USB>) {
+async fn main_task(spawner: Spawner, usb: Peri<'static, USB>, watchdog: Peri<'static, WATCHDOG>) {
     let id = identity();
 
     // USB composite device: CDC-NCM network adapter, CDC ACM console and
     // the launch drive.
     let driver = Driver::new(usb, Irqs);
-    let mut config = embassy_usb::Config::new(USB_VID, USB_PID);
-    config.manufacturer = Some("scsi-spork");
-    config.product = Some("scsi-spork");
-    config.serial_number = Some(id.serial.as_str());
-    config.max_power = 100;
-    config.max_packet_size_0 = 64;
-    config.composite_with_iads = true;
-    config.device_class = 0xEF;
-    config.device_sub_class = 0x02;
-    config.device_protocol = 0x01;
+    let config = device_config(id.serial.as_str());
 
     // The configuration descriptor takes 186 bytes, the BOS descriptor 12.
     static CONFIG_DESC: StaticCell<[u8; 256]> = StaticCell::new();
@@ -260,7 +225,7 @@ async fn main_task(spawner: Spawner, usb: Peri<'static, USB>) {
     );
     spawner.spawn(net_task(runner).unwrap());
 
-    spawner.spawn(console::console_task(acm, id).unwrap());
+    spawner.spawn(console::console_task(acm, id, watchdog).unwrap());
     spawner.spawn(launch::launch_task(drive).unwrap());
     spawner.spawn(dhcp::dhcp_task(stack, id).unwrap());
     spawner.spawn(mdns::mdns_task(stack, id).unwrap());

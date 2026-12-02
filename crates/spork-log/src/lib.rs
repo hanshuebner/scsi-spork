@@ -49,6 +49,15 @@ pub fn configure(debug: bool, mask: u16) {
     ACTIVE.store(debug, Ordering::Relaxed);
 }
 
+/// Turns debug logging over (the console's `d` key, PLT-074), keeping
+/// the target mask; the new state.
+pub fn toggle_debug() -> bool {
+    let on = !DEBUG.load(Ordering::Relaxed);
+    DEBUG.store(on, Ordering::Relaxed);
+    ACTIVE.store(on, Ordering::Relaxed);
+    on
+}
+
 /// Debug logging is on (`Debug = Yes`), whatever target is selected.
 #[inline(always)]
 pub fn debug_on() -> bool {
@@ -95,5 +104,11 @@ mod tests {
         select(Some(3));
         assert!(!debug_active());
         assert!(!debug_on());
+        assert!(toggle_debug());
+        assert!(debug_on() && debug_active());
+        select(Some(9));
+        assert!(!debug_active());
+        assert!(!toggle_debug());
+        assert!(!debug_on() && !debug_active());
     }
 }
