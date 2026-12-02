@@ -451,7 +451,9 @@ Hence:
 - WEB-117: The tab bar shows the number of unsaved changes on the
   Configuration tab, and each group header its own. Switching tabs keeps them; leaving the page with
   unsaved changes asks first; Discard returns to the file on the card.
-- WEB-120: The text view ("Edit as text") of each group shows its working
+- WEB-120: The text view ("Edit as text") is the expert view of each group,
+  opened from a link next to the group's Save button; the forms are the
+  primary configuration UI for both groups. It shows its working
   copy as text: `spork.toml`, or the board configuration in
   `spork-board.toml` syntax with secrets hidden. Form and text view edit the same working copy:
   switching to text shows the form's edits; switching back parses the
@@ -480,9 +482,18 @@ Hence:
 - WEB-127: A message appears next to its field. Messages without a field
   (syntax errors in hand-written text) appear at the top of the tab with
   their line and a link to that line in the text view.
-- WEB-128: The form saves only without errors. The text view saves with
-  errors after a confirmation that lists them and says the firmware
-  ignores those lines.
+- WEB-128: Form and text view save only without errors. Saving from the
+  text view checks the whole text first (WEB-126); while errors remain,
+  Save stays disabled and the message list says what blocks it. Warnings
+  (for example an unknown key with a suggested name) allow saving after a
+  confirmation that lists them.
+- WEB-128a: Every message is written for the person editing: it names
+  the line and column, the table and key, what is wrong in plain words,
+  what is expected (type, range, allowed values with the closest one), and
+  where it helps a corrected line to copy, e.g. `line 12: [device.3]
+  block-size = 520: block size must be 256, 512, 1024, 2048 or 4096 (did
+  you mean 512?)`. Syntax errors point at the character and say what was
+  expected there (`line 4, column 9: expected "=" after the key name`).
 - WEB-129: While the bus is idle, check results appear within 1 s. While
   SCSI commands run, the page shows "checking…" and input stays enabled
   (WEB-3).
