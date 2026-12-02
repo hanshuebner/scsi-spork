@@ -14,6 +14,7 @@
 //! behind the ring skips ahead to a line start (PLT-075).
 
 use core::fmt::Write as _;
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_rp::Peri;
@@ -41,6 +42,10 @@ pub static LINES: Channel<CriticalSectionRawMutex, Line, 1> = Channel::new();
 
 /// Core 0's answers to line commands.
 pub static REPLY: Pipe<CriticalSectionRawMutex, 256> = Pipe::new();
+
+/// A terminal holds DTR and reads [`REPLY`]; while none does, core 0
+/// drops its answers at once.
+pub static TERMINAL: AtomicBool = AtomicBool::new(false);
 
 /// Writes one event line to the console and to defmt.
 pub fn log_line(args: core::fmt::Arguments) {
@@ -297,7 +302,10 @@ pub async fn run<K: Keys>(mut acm: Acm, keys: K, watchdog: Peri<'static, WATCHDO
         while !acm.dtr() {
             Timer::after_millis(50).await;
         }
+        REPLY.clear();
+        TERMINAL.store(true, Ordering::Relaxed);
         let _ = serve(&mut acm, &keys, &mut session).await;
+        TERMINAL.store(false, Ordering::Relaxed);
     }
 }
 

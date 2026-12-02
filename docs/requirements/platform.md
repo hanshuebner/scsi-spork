@@ -1083,6 +1083,28 @@ absent is left out of the snapshot.
 | RP2040 at ~250 MHz | ~16.7 MB/s sync |
 | Initiator imaging | limited by the target; log per-batch kB/s (INI-050) |
 
+- **PLT-161** Between two connections the firmware returns to watching
+  for a selection after each piece of work it does on its own or for the
+  web interface and the console: a slot check, a log write, a board
+  configuration save or export, a web job, a line command with the reload
+  of the targets it causes, read-ahead. No piece takes longer than 100 ms
+  on a card whose directories hold a few hundred entries, so a selection
+  waits well inside the initiator's 250 ms selection timeout. The work
+  scales with the card's contents, not with the number of SCSI IDs:
+  - image discovery passes over the root directory once for the image
+    directories of all IDs and once per scan pass, and reads a
+    subdirectory only when its name makes it an image candidate;
+  - files the firmware replaces again and again (`log.txt`,
+    `lastlog.txt`, `spork-board.toml`) take free directory slots, and
+    deleted entries at the end of a directory become end-of-directory
+    entries, so the directory keeps its size;
+  - a cluster allocation reads the allocation bitmap or FAT up to the
+    first free run that fits.
+
+  The longest time away from selection since the first connection is
+  reported in `/api/status` (`selection_gap_us`) and over the debug
+  probe.
+
 ## 16. Test mode
 
 - **PLT-170** Self-test and manufacturing test features are specified in

@@ -548,8 +548,8 @@ pub fn log_values(c: &BoardConfig) {
 /// since `bus_idle_since` for 1 s, or 5 s after the change at the next
 /// moment the bus is free (BCF-4, BCF-6, BCF-7). Called from the main
 /// loop while the bus is free, or once [`save_overdue`]; `true` when it saved. With
-/// `[board] export-on-change`, the saved configuration then goes to
-/// `spork-board.toml` on the card, without secrets (BCF-61).
+/// `[board] export-on-change`, the saved configuration then waits for
+/// [`export_if_due`].
 #[inline(never)]
 pub fn save_if_due(bus_idle_since: Instant) -> bool {
     if Instant::now() < save_deadline(bus_idle_since) || pending().is_none() {
@@ -557,8 +557,25 @@ pub fn save_if_due(bus_idle_since: Instant) -> bool {
     }
     crate::boot::on_idle_stack(Some("Board configuration save"), || {
         if save_now() && board().export_on_change(crate::HW) {
-            let _ = embassy_futures::block_on(files::export(false, true));
+            EXPORT_DUE.store(true, Ordering::Relaxed);
         }
+    });
+    true
+}
+
+/// A save left the configuration to export (`[board] export-on-change`).
+static EXPORT_DUE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// Writes the saved configuration to `spork-board.toml` on the card,
+/// without secrets (BCF-61), when a save left it due: a step of the main
+/// loop of its own, while the bus is free. `true` when it ran.
+#[inline(never)]
+pub fn export_if_due() -> bool {
+    if !EXPORT_DUE.swap(false, Ordering::Relaxed) {
+        return false;
+    }
+    crate::boot::on_idle_stack(Some("Board configuration export"), || {
+        let _ = embassy_futures::block_on(files::export(false, true));
     });
     true
 }

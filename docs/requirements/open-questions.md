@@ -396,7 +396,9 @@ Questions raised while implementing, with the source that resolved them.
   moment between commands; after 10 s it runs even while SEL or RST stay
   asserted (no bus connected, no terminator power), since such a bus
   brings no selection. Console line commands wait for a free bus at most
-  200 ms, so they answer within a second in every case.
+  200 ms, so they answer within a second in every case. The export to
+  `spork-board.toml` (BCF-61) follows as a main-loop step of its own,
+  and the main loop looks for a selection after every step (PLT-161).
 - OQ-BCF-2 (BCF-70): the BOOTSEL reset needs a button the firmware can
   read. Pico-family modules have one; the Ultra boards and the scsi-spork
   board are not yet checked. Recommended: a user button on the

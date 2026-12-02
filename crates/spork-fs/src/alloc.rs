@@ -253,11 +253,14 @@ impl Alloc {
     }
 
     /// Counts the free clusters and finds the first run of at least `n`.
+    /// With `stop` the scan ends at that run, and the count covers the
+    /// clusters before it.
     pub(crate) async fn scan<D: BlockDevice>(
         &mut self,
         vol: &Volume,
         dev: &mut D,
         n: u32,
+        stop: bool,
     ) -> Result<(u32, Option<u32>), Error<D::Error>> {
         let mut free = 0u32;
         let mut run_start = 0u32;
@@ -265,26 +268,34 @@ impl Alloc {
         let mut found = None;
         let end = vol.clusters() + 2;
         let mut c = 2u32;
-        while c < end {
-            // Whole bitmap bytes at a time where they are full or empty.
+        while c < end && !(stop && found.is_some()) {
+            // Whole bitmap bytes at a time where they are full or empty,
+            // through the rest of the bitmap sector.
             if vol.fs_type() == FsType::ExFat && (c - 2) % 8 == 0 && end - c >= 8 {
                 let (lba, at, _) = Self::bitmap_byte(vol, c);
-                let byte = self.bitmap.get(dev, lba).await?[at];
-                if byte == 0xFF {
-                    run = 0;
+                let sector = self.bitmap.get(dev, lba).await?;
+                let from = c;
+                for &byte in &sector[at..] {
+                    if end - c < 8 {
+                        break;
+                    }
+                    match byte {
+                        0xFF => run = 0,
+                        0x00 => {
+                            if run == 0 {
+                                run_start = c;
+                            }
+                            run += 8;
+                            free += 8;
+                            if found.is_none() && run >= n {
+                                found = Some(run_start);
+                            }
+                        }
+                        _ => break,
+                    }
                     c += 8;
-                    continue;
                 }
-                if byte == 0x00 {
-                    if run == 0 {
-                        run_start = c;
-                    }
-                    run += 8;
-                    free += 8;
-                    if found.is_none() && run >= n {
-                        found = Some(run_start);
-                    }
-                    c += 8;
+                if c != from {
                     continue;
                 }
             }
@@ -314,8 +325,10 @@ impl Alloc {
     /// FAT volumes link the clusters into a chain ending in an
     /// end-of-chain mark. exFAT marks them in the bitmap; a single run is
     /// NoFatChain when `no_fat_chain` is allowed, otherwise the FAT links
-    /// it as well. The FSInfo free count and next-free hint (FAT32) or the
-    /// PercentInUse field (exFAT) follow.
+    /// it as well. The scan for free clusters ends at the first run of
+    /// `n`; the FSInfo free count and next-free hint (FAT32) or the
+    /// PercentInUse field (exFAT) follow, as [`Alloc::adjust_free`] records
+    /// a change when the scan did not count the whole volume.
     pub(crate) async fn allocate<D: BlockDevice>(
         &mut self,
         vol: &Volume,
@@ -336,10 +349,16 @@ impl Alloc {
                 }
             }
         }
-        let (free, run) = self.scan(vol, dev, n).await?;
-        if free < n {
-            return Err(Error::NoSpace);
-        }
+        // A run found ends the scan early; without one the scan counted
+        // every free cluster.
+        let (free, run) = match start {
+            Some(_) => (None, None),
+            None => match self.scan(vol, dev, n, true).await? {
+                (_, Some(run)) => (None, Some(run)),
+                (free, None) if free < n => return Err(Error::NoSpace),
+                (free, None) => (Some(free), None),
+            },
+        };
         let exfat = vol.fs_type() == FsType::ExFat;
         let alloc = if let Some(first) = start.or(run) {
             let last = first + (n - 1);
@@ -396,7 +415,10 @@ impl Alloc {
             }
         };
         self.flush(dev).await?;
-        self.update_free(vol, dev, Some(free - n), alloc.last.checked_add(1))
+        if free.is_none() {
+            self.adjust_free(vol, dev, -i64::from(n)).await?;
+        }
+        self.update_free(vol, dev, free.map(|f| f - n), alloc.last.checked_add(1))
             .await?;
         Ok(alloc)
     }

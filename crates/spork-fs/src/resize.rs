@@ -103,7 +103,7 @@ impl Volume {
         if n == 0 {
             // At the start of a free run with room to grow, where there is
             // one.
-            let (_, room) = alloc.scan(self, dev, k.max(GROWTH_ROOM)).await?;
+            let (_, room) = alloc.scan(self, dev, k.max(GROWTH_ROOM), true).await?;
             let a = alloc.allocate(self, dev, k, room, true).await?;
             entry.first_cluster = a.first;
             entry.contiguous = a.no_fat_chain;

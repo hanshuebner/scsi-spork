@@ -430,7 +430,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
-         \"core1_stack_unused\":{},\"wifi\":",
+         \"core1_stack_unused\":{},\"selection_gap_us\":{},\"wifi\":",
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -452,6 +452,7 @@ fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
         HTTP_REQUESTS.load(Ordering::Relaxed),
         MDNS_ANSWERS.load(Ordering::Relaxed),
         core1_stack_unused(),
+        crate::latency::longest_us(),
     );
     crate::wifi::report::status_json(&mut w, id.unique_name.as_str());
     let _ = w.write_str(",");

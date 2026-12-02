@@ -268,9 +268,15 @@ async fn open(
                 Err(e) => return Err(e),
             }
             vol.rename(&mut dev, b"/", &e, LAST_NAME).await?;
-            vol.create_file(&mut dev, b"/", NAME, 0).await?.entry
+            vol.create_file_in_free_slots(&mut dev, b"/", NAME, 0)
+                .await?
+                .entry
         }
-        None => vol.create_file(&mut dev, b"/", NAME, 0).await?.entry,
+        None => {
+            vol.create_file_in_free_slots(&mut dev, b"/", NAME, 0)
+                .await?
+                .entry
+        }
     };
     if entry.attributes.is_dir() {
         return Err(Error::IsADirectory);

@@ -237,8 +237,9 @@ pub fn discover<F: Fs>(
     };
 
     // Step 1: image directories and lists per ID.
+    let mut root_dirs = None;
     for id in 0..hw.ids {
-        let slot = match image_directory(fs, settings, hw, id, &mut event) {
+        let slot = match image_directory(fs, settings, hw, id, &mut root_dirs, &mut event) {
             Some(slot) => Some(slot),
             None => image_list(settings, id),
         };
@@ -337,10 +338,20 @@ fn scan<F: Fs>(
             event(Event::PathTooLong(&name));
             continue;
         };
-        if info.is_dir && !device_folder(&name, hw.wide) && !has_cue(fs, &path) {
-            continue;
+        let kind = image_name::classify(&name, hw.wide);
+        // Another directory is an image only with a cue sheet (CFG-070);
+        // it is read only when its name makes it a candidate in this pass.
+        if info.is_dir && !device_folder(&name, hw.wide) {
+            let candidate = match &kind {
+                NameKind::Image(img) => (pass == Pass::Named) == img.id.is_some(),
+                NameKind::Compressed => pass == Pass::Named,
+                _ => false,
+            };
+            if !candidate || !has_cue(fs, &path) {
+                continue;
+            }
         }
-        match image_name::classify(&name, hw.wide) {
+        match kind {
             NameKind::ClearRom if pass == Pass::Named && !info.is_dir => {
                 fs.clear_rom(&path);
                 index -= 1;
@@ -444,12 +455,15 @@ fn image_directory<F: Fs>(
     settings: &Settings<'_>,
     hw: Hardware,
     id: u8,
+    root_dirs: &mut Option<RootDirs>,
     event: &mut impl FnMut(Event<'_>),
 ) -> Option<Slot> {
     let device = &settings.devices[usize::from(id)];
     let (dir, dir_type) = match device.img_dir {
         Some(dir) => (path_of(dir)?, None),
-        None => default_image_directory(fs, id, event)?,
+        None => root_dirs
+            .get_or_insert_with(|| RootDirs::read(fs, hw))
+            .default_image_directory(id, event)?,
     };
     event(Event::ImageDirectory { id, dir: &dir });
     let device_type = device.device_type.or(dir_type).unwrap_or(DeviceType::Fixed);
@@ -473,32 +487,69 @@ fn image_directory<F: Fs>(
     })
 }
 
-/// `HDn`, `CDn`, `REn`, `MOn`, `TPn`, `FDn`, `ZPn` in the root, first
-/// found in that order (CFG-090).
-fn default_image_directory<F: Fs>(
-    fs: &mut F,
-    id: u8,
-    event: &mut impl FnMut(Event<'_>),
-) -> Option<(Path, Option<DeviceType>)> {
-    let id_char = if id < 10 { b'0' + id } else { b'A' + id - 10 };
-    let mut chosen: Option<(Path, Option<DeviceType>)> = None;
-    for prefix in [b"HD", b"CD", b"RE", b"MO", b"TP", b"FD", b"ZP"] {
-        let want = [prefix[0], prefix[1], id_char];
+/// Prefixes of the default image directories, in the order they are
+/// tried (CFG-090).
+const DIR_PREFIXES: [[u8; 2]; 7] = [*b"HD", *b"CD", *b"RE", *b"MO", *b"TP", *b"FD", *b"ZP"];
+
+/// The default image directories of the root (CFG-090), from one pass
+/// over it for all IDs: per ID the directories `HDn` to `ZPn` found, as
+/// the index of their prefix in [`DIR_PREFIXES`] and their name.
+struct RootDirs {
+    ids: [Vec<(u8, [u8; 3]), 8>; 16],
+}
+
+impl RootDirs {
+    fn read<F: Fs>(fs: &mut F, hw: Hardware) -> Self {
+        let mut dirs = RootDirs {
+            ids: Default::default(),
+        };
         let mut name = Name::new();
         let mut i = 0;
         while let Ok(Some(e)) = fs.entry(b"/", i, &mut name) {
             i += 1;
-            if e.is_dir && name.eq_ignore_ascii_case(&want) {
-                let dir = join(b"/", &name)?;
-                if chosen.is_some() {
-                    event(Event::ImageDirectoryAlreadyFound(&dir));
-                } else {
-                    chosen = Some((dir, DeviceType::from_prefix(*prefix)));
-                }
+            let &[a, b, c] = name.as_slice() else {
+                continue;
+            };
+            if !e.is_dir {
+                continue;
+            }
+            let prefix = [a.to_ascii_uppercase(), b.to_ascii_uppercase()];
+            let Some(p) = DIR_PREFIXES.iter().position(|&d| d == prefix) else {
+                continue;
+            };
+            let id = match c.to_ascii_uppercase() {
+                d @ b'0'..=b'9' => d - b'0',
+                d @ b'A'..=b'F' => d - b'A' + 10,
+                _ => continue,
+            };
+            if id < hw.ids {
+                // By prefix; directories of one prefix in on-card order.
+                let found = &mut dirs.ids[usize::from(id)];
+                let at = found.iter().position(|&(q, _)| q > p as u8);
+                let _ = found.insert(at.unwrap_or(found.len()), (p as u8, [a, b, c]));
             }
         }
+        dirs
     }
-    chosen
+
+    /// `HDn`, `CDn`, `REn`, `MOn`, `TPn`, `FDn`, `ZPn` in the root, first
+    /// found in that order (CFG-090).
+    fn default_image_directory(
+        &self,
+        id: u8,
+        event: &mut impl FnMut(Event<'_>),
+    ) -> Option<(Path, Option<DeviceType>)> {
+        let mut chosen: Option<(Path, Option<DeviceType>)> = None;
+        for &(p, name) in &self.ids[usize::from(id)] {
+            let dir = join(b"/", &name)?;
+            if chosen.is_some() {
+                event(Event::ImageDirectoryAlreadyFound(&dir));
+            } else {
+                chosen = Some((dir, DeviceType::from_prefix(DIR_PREFIXES[usize::from(p)])));
+            }
+        }
+        chosen
+    }
 }
 
 /// Whether `name` is an image candidate in an image directory (CFG-091,

@@ -18,6 +18,8 @@ struct Card {
     cleared: Vec<String>,
     /// Model a card where deleting `CLEAR_ROM` fails.
     keep_clear_rom: bool,
+    /// Passes over each directory: reads of its first entry.
+    passes: BTreeMap<String, usize>,
 }
 
 fn file(size: u64) -> EntryInfo {
@@ -73,6 +75,9 @@ impl Fs for Card {
         name: &mut Name,
     ) -> Result<Option<EntryInfo>, NotFound> {
         let dir = std::str::from_utf8(dir).unwrap();
+        if index == 0 {
+            *self.passes.entry(dir.into()).or_default() += 1;
+        }
         let entries = self.dirs.get(dir).ok_or(NotFound)?;
         Ok(entries.get(index).map(|(n, info)| {
             name.clear();
@@ -525,4 +530,38 @@ fn cfg_071_scan_moves_on_when_a_handled_file_stays() {
     let (d, _) = run(&mut card, "");
     assert_eq!(card.cleared, ["/CLEAR_ROM"]);
     assert_eq!(path(&d, 2), "/HD2.img");
+}
+
+#[test]
+fn plt_161_discovery_reads_the_root_three_times_and_skips_other_directories() {
+    let mut paths = vec![
+        "/later/",
+        "/HD3/",
+        "/HD3/a.img",
+        "/hd3/",
+        "/CD3/",
+        "/TP5 - tape/",
+    ];
+    let names: Vec<String> = (0..200).map(|i| format!("/later/file{i}.txt")).collect();
+    paths.extend(names.iter().map(String::as_str));
+    paths.extend(["/CD2 Game/", "/CD2 Game/t.cue", "/HD4.img", "/notes.txt"]);
+    let mut card = Card::new(&paths);
+    let (d, events) = run(&mut card, "");
+    assert_eq!(path(&d, 3), "/HD3/a.img");
+    assert_eq!(path(&d, 2), "/CD2 Game");
+    assert_eq!(path(&d, 4), "/HD4.img");
+    assert_eq!(slot(&d, 5).device_type, DeviceType::Tape);
+    assert_eq!(
+        events,
+        ["imgdir again /hd3", "imgdir again /CD3", "imgdir 3 /HD3"],
+        "the order of a pass per ID and prefix"
+    );
+    // The default image directories of all IDs from one pass, and one
+    // pass per scan pass (CFG-060).
+    assert_eq!(card.passes["/"], 3);
+    assert!(
+        !card.passes.contains_key("/later"),
+        "a directory without an image name is not read"
+    );
+    assert_eq!(card.passes["/CD2 Game"], 1);
 }

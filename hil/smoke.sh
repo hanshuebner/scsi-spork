@@ -4,9 +4,10 @@
 # Holds the board lock for the whole run: writes the board configuration
 # (hil/board.toml, the RAM disk at ID 3; TST-7) and flashes ELF, captures RTT, rescans
 # ID 3, then checks INQUIRY and READ CAPACITY, data integrity at min_period
-# 50, 100 and 200 ns, an ext2 round trip and throughput, and scans the
-# kernel log for SCSI errors. Writes summary.md, rtt.log, kernel.log,
-# bench.txt and state.txt into OUTDIR.
+# 50, 100 and 200 ns, an ext2 round trip, throughput, the SD card image
+# and board configuration saves, then core 0's longest stretch away from
+# selection, and scans the kernel log for SCSI errors. Writes summary.md,
+# rtt.log, kernel.log, bench.txt and state.txt into OUTDIR.
 #
 # Exit code: 0 all checks pass, 1 a check failed, 2 rig failure.
 set -u
@@ -20,6 +21,8 @@ summary=$out/summary.md
 work=$(mktemp -d)
 rttpid=$work/rtt.pid
 failures=0
+# The kernel log is read from the moment the lock is held, so the messages
+# of a run queued before this one stay out of it.
 start=$(date +%s)
 
 check() {
@@ -86,6 +89,7 @@ lsusb -d 2e8a:000c > /dev/null || rig_fail "debug probe not on USB"
 sudo -n -l /usr/local/libexec/spork-hil-priv > /dev/null 2>&1 || rig_fail "no sudo for spork-hil-priv"
 
 hil_lock
+start=$(date +%s)
 log "board lock held"
 
 # FWDIR holds the builds of both chips (thumbv6m-none-eabi/…/spork for the
@@ -276,8 +280,29 @@ check "READ CAPACITY" readcap
 for mp in 50 100 200; do check "data integrity, min_period $mp" integrity "$mp"; done
 check "ext2 round trip" fs_roundtrip
 check "throughput" throughput
+selection_gap() {
+    # Core 0's longest stretch away from waiting for a selection since
+    # the first connection (firmware/src/latency.rs) must stay under
+    # 100 ms, well inside the host's 250 ms selection timeout. Needs the
+    # free probe.
+    local gap steps g
+    gap=$(nm "$elf" | awk '/ SPORK_SELECTION_GAP$/ {print $1}')
+    steps=$(nm "$elf" | awk '/ SPORK_STEP_MAX$/ {print $1}')
+    [ -n "$gap" ] && [ -n "$steps" ] || { echo "no SPORK_SELECTION_GAP in the firmware"; return 1; }
+    read -r -a g <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$gap" 3 2>/dev/null | cut -d: -f2)"
+    local w line=""
+    for w in $("$PROBE_RS" read --chip "$CHIP" b32 "0x$steps" 11 2>/dev/null | cut -d: -f2); do
+        line="$line $((16#$w))"
+    done
+    echo "longest run of each step in us (latency.rs Step 0 to 10):$line"
+    local us=$((16#${g[0]:-ffffffff})) step=$((16#${g[1]:-0})) long=$((16#${g[2]:-0}))
+    echo "longest ${us} us away from selection (slowest step $step), $long stretches over 100 ms"
+    [ "$us" -lt 100000 ] && [ "$long" = 0 ]
+}
+
 check "SD card image (ID 4)" sd_image
 set_rate 50
-check "host errors" host_errors
 check "board configuration save" board_save
+check "selection gap" selection_gap
+check "host errors" host_errors
 sleep 1

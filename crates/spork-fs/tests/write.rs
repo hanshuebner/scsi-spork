@@ -606,6 +606,95 @@ fn plt_072_rename_keeps_the_data_and_replaces_the_name() {
     }
 }
 
+/// Sectors one pass over the directory `path` reads.
+fn pass_sectors(card: &mut Card, path: &str) -> usize {
+    let vol = mount(card);
+    let before = card.reads.len();
+    names(&vol, card, path);
+    card.reads[before..].iter().map(|&(_, n)| n).sum()
+}
+
+/// One start-up's log rotation (PLT-072) and one export of the board
+/// configuration (BCF-4): the files the firmware replaces again and
+/// again.
+fn rotate_and_export(card: &mut Card) {
+    let vol = mount(card);
+    match block_on(vol.remove(card, b"/lastlog.txt")) {
+        Ok(()) | Err(Error::NotFound) => {}
+        Err(e) => panic!("{e:?}"),
+    }
+    if let Ok(Some(log)) = block_on(vol.lookup(card, b"/log.txt")) {
+        block_on(vol.rename(card, b"/", &log, b"lastlog.txt")).unwrap();
+    }
+    block_on(vol.create_file_in_free_slots(card, b"/", b"log.txt", 0)).unwrap();
+    block_on(vol.create_file_in_free_slots(card, b"/", b"spork-board.new", 0)).unwrap();
+    match block_on(vol.remove(card, b"/spork-board.toml")) {
+        Ok(()) | Err(Error::NotFound) => {}
+        Err(e) => panic!("{e:?}"),
+    }
+    let new = block_on(vol.lookup(card, b"/spork-board.new"))
+        .unwrap()
+        .unwrap();
+    block_on(vol.rename(card, b"/", &new, b"spork-board.toml")).unwrap();
+}
+
+#[test]
+fn plt_161_replaced_files_keep_the_directory_size() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        rotate_and_export(&mut card);
+        let sectors = pass_sectors(&mut card, "/");
+        for _ in 0..300 {
+            rotate_and_export(&mut card);
+        }
+        assert_eq!(pass_sectors(&mut card, "/"), sectors, "{name}");
+        let after = check(&mut card);
+        assert_eq!(after.files, before.files + 3, "{name}");
+    }
+}
+
+#[test]
+fn plt_161_deleted_entries_at_the_end_end_the_directory() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let listed = {
+            let vol = mount(&mut card);
+            names(&vol, &mut card, "/")
+        };
+        let sectors = pass_sectors(&mut card, "/");
+        for i in 0..60 {
+            create(
+                &mut card,
+                "/",
+                &format!("a long file name number {i:03}.img"),
+                0,
+            )
+            .unwrap();
+        }
+        assert!(pass_sectors(&mut card, "/") > sectors, "{name}");
+        let vol = mount(&mut card);
+        // The first half leaves holes; the second half, last one first,
+        // ends the directory behind the entries of the fixture.
+        for i in (0..30).chain((30..60).rev()) {
+            block_on(vol.remove(
+                &mut card,
+                format!("/a long file name number {i:03}.img").as_bytes(),
+            ))
+            .unwrap();
+        }
+        assert_eq!(pass_sectors(&mut card, "/"), sectors, "{name}");
+        assert_eq!(names(&vol, &mut card, "/"), listed, "{name}");
+        check(&mut card);
+        // A directory that grew keeps its clusters; new entries go behind
+        // the entries in use again.
+        create(&mut card, "/", "again.img", 0).unwrap();
+        let mut after = listed.clone();
+        after.push("again.img".into());
+        assert_eq!(names(&vol, &mut card, "/"), after, "{name}");
+    }
+}
+
 /// Runs the operations of the tests above on one card; the result is
 /// what `fsck` checks.
 fn scenario(name: &str) -> Card {
@@ -661,6 +750,27 @@ fn scenario(name: &str) -> Card {
         .unwrap();
     block_on(vol.set_size(&mut card, &mut e, 2 * cb + 1)).unwrap();
     block_on(vol.rename(&mut card, b"/", &e, b"lastlog.txt")).unwrap();
+    // Replaced files reuse slots; deleted entries at the end of a
+    // directory become end-of-directory slots.
+    for _ in 0..5 {
+        rotate_and_export(&mut card);
+    }
+    for i in 0..30 {
+        create(
+            &mut card,
+            "/Sub Dir",
+            &format!("trimmed file {i:02}.img"),
+            0,
+        )
+        .unwrap();
+    }
+    for i in (0..30).rev() {
+        block_on(vol.remove(
+            &mut card,
+            format!("/Sub Dir/trimmed file {i:02}.img").as_bytes(),
+        ))
+        .unwrap();
+    }
     check(&mut card);
     card
 }

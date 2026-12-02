@@ -17,7 +17,7 @@ use spork_config::board::{Command, Key, Toml};
 
 use super::{board, board_mut, card, changed, files, saves};
 use crate::boot::on_idle_stack;
-use crate::usb::console::{LINE_MAX, LINES, Line, REPLY};
+use crate::usb::console::{LINE_MAX, LINES, Line, REPLY, TERMINAL};
 
 /// A line command written over the debug probe (the symbol keeps its
 /// name): word 0 is its length in bytes, set last; words 1 to 24 hold
@@ -91,10 +91,19 @@ pub async fn wait_line() {
 }
 
 /// Writes the answer of a line command to the console. Core 1 passes it
-/// on while a terminal is attached; without one the answer is dropped
-/// after 100 ms without progress.
+/// on while a terminal is attached; without one the answer is dropped at
+/// once, and a terminal that stops reading loses it after 100 ms without
+/// progress.
 struct Reply {
     gone: bool,
+}
+
+impl Reply {
+    fn new() -> Self {
+        Self {
+            gone: !TERMINAL.load(Ordering::Relaxed),
+        }
+    }
 }
 
 impl fmt::Write for Reply {
@@ -149,7 +158,7 @@ fn run(line: &[u8]) -> bool {
 }
 
 async fn command(line: &[u8]) -> bool {
-    let mut out = Reply { gone: false };
+    let mut out = Reply::new();
     let cmd = match board::parse_command(line) {
         Ok(c) => c,
         Err(e) => {
@@ -307,7 +316,7 @@ pub fn saved(ok: bool, save: u32) {
     if !SAVE_ANSWER.swap(false, Ordering::Relaxed) {
         return;
     }
-    let mut out = Reply { gone: false };
+    let mut out = Reply::new();
     let _ = if ok {
         write!(out, "board configuration saved (save {save})\r\n")
     } else {

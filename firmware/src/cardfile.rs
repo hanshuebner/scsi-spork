@@ -49,7 +49,9 @@ pub async fn write(
         }
         Ok(Some(_)) => return Err(spork_fs::Error::IsADirectory),
         Ok(None) | Err(spork_fs::Error::NotFound) => {
-            vol.create_file(dev, b"/", name, len).await?.entry
+            vol.create_file_in_free_slots(dev, b"/", name, len)
+                .await?
+                .entry
         }
         Err(e) => return Err(e),
     };

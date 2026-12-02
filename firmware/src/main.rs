@@ -8,6 +8,7 @@ mod bcf;
 mod board;
 mod boot;
 mod cardfile;
+mod latency;
 mod phy;
 mod profile;
 mod ram_image;
@@ -27,6 +28,7 @@ use embassy_futures::select::{Either, select};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, DMA_CH5, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::{Instant, Timer};
+use latency::Step;
 use profile::Stage;
 use scsi_target::{BusError, HostMode, SELECTION_DELAY_AUTO, Selection, selection_delay_us};
 use static_cell::ConstStaticCell;
@@ -296,8 +298,10 @@ async fn main(_spawner: Spawner) {
     // End of the last bus activity, for the board configuration's save
     // (BCF-7, OQ-BCF-1).
     let mut bus_idle_since = Instant::now();
+    let mut away = latency::Away::new();
     loop {
         if reset {
+            let t = Instant::now();
             web::bus_reset();
             for t in targets.targets.iter_mut() {
                 t.bus_reset();
@@ -306,67 +310,117 @@ async fn main(_spawner: Spawner) {
             // TGT-32: ignore the bus for 2 ms.
             Timer::after_millis(2).await;
             reset = false;
+            away.done(Step::BusReset, t);
         }
-        // The card slot is checked at the next moment the bus
-        // is free, also while commands keep arriving (PLT-058).
-        if Instant::now() >= next_check {
-            card.poll(&mut targets).await;
-            web::publish(&card, &targets);
-            next_check = Instant::now()
-                + if card.present() {
-                    SLOT_CHECK
-                } else {
-                    SLOT_RETRY
-                };
-        }
-        // Requests of the web interface (core 1) and line commands of
-        // the console are served while the bus is free (WEB-3, BCF-80);
-        // a reload sets the targets up again.
-        let served = web::service::pending().then(|| (web::serve(&mut card, &mut targets), true));
-        let served =
-            served.or_else(|| bcf::cmd::serve_line(phy.bus_wanted()).map(|reload| (reload, false)));
-        if let Some((reload, _web_job)) = served {
-            if reload {
-                card.reload(&mut targets).await;
-            }
-            if reload && _web_job {
-                web::reloaded(&card, &targets);
-            } else if !_web_job {
+        // One piece of work between commands, then a look at the bus: a
+        // selection waits at most for one step (PLT-161).
+        let stepped = 'work: {
+            // The card slot is checked at the next moment the bus
+            // is free, also while commands keep arriving (PLT-058).
+            if Instant::now() >= next_check {
+                let t = Instant::now();
+                card.poll(&mut targets).await;
                 web::publish(&card, &targets);
+                next_check = Instant::now()
+                    + if card.present() {
+                        SLOT_CHECK
+                    } else {
+                        SLOT_RETRY
+                    };
+                away.done(Step::SlotCheck, t);
+                break 'work true;
             }
-            continue;
-        }
-        // Lines logged while the bus is idle reach the card after 2 s
-        // (PLT-073).
-        let flush_at = textlog::idle_deadline();
-        if Instant::now() >= flush_at {
-            textlog::flush();
-            continue;
-        }
-        // A board configuration change is saved once the bus has been
-        // free for 1 s (BCF-6, BCF-7).
-        if (!phy.bus_wanted() || bcf::save_overdue()) && bcf::save_if_due(bus_idle_since) {
-            continue;
-        }
-        let save_at = bcf::save_deadline(bus_idle_since).min(bcf::cmd::line_deadline());
-        // DSK-99: the disk of the last READ reads ahead, a piece at a time
-        // while no selection or reset is on the bus.
-        if !phy.bus_wanted() && unit::read_ahead(targets.targets) {
-            continue;
-        }
-        // WEB-161, WEB-163: free space and blank images, a piece at a time.
-        if !phy.bus_wanted() && web::service::background(&card) {
-            continue;
-        }
+            // Requests of the web interface (core 1) and line commands of
+            // the console are served while the bus is free (WEB-3, BCF-80);
+            // a reload sets the targets up again.
+            let t = Instant::now();
+            let served =
+                web::service::pending().then(|| (web::serve(&mut card, &mut targets), true));
+            let served = served
+                .or_else(|| bcf::cmd::serve_line(phy.bus_wanted()).map(|reload| (reload, false)));
+            if let Some((reload, _web_job)) = served {
+                away.done(
+                    if _web_job {
+                        Step::WebJob
+                    } else {
+                        Step::LineCommand
+                    },
+                    t,
+                );
+                if reload {
+                    let t = Instant::now();
+                    card.reload(&mut targets).await;
+                    away.done(Step::Reload, t);
+                }
+                if reload && _web_job {
+                    web::reloaded(&card, &targets);
+                } else if !_web_job {
+                    web::publish(&card, &targets);
+                }
+                break 'work true;
+            }
+            // Lines logged while the bus is idle reach the card after 2 s
+            // (PLT-073).
+            if Instant::now() >= textlog::idle_deadline() {
+                let t = Instant::now();
+                textlog::flush();
+                away.done(Step::LogFlush, t);
+                break 'work true;
+            }
+            // A board configuration change is saved once the bus has been
+            // free for 1 s (BCF-6, BCF-7), and exported in a step of its own.
+            if !phy.bus_wanted() || bcf::save_overdue() {
+                let t = Instant::now();
+                if bcf::save_if_due(bus_idle_since) {
+                    away.done(Step::Save, t);
+                    break 'work true;
+                }
+            }
+            if !phy.bus_wanted() {
+                let t = Instant::now();
+                if bcf::export_if_due() {
+                    away.done(Step::Export, t);
+                    break 'work true;
+                }
+            }
+            // DSK-99: the disk of the last READ reads ahead, a piece at a
+            // time while no selection or reset is on the bus.
+            if !phy.bus_wanted() {
+                let t = Instant::now();
+                if unit::read_ahead(targets.targets) {
+                    away.done(Step::ReadAhead, t);
+                    break 'work true;
+                }
+            }
+            // WEB-161, WEB-163: free space and blank images, a piece at a
+            // time.
+            if !phy.bus_wanted() {
+                let t = Instant::now();
+                if web::service::background(&card) {
+                    away.done(Step::Background, t);
+                    break 'work true;
+                }
+            }
+            false
+        };
+        // After a step the wait returns at once unless SEL or RST is
+        // asserted, which it then serves.
+        let wake = if stepped && !phy.bus_wanted() {
+            Instant::now()
+        } else {
+            next_check
+                .min(textlog::idle_deadline())
+                .min(bcf::save_deadline(bus_idle_since))
+                .min(bcf::cmd::line_deadline())
+        };
         let web_request = select(web::wait(), bcf::cmd::wait_line());
+        away.waiting();
         let waited = select(
             phy.wait_selection(targets.id_mask()),
-            select(
-                Timer::at(next_check.min(flush_at).min(save_at)),
-                web_request,
-            ),
+            select(Timer::at(wake), web_request),
         )
         .await;
+        away.back();
         let Either::First(selected) = waited else {
             continue;
         };
@@ -411,13 +465,16 @@ async fn main(_spawner: Spawner) {
         };
         spork_log::select(Some(sel.target));
         let result = target.run(&mut phy, sel).await;
+        away.connection_ended();
         spork_log::select(None);
         target.unit_mut().after_command(sel.target);
         mark = phy.prof.end_connection(mark, 1024);
         bus_idle_since = Instant::now();
         // New lines go to the card once the bus is free (PLT-073).
         if textlog::due_after_command() {
+            let t = Instant::now();
             textlog::flush();
+            away.done(Step::LogFlush, t);
         }
         if let Err(e) = result {
             log_warn!("selection by {:?} ended with {:?}", sel.initiator, e);

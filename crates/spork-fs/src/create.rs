@@ -104,6 +104,32 @@ impl Volume {
         name: &[u8],
         size: u64,
     ) -> Result<Created, Error<D::Error>> {
+        self.create(dev, dir, name, size, false).await
+    }
+
+    /// As [`Volume::create_file`], with the new entry in the first free
+    /// slots large enough anywhere in the directory, for files that are
+    /// replaced again and again (the log, the board configuration's
+    /// export): the directory keeps its size. The entry may come before
+    /// entries already listed.
+    pub async fn create_file_in_free_slots<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        dir: &[u8],
+        name: &[u8],
+        size: u64,
+    ) -> Result<Created, Error<D::Error>> {
+        self.create(dev, dir, name, size, true).await
+    }
+
+    async fn create<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        dir: &[u8],
+        name: &[u8],
+        size: u64,
+        first_free: bool,
+    ) -> Result<Created, Error<D::Error>> {
         let mut units = [0u16; 255];
         let n_units = utf16_name(name, &mut units).ok_or(Error::InvalidName)?;
         let units = &units[..n_units];
@@ -152,10 +178,12 @@ impl Volume {
             None
         };
 
-        // Room for the entry: behind the last entry, in a grown directory,
-        // or in the first free run.
+        // Room for the entry: in the first free run when asked, behind
+        // the last entry, in a grown directory, or in the first free run.
         let room = slots.total - slots.tail;
-        let index = if room >= slots_needed {
+        let index = if let Some(fit) = slots.first_fit.filter(|_| first_free) {
+            Ok(fit)
+        } else if room >= slots_needed {
             Ok(slots.tail)
         } else {
             let per_cluster = u32::from(ENTRIES_PER_SECTOR) * self.cluster_sectors();
@@ -220,7 +248,7 @@ impl Volume {
         if self.fs_type() == FsType::ExFat && self.bitmap_cluster() == 0 {
             return Err(Error::Unsupported);
         }
-        Ok(Alloc::new(self).scan(self, dev, u32::MAX).await?.0)
+        Ok(Alloc::new(self).scan(self, dev, u32::MAX, false).await?.0)
     }
 
     /// Writes zeros over the data of `entry` (CFG-101), through `buf` (its
@@ -354,8 +382,9 @@ impl Volume {
 
     /// Renames the file `e` in the directory `dir` to `name` (PLT-072:
     /// `log.txt` becomes `lastlog.txt`) and returns its new entry. The
-    /// data stays in its clusters: a new entry of that name takes them
-    /// over and the old entry is deleted. Errors as
+    /// data stays in its clusters: a new entry of that name, in the first
+    /// free slots as [`Volume::create_file_in_free_slots`] places it,
+    /// takes them over and the old entry is deleted. Errors as
     /// [`Volume::create_file`] for the new name; [`Error::IsADirectory`]
     /// for a directory.
     pub async fn rename<D: BlockDevice>(
@@ -368,7 +397,7 @@ impl Volume {
         if e.attributes.is_dir() {
             return Err(Error::IsADirectory);
         }
-        let mut new = self.create_file(dev, dir, name, 0).await?.entry;
+        let mut new = self.create(dev, dir, name, 0, true).await?.entry;
         // The old entry goes first: an interruption leaves lost clusters,
         // never two files on the same clusters.
         self.delete_slots(dev, e.loc).await?;
@@ -380,24 +409,76 @@ impl Volume {
         Ok(new)
     }
 
-    /// Marks the directory slots `loc` deleted.
+    /// Marks the directory slots `loc` deleted. When no entry in use
+    /// follows them, the deleted slots behind the last entry in use
+    /// become end-of-directory slots, so passes over the directory stop
+    /// there.
     async fn delete_slots<D: BlockDevice>(
         &self,
         dev: &mut D,
         loc: Loc,
     ) -> Result<(), Error<D::Error>> {
-        let exfat = self.fs_type() == FsType::ExFat;
-        let mut set = [[0u8; ENTRY]; MAX_SLOTS];
-        let set = &mut set[..usize::from(loc.count)];
-        self.read_slots(dev, loc, set).await?;
-        for s in set.iter_mut() {
-            if exfat {
+        let mut set = [[0u8; ENTRY]; MAX_SLOTS + 1];
+        let n = usize::from(loc.count);
+        self.read_slots(dev, loc, &mut set[..n]).await?;
+        for s in set[..n].iter_mut() {
+            if self.fs_type() == FsType::ExFat {
                 s[0] &= 0x7F;
             } else {
                 s[0] = 0xE5;
             }
         }
-        self.write_slots(dev, loc, set).await
+        self.write_slots(dev, loc, &set[..n]).await?;
+        let next = Loc {
+            index: loc.index + u32::from(loc.count),
+            count: 1,
+            ..loc
+        };
+        // The slot behind the set: past the directory's sectors there is
+        // none, which ends it like an end-of-directory slot.
+        let follows = match self.read_slots(dev, next, &mut set[n..]).await {
+            Ok(()) => !self.slot_free(&set[n]),
+            Err(Error::Device(e)) => return Err(Error::Device(e)),
+            Err(_) => false,
+        };
+        if follows {
+            return Ok(());
+        }
+        self.trim(dev, loc.chain).await
+    }
+
+    /// The slot holds no entry: deleted or end of directory.
+    fn slot_free(&self, e: &[u8; ENTRY]) -> bool {
+        if self.fs_type() == FsType::ExFat {
+            e[0] & 0x80 == 0
+        } else {
+            e[0] == 0x00 || e[0] == 0xE5
+        }
+    }
+
+    /// Writes end-of-directory slots over the deleted slots behind the
+    /// last entry in use of the directory `chain`.
+    async fn trim<D: BlockDevice>(&self, dev: &mut D, chain: Chain) -> Result<(), Error<D::Error>> {
+        let mut it = Dir { chain, entry: None }.iter();
+        let mut tail = 0;
+        let mut end = 0;
+        while let Some(e) = it.raw(self, dev).await? {
+            end = it.pos();
+            if e[0] == 0x00 {
+                end -= 1;
+                break;
+            }
+            if !self.slot_free(&e) {
+                tail = end;
+            }
+        }
+        let mut fat = SectorBuf::new();
+        let mut cache = Cache::new(1, 0);
+        for index in tail..end {
+            let (lba, at) = self.slot_at(dev, &mut fat, chain, index).await?;
+            cache.get_mut(dev, lba).await?[at..at + ENTRY].fill(0);
+        }
+        cache.flush(dev).await
     }
 
     /// The entry named `name` in `dir`, ASCII case folded.
