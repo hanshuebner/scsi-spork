@@ -238,27 +238,37 @@ host_errors() {
 board_save() {
     # Two saves of the board configuration over the probe's console line
     # (BCF-4, BCF-81): the first into the sector the provisioning left
-    # erased, the second erases the provisioned copy's sector. Then the
-    # RAM disk must still answer and hold data. Stops the RTT capture,
-    # which holds the probe.
+    # erased, the second erases the provisioned copy's sector. The first
+    # line command arrives while the host keeps the bus busy with reads
+    # of ID 3 and must be answered within 1 s. Then the RAM disk must
+    # still answer and hold data. Stops the RTT capture, which holds the
+    # probe.
     "$HIL_DIR/rtt.sh" stop "$rttpid"
-    local stats s
+    local stats s load
     stats=$(nm "$elf" | awk '/ SPORK_BCF_STATS$/ {print $1}')
     [ -n "$stats" ] || { echo "no SPORK_BCF_STATS in the firmware"; return 1; }
-    "$HIL_DIR/console.sh" "$elf" "set passthrough.read-only false" || return 1
-    sleep 3
+    ( end=$(( $(date +%s) + 8 )); while [ "$(date +%s)" -lt "$end" ]; do
+        dd if="$bdev" of=/dev/null bs=65536 iflag=direct status=none 2>/dev/null; done ) &
+    load=$!
+    sleep 1
+    "$HIL_DIR/console.sh" "$elf" "set passthrough.read-only false" || { kill $load; return 1; }
+    # saves, failed saves, erase us, program us, save number, line us
+    read -r -a s <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
+    local busy_us=$((16#${s[5]:-ffffffff}))
+    wait $load
+    sleep 6
     "$HIL_DIR/console.sh" "$elf" "unset passthrough.read-only" || return 1
     sleep 3
-    # saves, failed saves, erase us, program us, save number
-    read -r -a s <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$stats" 5 2>/dev/null | cut -d: -f2)"
+    read -r -a s <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
     echo "stats: ${s[*]}"
+    [ "$busy_us" -lt 1000000 ] || { echo "line command under bus load answered after $busy_us us"; return 1; }
     [ "$((16#${s[0]:-0}))" = 2 ] && [ "$((16#${s[1]:-1}))" = 0 ] || { echo "expected 2 saves, 0 failed"; return 1; }
     timeout 60 sg_inq "$bdev" > /dev/null || { echo "ID 3 does not answer after the saves"; return 1; }
     head -c 65536 /dev/urandom > "$work/s.bin"
     timeout 60 dd if="$work/s.bin" of="$bdev" bs=65536 oflag=direct status=none || return 1
     timeout 60 dd if="$bdev" of="$work/t.bin" bs=65536 count=1 iflag=direct status=none || return 1
     cmp -s "$work/s.bin" "$work/t.bin" || { echo "RAM disk data differs after the saves"; return 1; }
-    echo "save $((16#${s[4]})): erase $((16#${s[2]})) us, program $((16#${s[3]})) us; ID 3 answers and holds data"
+    echo "line command under bus load answered in $((busy_us / 1000)) ms; save $((16#${s[4]})): erase $((16#${s[2]})) us, program $((16#${s[3]})) us; ID 3 answers and holds data"
 }
 
 check "INQUIRY" inquiry

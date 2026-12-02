@@ -80,7 +80,7 @@ flashes the given ELF. The suite then:
 | Throughput | `bench.py` | O_DIRECT read and write per request size (reported, no threshold) |
 | SD card image | `dd` with O_DIRECT on ID 4 | the card's `HD40_512.hda` (64 MB) answers as ID 4; 16 MB and 64 MB random write and read back equal; read and write rate reported |
 | Host errors | kernel log since the start | no parity, bus free, offline or timeout messages |
-| Board configuration save | `console.sh`, `SPORK_BCF_STATS` | two `:set`/`:unset` line commands over the probe save twice (BCF-4); erase and program times reported; ID 3 answers and keeps data afterwards |
+| Board configuration save | `console.sh`, `SPORK_BCF_STATS` | a `:set` over the probe while the host reads ID 3 continuously is answered within 1 s; with an `:unset` it saves twice (BCF-4); erase and program times reported; ID 3 answers and keeps data afterwards |
 
 Outputs in OUTDIR: `summary.md` (also printed to the job log), `rtt.log`,
 `kernel.log`, `bench.txt`, `state.txt` (commit, firmware hash, kernel,

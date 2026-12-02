@@ -48,9 +48,9 @@ use super::{
     BOOT_ID, ConfigFile, DONE, Done, GENERATION, Identity, JOBS, Job, MAILBOX_BYTES, MAILBOX_LOCK,
     SNAPSHOT, mailbox,
 };
-use crate::say;
 use crate::textlog;
 use crate::usb::{USB_CONFIGURED_MS, now_ms};
+use crate::{say, say_debug};
 
 /// Listening sockets; each holds one connection.
 pub const WORKERS: usize = 4;
@@ -734,7 +734,7 @@ pub async fn worker(
         let result = serve(&mut sock, header, id, password).await;
         let n = HTTP_REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
         match result {
-            Ok(what) => say!("HTTP #{} {}", n, what.as_str()),
+            Ok(what) => say_debug!("HTTP #{} {}", n, what.as_str()),
             Err(why) => say!("HTTP #{} failed: {}", n, why),
         }
         sock.close();

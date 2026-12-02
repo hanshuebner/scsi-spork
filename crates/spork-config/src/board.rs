@@ -916,7 +916,9 @@ pub fn write_effective(
         };
         let value = card_value.or_else(|| c.value(k, hw));
         match value {
-            Some(Val::Str(s)) if d.secret && !s.is_empty() => out.write_str("[set]")?,
+            Some(Val::Str(s)) if d.secret => {
+                out.write_str(if s.is_empty() { "(not set)" } else { "(set)" })?
+            }
             Some(v) if !matches!(src, Source::Card(_)) || card_value.is_some() => {
                 write!(out, "{}", Toml(k, v))?
             }
@@ -1176,6 +1178,73 @@ pub fn check_text<'s>(
         });
     };
     check(k, e.value, hw).map_err(|b| b.diagnostic(k, 1))
+}
+
+/// What `k` takes, in words, for messages (WEB-128a).
+pub fn expected(k: Key, hw: Hw) -> Expected {
+    Expected(k, hw)
+}
+
+/// The description of [`expected`].
+pub struct Expected(Key, Hw);
+
+impl fmt::Display for Expected {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.0.def().kind {
+            Kind::Id => write!(f, "a SCSI ID from 0 to {}", self.1.ids.saturating_sub(1)),
+            Kind::Size => f.write_str("a size in bytes or a string like \"64K\""),
+            Kind::BlockSize => {
+                f.write_str("a block size of 64, 128, 256, 512, 1024, 2048, 4096 or 8192")
+            }
+            Kind::Bool => f.write_str("true or false"),
+            Kind::Str {
+                max,
+                hostname: true,
+            } => write!(
+                f,
+                "a name in double quotes of 1 to {max} letters, digits and -"
+            ),
+            Kind::Str { max, .. } => write!(f, "a string in double quotes of at most {max} bytes"),
+            Kind::Ipv4 => f.write_str("an IPv4 address in double quotes, like \"10.83.0.1\""),
+            Kind::Mac => f.write_str("a MAC address in double quotes, like \"02:00:00:00:00:01\""),
+            Kind::Name(names) => {
+                f.write_str("one of ")?;
+                for (i, n) in names.iter().enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    write!(f, "\"{n}\"")?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// The answer to a refused `:set` (BCF-81, WEB-128a): the key, the value
+/// as typed, what is wrong and what the key takes.
+pub struct SetError<'a> {
+    pub key: Key,
+    pub value: &'a [u8],
+    pub diagnostic: Diagnostic<'a>,
+    pub hw: Hw,
+}
+
+impl fmt::Display for SetError<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} = {}: ", self.key.def().name, toml::Bytes(self.value))?;
+        match self.diagnostic {
+            Diagnostic::Syntax(e) => write!(f, "{}", e.kind)?,
+            Diagnostic::UnknownName { name, closest, .. } => {
+                write!(f, "unknown name \"{}\"", toml::Bytes(name))?;
+                if let Some(c) = closest {
+                    write!(f, " (did you mean \"{c}\"?)")?;
+                }
+            }
+            _ => f.write_str("not accepted")?,
+        }
+        write!(f, "; expected {}", expected(self.key, self.hw))
+    }
 }
 
 /// The value of `k` as TOML text, for writing into the board text with
@@ -1471,7 +1540,7 @@ mod tests {
         let mut s = String::new();
         write_effective(&mut s, &c, HW, Some(("spork.toml", &lines)), None).unwrap();
         assert!(s.contains("[ramdisk]\r\nid = 3  # board\r\nsize = \"128K\"  # default\r\n"));
-        assert!(s.contains("password = [set]  # board\r\n"));
+        assert!(s.contains("password = (set)  # board\r\n"));
         assert!(s.contains("debug = (card)  # card, spork.toml line 3\r\n"));
         assert!(s.contains("mac-address = (not set)  # default\r\n"));
     }
@@ -1644,5 +1713,48 @@ mod tests {
             value_text::<32>(Key::RamdiskType, v).as_str(),
             "\"removable\""
         );
+    }
+
+    #[test]
+    fn bcf_81_set_errors_say_what_is_expected() {
+        let mut scratch = [0u8; 128];
+        let msg = |k: Key, v: &[u8]| {
+            let mut sc = [0u8; 128];
+            let d = check_text(k, v, &mut sc, HW).unwrap_err();
+            SetError {
+                key: k,
+                value: v,
+                diagnostic: d,
+                hw: HW,
+            }
+            .to_string()
+        };
+        let _ = &mut scratch;
+        assert_eq!(
+            msg(Key::WifiSsid, b"lab"),
+            "wifi.ssid = lab: invalid value; expected a string in double quotes of at most 32 bytes"
+        );
+        assert_eq!(
+            msg(Key::RamdiskId, b"9"),
+            "ramdisk.id = 9: not accepted; expected a SCSI ID from 0 to 7"
+        );
+        assert_eq!(
+            msg(Key::WifiSecurity, b"\"wpa4\""),
+            "wifi.security = \"wpa4\": unknown name \"wpa4\" (did you mean \"wpa2\"?); expected one of \"wpa2\", \"wpa2-aes\", \"wpa3\", \"wpa3-wpa2\""
+        );
+    }
+
+    #[test]
+    fn bcf_80_secrets_show_set_or_not_set() {
+        let (c, _) = parse("[wifi]\npassword = \"hunter22\"\n");
+        let mut s = String::new();
+        write_effective(&mut s, &c, HW, None, None).unwrap();
+        assert!(
+            s.contains("[wifi]\r\nssid = \"\"  # default\r\npassword = (set)  # board\r\n"),
+            "{s}"
+        );
+        assert!(s.contains("[web]\r\n"));
+        assert!(s.contains("\r\npassword = (not set)  # default\r\n"));
+        assert!(!s.contains("hunter22"));
     }
 }

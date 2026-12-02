@@ -22,7 +22,7 @@ use embassy_rp::watchdog::Watchdog;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::pipe::Pipe;
-use embassy_time::{Duration, Timer};
+use embassy_time::{Duration, Instant, Timer};
 use embassy_usb::class::cdc_acm::CdcAcmClass;
 use embassy_usb::driver::EndpointError;
 use heapless::String;
@@ -60,6 +60,17 @@ pub fn log_line(args: core::fmt::Arguments) {
 macro_rules! say {
     ($($arg:tt)*) => {
         $crate::usb::console::log_line(format_args!($($arg)*))
+    };
+}
+
+/// An event line for the USB console and defmt while debug logging is
+/// on (PLT-074), for events that come with every request.
+#[macro_export]
+macro_rules! say_debug {
+    ($($arg:tt)*) => {
+        if spork_log::debug_on() {
+            $crate::usb::console::log_line(format_args!($($arg)*))
+        }
     };
 }
 
@@ -127,6 +138,23 @@ struct Session {
     watchdog: Watchdog,
     /// The line command being typed.
     line: Option<Line>,
+    /// When the log output held back for the line was last shown.
+    held_since: Instant,
+}
+
+/// Log output waits while a line command is typed, at most this long;
+/// then it is shown and the line drawn again below it.
+const HOLD_MAX: Duration = Duration::from_secs(10);
+
+/// Where the value of a `set <key> <value>` line for a secret key
+/// starts; its characters are echoed as `*` (BCF-80, BCF-62).
+fn secret_from(line: &str) -> Option<usize> {
+    let rest = line.strip_prefix("set ")?;
+    let key_start = line.len() - rest.trim_start().len();
+    let rest = &line[key_start..];
+    let key_end = key_start + rest.find(' ')?;
+    let key = spork_config::board::Key::named(&line.as_bytes()[key_start..key_end])?;
+    key.def().secret.then_some(key_end + 1)
 }
 
 impl Session {
@@ -171,6 +199,7 @@ impl Session {
                 b':' => {
                     self.armed = None;
                     self.line = Some(Line::new());
+                    self.held_since = Instant::now();
                     write_all(acm, b":").await?;
                 }
                 _ => match keys.key(c) {
@@ -184,6 +213,20 @@ impl Session {
             }
         }
         Ok(())
+    }
+
+    /// Draws `:` and the line typed so far, secret values as `*`.
+    async fn redraw(&self, acm: &mut Acm) -> Result<(), EndpointError> {
+        let Some(line) = self.line.as_ref() else {
+            return Ok(());
+        };
+        let mut shown = Line::new();
+        let from = secret_from(line).unwrap_or(usize::MAX);
+        for (i, ch) in line.chars().enumerate() {
+            let _ = shown.push(if i >= from { '*' } else { ch });
+        }
+        write_all(acm, b":").await?;
+        write_all(acm, shown.as_bytes()).await
     }
 
     /// A byte of a line command: Enter sends it, Backspace and Delete
@@ -215,7 +258,16 @@ impl Session {
                 write_all(acm, b" (cancelled)\r\n").await?;
             }
             0x20..=0x7E if line.push(char::from(c)).is_ok() => {
-                write_all(acm, &[c]).await?;
+                let secret = secret_from(line).is_some_and(|from| line.len() > from);
+                write_all(
+                    acm,
+                    if secret {
+                        b"*"
+                    } else {
+                        core::slice::from_ref(&c)
+                    },
+                )
+                .await?;
             }
             _ => {}
         }
@@ -254,6 +306,7 @@ pub async fn run<K: Keys>(mut acm: Acm, keys: K, watchdog: Peri<'static, WATCHDO
         armed: None,
         watchdog: Watchdog::new(watchdog),
         line: None,
+        held_since: Instant::now(),
     };
     loop {
         acm.wait_connection().await;
@@ -280,15 +333,44 @@ async fn serve<K: Keys>(
     let mut reply = [0u8; 64];
     let mut inp = [0u8; 64];
     while acm.dtr() {
-        let (at, n) = textlog::console_read(pos, &mut out);
-        if n > 0 {
-            pos = at + n as u64;
-            write_all(acm, &out[..n]).await?;
-            continue;
+        // While a line command is typed, the log waits, so it does not
+        // break into the line; after HOLD_MAX it is shown and the line
+        // drawn again.
+        let typing = session.line.is_some();
+        if typing && session.held_since.elapsed() >= HOLD_MAX {
+            write_all(acm, b"\r\n").await?;
+            loop {
+                let (at, n) = textlog::console_read(pos, &mut out);
+                pos = at + n as u64;
+                if n == 0 {
+                    break;
+                }
+                write_all(acm, &out[..n]).await?;
+            }
+            while let Ok(n) = PIPE.try_read(&mut out) {
+                write_all(acm, &out[..n]).await?;
+            }
+            session.redraw(acm).await?;
+            session.held_since = Instant::now();
         }
-        pos = at;
+        if !typing {
+            let (at, n) = textlog::console_read(pos, &mut out);
+            if n > 0 {
+                pos = at + n as u64;
+                write_all(acm, &out[..n]).await?;
+                continue;
+            }
+            pos = at;
+        }
+        let events = async {
+            if typing {
+                core::future::pending::<usize>().await
+            } else {
+                PIPE.read(&mut out).await
+            }
+        };
         match select3(
-            PIPE.read(&mut out),
+            events,
             REPLY.read(&mut reply),
             select(acm.read_packet(&mut inp), Timer::after_millis(20)),
         )

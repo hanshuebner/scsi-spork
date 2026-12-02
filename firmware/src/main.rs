@@ -333,12 +333,8 @@ async fn main(_spawner: Spawner) {
         let served = web::service::pending().then(|| (web::serve(&mut card, &mut targets), true));
         #[cfg(feature = "rp2040")]
         let served: Option<(bool, bool)> = None;
-        let served = served.or_else(|| {
-            (!phy.bus_wanted())
-                .then(bcf::cmd::serve_line)
-                .flatten()
-                .map(|reload| (reload, false))
-        });
+        let served =
+            served.or_else(|| bcf::cmd::serve_line(phy.bus_wanted()).map(|reload| (reload, false)));
         if let Some((reload, _web_job)) = served {
             if reload {
                 card.reload(&mut targets).await;
@@ -360,10 +356,10 @@ async fn main(_spawner: Spawner) {
         }
         // A board configuration change is saved once the bus has been
         // free for 1 s (BCF-6, BCF-7).
-        if !phy.bus_wanted() && bcf::save_if_due(bus_idle_since) {
+        if (!phy.bus_wanted() || bcf::save_overdue()) && bcf::save_if_due(bus_idle_since) {
             continue;
         }
-        let save_at = bcf::save_deadline(bus_idle_since);
+        let save_at = bcf::save_deadline(bus_idle_since).min(bcf::cmd::line_deadline());
         // DSK-99: the disk of the last READ reads ahead, a piece at a time
         // while no selection or reset is on the bus.
         if !phy.bus_wanted() && unit::read_ahead(targets.targets) {

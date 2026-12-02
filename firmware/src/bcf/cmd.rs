@@ -1,6 +1,8 @@
 //! The console's line commands for the board configuration (BCF-80 to
-//! BCF-83, PLT-102), run by core 0 from the main loop while the bus is
-//! free. Core 1 edits the line and sends it through
+//! BCF-83, PLT-102), run by core 0 from the main loop. A line waits for
+//! a free bus at most [`BUS_WAIT`], so every command answers within a
+//! second also while SEL or RST stay asserted (a board without a SCSI bus,
+//! or a bus without terminator power). Core 1 edits the line and sends it through
 //! `usb::console::LINES`; the answer goes back through
 //! `usb::console::REPLY`. A line can also come over the debug probe
 //! ([`SPORK_CONSOLE_IN`]), for the hardware-in-the-loop rig, which does
@@ -24,13 +26,44 @@ use crate::usb::console::{LINE_MAX, LINES, Line, REPLY};
 #[unsafe(no_mangle)]
 pub static SPORK_CONSOLE_IN: [AtomicU32; 25] = [const { AtomicU32::new(0) }; 25];
 
-/// Runs the next line command, from the console or the debug probe:
-/// `Some(true)` when the targets are to be set up again, `None` without
-/// a line.
+/// Longest a line command waits for a free bus.
+const BUS_WAIT: Duration = Duration::from_millis(200);
+
+/// The line taken from the console or the probe, with the time core 0
+/// first saw it.
+static mut HELD: Option<(Line, Instant)> = None;
+
+fn held() -> &'static mut Option<(Line, Instant)> {
+    let p = &raw mut HELD;
+    // SAFETY: the main task alone uses it, and keeps no reference across
+    // a call that takes another.
+    unsafe { &mut *p }
+}
+
+/// Runs the next line command, from the console or the debug probe,
+/// when the bus is free or the line has waited [`BUS_WAIT`]: `Some(true)`
+/// when the targets are to be set up again, `None` without a line to run
+/// now. Records the time from the line's arrival to its answer in
+/// `SPORK_BCF_STATS[5]`.
 #[inline(never)]
-pub fn serve_line() -> Option<bool> {
-    let line = take_line()?;
-    Some(run(line.as_bytes()))
+pub fn serve_line(bus_wanted: bool) -> Option<bool> {
+    if held().is_none() {
+        *held() = take_line().map(|l| (l, Instant::now()));
+    }
+    let since = held().as_ref()?.1;
+    if bus_wanted && since.elapsed() < BUS_WAIT {
+        return None;
+    }
+    let (line, since) = held().take()?;
+    let reload = run(line.as_bytes());
+    super::SPORK_BCF_STATS[5].store(since.elapsed().as_micros() as u32, Ordering::Relaxed);
+    Some(reload)
+}
+
+/// When a held line runs regardless of the bus; `Instant::MAX` without
+/// one.
+pub fn line_deadline() -> Instant {
+    held().as_ref().map_or(Instant::MAX, |h| h.1 + BUS_WAIT)
 }
 
 /// The next line command, from the console or the debug probe.
@@ -43,7 +76,7 @@ fn take_line() -> Option<Line> {
         return None;
     }
     let mut line = Line::new();
-    for i in 0..n.min(LINE_MAX).min(96) {
+    for i in 0..n.min(LINE_MAX) {
         let w = SPORK_CONSOLE_IN[1 + i / 4].load(Ordering::Relaxed);
         let b = (w >> (8 * (i % 4))) as u8;
         let _ = line.push(char::from(b));
@@ -117,14 +150,21 @@ fn run(line: &[u8]) -> bool {
 
 async fn command(line: &[u8]) -> bool {
     let mut out = Reply { gone: false };
-    crate::textlog::log_info!("Console: :{}", spork_log::Text(line));
     let cmd = match board::parse_command(line) {
         Ok(c) => c,
         Err(e) => {
+            crate::textlog::log_info!("Console: :{}", spork_log::Text(line));
             let _ = write!(out, "{e}\r\n");
             return false;
         }
     };
+    // The log never holds a secret value (BCF-62).
+    match cmd {
+        Command::Set { key, .. } if key.def().secret => {
+            crate::textlog::log_info!("Console: :set {} ****", key.def().name)
+        }
+        _ => crate::textlog::log_info!("Console: :{}", spork_log::Text(line)),
+    }
     let mut reload = false;
     match cmd {
         Command::Help => {
@@ -144,8 +184,15 @@ async fn command(line: &[u8]) -> bool {
         Command::Set { key, value } => {
             let mut scratch = [0u8; LINE_MAX + 8];
             let r = board::check_text(key, value, &mut scratch, crate::HW)
-                .map_err(|d| {
-                    let _ = write!(out, "{d}\r\n");
+                .map_err(|diagnostic| {
+                    let e = board::SetError {
+                        key,
+                        // A secret value is not repeated (BCF-62).
+                        value: if key.def().secret { b"****" } else { value },
+                        diagnostic,
+                        hw: crate::HW,
+                    };
+                    let _ = write!(out, "{e}\r\n");
                 })
                 .and_then(|v| {
                     board_mut().set(key, v).map_err(|_| {
@@ -206,35 +253,52 @@ async fn command(line: &[u8]) -> bool {
     reload
 }
 
-/// Answers a changed key with its new value and when it takes effect;
-/// `true` when the targets are to be set up again.
+/// A console change waits for its save, which answers "saved".
+static SAVE_ANSWER: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// Answers a changed key: its new value (secrets only as set or not
+/// set), where it comes from now, and when it takes effect; the save
+/// follows with "saved" ([`saved`]). `true` when the targets are to be
+/// set up again.
 fn answer_change(out: &mut Reply, key: Key) -> bool {
     let d = key.def();
-    let _ = write!(out, "{} = ", d.name);
+    let set = board().is_set(key);
+    let _ = out.write_str(d.name);
     match board().value(key, crate::HW) {
-        Some(board::Val::Str(s)) if d.secret && !s.is_empty() => {
-            let _ = out.write_str("[set]");
+        Some(board::Val::Str(s)) if d.secret => {
+            let _ = out.write_str(if s.is_empty() { ": not set" } else { ": set" });
         }
         Some(v) => {
-            let _ = write!(out, "{}", Toml(key, v));
+            let _ = write!(out, " = {}", Toml(key, v));
         }
         None => {
-            let _ = out.write_str("(not set)");
+            let _ = out.write_str(": not set");
         }
     }
-    if !board().is_set(key) {
-        let _ = out.write_str(" (default)");
+    let _ = out.write_str(if set {
+        " (board)"
+    } else {
+        " (back to its default)"
+    });
+    let reload = apply_class(key) == Apply::Reload;
+    let _ = out.write_str(if reload {
+        "; applied now; saving...\r\n"
+    } else {
+        "; takes effect after a restart (r, then y); saving...\r\n"
+    });
+    SAVE_ANSWER.store(true, Ordering::Relaxed);
+    reload
+}
+
+/// After a save: answers the console change waiting for it.
+pub fn saved(ok: bool, save: u32) {
+    if !SAVE_ANSWER.swap(false, Ordering::Relaxed) {
+        return;
     }
-    match apply_class(key) {
-        Apply::Reload => {
-            let _ = out.write_str("; applied, saved when the bus has been free for 1 s\r\n");
-            true
-        }
-        Apply::Restart => {
-            let _ = out.write_str(
-                "; saved when the bus has been free for 1 s, takes effect after a restart (r, then y)\r\n",
-            );
-            false
-        }
-    }
+    let mut out = Reply { gone: false };
+    let _ = if ok {
+        write!(out, "board configuration saved (save {save})\r\n")
+    } else {
+        out.write_str("board configuration NOT saved, see the log\r\n")
+    };
 }

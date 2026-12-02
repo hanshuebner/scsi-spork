@@ -125,9 +125,20 @@ const SAVE_DELAY: Duration = Duration::from_secs(1);
 
 /// For the debug probe (the symbol keeps its name): saves done, saves
 /// failed, the erase time and the programming time of the last save in
-/// microseconds, and the sequence number of the copy in use.
+/// microseconds, the sequence number of the copy in use, and the time
+/// from the arrival of the last console line command to its answer in
+/// microseconds.
 #[unsafe(no_mangle)]
-pub static SPORK_BCF_STATS: [AtomicU32; 5] = [const { AtomicU32::new(0) }; 5];
+pub static SPORK_BCF_STATS: [AtomicU32; 6] = [const { AtomicU32::new(0) }; 6];
+
+/// A save waits for a free bus at most this long after the change; then
+/// it runs at the next moment the bus is free.
+const SAVE_MAX_DELAY: Duration = Duration::from_secs(5);
+
+/// A save this old runs even while SEL or RST stay asserted: a bus that
+/// is never free (no bus connected, no terminator power) has no
+/// selection to delay.
+const SAVE_FORCED: Duration = Duration::from_secs(10);
 
 /// The flash and the copy in use.
 struct Store {
@@ -300,9 +311,17 @@ fn advance() {
 /// `Instant::MAX` while none waits.
 pub fn save_deadline(bus_idle_since: Instant) -> Instant {
     match *pending() {
-        Some(p) => (p.at + SAVE_DELAY).max(bus_idle_since + SAVE_DELAY),
+        Some(p) => (p.at + SAVE_DELAY)
+            .max(bus_idle_since + SAVE_DELAY)
+            .min(p.at + SAVE_MAX_DELAY),
         None => Instant::MAX,
     }
+}
+
+/// A pending save has waited so long that it runs whatever the bus
+/// lines show.
+pub fn save_overdue() -> bool {
+    pending().is_some_and(|p| p.at.elapsed() >= SAVE_FORCED)
 }
 
 /// The two sectors on the chip's flash.
@@ -478,7 +497,7 @@ pub fn log_values(c: &BoardConfig) {
         }
         let d = k.def();
         if d.secret && matches!(v, Val::Str(s) if !s.is_empty()) {
-            log_info!("-- {} = [set] (board)", d.name);
+            log_info!("-- {} = (set) (board)", d.name);
         } else {
             log_info!("-- {} = {} (board)", d.name, Toml(k, v));
         }
@@ -486,8 +505,9 @@ pub fn log_values(c: &BoardConfig) {
 }
 
 /// Saves the pending change when it is due and the bus has been free
-/// since `bus_idle_since` for 1 s (BCF-4, BCF-6, BCF-7). Called from the
-/// main loop while the bus is free; `true` when it saved. With
+/// since `bus_idle_since` for 1 s, or 5 s after the change at the next
+/// moment the bus is free (BCF-4, BCF-6, BCF-7). Called from the main
+/// loop while the bus is free, or once [`save_overdue`]; `true` when it saved. With
 /// `[board] export-on-change`, the saved configuration then goes to
 /// `spork-board.toml` on the card, without secrets (BCF-61).
 #[inline(never)]
@@ -509,7 +529,9 @@ pub fn save_now() -> bool {
     let Some(p) = pending().take() else {
         return false;
     };
-    save(p.replace)
+    let ok = save(p.replace);
+    cmd::saved(ok, saves());
+    ok
 }
 
 /// Writes the effective configuration as the next copy; `true` when it

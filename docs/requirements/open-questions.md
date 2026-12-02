@@ -357,7 +357,12 @@ Questions raised while implementing, with the source that resolved them.
   "board configuration save"): erasing a sector that held a copy 33.6 ms,
   an erased one 1.5 ms; programming a 300-byte copy 1.3 ms. Interrupts
   are off for those times (embassy-rp's flash driver); a selection in
-  that window waits at most about 35 ms, well inside 250 ms.
+  that window waits at most about 35 ms, well inside 250 ms. A save waits
+  for the free bus at most 5 s after the change, then runs at the next
+  moment between commands; after 10 s it runs even while SEL or RST stay
+  asserted (no bus connected, no terminator power), since such a bus
+  brings no selection. Console line commands wait for a free bus at most
+  200 ms, so they answer within a second in every case.
 - OQ-BCF-2 (BCF-70): the BOOTSEL reset needs a button the firmware can
   read. Pico-family modules have one; the Ultra boards and the scsi-spork
   board are not yet checked. Recommended: a user button on the

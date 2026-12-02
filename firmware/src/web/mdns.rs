@@ -25,7 +25,7 @@ use static_cell::StaticCell;
 
 use super::Identity;
 use super::net::MDNS_ANSWERS;
-use crate::say;
+use crate::{say, say_debug};
 
 /// Sends the unsolicited announcement of the records.
 pub static ANNOUNCE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
@@ -69,7 +69,7 @@ impl<H: MdnsHandler> Logged<H> {
             && !matches!(response, MdnsResponse::None)
         {
             let n = MDNS_ANSWERS.fetch_add(1, Ordering::Relaxed) + 1;
-            say!(
+            say_debug!(
                 "mDNS: answered query #{} ({}{})",
                 n,
                 if *multicast { "multicast" } else { "unicast" },
