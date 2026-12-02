@@ -1,8 +1,9 @@
-# Platform (BRD-, PLT-)
+# Platform (BRD-, PLT-, USB-)
 
 Supported boards and builds, board detection, pin maps, clocks, SD card,
-logging, status LED, buttons, USB, firmware update, flash layout,
-watchdog, audio outputs and the use of cores, PIO and DMA. Hardware
+logging, status LED, buttons, USB and its generated drive, firmware
+update, flash layout, watchdog, audio outputs and the use of cores, PIO
+and DMA. Hardware
 prerequisites for mixed initiator/target operation are in
 `docs/hardware/mixed-initiator-target.md`; core allocation in
 `docs/research/core-allocation.md`.
@@ -586,10 +587,12 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 - **PLT-100** The USB device shall be a full-speed composite device:
   - VID 0x1209, PID 0xA711 (OQ-PLT-13), bcdDevice 0x0100, USB 2.0, device
     class Miscellaneous with IAD.
-  - Interface 0/1: CDC ACM, interface string `scsi-spork console`;
-    notification EP 0x81, data EP 0x02 OUT / 0x82 IN, 64-byte packets.
-  - Interface 2: MSC bulk-only, string `scsi-spork drive`; EP 0x03 OUT /
-    0x83 IN, 64 bytes.
+  - Interface numbers per chip: USB-1.
+  - CDC ACM, interface string `scsi-spork console`; notification EP 0x81,
+    data EP 0x02 OUT / 0x82 IN, 64-byte packets.
+  - MSC bulk-only, string `scsi-spork drive`; EP 0x03 OUT / 0x83 IN,
+    64 bytes: the generated drive (USB-1 to USB-51), or the card's LUNs
+    in card-reader mode (PLT-103).
   - The CDC-NCM network interface of WEB-20 (RP2350 boards): interface
     string `scsi-spork network`.
   - Manufacturer and product strings `scsi-spork`; the serial string is
@@ -667,6 +670,202 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     filenames and bluescsi.ini config parameters`).
 - **PLT-107** While in card-reader mode the watchdog shall be fed and the
   USB console stays active. SCSI is not serviced.
+
+### 9.1 Generated drive (USB-)
+
+Every build shows a small read-only USB drive labelled `SPORK` whose FAT
+volume the firmware generates. It carries the board's status and
+configuration as files, so a board without a web interface (RP2040) shows
+them on any computer, and it opens the web interface on boards that have
+one (WEB-45).
+
+#### Device and volume
+
+- USB-1: The composite device of PLT-100 carries the drive on every build:
+  - RP2040: interfaces 0/1 CDC ACM console, interface 2 the drive (MSC
+    bulk-only, string `scsi-spork drive`).
+  - RP2350: interfaces 0/1 CDC-NCM network (WEB-20), interfaces 2/3 CDC
+    ACM console, interface 4 the drive.
+  In card-reader mode (PLT-103) the MSC interface serves the card's LUNs
+  (PLT-105) and the generated drive is absent (WEB-21).
+- USB-2: The drive is one LUN, a removable direct-access device: INQUIRY
+  returns peripheral type 0, RMB set, vendor `SPORK`, product
+  `scsi-spork drive` and the revision of PLT-001. It answers TEST UNIT
+  READY, REQUEST SENSE, INQUIRY, READ CAPACITY(10), READ FORMAT
+  CAPACITIES, READ(10), MODE SENSE(6) and (10), PREVENT ALLOW MEDIUM
+  REMOVAL, START STOP UNIT and SYNCHRONIZE CACHE; other commands fail with
+  ILLEGAL REQUEST, ASC 20h.
+- USB-3: The drive is read-only. MODE SENSE sets the write-protect bit
+  (bit 7 of the device-specific parameter), so hosts mount it read-only.
+  WRITE(6), WRITE(10), WRITE(12), WRITE AND VERIFY and FORMAT UNIT fail
+  with DATA PROTECT, ASC 27h/00 WRITE PROTECTED, and change nothing.
+- USB-4: Volume: 2048 sectors of 512 bytes (1 MiB), FAT12 without a
+  partition table, one sector per cluster, two FATs, a root directory of
+  32 entries and no subdirectories. The boot sector and a volume-label
+  entry in the root directory both carry the label `SPORK`. The volume
+  serial number holds the last four hex digits of the board's unique ID
+  (WEB-41) in its low 16 bits and the snapshot count of USB-31 in its
+  high 16 bits, so a host that compares serial numbers on a medium change
+  sees each snapshot as a new volume.
+- USB-5: The firmware generates every sector when the host reads it: boot
+  sector, FATs and directory from the layout of the current snapshot
+  (USB-30), file data from the file's source (USB-10 to USB-16). Nothing
+  of the volume is stored beyond the snapshot layout.
+- USB-6: File names: a name that fits 8.3 in upper case (`README.TXT`,
+  `STATUS.TXT`, `LOG-TAIL.TXT`) has a short entry only. Every other name
+  has VFAT long-name entries with the name as given and a short name with
+  a numeric tail: `OPEN-S~1.HTM` for `OPEN-SPORK.html`, `SPORK-~1.TOM`
+  for `spork-board.toml`, `SPORK~1.TOM` for `spork.toml`, `BLUESC~1.INI`
+  for `bluescsi.ini`. Every file has the read-only attribute.
+- USB-7: Timestamps: the board has no real-time clock. Creation,
+  modification and access dates of every file are the date of the
+  firmware build (the commit date of its source); the modification time
+  of day is 2 s times the snapshot count (USB-31), modulo one day, so
+  tools that watch modification times see a new snapshot.
+- USB-8: Text files use CRLF line endings and ASCII or UTF-8. Padding
+  (USB-30) is spaces followed by CRLF as the last two bytes.
+
+#### Files
+
+The root directory lists the files in this order; a file whose source is
+absent is left out of the snapshot.
+
+- USB-10: `README.TXT` states:
+  - what the board is: scsi-spork, a SCSI device emulator, with the
+    firmware version (PLT-001) and the board's unique name (WEB-41);
+  - how to reach it: on boards with the USB network link the URLs of
+    WEB-42 (`http://`) and `OPEN-SPORK.html`; on every board the serial
+    console (the port name per operating system: `/dev/cu.usbmodem…` on
+    macOS, `COMn` on Windows, `/dev/ttyACMn` on Linux), its key `h` and
+    its line commands `:help`, `:board`, `:set` (PLT-102, BCF-80 to
+    BCF-83);
+  - the files on the drive, one line each;
+  - that the files are a snapshot that the board refreshes after changes
+    (USB-31);
+  - in these words: "This drive is read-only. Change the configuration
+    through the web interface, the console `:` commands, or by putting
+    `spork-board-import.toml` or `spork.toml` on the SD card."
+- USB-11: `OPEN-SPORK.html` on boards with the USB network link turned on
+  (`[web] enabled` and `[web] usb`, BCF-21) opens the web interface as
+  WEB-45 says. On the RP2040, and on an RP2350 with the link turned off,
+  it is the offline page of USB-12.
+- USB-12: The offline page is one self-contained HTML file with no
+  external references, at most 16 KiB. It:
+  - explains the serial console: how to open it on macOS, Windows and
+    Linux, the keys of PLT-102 and the line commands of BCF-80 to BCF-83;
+  - shows a form with the board keys of BCF-21 that the build uses,
+    filled from the board configuration (the firmware embeds the export
+    of USB-14 when it generates the page), with the type and range of
+    each key checked in the page; password fields start empty, and a key
+    left empty is left out of the file, which keeps the board's value
+    (BCF-64);
+  - saves the result as `spork-board-import.toml` through the browser's
+    download, and says to copy that file to the root of the SD card,
+    where the board imports it at the next card insertion or restart
+    (BCF-63) and writes its report to `spork-board-import.txt` (BCF-65).
+- USB-13: `STATUS.TXT` holds the facts of the web status view (WEB-80 to
+  WEB-86) in plain text, in this order:
+  - a header with the board's unique name, firmware version, chip and the
+    uptime at the snapshot;
+  - "This board" (WEB-80): role, the SCSI IDs answered, hosts seen, bus
+    resets, the card configuration source (`spork.toml`, `bluescsi.ini`
+    converted in RAM, built-in defaults) and the board configuration
+    (RAM disk, SD card passthrough);
+  - the SD card: name, size and file system, or "No SD card";
+  - "Devices on the SCSI bus" (WEB-81 to WEB-84), one block per SCSI ID
+    the board answers in ascending ID order: device in words, INQUIRY
+    identity, medium in the words of WEB-82 with its origin, capacity,
+    transfer per initiator, and the activity counters;
+  - the IDs not used and the notice of WEB-85;
+  - the messages of the last card and board configuration load (SCF-10,
+    BCF-91), at most 32 lines, then the number left out;
+  - the details of WEB-86, and on boards with a network link the URLs
+    (WEB-42).
+  Values that change without a snapshot (the activity counters, the
+  last command) are printed in fixed-width fields: counters right-aligned
+  in 10 digits, the command name padded to 16 characters; the age of the
+  last command is left out.
+- USB-14: `spork-board.toml` is the board configuration in the export
+  format of BCF-60, with secrets written as BCF-62 writes them for an
+  automatic export (never their values). The file is present on every
+  board, with or without a card.
+- USB-15: The card configuration source, copied byte for byte from the
+  card: `spork.toml` when the card has it, else `bluescsi.ini` when that
+  is the source (WEB-140, WEB-141); neither without a card or with
+  built-in defaults. A file larger than 64 KiB is cut at a line start
+  before 64 KiB and ends with the line `# (cut: the file on the card is
+  <n> bytes)`.
+- USB-16: `LOG-TAIL.TXT` holds the newest lines of the RAM log (PLT-070)
+  at the snapshot, starting at a line start: at most 4 KiB on the RP2040
+  and 16 KiB on the RP2350.
+
+#### Snapshots and freshness
+
+- USB-30: A snapshot fixes the volume layout: which files exist, their
+  sizes and clusters, and for `LOG-TAIL.TXT` the range of the log ring it
+  shows. Directory, FATs and sizes stay unchanged until the next
+  snapshot, so what the host has cached stays true. A file's size is its
+  length when the snapshot is taken; `STATUS.TXT` gets 256 bytes of
+  headroom. File data is rendered when the host reads it, from the
+  current source, and cut at or padded up to the snapshot size (USB-8).
+  Log bytes the ring has overwritten since the snapshot read as spaces;
+  a card file that has become unreadable reads as padding.
+- USB-31: The firmware takes a snapshot at USB start and in each change
+  cycle (USB-32), and counts the snapshots since power-up. A change cycle
+  is due after any of:
+  - SD card inserted or removed (PLT-058);
+  - card configuration loaded or applied (CFG- reload rules, WEB-14);
+  - `spork.toml` saved or written by conversion (WEB-130, SCF-4);
+  - board configuration saved (BCF-4: `:set`, import, reset, web
+    interface);
+  - image set changed: a target set up anew, a removable medium ejected
+    or changed, an image created (WEB-163);
+  - on boards with a network link, an address assigned or changed
+    (WEB-42).
+  Log output and activity counters alone do not make a cycle due.
+- USB-32: A change cycle starts when the host has sent no READ command
+  for 1 s and no command is in progress, so a copy in progress finishes
+  on the snapshot it started on; at most one cycle starts per 10 s, and
+  the events of that time are covered by the next cycle. A cycle:
+  1. reports the medium absent (NOT READY, ASC 3Ah/00 MEDIUM NOT PRESENT)
+     to TEST UNIT READY and to media-access commands for 2 s and for at
+     least two TEST UNIT READY commands;
+  2. takes the snapshot;
+  3. answers the next command with UNIT ATTENTION, ASC 28h/00 NOT READY
+     TO READY CHANGE, MEDIUM MAY HAVE CHANGED;
+  4. reports ready.
+  INQUIRY and REQUEST SENSE are answered throughout. The behavior of
+  macOS, Windows and Linux is OQ-USB-1.
+- USB-33: START STOP UNIT with LoEj set and Start clear (eject) reports
+  the medium absent until the USB device is reset or reconnected;
+  change cycles do not bring it back.
+
+#### Configuration changes
+
+- USB-40: The drive changes no configuration. Configuration changes go
+  through the web interface (WEB-), the console line commands (BCF-80 to
+  BCF-83), or the files `spork-board-import.toml` (BCF-63) and
+  `spork.toml` on the SD card. Writing configuration through the drive
+  is OQ-USB-2.
+
+#### Resources
+
+- USB-50: Core 1 runs the drive with the USB device (PLT-101): the
+  bulk-only transport, the command set of USB-2 and the sectors that come
+  from the snapshot layout (boot sector, FATs, directory, `README.TXT`).
+  Core 0 renders the sectors whose source is the card, the status, the
+  board configuration or the log ring, into the drive's sector buffer
+  between SCSI commands, as it serves the web interface (WEB-3). A sector
+  core 0 has not delivered within 5 s fails with NOT READY, ASC 04h/01
+  LOGICAL UNIT IS IN PROCESS OF BECOMING READY, which hosts retry.
+- USB-51: RP2040 budget: the drive's code at most 15 KiB of flash
+  (estimate 10 to 15 KiB) plus the offline page (USB-12, at most
+  16 KiB); RAM about 1 KiB: one 512-byte sector buffer, the snapshot
+  layout, the log range and the sense data. It runs within core 1's
+  4 KiB stack beside the USB device and the console; rendering on core 0
+  uses core 0's stack between commands and no buffer beyond the sector
+  buffer. The RP2350 uses the same design and may render from the web
+  interface's status snapshot.
 
 ## 10. Firmware update (PLT-FW)
 

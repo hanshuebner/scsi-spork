@@ -305,6 +305,29 @@ Questions raised while implementing, with the source that resolved them.
   layout assumes too; a board with another flash size gets its own
   build.
 
+- OQ-USB-1 (platform USB-32, USB-33): how hosts react to the change
+  cycle. To verify on macOS, Windows 10/11 and Linux (udisks desktop
+  automount and a plain `mount`): whether the drive is mounted again
+  with the new snapshot's content after the cycle; whether macOS shows
+  its "disk not ejected properly" notice for the absent phase; whether
+  UNIT ATTENTION 28h without the absent phase makes any of them re-read
+  the volume; how often each polls with TEST UNIT READY; whether a user
+  eject keeps the drive away as USB-33 intends. Until measured, the
+  cycle of USB-32 applies.
+- OQ-USB-2 (USB-40): writing configuration through the drive. Options
+  under evaluation:
+  - (a) A content-recognized drop file: the host copies a file whose
+    every sector carries a marker (as UF2 does), so the firmware
+    recognizes the sectors among the host's writes without reading the
+    file system.
+  - (b) FAT-aware import: the firmware keeps the host's writes to its
+    small volume in a sparse RAM buffer (FAT, directory and data
+    sectors, up to a cap), waits until the writes have settled, follows
+    the directory entry and cluster chain of a file with a known name,
+    checks its size, an end-marker line and a TOML parse, then applies
+    it and reports the result in a file on the drive.
+  Decision pending.
+
 - OQ-PLT-9 (platform PLT-073): log flushing happens once
   the bus is free after a command, not during the STATUS phase: the target
   engine sends STATUS and MESSAGE IN back to back, and an SD write between

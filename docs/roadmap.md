@@ -230,6 +230,15 @@ lands.
      `Events`); the audio outputs (I2S, S/PDIF) and the one-player rule
      across targets (CDR-50); removable, MO, floppy and SASI personalities.
 7. **USB** mass storage and console; firmware update from SD.
+   - Next: the generated drive with status and configuration files on
+     both chips (USB-1 to USB-51): the RP2040 gets the drive interface
+     beside its console, the RP2350's launch drive (WEB-45) grows into
+     it; `README.TXT`, `OPEN-SPORK.html` (the offline page with the
+     console help and the `spork-board-import.toml` form on the RP2040),
+     `STATUS.TXT`, `spork-board.toml`, the card configuration copy and
+     `LOG-TAIL.TXT`; snapshots and change cycles, checked on macOS,
+     Windows and Linux (OQ-USB-1). Writing configuration through the
+     drive waits for OQ-USB-2.
 8. **Web interface** (WEB-, RP2350 first, WEB-1) on core 1: the USB network link
    and HTTP server first, on the design the USB network spike confirmed
    (`docs/research/usb-network-spike.md`); then WiFi with DaynaPORT

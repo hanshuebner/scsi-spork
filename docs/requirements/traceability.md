@@ -25,6 +25,7 @@ listed here, or carries a removed prefix.
 | BCF- | [board-configuration.md](board-configuration.md) | whole document |
 | BRD- | [platform.md](platform.md) | §1 |
 | PLT- | [platform.md](platform.md) | §1 to §16 |
+| USB- | [platform.md](platform.md) | §9.1 |
 | PNL- | [front-panel.md](front-panel.md) | whole document |
 | INI- | [initiator.md](initiator.md) | §1 to §8 |
 | MIX- | [initiator.md](initiator.md) | §9 |
