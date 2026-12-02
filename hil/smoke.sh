@@ -235,6 +235,32 @@ host_errors() {
     echo "none"
 }
 
+board_save() {
+    # Two saves of the board configuration over the probe's console line
+    # (BCF-4, BCF-81): the first into the sector the provisioning left
+    # erased, the second erases the provisioned copy's sector. Then the
+    # RAM disk must still answer and hold data. Stops the RTT capture,
+    # which holds the probe.
+    "$HIL_DIR/rtt.sh" stop "$rttpid"
+    local stats s
+    stats=$(nm "$elf" | awk '/ SPORK_BCF_STATS$/ {print $1}')
+    [ -n "$stats" ] || { echo "no SPORK_BCF_STATS in the firmware"; return 1; }
+    "$HIL_DIR/console.sh" "$elf" "set passthrough.read-only false" || return 1
+    sleep 3
+    "$HIL_DIR/console.sh" "$elf" "unset passthrough.read-only" || return 1
+    sleep 3
+    # saves, failed saves, erase us, program us, save number
+    read -r -a s <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$stats" 5 2>/dev/null | cut -d: -f2)"
+    echo "stats: ${s[*]}"
+    [ "$((16#${s[0]:-0}))" = 2 ] && [ "$((16#${s[1]:-1}))" = 0 ] || { echo "expected 2 saves, 0 failed"; return 1; }
+    timeout 60 sg_inq "$bdev" > /dev/null || { echo "ID 3 does not answer after the saves"; return 1; }
+    head -c 65536 /dev/urandom > "$work/s.bin"
+    timeout 60 dd if="$work/s.bin" of="$bdev" bs=65536 oflag=direct status=none || return 1
+    timeout 60 dd if="$bdev" of="$work/t.bin" bs=65536 count=1 iflag=direct status=none || return 1
+    cmp -s "$work/s.bin" "$work/t.bin" || { echo "RAM disk data differs after the saves"; return 1; }
+    echo "save $((16#${s[4]})): erase $((16#${s[2]})) us, program $((16#${s[3]})) us; ID 3 answers and holds data"
+}
+
 check "INQUIRY" inquiry
 check "READ CAPACITY" readcap
 for mp in 50 100 200; do check "data integrity, min_period $mp" integrity "$mp"; done
@@ -243,4 +269,5 @@ check "throughput" throughput
 check "SD card image (ID 4)" sd_image
 set_rate 50
 check "host errors" host_errors
+check "board configuration save" board_save
 sleep 1

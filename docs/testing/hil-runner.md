@@ -49,6 +49,11 @@ each run:
   address rp2040|rp2350` prints them), then the firmware, then resets.
   The firmware logs `Board configuration: 2 keys, save 1` at start-up.
 
+`hil/console.sh ELF LINE` runs a console line command (`:set …`,
+`:board`, BCF-80) over the probe: it writes the text into the firmware's
+`SPORK_CONSOLE_IN` and waits until the firmware took it. The firmware
+counts saves and their erase and program times in `SPORK_BCF_STATS`.
+
 `smoke.sh` takes the image from FWDIR (`board-config.bin`), from
 `$BOARD_CONFIG_BIN`, or builds it with cargo when the PC has it.
 
@@ -75,6 +80,7 @@ flashes the given ELF. The suite then:
 | Throughput | `bench.py` | O_DIRECT read and write per request size (reported, no threshold) |
 | SD card image | `dd` with O_DIRECT on ID 4 | the card's `HD40_512.hda` (64 MB) answers as ID 4; 16 MB and 64 MB random write and read back equal; read and write rate reported |
 | Host errors | kernel log since the start | no parity, bus free, offline or timeout messages |
+| Board configuration save | `console.sh`, `SPORK_BCF_STATS` | two `:set`/`:unset` line commands over the probe save twice (BCF-4); erase and program times reported; ID 3 answers and keeps data afterwards |
 
 Outputs in OUTDIR: `summary.md` (also printed to the job log), `rtt.log`,
 `kernel.log`, `bench.txt`, `state.txt` (commit, firmware hash, kernel,
