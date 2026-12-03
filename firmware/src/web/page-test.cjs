@@ -37,14 +37,16 @@ test("web_25_web_80_network_links_and_region", () => {
   const s = data("status.json");
   s.network = Object.assign({}, s.network, {ip: "10.83.0.1"});
   s.region = {now: "usb", next: "usb", usb_off: null, wifi_off: "no [wifi] ssid on the board"};
-  const t = text(page.boardRows(s));
-  assert.match(t, /NetworkUSB 10\.83\.0\.1 · WiFi off \(no \[wifi\] ssid on the board\)/);
+  // The links are in the Network group (WEB-86), not in "This board".
+  assert.doesNotMatch(text(page.boardRows(s)), /Network|USB/);
+  const t = text(page.netRows(s));
+  assert.match(t, /LinksUSB 10\.83\.0\.1 · WiFi off \(no \[wifi\] ssid on the board\)/);
   assert.doesNotMatch(t, /After a restart/);
   s.region = {now: "usb", next: "wifi", usb_off: null, wifi_off: "x"};
-  assert.match(text(page.boardRows(s)), /After a restart the RAM region goes to WiFi/);
+  assert.match(text(page.netRows(s)), /After a restart the RAM region goes to WiFi/);
   s.region = {now: "wifi", next: "wifi", usb_off: "WiFi holds the 64 KiB of RAM it needs (BCF-48)", wifi_off: null};
   s.wifi = {state: 2, ip: "192.168.1.9"};
-  assert.match(text(page.boardRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\) · WiFi 192\.168\.1\.9/);
+  assert.match(text(page.netRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\) · WiFi 192\.168\.1\.9/);
   const w = text(page.wifiSetup({module: true, ready: false}, {}, null, {now: "usb"}));
   assert.match(w, /USB network link holds the RAM WiFi needs/);
   assert.match(w, /Enter a network/);
@@ -116,36 +118,137 @@ test("web_75_no_card_said_once", () => {
   assert.strictEqual(text(page.deviceRows(data("status-noimages.json"))), "No devices");
 });
 
-test("web_86_details", () => {
-  const t = text(page.diagRows(data("status.json")));
-  assert.match(t, /RP2350, 150\.0 MHz/);
-  assert.match(t, /core 0 14\.7 KiB, core 1 1\.76 KiB/);
-  assert.match(t, /120 checks, 0 removals, 0 insertions/);
-  assert.match(t, /Board configuration4 saves/);
+test("web_86_hardware_firmware_network_diagnostics", () => {
+  const s = data("status.json");
+  const hw = text(page.hwRows(s));
+  assert.match(hw, /ChipRP2350, 150\.0 MHz/);
+  assert.match(hw, /SCA connectornone/);
+  const fw = text(page.fwRows(s));
+  assert.match(fw, /Board configuration4 saves/);
+  assert.match(fw, /Uptime/);
+  const net = text(page.netRows(s));
+  assert.match(net, /Names.*\.local/);
+  assert.match(net, /Requests/);
+  const d = text(page.diagRows(s));
+  assert.match(d, /core 0 14\.7 KiB, core 1 1\.76 KiB/);
+  assert.match(d, /120 checks, 0 removals, 0 insertions/);
+  assert.match(d, /Stategeneration/);
+  assert.doesNotMatch(d, /RP2350|saves|HTTP/);
+});
+
+test("web_108b_sca_connector", () => {
+  const s = JSON.parse(JSON.stringify(data("status.json")));
+  const schema = data("schema.json"), b = data("board.json");
+  assert.doesNotMatch(page.renderBoardForm(schema, b, s, "settings"), /sca-model-led-enable/);
+  s.board.sca = true;
+  assert.match(text(page.hwRows(s)), /SCA connectoryes/);
+  assert.match(page.renderBoardForm(schema, b, s, "settings"), /data-k="system\.sca-model-led-enable"/);
+});
+
+test("web_108a_led_three_states", () => {
+  const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
+  const off = {v: null, e: "false", src: "default"};
+  const h = page.ledHtml("system", off, off, {prefix: "b"});
+  assert.match(h, /value="normal" data-led="system" checked/);
+  assert.match(text(h), /by default/);
+  assert.doesNotMatch(h, /data-unsetled/);
+  assert.strictEqual(JSON.stringify(page.ledOps("system", off, off, "inverted")), JSON.stringify(["set system invert-status-led true"]));
+  assert.strictEqual(JSON.stringify(page.ledOps("system", off, off, "off")), JSON.stringify(["set system disable-status-led true"]));
+  assert.strictEqual(JSON.stringify(page.ledOps("system", off, off, "normal")), JSON.stringify([]));
+  const inv = {v: "true", e: "true", src: "board"};
+  assert.match(page.ledHtml("system", inv, off, {prefix: "b"}), /value="inverted" data-led="system" checked/);
+  assert.match(page.ledHtml("system", inv, off, {prefix: "b"}), /data-unsetled="system"/);
+  assert.strictEqual(JSON.stringify(page.ledOps("system", inv, off, "normal")), JSON.stringify(["unset system invert-status-led"]));
+  assert.strictEqual(JSON.stringify(page.ledOps("system", inv, off, "off")), JSON.stringify(["unset system invert-status-led", "set system disable-status-led true"]));
+  // An inherited "inverted" from the board needs an explicit false in the card.
+  const fromBoard = {v: null, e: "true", src: "board", srcLabel: "from the board"};
+  assert.strictEqual(JSON.stringify(page.ledOps("system", fromBoard, off, "normal")), JSON.stringify(["set system invert-status-led false"]));
+  assert.match(text(page.ledHtml("system", fromBoard, off, {prefix: "c"})), /from the board/);
+  // One LED choice, no separate checkboxes, in the board settings.
+  const bh = page.renderBoardForm(schema, b, data("status.json"), "settings");
+  assert.match(bh, /data-led="system"/);
+  assert.doesNotMatch(bh, /data-f="system\.invert-status-led"|data-f="system\.disable-status-led"/);
+});
+
+test("web_107_field_rows", () => {
+  const f = {t: "device.1", k: "block-size", l: "Block size", h: "Logical block size", ty: "size", u: "bytes", d: "512"};
+  const opt = {prefix: "c1", ids: 8, lists: {}};
+  // Inherited: the effective value as placeholder, the source named once.
+  const inh = page.fieldHtml(f, {v: null, e: "1024", src: "name", srcLabel: "from the file name"}, opt);
+  assert.match(inh, /placeholder="1024"/);
+  assert.strictEqual(inh.split("from the file name").length, 2);
+  assert.doesNotMatch(inh, /class="clr"/);
+  assert.match(inh, /<label for="[^"]+" title="Logical block size">Block size<\/label>/);
+  // Built-in default: placeholder only, no note.
+  const def = page.fieldHtml(f, {v: null, e: "512", src: "default"}, opt);
+  assert.match(def, /placeholder="512"/);
+  assert.doesNotMatch(def, /class="src"/);
+  // Set: the value and a "×" that removes the key.
+  const set = page.fieldHtml(f, {v: "2048", e: "2048", src: "device"}, opt);
+  assert.match(set, /value="2048" placeholder=""/);
+  assert.match(set, /data-unset="device\.1\.block-size" title="Remove from spork\.toml, use the default">×/);
+  // Unset with nothing effective: empty, no "not set".
+  const none = page.fieldHtml({t: "device.1", k: "serial", l: "Serial", h: "", ty: "str", max: 32}, undefined, opt);
+  assert.match(none, /value="" placeholder=""/);
+  assert.doesNotMatch(text(none), /not set/);
+  // Booleans: set to false differs from unset.
+  const b = {t: "system", k: "debug", l: "Debug log", h: "", ty: "bool", d: "false"};
+  const bUnset = page.fieldHtml(b, {v: null, e: "false", src: "default"}, opt);
+  const bFalse = page.fieldHtml(b, {v: "false", e: "false", src: "device"}, opt);
+  assert.match(bUnset, /class="inh"/);
+  assert.match(text(bUnset), /off by default/);
+  assert.doesNotMatch(bFalse, /class="inh"|by default/);
+  assert.match(bFalse, /data-unset="system\.debug"/);
+  // Widths by kind: numbers narrow, paths wide.
+  assert.match(page.fieldHtml({t: "d", k: "i", l: "I", ty: "path"}, undefined, opt), /class="w-l"/);
+  assert.match(def, /class="w-n"/);
+});
+
+test("web_64_subtabs", () => {
+  const c = data("card.json");
+  const h = page.cardSubtabs(data("schema.json"), c, "1");
+  assert.match(h, /^<span class="lbl">ID<\/span><a href="#card\/0"/);
+  assert.match(h, /<a href="#card\/1" data-sub="1" class="on id">1<\/a>/);
+  assert.match(h, /<a href="#card\/2" data-sub="2" class="id dim">2<\/a>/);
+  for (const s of ["defaults", "system", "initiator", "wifi", "timing"]) assert.match(h, new RegExp(`href="#card/${s}"`));
+  // Scopes with messages are marked (WEB-103).
+  assert.match(h, /data-sub="system" class="mark"/);
+  assert.match(h, /data-sub="3" class="id mark"/);
+  assert.strictEqual(page.firstDevice(c), "0");
+  const one = page.renderCardForm(data("schema.json"), Object.assign({}, c, {text: ""}), data("status.json"), "1");
+  assert.match(one, /data-id="1"/);
+  assert.doesNotMatch(one, /data-id="0"|data-t="system"/);
+  assert.match(page.subtabsHtml("log", [["ram", "RAM log"], ["file", "log.txt"]], "file"), /<a href="#log\/file" data-sub="file" class="on ">log\.txt<\/a>/);
 });
 
 test("web_100_web_150_board_form_from_schema", () => {
   const schema = data("schema.json"), b = data("board.json");
   const html = page.renderBoardForm(schema, b, data("status.json"));
   const t = text(html);
-  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "WiFi", "Board", "System and LED", "Import, export and reset"]) {
+  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "Static WiFi address", "Connection", "Board", "LED", "Export", "Import", "Reset"]) {
     assert.ok(t.includes(title), title);
   }
+  // One sub-tab alone (WEB-64).
+  const wifi = page.renderBoardForm(schema, b, data("status.json"), "wifi");
+  assert.match(wifi, /data-k="wifi\.ssid"/);
+  assert.doesNotMatch(wifi, /data-k="ramdisk\.id"/);
   // A set value is shown as set, with an action that removes it (WEB-107).
   const id = html.slice(html.indexOf('data-k="ramdisk.id"'));
   assert.match(id.slice(0, 1200), /<option selected value="3">3/);
-  assert.match(id.slice(0, 1200), /data-unset="ramdisk.id"/);
-  // An inherited value is a placeholder naming its source.
-  assert.match(html, /placeholder="10\.83\.0\.1 \(built-in default\)"/);
+  assert.match(id.slice(0, 1200), /data-unset="ramdisk.id" title="Remove from the board configuration, use the default"/);
+  // An inherited value is its placeholder; a built-in default names no source.
+  assert.match(html, /placeholder="10\.83\.0\.1"/);
+  // No folds (WEB-63a).
+  assert.doesNotMatch(html, /<details|Advanced/);
   // The RAM disk switch is on; IDs the card uses are marked (WEB-150).
   assert.match(html, /data-switch="ramdisk" checked/);
   assert.match(html, /value="0">0 \(used by the SD card\)/);
   // Passwords are write-only (WEB-111): their state and actions, no value.
   const pw = html.slice(html.indexOf('data-k="web.password"'));
-  assert.match(text(pw.slice(0, 900)), /Web passwordsetsetchangeclear/);
+  assert.match(text(pw.slice(0, 900)), /Web password\? setchange×/);
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
   const editing = page.renderBoardForm(schema, Object.assign({}, b, {editing: {"web.password": true}, secrets: {"web.password": "typed"}}), null);
-  assert.match(editing, /type="password" id="f-bweb-password" data-f="web.password" value="typed"/);
+  assert.match(editing, /type="password" class="w-m" id="f-bweb-password" data-f="web.password" value="typed"/);
   assert.match(editing, /data-show="f-bweb-password"/);
   assert.match(text(editing), /new password, not saved yet/);
   // Messages sit next to their field (WEB-127).
@@ -154,8 +257,7 @@ test("web_100_web_150_board_form_from_schema", () => {
   assert.match(html, /class="fld set err" data-k="web.hostname"/);
   // Board defaults of [system] are in Board settings.
   assert.match(html, /data-k="system.debug"/);
-  // Advanced keys are collapsed (WEB-103).
-  assert.match(html, /<details><summary>Advanced<\/summary><div class="fields">[^]*data-k="web.wifi-address"/);
+  assert.match(html, /data-k="web.wifi-address"/);
 });
 
 test("web_150_ramdisk_off_with_wifi_on_rp2040", () => {
@@ -238,7 +340,7 @@ test("web_155_networks_by_signal", () => {
 
 test("web_156_web_157_connect", () => {
   const d = page.connectDialog({ssid: "lab", protected: true}, {});
-  assert.match(d, /type="password" id="cPass"/);
+  assert.match(d, /type="password" class="w-m" id="cPass"/);
   assert.match(d, /<option selected>wpa2<\/option>/);
   assert.match(text(d), /Over WiFi the web interface asks for this password; any user name works\. Over USB it needs none\./);
   assert.doesNotMatch(page.connectDialog({ssid: "lab", protected: true}, {"web.password": {v: '"[set]"'}}), /cWeb/);
@@ -267,16 +369,18 @@ test("web_104_web_108_device_panels", () => {
   const p3 = html.slice(html.indexOf('data-id="3"'), html.indexOf('data-id="4"'));
   assert.match(p3, /data-k="device\.3\.tape-density"/);
   // Inherited values name their source (WEB-107).
-  assert.match(p3, /placeholder="10 \(from preset tz30\)"/);
-  assert.match(p1, /placeholder="LAB \(from \[defaults\]\)"/);
-  assert.match(html.slice(html.indexOf('data-id="0"')), /placeholder="139 \(from the system preset\)"/);
+  assert.match(p3, /placeholder="10"[^]*?<span class="src">from preset tz30<\/span>/);
+  assert.match(p1, /placeholder="LAB"[^]*?<span class="src">from \[defaults\]<\/span>/);
+  assert.match(html.slice(html.indexOf('data-id="0"')), /placeholder="139"[^]*?<span class="src">from the system preset<\/span>/);
+  // No "not set" placeholders, no folds (WEB-107, WEB-63a).
+  assert.doesNotMatch(html, /not set"|<details|Advanced/);
   // A value set in the scope is set, with reset (WEB-107).
   assert.match(p1, /data-unset="device\.1\.block-size"/);
   // Its message is next to it (WEB-127).
   assert.match(text(p3), /cd\/a\.iso is the image of \[device\.1\] too/);
   assert.doesNotMatch(p1, /data-unset="device\.1\.images"/);
   // Sections (WEB-103).
-  for (const title of ["Devices", "Defaults for all devices", "System", "Initiator", "Timing"]) assert.ok(t.includes(title), title);
+  for (const title of ["Device defaults", "System", "Initiator", "WiFi", "Timing", "Quirks", "Other"]) assert.ok(t.includes(title), title);
   assert.match(html, /placeholder="next \(from \[system\]\)"|value="next"/);
 });
 
@@ -366,7 +470,7 @@ test("web_111_card_passwords_write_only", () => {
   c.model.set.push(["wifi", "password", '"[set]"', 30]);
   const html = page.renderCardForm(schema, c, null);
   const pw = html.slice(html.indexOf('data-k="wifi.password"'));
-  assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase.*setchangeclear/);
+  assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase\? setchange×/);
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
 });
 

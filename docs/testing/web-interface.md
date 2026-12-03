@@ -56,7 +56,7 @@ restart of the board it says so.
     with its messages, RAM disk and passthrough with a badge for where
     each comes from, and the board settings.
   - *SD card*: name, size, file system, speed; "No SD card" without one.
-  - When the card has no images and passthrough is off, a panel says
+  - When the card has no images and passthrough is off, a note says
     that the card is not on the bus and what names the board looks for.
   - *Devices on the SCSI bus*: one row per ID with the device in words,
     the INQUIRY identity, the medium (path, or RAM disk, card sectors,
@@ -64,12 +64,18 @@ restart of the board it says so.
     the synchronous agreement and the initiator that made it, and the
     last command with its age and the command, byte and CHECK CONDITION
     counts.
-  - *Details* (collapsed): chip and clock, free stack of both cores, slot
-    checks, request counts, addresses, board configuration saves.
+  - *Hardware* (chip and clock, WiFi chip, SCA connector), *Firmware*
+    (version, uptime, board configuration saves) and *Network* (the links
+    that serve the page, names, addresses, the computer's address,
+    request counts).
+  - *Diagnostics* (collapsed): free stack of both cores, slot checks,
+    state generation and boot identifier.
   Changes show within a second; the activity refreshes every 2 s while
   the Status tab is visible.
-- **Log**: the RAM log, new lines as they are written, and the last
-  16 KiB of `log.txt` on the card (with a card).
+- **Log**: the sub-tabs *RAM log*, new lines as they are written, and
+  *log.txt*, its last 16 KiB on the card (with a card). The view follows
+  new lines while it is at its end; scrolled up it stays put and shows
+  "new lines ↓".
 - **Configuration**: the board settings with their values and sources,
   read-only (change them with `:set` on the USB console), and `spork.toml`
   in a text editor. *Save* writes the file

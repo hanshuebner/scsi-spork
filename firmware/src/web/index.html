@@ -6,52 +6,62 @@
 <title>scsi-spork</title>
 <style>
 :root {
-  --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66;
+  --bg: #f7f6f3; --ink: #1d1d1b; --muted: #6b6a66; --field: #ffffff;
   --line: #dcdad4; --accent: #b4441f; --ok: #2f7d32; --warn: #b26a00; --bad: #b3261e;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --labw: 13em;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161615; --panel: #1f1f1d; --ink: #ecebe7; --muted: #9b9a95;
+  :root { --bg: #161615; --ink: #ecebe7; --muted: #9b9a95; --field: #1f1f1d;
     --line: #34332f; --accent: #e07a52; --ok: #6cc070; --warn: #e0a040; --bad: #ef6b60; }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
 a { color: var(--accent); }
-.top { position: sticky; top: 0; z-index: 5; max-width: 1100px; margin: 0 auto; padding: 0 20px; background: var(--bg); }
-.bar-top { background: var(--panel); border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; }
-header { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; padding: 10px 16px 8px; }
+/* Header line and tab bar (WEB-60), separated from the content by a line. */
+.top { position: sticky; top: 0; z-index: 5; background: var(--bg); border-bottom: 1px solid var(--line); }
+.top > div { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+header { display: flex; align-items: baseline; gap: 4px 14px; flex-wrap: wrap; padding: 10px 0 4px; }
 header h1 { margin: 0; font-size: 18px; letter-spacing: .02em; }
 header h1 span { color: var(--accent); }
 header .sub { color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 #conn { margin-left: auto; font-size: 13px; display: inline-flex; gap: 6px; align-items: baseline; }
 #conn::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--muted); align-self: center; }
 #conn.ok::before { background: var(--ok); } #conn.bad::before { background: var(--bad); }
-nav { display: flex; border-top: 1px solid var(--line); }
-nav a { flex: 1; text-align: center; padding: 8px 6px; color: var(--muted); text-decoration: none;
-  border-bottom: 2px solid transparent; white-space: nowrap; }
-nav a.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
-nav a.off { opacity: .4; pointer-events: none; }
-nav a .n { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 9px;
+nav.tabs { display: flex; }
+nav.tabs a { flex: 1; text-align: center; padding: 8px 6px; color: var(--muted); text-decoration: none;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+nav.tabs a.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+nav.tabs a.off { opacity: .4; pointer-events: none; }
+nav.tabs a .n { display: inline-block; min-width: 18px; margin-left: 5px; padding: 0 5px; border-radius: 9px;
   background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; }
-/* Sub-tabs (WEB-64): a second row under the tab bar, sticky with it. */
-.subtabs { display: flex; gap: 4px; align-items: center; flex-wrap: wrap; border-top: 1px solid var(--line); padding: 6px 10px; }
-.subtabs a { padding: 3px 12px; border-radius: 14px; color: var(--muted); text-decoration: none; font-size: 14px; }
-.subtabs a.on { background: var(--bg); color: var(--ink); font-weight: 600; box-shadow: inset 0 0 0 1px var(--line); }
-.subtabs .end { margin-left: auto; }
+/* Sub-tabs (WEB-64): the tab bar's style, smaller, at the top of a tab's content. */
+.subtabs { display: flex; flex-wrap: wrap; align-items: baseline; border-bottom: 1px solid var(--line); margin: 0 0 14px; }
+.subtabs a { padding: 5px 10px; font-size: 14px; color: var(--muted); text-decoration: none; white-space: nowrap;
+  border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.subtabs a.on { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+.subtabs a.id { min-width: 2.2em; text-align: center; padding: 5px 6px; font-variant-numeric: tabular-nums; }
+.subtabs a.dim { opacity: .45; } .subtabs a.dim.on { opacity: .8; }
+.subtabs a.mark::after { content: "•"; color: var(--bad); margin-left: 2px; }
+.subtabs .lbl { padding: 5px 4px 5px 2px; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.subtabs .gap { width: 16px; }
 main { max-width: 1100px; margin: 0 auto; padding: 16px 20px 40px; transition: opacity .2s; }
 body.offline main { opacity: .45; }
-section { display: none; } section.on { display: block; }
-#notice { margin: 0 0 12px; }
-#notice div { background: var(--panel); border: 1px solid var(--warn); border-radius: 8px; padding: 8px 12px;
-  display: flex; gap: 10px; align-items: baseline; }
+main > section { display: none; } main > section.on { display: block; }
+.alert { border-left: 3px solid var(--warn); padding: 2px 0 2px 12px; margin: 0 0 16px; }
+.alert p { margin: 0 0 6px; } .alert p:last-child { margin-bottom: 0; }
+#notice { display: flex; gap: 10px; align-items: baseline; }
+#notice span { white-space: pre-wrap; }
 #notice button { margin-left: auto; }
-.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 16px; }
-.grid > .card { margin-bottom: 0; }
-.card h2 { margin: 0 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-.card p { margin: 0 0 6px; } .card p:last-child { margin-bottom: 0; }
-.card.alert { border-color: var(--warn); }
+/* Groups: a heading over a line (WEB-63a). */
+.cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 32px; }
+.grp { margin: 0 0 22px; min-width: 0; }
+.grp > h2, .grp > h3, .grp > summary { margin: 0 0 8px; padding-bottom: 4px; border-bottom: 1px solid var(--line);
+  font-size: 12.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.grp > p { margin: 0 0 8px; }
+details.grp > summary { cursor: pointer; }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 14px; margin: 0; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -63,55 +73,75 @@ td { overflow-wrap: anywhere; }
 .inq { white-space: pre-wrap; }
 .dim, .note { color: var(--muted); }
 .note { font-size: 13px; margin: 8px 0 0; }
+.lead { margin: 0 0 10px; color: var(--muted); }
 .sub2 { display: block; color: var(--muted); font-size: 12.5px; }
 .pill, .badge { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
 .badge { margin-left: 6px; vertical-align: 1px; }
 .badge.board { border-color: var(--accent); color: var(--accent); }
 .badge.card { border-color: var(--ok); color: var(--ok); }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-details > summary { cursor: pointer; color: var(--muted); font-size: 13px; text-transform: uppercase; letter-spacing: .06em; }
-details[open] > summary { margin-bottom: 10px; }
-pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 65vh; overflow: auto;
-  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
-textarea { width: 100%; min-height: 50vh; resize: vertical; padding: 12px; border-radius: 8px;
-  border: 1px solid var(--line); background: var(--bg); color: var(--ink); tab-size: 4; }
+/* Log (WEB-65): follows new lines while at its end. */
+.logwrap { position: relative; }
+pre.log { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; height: calc(100vh - 230px); min-height: 240px; overflow: auto;
+  border-bottom: 1px solid var(--line); padding: 0 2px 8px; }
+.jump { position: absolute; right: 14px; bottom: 12px; font-size: 13px; padding: 3px 10px; border-radius: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+textarea { width: 100%; min-height: 50vh; resize: vertical; padding: 12px; border-radius: 6px;
+  border: 1px solid var(--line); background: var(--field); color: var(--ink); tab-size: 4; }
 textarea[readonly] { opacity: .8; }
-.bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 12px; }
-.bar .grow { flex: 1; }
-button { font: inherit; padding: 5px 13px; border-radius: 6px; cursor: pointer;
-  border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; }
+.ctl .grow { flex: 1; }
+.ctl .state { font-size: 13px; }
+button { font: inherit; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--field); color: var(--ink); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
 button.link { border: 0; background: none; color: var(--accent); padding: 0 2px; text-decoration: underline; font-size: 13px; }
-label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
-/* Forms (WEB-100 to WEB-112). */
-.fhead { display: flex; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
-.fhead h2 { margin: 0; }
-.fhead .state { font-size: 13px; }
-.fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px 22px; }
-.fld { min-width: 0; }
-.fld > label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
-.fld .in { display: flex; gap: 6px; align-items: center; }
-.fld input[type=text], .fld input[type=password], .fld select { flex: 1; min-width: 0; font: inherit; font-size: 14px;
-  padding: 4px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--ink); }
+label.chk { display: inline-flex; gap: 6px; align-items: center; }
+/* Fields (WEB-107): one row each, label column of fixed width. */
+.fld { display: grid; grid-template-columns: var(--labw) minmax(0, 1fr); column-gap: 12px; align-items: baseline; padding: 3px 0; }
+.fld .lab { display: flex; gap: 4px; align-items: baseline; font-size: 14px; }
+.fld .lab label::after { content: ":"; }
+.fld .lab label[title] { cursor: help; }
+.hq { border: 1px solid var(--line); border-radius: 50%; width: 15px; height: 15px; padding: 0; font-size: 10px; line-height: 13px;
+  color: var(--muted); background: none; flex: none; }
+.fld .in { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-width: 0; }
+.fld .help, .fld .fmsg { grid-column: 2; font-size: 12.5px; }
+.fld .help { display: none; color: var(--muted); }
+.fld.showhelp .help { display: block; }
+.fld input[type=text], .fld input[type=password], .fld select { font: inherit; font-size: 14px; max-width: 100%;
+  padding: 3px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); }
+.w-n { width: 7.5em; } .w-s { width: 9.5em; } .w-m { width: 14em; } .w-l { width: 28em; }
 .fld input::placeholder { color: var(--muted); font-style: italic; }
-.fld.set input, .fld.set select { border-color: var(--accent); }
-.fld .help { color: var(--muted); font-size: 12.5px; margin-top: 2px; }
-.fld .fmsg { font-size: 12.5px; margin-top: 2px; }
+.fld select.inh, .fld input.inh, .fld .inh input { color: var(--muted); font-style: italic; }
+.fld input[type=checkbox].inh, .fld .inh input[type=radio] { opacity: .55; }
+.fld .unit { color: var(--muted); font-size: 13px; }
+.fld .src { color: var(--muted); font-size: 12.5px; }
+.clr { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
+.clr:hover { color: var(--bad); }
 .fld.err input, .fld.err select { border-color: var(--bad); }
 .fmsg .e, .msgs .e { color: var(--bad); } .fmsg .w, .msgs .w { color: var(--warn); }
 .msgs { margin: 0 0 12px; padding: 0; list-style: none; font-size: 13.5px; }
 .msgs li { padding: 2px 0; } .msgs a { cursor: pointer; }
-.switch { display: flex; gap: 10px; align-items: center; margin-bottom: 10px; font-weight: 600; }
-.editor { display: grid; grid-template-columns: max-content minmax(0, 1fr); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
-.editor pre { margin: 0; padding: 12px 6px 12px 10px; text-align: right; color: var(--muted); background: var(--panel);
+.devline { margin: 0 0 14px; }
+/* Quirks (WEB-110): profile name, then its quirks in aligned columns. */
+.qrow { display: grid; grid-template-columns: 7em repeat(4, minmax(0, 1fr)); gap: 2px 12px; align-items: baseline; padding: 3px 0; }
+.qrow > b { font-weight: 600; font-size: 14px; }
+.qrow .q { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: 13.5px; }
+.quirks .q:has(select) { flex-direction: column; gap: 1px; }
+.qrow .q select { font: inherit; font-size: 13px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); }
+.editor { display: grid; grid-template-columns: max-content minmax(0, 1fr); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+.editor pre { margin: 0; padding: 12px 6px 12px 10px; text-align: right; color: var(--muted);
   user-select: none; overflow: hidden; line-height: 1.45; }
 .editor pre b { color: var(--bad); }
 .editor textarea { border: 0; border-radius: 0; line-height: 1.45; white-space: pre; overflow: auto; }
 @media (max-width: 700px) {
-  .top { padding: 0 16px; } main { padding: 12px 16px 32px; }
+  :root { --labw: 9.5em; }
+  .top > div { padding: 0 16px; } main { padding: 12px 16px 32px; }
   #conn { margin-left: 0; width: 100%; }
-  nav a { padding: 8px 2px; font-size: 14px; }
+  nav.tabs a { padding: 8px 2px; font-size: 14px; }
+  .qrow { grid-template-columns: 7em minmax(0, 1fr); }
+  .qrow .q { grid-column: 2; }
+  .quirks .q:has(select) { flex-direction: row; gap: 0 6px; }
   table.rows thead { display: none; }
   table.rows tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
   table.rows tr:last-child { border-bottom: 0; }
@@ -121,53 +151,51 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
 </style>
 </head>
 <body>
-<div class="top"><div class="bar-top">
+<div class="top"><div>
   <header>
     <h1>scsi<span>-</span>spork</h1>
     <div class="sub" id="hdr"></div>
     <div id="conn">connecting…</div>
   </header>
-  <nav>
+  <nav class="tabs">
     <a href="#status" data-tab="status">Status</a>
     <a href="#board" data-tab="board">Board<span class="n" id="nBoard" hidden></span></a>
     <a href="#card" data-tab="card">SD card<span class="n" id="nCard" hidden></span></a>
     <a href="#log" data-tab="log">Log</a>
   </nav>
-  <div class="subtabs" id="sub-log" hidden>
-    <a href="#log/ram" data-sub="ram">RAM log</a>
-    <a href="#log/file" data-sub="file">log.txt</a>
-    <label class="chk end"><input type="checkbox" id="follow" checked> Follow new lines</label>
-  </div>
 </div></div>
 <main>
-<div id="notice" hidden></div>
+<div id="notice" class="alert" hidden></div>
 <section id="status">
-  <div class="grid">
-    <div class="card"><h2>This board</h2><dl id="board"></dl></div>
-    <div class="card"><h2>SD card</h2><div id="sd"></div></div>
+  <div class="cols">
+    <div class="grp"><h2>This board</h2><dl id="board"></dl></div>
+    <div class="grp"><h2>SD card</h2><div id="sd"></div></div>
   </div>
   <div id="noimg"></div>
-  <div class="card" style="margin-top:16px">
+  <div class="grp">
     <h2>Devices on the SCSI bus</h2>
     <table class="rows"><thead><tr><th>ID</th><th>Device</th><th>Reports as</th><th>Medium</th><th>Capacity</th><th>Transfer</th><th>Activity</th></tr></thead>
     <tbody id="devs"></tbody></table>
   </div>
-  <details class="card" id="details"><summary>Details</summary><dl id="diag"></dl></details>
+  <div class="cols">
+    <div class="grp"><h2>Hardware</h2><dl id="hw"></dl></div>
+    <div class="grp"><h2>Firmware</h2><dl id="fw"></dl></div>
+    <div class="grp"><h2>Network</h2><dl id="net"></dl></div>
+  </div>
+  <details class="grp" id="details"><summary>Diagnostics</summary><dl id="diag"></dl></details>
 </section>
 
 <section id="board-tab">
-  <div class="card">
-    <div class="fhead">
-      <h2>Board</h2>
-      <span class="state" id="bState"></span>
-      <span class="grow" style="flex:1"></span>
-      <button class="link" id="bText">Edit as text</button>
-      <button id="bDiscard">Discard</button>
-      <button class="primary" id="bSave">Save</button>
-    </div>
-    <p class="note">Stored in this board's flash. Board settings stay when the SD card is changed.</p>
-    <div id="bResult"></div>
+  <p class="lead">These settings are stored in the board's flash. They stay when the SD card is changed.</p>
+  <div class="ctl">
+    <span class="state" id="bState"></span>
+    <span class="grow"></span>
+    <button class="link" id="bText">Edit as text</button>
+    <button id="bDiscard">Discard</button>
+    <button class="primary" id="bSave">Save</button>
   </div>
+  <nav class="subtabs" id="bSubs"></nav>
+  <div id="bResult"></div>
   <ul class="msgs" id="bMsgs"></ul>
   <div id="wifiDialog"></div>
   <div id="bForm"></div>
@@ -179,29 +207,28 @@ label.chk { color: var(--muted); font-size: 13px; display: inline-flex; gap: 6px
 </section>
 
 <section id="card-tab">
-  <div class="card">
-    <div class="fhead">
-      <h2>SD card</h2>
-      <span class="state" id="cState"></span>
-      <span class="grow" style="flex:1"></span>
-      <button class="link" id="cText">Edit as text</button>
-      <button id="cDiscard">Discard</button>
-      <button id="cSave">Save</button>
-      <button class="primary" id="cApply">Save and apply</button>
-    </div>
-    <p class="note">Stored on the SD card as <span class="mono">spork.toml</span>; it describes the devices and the host system.</p>
-    <div id="cResult"></div>
+  <p class="lead">These settings are stored on the SD card in <span class="mono">spork.toml</span> and describe the devices and the host system.</p>
+  <div class="ctl">
+    <span class="state" id="cState"></span>
+    <span class="grow"></span>
+    <button class="link" id="cText">Edit as text</button>
+    <button id="cDiscard">Discard</button>
+    <button id="cSave">Save</button>
+    <button class="primary" id="cApply">Save and apply</button>
   </div>
+  <nav class="subtabs" id="cSubs"></nav>
+  <div id="cResult"></div>
   <ul class="msgs" id="cMsgs"></ul>
-  <div id="imgPicker"></div>
   <div id="cForm"></div>
+  <div id="imgPicker"></div>
   <div id="cTextView" hidden>
     <div class="editor"><pre id="cGutter"></pre><textarea id="cTextArea" spellcheck="false" autocomplete="off"></textarea></div>
   </div>
 </section>
 
 <section id="log">
-  <pre class="log" id="logText"></pre>
+  <nav class="subtabs" id="lSubs"></nav>
+  <div class="logwrap"><pre class="log" id="logText"></pre><button class="jump" id="logEnd" hidden>new lines ↓</button></div>
   <p class="note" id="logNote"></p>
 </section>
 </main>
@@ -341,8 +368,6 @@ function boardRows(s) {
     const m = b.messages ? ` <span class="warn">⚠ ${plural(b.messages, "message")}</span>` : "";
     rows.push(["Board settings", `${st}${m} · <a href="#board">show</a>`]);
   }
-  const net = networkText(s);
-  if (net) rows.push(["Network", net]);
   return dl(rows);
 }
 // WEB-25, WEB-80: the links that serve the page and why one is off.
@@ -363,38 +388,55 @@ function cardText(s) {
   if (s.starting) return "<p>Starting…</p>";
   if (!c.present) return '<p class="warn">No SD card</p><p class="dim">The board finds an inserted card within a few seconds.</p>';
   const fs = c.fs ? `${esc(c.fs)}, ${bytes(c.fs_bytes)}` : '<span class="bad">no file system the board can read</span>';
-  return dl([
+  return "<dl>" + dl([
     ["Card", `${esc(c.name)}, ${bytes(c.bytes)}`],
     ["File system", fs],
     ["Speed", `class ${c.speed_class}, UHS ${c.uhs_grade}, ${(c.clock_khz / 1000).toFixed(1)} MHz${c.high_speed ? " (high speed)" : ""}`],
-  ]);
+  ]) + "</dl>";
 }
 // WEB-85: the card stays off the bus for lack of images.
 function noImagesPanel(s) {
   if (!s.load || !s.load.no_images || !s.card || !s.card.present) return "";
   const last = (s.bus ? s.bus.ids : 8) - 1;
-  return `<div class="card alert"><p>No images found on the SD card. The card is not presented on the SCSI bus because SD card passthrough is off.</p>
+  return `<div class="alert"><p>No images found on the SD card. The card is not presented on the SCSI bus because SD card passthrough is off.</p>
     <p class="dim">The board looks for files named HD, CD, RE, MO, TP, FD or ZP followed by an ID from 0 to ${last}
     (for example <span class="mono">HD1.hda</span>) in the card root and the scan directories, and in image
     directories <span class="mono">HD0</span> to <span class="mono">ZP${last}</span>.</p>
     <p><a href="#board">Passthrough setting</a></p></div>`;
 }
-function diagRows(s) {
-  const n = s.network || {}, sl = s.slot || {};
+// WEB-86: hardware, firmware and network, then diagnostics for developers.
+function hwRows(s) {
+  const rows = [["Chip", `${esc(s.chip)}, ${(s.clock_khz / 1000).toFixed(1)} MHz`]];
+  if (s.wifi) rows.push(["WiFi chip", s.wifi.module ? "CYW43439" : "none"]);
+  if (s.board) rows.push(["SCA connector", s.board.sca ? "yes" : "none"]);
+  return dl(rows);
+}
+function fwRows(s) {
   const rows = [
-    ["Firmware", `${esc(s.firmware && s.firmware.version)} <span class="mono">${esc(s.firmware && s.firmware.commit)}</span>`],
-    ["Chip", `${esc(s.chip)}, ${(s.clock_khz / 1000).toFixed(1)} MHz`],
+    ["Version", `${esc(s.firmware && s.firmware.version)} <span class="mono">${esc(s.firmware && s.firmware.commit)}</span>`],
     ["Uptime", dur(s.uptime_ms)],
-    ["Free stack", `core 0 ${s.main_stack_unused != null ? bytes(s.main_stack_unused) : "–"}, core 1 ${bytes(s.core1_stack_unused)}`],
-    ["Slot checks", `${num(sl.checks || 0)} checks, ${sl.removals || 0} removals, ${sl.reinits || 0} insertions`],
-    ["Requests", `${num(n.http_requests || 0)} HTTP, ${num(n.mdns_answers || 0)} mDNS answers`],
-    ["Names", `${esc(n.hostname)}.local, ${esc(n.unique_name)}.local`],
-    ["Addresses", `<span class="mono">${esc(n.ip)}</span>, <span class="mono">${esc(n.ipv6)}</span>`],
-    ["Computer", `<span class="mono">${esc(n.leased && n.leased !== "0.0.0.0" ? n.leased : n.host_ip)}</span>`],
   ];
   if (s.board) rows.push(["Board configuration", `${plural(s.board.saves, "save")}${s.board.pending ? ", a change waits to be saved" : ""}`]);
-  rows.push(["State", `generation ${s.gen ?? "–"}, boot <span class="mono">${esc(s.boot)}</span>`]);
   return dl(rows);
+}
+function netRows(s) {
+  const n = s.network || {}, rows = [];
+  const links = networkText(s);
+  if (links) rows.push(["Links", links]);
+  rows.push(["Names", `${esc(n.hostname)}.local, ${esc(n.unique_name)}.local`]);
+  if (!links) rows.push(["Address", `<span class="mono">${esc(n.ip)}</span>`]);
+  rows.push(["IPv6", `<span class="mono">${esc(n.ipv6)}</span>`]);
+  rows.push(["Computer", `<span class="mono">${esc(n.leased && n.leased !== "0.0.0.0" ? n.leased : n.host_ip)}</span>`]);
+  rows.push(["Requests", `${num(n.http_requests || 0)} HTTP, ${num(n.mdns_answers || 0)} mDNS answers`]);
+  return dl(rows);
+}
+function diagRows(s) {
+  const sl = s.slot || {};
+  return dl([
+    ["Free stack", `core 0 ${s.main_stack_unused != null ? bytes(s.main_stack_unused) : "–"}, core 1 ${bytes(s.core1_stack_unused)}`],
+    ["Slot checks", `${num(sl.checks || 0)} checks, ${sl.removals || 0} removals, ${sl.reinits || 0} insertions`],
+    ["State", `generation ${s.gen ?? "–"}, boot <span class="mono">${esc(s.boot)}</span>`],
+  ]);
 }
 
 // ---- Forms from the schema (WEB-100 to WEB-112) ----
@@ -467,56 +509,123 @@ function applySplice(text, sp) {
   out.set(b.subarray(0, sp[0]), 0); out.set(r, sp[0]); out.set(b.subarray(sp[1]), sp[0] + r.length);
   return dec.decode(out);
 }
-const SRC = {default: "built-in default", board: "board", card: "from the SD card"};
-// One field: label, input, source of the effective value, help, messages.
+// Sources of inherited values as a field names them (WEB-107); the
+// built-in default goes without a note, its value is the placeholder.
+const SRC = {board: "from the board", card: "from the SD card"};
+function srcNote(m) {
+  if (!m) return "";
+  if (m.src === "card") return `overridden by ${m.cf || "spork.toml"} line ${m.cl}`;
+  if (m.v != null || m.src === "default" || m.src === "device") return "";
+  return m.srcLabel || SRC[m.src] || m.src;
+}
+// Input width by the kind of value (WEB-107).
+const WIDTH = {int: "n", id: "n", dur: "n", sync: "n", size: "n", boolauto: "n", nums: "s", ip: "m", mac: "m", host: "m", ext: "m", path: "l", paths: "l"};
+const width = (f) => f.ty === "str" ? (f.max <= 4 ? "n" : f.max <= 8 ? "s" : f.max <= 16 ? "m" : "l") : WIDTH[f.ty] || "m";
+// One field row: label with its help, input, unit, source or "×", messages.
+function fieldRow(id, label, help, input, opt) {
+  const o = opt || {};
+  return `<div class="fld${o.cls || ""}"${o.k ? ` data-k="${esc(o.k)}"` : ""}>
+    <div class="lab"><label${id ? ` for="${id}"` : ""}${help ? ` title="${esc(help)}"` : ""}>${esc(label)}</label>${help ? '<button type="button" class="hq" data-help tabindex="-1" aria-label="Help">?</button>' : ""}</div>
+    <div class="in">${input}</div>${help ? `<div class="help">${esc(help)}</div>` : ""}<div class="fmsg">${o.msgs || ""}</div></div>`;
+}
+const clearBtn = (attr, title) => `<button type="button" class="clr" ${attr} title="${esc(title)}">×</button>`;
 function fieldHtml(f, m, opt) {
-  const id = "f-" + opt.prefix + f.t + "-" + f.k;
-  const set = m && m.v != null;
+  const key = f.t + "." + f.k, id = "f-" + opt.prefix + f.t + "-" + f.k;
+  const set = !!m && m.v != null;
   const eff = m ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
-  let ph = m && m.src === "card" ? `overridden by ${m.cf || "spork.toml"} line ${m.cl}`
-    : m && m.srcLabel ? (eff ? `${eff} (${m.srcLabel})` : m.srcLabel)
-    : (!m || m.src === "default") ? (eff ? eff + " (built-in default)" : "not set") : "";
-  const val = set ? shown(f, m.v) : "";
-  let input;
-  const dis = opt.disabled ? " disabled" : "";
+  let note = srcNote(m), input;
+  const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`;
   if (f.sec) {
     // WEB-111: write-only; the page never sees a stored password.
-    const pending = opt.secrets && opt.secrets[f.t + "." + f.k] != null;
+    const pending = opt.secrets && opt.secrets[key] != null;
     const state = pending ? "new password, not saved yet" : set ? "set" : "not set";
-    input = `<span class="dim">${state}</span>` + (opt.disabled ? "" : opt.editing && opt.editing[f.t + "." + f.k]
-      ? `<input type="password" id="${id}" data-f="${esc(f.t + "." + f.k)}" value="${esc((opt.secrets || {})[f.t + "." + f.k] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false"><button class="link" data-show="${id}">show</button>`
-      : `<button class="link" data-change="${esc(f.t + "." + f.k)}">${set || pending ? "change" : "set"}</button>`) +
-      (set && !opt.disabled ? `<button class="link" data-clear="${esc(f.t + "." + f.k)}">clear</button>` : "");
+    input = `<span class="dim">${state}</span>` + (opt.disabled ? "" : opt.editing && opt.editing[key]
+      ? `<input type="password" class="w-m" id="${id}"${df} value="${esc((opt.secrets || {})[key] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false"><button class="link" data-show="${id}">show</button>`
+      : `<button class="link" data-change="${esc(key)}">${set || pending ? "change" : "set"}</button>`) +
+      (set && !opt.disabled ? clearBtn(`data-clear="${esc(key)}"`, "Remove the password") : "");
+    note = "";
   } else if (f.ty === "bool") {
     const on = (set ? plain(m.v) : eff) === "true";
-    input = `<label class="chk"><input type="checkbox" id="${id}" data-f="${esc(f.t + "." + f.k)}"${on ? " checked" : ""}${dis}> ${on ? "on" : "off"}</label>`;
+    input = `<input type="checkbox" id="${id}"${df}${set ? "" : ' class="inh"'}${on ? " checked" : ""}${dis}>`;
+    if (!set) note = (on ? "on" : "off") + (note ? ", " + note : " by default");
   } else if (f.ty === "name" || f.ty === "id") {
     const names = f.ty === "id" ? [...Array(opt.ids).keys()].map(String) : (opt.lists[f.n] || []);
     const cur = set ? plain(m.v) : "";
     const marks = opt.marks || {};
-    input = `<select id="${id}" data-f="${esc(f.t + "." + f.k)}"${dis}><option value="">${esc(set ? "default" : ph || "default")}</option>` +
+    if (cur && !names.includes(cur)) names.unshift(cur);
+    input = `<select id="${id}"${df}${set ? "" : ' class="inh"'}${dis}>${set ? "" : `<option value="">${esc(eff)}</option>`}` +
       names.map((n) => `<option${n === cur ? " selected" : ""} value="${esc(n)}">${esc(n)}${marks[n] ? " (" + esc(marks[n]) + ")" : ""}</option>`).join("") + "</select>";
   } else {
-    input = `<input type="text" id="${id}" data-f="${esc(f.t + "." + f.k)}" value="${esc(val)}" placeholder="${esc(ph)}" autocomplete="off" spellcheck="false"${dis}>` +
-      (f.u && f.u !== "bytes" ? `<span class="dim">${esc(f.u)}</span>` : "");
+    input = `<input type="text" class="w-${width(f)}" id="${id}"${df} value="${esc(set ? shown(f, m.v) : "")}" placeholder="${esc(set ? "" : eff)}" autocomplete="off" spellcheck="false"${dis}>`;
   }
-  const reset = set && !opt.disabled && !f.sec ? `<button class="link" data-unset="${esc(f.t + "." + f.k)}" title="Remove the key; the default applies">reset</button>` : "";
-  const src = m ? (m.src === "card" ? `<span class="badge card">card line ${m.cl}</span>` : set ? `<span class="badge board">set</span>` : `<span class="badge">${esc(m.srcLabel || SRC[m.src] || m.src)}</span>`) : "";
+  // A size typed with its unit letter ("64K") needs no unit beside it.
+  const unit = f.u && f.u !== "bytes" && !f.sec && f.ty !== "bool" && !(f.ty === "size" && /[a-z]$/i.test(set ? shown(f, m.v) : eff)) ? `<span class="unit">${esc(f.u)}</span>` : "";
+  const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, opt.clearTitle || "Remove from spork.toml, use the default") : "";
   const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
-  return `<div class="fld${set ? " set" : ""}${(opt.msgs || []).some((x) => x.sev === "e") ? " err" : ""}" data-k="${esc(f.t + "." + f.k)}">
-    <label for="${id}">${esc(f.l)}${src}</label><div class="in">${input}${reset}</div>
-    <div class="help">${esc(f.h)}</div><div class="fmsg">${msgs}</div></div>`;
+  return fieldRow(id, f.l, f.h, input + unit + clr + (note ? `<span class="src">${esc(note)}</span>` : ""),
+    {k: key, msgs, cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
+}
+// A group of a sub-tab: a heading over a line (WEB-63a).
+const group = (title, body) => body ? `<div class="grp">${title ? `<h3>${esc(title)}</h3>` : ""}${body}</div>` : "";
+// The status LED as one choice of three (WEB-108a): `inv` and `dis` are
+// the models of invert-status-led and disable-status-led in table `t`.
+const ledOn = (m) => !!m && (m.v != null ? plain(m.v) : plain(m.e)) === "true";
+function ledHtml(t, inv, dis, opt) {
+  const cur = ledOn(dis) ? "off" : ledOn(inv) ? "inverted" : "normal";
+  const set = (inv && inv.v != null) || (dis && dis.v != null);
+  const note = set ? "" : srcNote(dis && ledOn(dis) ? dis : inv) || "by default";
+  const radios = ["normal", "inverted", "off"].map((c) => `<label class="chk"><input type="radio" name="led-${esc(opt.prefix)}" value="${c}" data-led="${esc(t)}"${c === cur ? " checked" : ""}${opt.disabled ? " disabled" : ""}> ${c}</label>`).join(" ");
+  return fieldRow("", "Status LED", "Inverted: the LED is on while the pin is low. Off: the LED stays off.",
+    `<span class="${set ? "" : "inh"}" style="display:contents">${radios}</span>` +
+    (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.clearTitle || "Remove from spork.toml, use the default") : "") +
+    (note ? `<span class="src">${esc(note)}</span>` : ""), {k: t + ".status-led"});
+}
+// The operations of a LED choice: a key whose inherited value is the
+// choice is removed, the others are set (WEB-108a).
+function ledOps(t, inv, dis, choice) {
+  const ops = [];
+  const want = {"invert-status-led": choice === "inverted", "disable-status-led": choice === "off"};
+  for (const [k, m] of [["invert-status-led", inv], ["disable-status-led", dis]]) {
+    if (k === "invert-status-led" && choice === "off") { if (m && m.v != null) ops.push(`unset ${t} ${k}`); continue; }
+    const inherited = m && m.v == null ? plain(m.e) === "true" : false;
+    if (inherited === want[k]) { if (m && m.v != null) ops.push(`unset ${t} ${k}`); }
+    else ops.push(`set ${t} ${k} ${want[k]}`);
+  }
+  return ops;
+}
+// Sub-tab rows (WEB-64): items are [sub, label, classes] or a string, a
+// label that is no tab ("ID") or "" for a gap.
+function subtabsHtml(tab, items, sel) {
+  return items.map((it) => typeof it === "string" ? (it ? `<span class="lbl">${esc(it)}</span>` : '<span class="gap"></span>')
+    : `<a href="#${tab}/${esc(it[0])}" data-sub="${esc(it[0])}" class="${it[0] === sel ? "on " : ""}${it[2] || ""}">${esc(it[1])}</a>`).join("");
+}
+// The sub-tab of each message's scope, to mark it (WEB-103).
+function markedSubs(msgs, subOf) {
+  const out = new Set();
+  for (const m of msgs || []) if (m.t) out.add(subOf(m.t));
+  return out;
+}
+// The [system] groups of WEB-106; the board settings use the same.
+const SYSTEM_GROUPS = [["preset", ""], ["bus", "Bus"], ["quirks", "Quirks"], ["images", "Image discovery"], ["logging", "Logging"],
+  ["led", "LED"], ["usb", "USB mass storage"], ["audio", "CD audio"], ["rom", "ROM drive"], ["other", "Other"]];
+const sysGroup = (f) => f.g === "speed" || f.g === "misc" ? "other" : f.g;
+// The groups of [system] fields: `one` renders a field, `led` the LED
+// choice, `quirks` the quirk grid; the SCA LED only on SCA boards (WEB-108b).
+function systemGroups(fs, one, led, quirks, sca) {
+  return SYSTEM_GROUPS.map(([g, title]) => {
+    if (g === "quirks") return group(title, quirks || "");
+    const mine = fs.filter((f) => sysGroup(f) === g && f.k !== "quirks"
+      && !(g === "led" && (f.k === "invert-status-led" || f.k === "disable-status-led"))
+      && !(f.k === "sca-model-led-enable" && !sca));
+    const body = (g === "led" && led ? led : "") + mine.map(one).join("");
+    return group(title, body);
+  }).join("");
 }
 
-// The board's sections (WEB-103, WEB-150 to WEB-153).
-const BOARD_SECTIONS = [
-  ["ramdisk", "RAM disk", (f) => f.t === "ramdisk"],
-  ["passthrough", "SD card passthrough", (f) => f.t === "passthrough"],
-  ["web", "Web interface", (f) => f.t === "web"],
-  ["wifi", "WiFi", (f) => f.t === "wifi"],
-  ["board", "Board", (f) => f.t === "board"],
-  ["system", "System and LED", (f) => f.s === "bd"],
-];
+// The board's sub-tabs (WEB-103, WEB-150 to WEB-154).
+const BOARD_SUBS = [["ramdisk", "RAM disk"], ["passthrough", "Passthrough"], ["web", "Web interface"], ["wifi", "WiFi"],
+  ["settings", "Board settings"], ["backup", "Import, export, reset"]];
+const boardSubOf = (t) => t === "board" || t === "system" ? "settings" : t;
 const boardFields = (schema) => schema.fields.filter((f) => f.s === "b" || f.s === "bd")
   .map((f) => f.s === "bd" ? Object.assign({}, f, {t: "system"}) : f);
 // Messages per key and those without a field (WEB-127).
@@ -534,44 +643,55 @@ function usedIds(status) {
   for (const t of (status && status.targets) || []) if (t.medium && t.medium.kind !== "ram") marks[t.id] = "used by the SD card";
   return marks;
 }
-function renderBoardForm(schema, b, status) {
+// The Board form; `sub` picks one sub-tab, without it every one.
+function renderBoardForm(schema, b, status, sub) {
   const fields = boardFields(schema);
   const model = Object.fromEntries((b.model || []).map((m) => [m.k, m]));
   const {per} = splitMessages(b.messages, new Set(fields.map((f) => f.t + "." + f.k)));
   const ids = (b.hw && b.hw.ids) || 8;
-  const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing};
+  const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing,
+    clearTitle: "Remove from the board configuration, use the default"};
+  const one = (opt) => (f) => fieldHtml(f, model[f.t + "." + f.k], Object.assign({}, base, {msgs: per[f.t + "." + f.k]}, opt));
+  const of = (t) => fields.filter((f) => f.t === t);
   const html = [];
-  for (const [sec, title, pick] of BOARD_SECTIONS) {
-    const fs = fields.filter(pick);
-    let head = "", disabled = false, note = "";
-    if (sec === "ramdisk") {
-      const on = model["ramdisk.id"] && model["ramdisk.id"].v != null;
-      const wifi = model["wifi.ssid"] && model["wifi.ssid"].v != null;
-      disabled = !!(b.hw && b.hw.shared_ram && wifi);
-      head = `<div class="switch"><label class="chk"><input type="checkbox" data-switch="ramdisk"${on ? " checked" : ""}${disabled ? " disabled" : ""}> RAM disk on</label></div>`;
-      if (disabled) note = '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
-      note += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off. It works without an SD card.</p>`;
-    }
-    if (sec === "wifi") note = `<p class="note" id="wifiState">${wifiState(status && status.wifi, model)}</p>` +
+  const want = (s) => !sub || sub === s;
+  if (want("ramdisk")) {
+    const on = model["ramdisk.id"] && model["ramdisk.id"].v != null;
+    const wifi = model["wifi.ssid"] && model["wifi.ssid"].v != null;
+    const disabled = !!(b.hw && b.hw.shared_ram && wifi);
+    let body = fieldRow("f-bramdisk-on", "RAM disk", "A disk in the board's RAM; it works without an SD card",
+      `<input type="checkbox" id="f-bramdisk-on" data-switch="ramdisk"${on ? " checked" : ""}${disabled ? " disabled" : ""}>`);
+    if (disabled) body += '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
+    body += of("ramdisk").map(one({disabled, marks: usedIds(status)})).join("");
+    body += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off.</p>`;
+    html.push(`<div id="b-ramdisk">${group(sub ? "" : "RAM disk", body)}</div>`);
+  }
+  if (want("passthrough")) {
+    const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
+    html.push(`<div id="b-passthrough">${group(sub ? "" : "SD card passthrough", of("passthrough").map(one()).join("") + (imgs ? `<p class="note">${imgs}</p>` : ""))}</div>`);
+  }
+  if (want("web")) {
+    const fs = of("web");
+    html.push(`<div id="b-web">${group(sub ? "" : "Web interface", fs.filter((f) => !f.k.startsWith("wifi-")).map(one()).join(""))}` +
+      group("Static WiFi address", '<p class="note">Empty for an address from DHCP.</p>' + fs.filter((f) => f.k.startsWith("wifi-")).map(one()).join("")) + "</div>");
+  }
+  if (want("wifi")) {
+    const state = `<p id="wifiState">${wifiState(status && status.wifi, model)}</p>` +
       (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note">The WiFi settings come from the SD card (${esc(model["wifi.ssid"].cf || "spork.toml")} line ${model["wifi.ssid"].cl}). <button id="wifiFromCard">Store on the board</button></p>` : "") +
       wifiSetup(status && status.wifi, model, b.scan, status && status.region);
-    if (sec === "passthrough") {
-      const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
-      note = imgs ? `<p class="note">${imgs}</p>` : "";
-    }
-    const one = (f) => fieldHtml(f, model[f.t + "." + f.k], Object.assign({}, base, {
-      msgs: per[f.t + "." + f.k], disabled,
-      marks: sec === "ramdisk" && f.k === "id" ? usedIds(status) : null,
-    }));
-    const basic = fs.filter((f) => !f.adv).map(one).join(""), adv = fs.filter((f) => f.adv).map(one).join("");
-    html.push(`<div class="card" id="b-${sec}"><h2>${esc(title)}</h2>${head}${note}<div class="fields">${basic}</div>` +
-      (adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : "") + "</div>");
+    html.push(`<div id="b-wifi">${group("Connection", state)}${group("Settings", of("wifi").map(one()).join(""))}</div>`);
   }
-  html.push(`<div class="card"><h2>Import, export and reset</h2>
-    <p><button id="bDownload">Download spork-board.toml</button> <span class="note">without passwords</span></p>
-    <p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a spork-board.toml</label></p>
-    <div id="bImport"></div>
-    <p><button id="bReset">Reset to factory defaults…</button></p></div>`);
+  if (want("settings")) {
+    const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
+    html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
+      '<p class="note" style="margin:0 0 16px">The settings below are defaults for the SD card\'s <span class="mono">[system]</span>; a key that spork.toml sets overrides them.</p>' +
+      systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
+  }
+  if (want("backup")) {
+    html.push(`<div id="b-backup">${group("Export", '<p><button id="bDownload">Download spork-board.toml</button> <span class="note">without passwords</span></p>')}` +
+      group("Import", '<p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a spork-board.toml</label></p><div id="bImport"></div>') +
+      group("Reset", '<p><button id="bReset">Reset to factory defaults…</button></p>') + "</div>");
+  }
   return html.join("");
 }
 // The WiFi link's live state (WEB-80).
@@ -626,14 +746,14 @@ function wifiSetup(w, model, scan, region) {
 function connectDialog(net, model) {
   const needWeb = !(model["web.password"] && model["web.password"].v != null);
   const sec = ["wpa3", "wpa3-wpa2"].includes(net.security) ? net.security : net.protected ? "wpa2" : "";
-  return `<div class="card" style="margin-top:10px"><h2>Connect to a network</h2><div class="fields">
-    <div class="fld"><label for="cSsid">Network</label><div class="in"><input type="text" id="cSsid" value="${esc(net.ssid)}"${net.ssid ? " readonly" : ""} maxlength="32"></div></div>
-    <div class="fld"><label for="cPass">Password</label><div class="in"><input type="password" id="cPass" autocomplete="new-password"${net.ssid && !net.protected ? ' placeholder="open network, no password"' : ""}><button class="link" data-show="cPass">show</button></div>
-      <div class="help">8 to 63 characters, or 64 hex digits</div></div>
-    <div class="fld"><label for="cSec">Security</label><div class="in"><select id="cSec">${["wpa2", "wpa2-aes", "wpa3", "wpa3-wpa2"].map((n) => `<option${n === (sec || "wpa2") ? " selected" : ""}>${n}</option>`).join("")}</select></div></div>
-    ${needWeb ? `<div class="fld"><label for="cWeb">Web password</label><div class="in"><input type="password" id="cWeb" autocomplete="new-password"><button class="link" data-show="cWeb">show</button></div>
-      <div class="help">Over WiFi the web interface asks for this password; any user name works. Over USB it needs none.</div></div>` : ""}
-    </div><p><button class="primary" id="cGo">Connect</button> <button id="cCancel">Cancel</button></p><div id="cResult"></div></div>`;
+  const webHelp = "Over WiFi the web interface asks for this password; any user name works. Over USB it needs none.";
+  return group("Connect to a network",
+    fieldRow("cSsid", "Network", "", `<input type="text" class="w-l" id="cSsid" value="${esc(net.ssid)}"${net.ssid ? " readonly" : ""} maxlength="32">`) +
+    fieldRow("cPass", "Password", "8 to 63 characters, or 64 hex digits", `<input type="password" class="w-m" id="cPass" autocomplete="new-password"${net.ssid && !net.protected ? ' placeholder="open network, no password"' : ""}><button class="link" data-show="cPass">show</button>`) +
+    fieldRow("cSec", "Security", "", `<select id="cSec">${["wpa2", "wpa2-aes", "wpa3", "wpa3-wpa2"].map((n) => `<option${n === (sec || "wpa2") ? " selected" : ""}>${n}</option>`).join("")}</select>`) +
+    (needWeb ? fieldRow("cWeb", "Web password", webHelp, `<input type="password" class="w-m" id="cWeb" autocomplete="new-password"><button class="link" data-show="cWeb">show</button>`) +
+      `<p class="note">${webHelp}</p>` : "") +
+    '<p><button class="primary" id="cGo">Connect</button> <button id="cCancel">Cancel</button></p><div id="cResult"></div>');
 }
 // The ops and passwords of a connect (WEB-156, WEB-157); an error text instead when a value is missing.
 function connectOps(ssid, pass, security, web, needWeb) {
@@ -689,6 +809,9 @@ function gutter(text, msgs) {
 
 // ---- Page ----
 const $ = (id) => document.getElementById(id);
+// The sub-tab last shown per tab (WEB-64); the SD card tab's starts at
+// the lowest ID with a device.
+const subs = {log: "ram", board: "ramdisk", card: null};
 let tab = "status", logSub = "ram", status = null, bootSeen = null, gen = null, busy = false;
 let connected = false, lastOk = null, misses = 0, base = "", deviceIp = null;
 let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
@@ -738,7 +861,7 @@ function heartbeat() {
 function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
   gen = null; logPos = 0; restarting = false;
-  $("notice").innerHTML = `<div><span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span><button id="noticeOk">OK</button></div>`;
+  $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span><button id="noticeOk">OK</button>`;
   $("notice").hidden = false;
   $("noticeOk").onclick = () => { $("notice").hidden = true; };
   if (tab === "log") loadLog(true);
@@ -765,8 +888,11 @@ function renderStatus(s) {
   $("sd").innerHTML = cardText(s);
   $("noimg").innerHTML = noImagesPanel(s);
   $("devs").innerHTML = deviceRows(s);
+  $("hw").innerHTML = hwRows(s);
+  $("fw").innerHTML = fwRows(s);
+  $("net").innerHTML = netRows(s);
   $("diag").innerHTML = diagRows(s);
-  document.querySelector('nav a[data-tab="card"]').classList.toggle("off", !hasCard());
+  document.querySelector('nav.tabs a[data-tab="card"]').classList.toggle("off", !hasCard());
 }
 // WEB-75: without a card the SD card tab cannot be selected; its edits
 // stay in the page and are offered again when a card returns.
@@ -794,14 +920,14 @@ function cardChanged(before, s) {
   if (tab === "log" && logSub === "file") loadLog(true);
 }
 function note(t) {
-  $("notice").innerHTML = `<div><span>${esc(t)}</span><button id="noticeOk">OK</button></div>`;
+  $("notice").innerHTML = `<span>${esc(t)}</span><button id="noticeOk">OK</button>`;
   $("notice").hidden = false;
   $("noticeOk").onclick = () => { $("notice").hidden = true; };
 }
 
 // Live updates (WEB-71 to WEB-73): one event request at a time; when the
 // firmware has no place for it, the status is polled every 2 s.
-const watchLog = () => tab === "log" && logSub === "ram" && $("follow").checked;
+const watchLog = () => tab === "log" && logSub === "ram";
 let evCtl = null;
 // What the page watches changed: the waiting request starts over.
 function rewatch() { if (evCtl) { evCtl.kicked = true; evCtl.abort(); } }
@@ -833,13 +959,13 @@ async function events() {
   }
 }
 // WEB-76: activity counters every 2 s while the Status tab is visible;
-// WEB-65: log.txt every 5 s while followed.
+// WEB-65: log.txt every 5 s while shown.
 function timers() {
   setInterval(() => {
     if (tab === "status" && connected && !busy && document.visibilityState === "visible") loadStatus().catch(fail);
   }, 2000);
   setInterval(() => {
-    if (tab === "log" && logSub === "file" && $("follow").checked && connected && document.visibilityState === "visible") loadLog(false);
+    if (tab === "log" && logSub === "file" && connected && document.visibilityState === "visible") loadLog(false);
   }, 5000);
 }
 
@@ -850,17 +976,17 @@ function show(hash) {
   if (t === "config") t = "card";
   if (!SECTION[t]) t = "status";
   if (t === "card" && !hasCard()) { t = "status"; if (location.hash !== "#status") history.replaceState(null, "", "#status"); }
-  const again = t === tab && t === "log" && (sub || "ram") === logSub;
+  if (sub && t in subs) subs[t] = sub;
+  const again = t === tab && t === "log" && subs.log === logSub;
   tab = t;
-  document.querySelectorAll("nav a").forEach((a) => a.classList.toggle("on", a.dataset.tab === t));
+  document.querySelectorAll("nav.tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === t));
   document.querySelectorAll("main > section").forEach((s) => s.classList.toggle("on", s.id === SECTION[t]));
-  $("sub-log").hidden = t !== "log";
   if (t === "log") {
-    logSub = sub === "file" ? "file" : "ram";
-    document.querySelectorAll("#sub-log a").forEach((a) => a.classList.toggle("on", a.dataset.sub === logSub));
+    logSub = subs.log = subs.log === "file" ? "file" : "ram";
+    $("lSubs").innerHTML = subtabsHtml("log", [["ram", "RAM log"], ["file", "log.txt"]], logSub);
     loadLog(true);
   }
-  if (t === "board") { loadSchema().then(() => { if (!board || !boardDirty()) loadBoard(); else renderBoard(); }); }
+  if (t === "board") { loadSchema().then(() => { if (!board || (!boardDirty() && !sub)) loadBoard(); else renderBoard(); }); }
   if (t === "card") loadSchema().then(() => { if (cardReinserted) compareReinserted(); else if (!cfgLoaded) loadConfig(); else renderCard(); });
   if (t === "status" && connected) loadStatus().catch(fail);
   if (!again) rewatch();
@@ -904,6 +1030,11 @@ function renderBoard() {
   $("bDiscard").disabled = !n;
   $("bText").textContent = boardText ? "Back to the form" : "Edit as text";
   $("bForm").hidden = boardText; $("bTextView").hidden = !boardText;
+  const bsub = BOARD_SUBS.some(([s]) => s === subs.board) ? subs.board : "ramdisk";
+  const marked = markedSubs(board.messages, boardSubOf);
+  $("bSubs").hidden = boardText;
+  $("bSubs").innerHTML = subtabsHtml("board", BOARD_SUBS.map(([s, l]) => [s, l, marked.has(s) ? "mark" : ""]), bsub);
+  $("wifiDialog").hidden = boardText || bsub !== "wifi";
   const fields = boardFields(schema);
   const {loose} = splitMessages(board.messages, new Set(fields.map((f) => f.t + "." + f.k)));
   $("bMsgs").innerHTML = messageList(boardText ? board.messages : loose, boardText);
@@ -914,8 +1045,8 @@ function renderBoard() {
     $("bGutter").innerHTML = gutter(ta.value, board.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan}), status);
-    if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.setSelectionRange && el.type !== "checkbox") el.setSelectionRange(el.value.length, el.value.length); }
+    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan}), status, bsub);
+    if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
 // Sends the waiting operations, or the text alone, to be applied and
@@ -1085,6 +1216,11 @@ function boardEvents() {
       else boardEdit("unset ramdisk id");
       return;
     }
+    if (el.dataset.led) {
+      const m = modelOf(board);
+      ledOps("system", m["system.invert-status-led"], m["system.disable-status-led"], el.value).forEach((op) => boardEdit(op));
+      return;
+    }
     if (el.dataset.f === "passthrough.enabled" && el.checked &&
         !confirm("A card without image files will be presented to the host as one disk. The host can then overwrite everything on the card.")) {
       el.checked = false; return;
@@ -1096,6 +1232,10 @@ function boardEvents() {
     if (c) { bEditing[c] = true; renderBoard(); const el = document.querySelector(`input[data-f="${c}"]`); if (el) el.focus(); }
     if (x && confirm("Clear this password?")) { delete bSecrets[x]; delete bEditing[x]; const i = x.indexOf("."); boardEdit(`unset ${x.slice(0, i)} ${x.slice(i + 1)}`); }
     if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+    if (e.target.dataset.unsetled) {
+      const m = modelOf(board);
+      for (const k of ["invert-status-led", "disable-status-led"]) if (m["system." + k] && m["system." + k].v != null) boardEdit(`unset system ${k}`);
+    }
     if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
     if (e.target.id === "bDownload") boardDownload();
     if (e.target.id === "bReset") boardReset();
@@ -1144,7 +1284,7 @@ async function readLog(fresh) {
   const pre = $("logText");
   try {
     if (logSub === "ram") {
-      if (fresh) { logPos = 0; pre.textContent = ""; }
+      if (fresh) { logPos = 0; pre.textContent = ""; logFollow = true; }
       const j = await api("/api/log?from=" + logPos);
       if (j.error) { $("logNote").textContent = j.error; return; }
       if (j.start > logPos && logPos) pre.textContent += `\n[… ${j.start - logPos} bytes dropped …]\n`;
@@ -1156,24 +1296,30 @@ async function readLog(fresh) {
       const j = await api("/api/logfile");
       if (j.error) { pre.textContent = ""; $("logNote").textContent = j.error; return; }
       const t = (j.offset ? "[… " + j.offset + " earlier bytes …]\n" : "") + j.text;
-      if (t !== pre.textContent) pre.textContent = t;
+      if (fresh) logFollow = true;
+      if (t !== pre.textContent) { const top = pre.scrollTop; pre.textContent = t; if (!logFollow) pre.scrollTop = top; }
       $("logNote").textContent = `log.txt, ${bytes(j.size)}; showing the last ${bytes(j.text.length)}.`;
     }
   } catch (e) { fail(); return; }
-  if ($("follow").checked) pre.scrollTop = pre.scrollHeight;
+  if (logFollow) pre.scrollTop = pre.scrollHeight;
+}
+// WEB-65: the log follows new lines while it is scrolled to its end.
+let logFollow = true;
+function logScrolled() {
+  const pre = $("logText");
+  logFollow = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
+  $("logEnd").hidden = logFollow;
 }
 
 // ---- SD card tab (WEB-103 to WEB-143) ----
 // Sources of card values as the form names them (WEB-107).
 const CSRC = {device: "set", defaults: "from [defaults]", system: "from [system]", "system-preset": "from the system preset",
-  name: "from the file name", board: "board", default: "built-in default"};
+  name: "from the file name", board: "from the board", default: "built-in default"};
 const DEVICE_WORDS = {fixed: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM drive", floppy: "Floppy drive",
   mo: "Magneto-optical drive", tape: "Tape drive", network: "Network adapter", zip100: "Zip 100",
   "amiga-network": "Amiga network adapter", printer: "Printer"};
 const STATE_WORDS = {unused: "not used", configured: "configured", name: "found by file name", ram: "RAM disk (board)",
   passthrough: "whole SD card (passthrough)"};
-const SYSTEM_GROUPS = [["preset", "System preset"], ["bus", "Bus"], ["images", "Image discovery"], ["logging", "Logging"],
-  ["led", "LED"], ["usb", "USB mass storage"], ["speed", "Speed grade"], ["audio", "CD audio"], ["rom", "ROM drive"], ["misc", "Other"]];
 // The model of one scope: key → {v, line, e, src, srcLabel}.
 function scopeModel(model, table, eff, presetName) {
   const m = {};
@@ -1190,25 +1336,26 @@ function scopeModel(model, table, eff, presetName) {
   return m;
 }
 const deviceFields = (schema) => schema.fields.filter((f) => f.t === "device");
-// Which device fields a panel shows for its effective type (WEB-104).
+// Which device fields an ID shows for its effective type (WEB-104).
 const fitsType = (f, type) => !f.dev || f.dev.includes(type);
-// Quirk editor, three states per quirk in a device scope (WEB-110).
+// Quirk grid (WEB-110): a row per profile, its quirks in aligned columns;
+// three states per quirk in a device scope.
 function quirkEditor(schema, scope, setValue, effective, isSystem) {
   const names = (setValue ? JSON.parse(setValue.replace(/'/g, '"')) : []);
   const added = new Set(names.filter((n) => n[0] !== "-")), removed = new Set(names.filter((n) => n[0] === "-").map((n) => n.slice(1)));
   const prof = Object.fromEntries(schema.profiles);
   const expand = (s) => [...s].flatMap((n) => prof[n] || [n]);
   const on = new Set(expand(added)), off = new Set(expand(removed));
-  const eff = new Set(effective || []);
-  const rows = schema.profiles.map(([p, qs]) => `<div class="qrow"><b>${esc(p)}</b> ` + qs.map((q) => {
+  const eff = new Set(expand(effective || []));
+  const rows = schema.profiles.map(([p, qs]) => `<div class="qrow"><b>${esc(p)}</b>` + qs.map((q) => {
     const bus = schema.bus.includes(q);
-    if (isSystem) return `<label class="chk"><input type="checkbox" data-quirk="${esc(q)}"${eff.has(q) ? " checked" : ""}> ${esc(q)}</label>`;
+    if (isSystem) return `<label class="q chk"><input type="checkbox" data-quirk="${esc(q)}"${eff.has(q) ? " checked" : ""}> ${esc(q)}</label>`;
     const st = on.has(q) ? "add" : off.has(q) ? "remove" : "";
-    return `<label class="chk" title="${bus ? "acts on the bus: only in [system]" : ""}">${esc(q)}
+    return `<label class="q" title="${bus ? "acts on the bus: only in [system]" : ""}">${esc(q)}
       <select data-quirk="${esc(q)}"${bus ? " disabled" : ""}><option value=""${st ? "" : " selected"}>inherited (${eff.has(q) ? "on" : "off"})</option>
       <option value="add"${st === "add" ? " selected" : ""}>on</option><option value="remove"${st === "remove" ? " selected" : ""}>off</option></select></label>`;
-  }).join(" ") + "</div>").join("");
-  return `<div class="quirks" data-scope="${esc(scope)}"><div class="help">Effective: ${esc([...eff].join(", ") || "none")}</div>${rows}</div>`;
+  }).join("") + "</div>").join("");
+  return `<div class="quirks" data-scope="${esc(scope)}"><p class="note">Effective: ${esc([...eff].join(", ") || "none")}</p>${rows}</div>`;
 }
 // The shortest quirks array for a chosen set (WEB-110): whole profiles by
 // name, the rest by quirk.
@@ -1217,59 +1364,84 @@ function quirkArray(schema, chosen) {
   for (const [p, qs] of schema.profiles) if (qs.every((q) => left.has(q))) { out.push(p); qs.forEach((q) => left.delete(q)); }
   return out.concat([...left]);
 }
+// The groups of device fields (WEB-104), for an ID and for [defaults].
+const DEVICE_GROUPS = [["type", "Device"], ["identity", "Identity"], ["removable", "Removable medium"], ["cdrom", "CD-ROM"],
+  ["tape", "Tape"], ["geometry", "Geometry"], ["quirks", "Quirks"], ["advanced", "Other"]];
+function deviceGroups(fs, one, quirks) {
+  return DEVICE_GROUPS.map(([g, title]) => group(title, g === "quirks" ? quirks : fs.filter((f) => f.g === g).map(one).join(""))).join("");
+}
+// One ID's sub-tab: its status line (WEB-108), then its groups.
 function devicePanel(schema, c, d, ids, dirty) {
   const table = "device." + d.id;
   const m = scopeModel(c.model, table, d.eff, d.preset);
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
-  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC, secrets: c.secrets, editing: c.editing};
-  const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table}));
+  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing};
+  const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}));
-  const pick = (g) => fs.filter((f) => f.g === g && !f.adv && fitsType(f, d.type) && f.k !== "quirks").map(one).join("");
+  const images = fs.filter((f) => f.g === "image").map(one).join("");
   const pickBtn = c.readonly ? "" : `<p><button class="link" data-pick="${d.id}">Pick an image…</button></p>`;
-  const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board">RAM disk settings</a></p>'
-    : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board">Passthrough settings</a></p>' + pick("image") + pickBtn
-    : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + pick("image") + pickBtn
-    : pick("image") + pickBtn;
-  const adv = fs.filter((f) => (f.adv || f.g === "advanced") && fitsType(f, d.type)).map(one).join("");
+  const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board/ramdisk">RAM disk settings</a></p>'
+    : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
+    : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + images + pickBtn
+    : images + pickBtn;
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
-  const head = `ID ${d.id} · ${esc(STATE_WORDS[d.state] || d.state)}${d.state === "unused" ? "" : ` · ${esc(DEVICE_WORDS[d.type] || d.type)}, <span class="mono inq">${reports}</span>${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
-  return `<details class="card dev" data-id="${d.id}"${d.state !== "unused" ? " open" : ""}><summary>${head}</summary>${image}
-    <div class="fields">${pick("type")}${pick("identity")}${pick("removable")}${pick("cdrom")}${pick("tape")}${pick("geometry")}</div>
-    <details><summary>Quirks</summary>${quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false)}</details>
-    ${adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : ""}</details>`;
+  const head = `<b>ID ${d.id}</b> · ${esc(STATE_WORDS[d.state] || d.state)}${d.state === "unused" ? '<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
+    : ` · ${esc(DEVICE_WORDS[d.type] || d.type)}, <span class="mono inq">${reports}</span>${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
+  return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${group("Image", image)}` +
+    deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false)) + "</div>";
 }
-function renderCardForm(schema, c, status) {
+// The SD card tab's sub-tabs (WEB-103): "ID", one per ID, then the tables.
+const CARD_SUBS = [["defaults", "Device defaults"], ["system", "System"], ["initiator", "Initiator"], ["wifi", "WiFi"], ["timing", "Timing"]];
+const cardSubOf = (t) => t.startsWith("device.") ? t.slice(7) : t;
+const firstDevice = (c) => { const d = (c.model.devices || []).find((x) => x.state !== "unused"); return d ? String(d.id) : "0"; };
+function cardSubList(schema, c) {
+  return CARD_SUBS.filter(([t]) => t === "defaults" || t === "system" || schema.fields.some((f) => f.t === t && f.s === "c"));
+}
+function cardSubtabs(schema, c, sel) {
+  const marked = markedSubs(c.messages, cardSubOf);
+  return subtabsHtml("card", ["ID", ...(c.model.devices || []).map((d) => [String(d.id), String(d.id),
+    "id" + (d.state === "unused" ? " dim" : "") + (marked.has(String(d.id)) ? " mark" : "")]), "",
+  ...cardSubList(schema, c).map(([s, l]) => [s, l, marked.has(s) ? "mark" : ""])], sel);
+}
+// The SD card form; `sub` picks one sub-tab, without it every one.
+function renderCardForm(schema, c, status, sub) {
   const ids = (status && status.bus && status.bus.ids) || 8;
   const before = c.before || {};
+  const want = (s) => !sub || sub === s;
   const html = [];
-  if (c.readonly) html.push(`<div class="card alert"><p>This configuration comes from bluescsi.ini. Convert it to spork.toml to edit it.</p>
+  if (c.readonly) html.push(`<div class="alert"><p>This configuration comes from bluescsi.ini. Convert it to spork.toml to edit it.</p>
     <p><button class="primary" id="cConvert">Convert to spork.toml</button></p></div>`);
   else if (c.ini) html.push('<p class="note">bluescsi.ini is on the card and is ignored. <button class="link" id="cShowIni">Show it</button></p>');
-  html.push('<h2 class="sect">Devices</h2>');
-  for (const d of c.model.devices || []) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d)));
-  // Defaults for all devices (WEB-105).
-  const dm = scopeModel(c.model, "defaults", [], "");
-  const dfs = deviceFields(schema).filter((f) => f.g !== "image").map((f) => Object.assign({}, f, {t: "defaults"}));
+  for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d)));
   const {per} = splitMessages(c.messages, new Set(schema.fields.map((f) => (f.t === "device" ? "defaults" : f.t) + "." + f.k)));
-  const opt = {prefix: "cd", ids, lists: schema.lists, disabled: c.readonly, srcText: CSRC, secrets: c.secrets, editing: c.editing};
+  const opt = {prefix: "cd", ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing};
   const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k]}));
-  html.push(`<details class="card"><summary>Defaults for all devices</summary><div class="fields">${dfs.filter((f) => !f.adv && f.k !== "quirks").map(one(dm)).join("")}</div>
-    <details><summary>Quirks</summary>${quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, [], false)}</details>
-    <details><summary>Advanced</summary><div class="fields">${dfs.filter((f) => f.adv).map(one(dm)).join("")}</div></details></details>`);
-  // System (WEB-106) with its quirks (WEB-110).
-  const sm = scopeModel(c.model, "system", c.model.system, c.model.preset);
-  const sfs = schema.fields.filter((f) => f.t === "system" && f.s !== "b");
-  const groups = SYSTEM_GROUPS.map(([g, title]) => {
-    const fs = sfs.filter((f) => f.g === g && f.k !== "quirks");
-    const basic = fs.filter((f) => !f.adv).map(one(sm)).join(""), adv = fs.filter((f) => f.adv).map(one(sm)).join("");
-    return basic || adv ? `<h3>${esc(title)}</h3><div class="fields">${basic}</div>${adv ? `<details><summary>Advanced</summary><div class="fields">${adv}</div></details>` : ""}` : "";
-  }).join("");
-  const sysQuirks = sm.quirks ? JSON.parse(plain(JSON.stringify(sm.quirks.e)) || "[]") : ["apple-identity", "apple-mode-page", "apple-cd-audio", "apple-image-check"];
-  html.push(`<div class="card"><h2>System</h2>${groups}<h3>Quirks</h3>${quirkEditor(schema, "system", null, sysQuirks, true)}</div>`);
-  for (const [t, title] of [["initiator", "Initiator"], ["wifi", "WiFi (used while the board has no network)"], ["timing", "Timing"]]) {
+  const titled = (t, body) => `<div class="tbl" data-t="${t}">${body}</div>`;
+  // Device defaults (WEB-105).
+  if (want("defaults")) {
+    const dm = scopeModel(c.model, "defaults", [], "");
+    const dfs = deviceFields(schema).filter((f) => f.g !== "image" && f.k !== "quirks").map((f) => Object.assign({}, f, {t: "defaults"}));
+    html.push(titled("defaults", (sub ? "" : "<h2>Device defaults</h2>") + '<p class="lead">Settings for every device; an ID\'s own settings override them.</p>' +
+      deviceGroups(dfs, one(dm), quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, [], false))));
+  }
+  // System (WEB-106) with its quirks (WEB-110) and LED (WEB-108a).
+  if (want("system")) {
+    const sm = scopeModel(c.model, "system", c.model.system, c.model.preset);
+    const sfs = schema.fields.filter((f) => f.t === "system" && f.s !== "b");
+    const sysQuirks = sm.quirks ? JSON.parse(plain(JSON.stringify(sm.quirks.e)) || "[]") : ["apple-identity", "apple-mode-page", "apple-cd-audio", "apple-image-check"];
+    const led = ledHtml("system", sm["invert-status-led"], sm["disable-status-led"], opt);
+    html.push(titled("system", (sub ? "" : "<h2>System</h2>") + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
+      !!(status && status.board && status.board.sca))));
+  }
+  const notes = {initiator: "Changes here take effect after a restart.", wifi: "The board uses this network while it has no WiFi network of its own.",
+    timing: "Changes here take effect after a restart."};
+  for (const [t, title] of cardSubList(schema, c).filter(([t]) => t !== "defaults" && t !== "system")) {
+    if (!want(t)) continue;
     const m = scopeModel(c.model, t, [], "");
     const fs = schema.fields.filter((f) => f.t === t && f.s === "c");
-    html.push(`<details class="card"><summary>${esc(title)}</summary><div class="fields">${fs.map(one(m)).join("")}</div></details>`);
+    const body = t === "initiator" ? group("", fs.filter((f) => !f.k.startsWith("msc")).map(one(m)).join("")) + group("USB drive mode", fs.filter((f) => f.k.startsWith("msc")).map(one(m)).join(""))
+      : group("", fs.map(one(m)).join(""));
+    html.push(titled(t, (sub ? "" : `<h2>${esc(title)}</h2>`) + `<p class="lead">${esc(notes[t])}</p>` + body));
   }
   return html.join("");
 }
@@ -1303,10 +1475,10 @@ function pickerHtml(list, dev, all, used, state) {
     return `<tr><td>${filePath(i.p)}${i.d ? "/" : ""}${i.ro ? ' <span class="pill">read-only</span>' : ""}${notes.length ? `<span class="sub2 warn">${esc(notes.join("; "))}</span>` : ""}</td>
       <td>${i.d ? "directory" : bytes(i.s)}</td><td>${acts}</td></tr>`;
   });
-  return `<div class="card"><div class="fhead"><h2>Images for ID ${dev.id}</h2><span class="dim">${freeText(state)}</span><span class="grow" style="flex:1"></span>
+  return group(`Images for ID ${dev.id}`, `<div class="ctl"><span class="dim">${freeText(state)}</span><span class="grow"></span>
     <label class="chk"><input type="checkbox" id="pAll"${all ? " checked" : ""}> show all</label> <button id="pClose">Close</button></div>
-    <table class="rows"><tbody>${rows.join("") || '<tr><td class="dim">No files that fit this device.</td></tr>'}</tbody></table>
-    ${blankHtml(dev, state)}</div>`;
+    <table class="rows"><tbody>${rows.join("") || '<tr><td class="dim">No files that fit this device.</td></tr>'}</tbody></table>`) +
+    group("New blank image", blankHtml(dev, state));
 }
 // Free space (WEB-161).
 const freeText = (st) => !st ? "" : st.free != null ? bytes(st.free) + " free" : st.counting ? "free space: counting…" : "";
@@ -1338,16 +1510,15 @@ function blankHtml(dev, st) {
   const c = st && st.create;
   if (c && c.state === "writing") {
     const pct = c.size ? Math.floor(c.done * 100 / c.size) : 0;
-    return `<h3>New blank image</h3><p>${filePath(c.path)}: ${bytes(c.done)} of ${bytes(c.size)} written (${pct} %)
+    return `<p>${filePath(c.path)}: ${bytes(c.done)} of ${bytes(c.size)} written (${pct} %)
       <progress max="100" value="${pct}"></progress> <button id="bCancel">Cancel</button></p>`;
   }
   const last = c && c.state !== "writing" ? `<p class="${c.state === "done" ? "ok" : "warn"}">${filePath(c.path)}: ${c.state === "done" ? "written" : c.state === "cancelled" ? "cancelled, removed" : esc(c.error)}${c.state === "done" ? ` <button class="link" data-pone="${esc(c.path)}">use for ID ${dev.id}</button>` : ""}</p>` : "";
   const name = suggestedName(dev);
-  return `<h3>New blank image</h3>${last}<div class="fields">
-    <div class="fld"><label for="nName">File name</label><div class="in"><input type="text" id="nName" value="${esc(name)}"></div><div class="help" id="nHint">${esc(nameHints(name))}</div></div>
-    <div class="fld"><label for="nSize">Size</label><div class="in"><input type="text" id="nSize" value="${dev.type === "cdrom" ? 650 : 100}">
-      <select id="nUnit"><option>K</option><option selected>M</option><option>G</option></select></div><div class="help">Zero-filled, contiguous where the card allows</div></div>
-    </div><p><button id="nCreate">Create</button> <span id="nMsg"></span></p>`;
+  return last + fieldRow("nName", "File name", "", `<input type="text" class="w-m" id="nName" value="${esc(name)}"><span class="src" id="nHint">${esc(nameHints(name))}</span>`) +
+    fieldRow("nSize", "Size", "Zero-filled, contiguous where the card allows", `<input type="text" class="w-n" id="nSize" value="${dev.type === "cdrom" ? 650 : 100}">
+      <select id="nUnit"><option>K</option><option selected>M</option><option>G</option></select>`) +
+    '<p><button id="nCreate">Create</button> <span id="nMsg"></span></p>';
 }
 let picker = null;
 async function openPicker(id) {
@@ -1375,6 +1546,7 @@ async function openPicker(id) {
 }
 function renderPicker() {
   if (!picker) { $("imgPicker").innerHTML = ""; return; }
+  $("imgPicker").hidden = cardTextView || String(picker.dev.id) !== cardSub();
   const keep = $("nName") && [$("nName").value, $("nSize").value, $("nUnit").value];
   $("imgPicker").innerHTML = pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model),
     Object.assign({}, picker.state, {create: (status && status.create) || (picker.state && picker.state.create)}));
@@ -1470,6 +1642,10 @@ function renderCard() {
   $("cDiscard").disabled = !n;
   $("cText").textContent = cardTextView ? "Back to the form" : "Edit as text";
   $("cForm").hidden = cardTextView; $("cTextView").hidden = !cardTextView;
+  const sub = cardSub();
+  $("cSubs").hidden = cardTextView;
+  $("cSubs").innerHTML = cardSubtabs(schema, card, sub);
+  $("imgPicker").hidden = cardTextView || !picker || String(picker.dev.id) !== sub;
   const all = new Set(schema.fields.flatMap((f) => f.t === "device"
     ? ["defaults", ...[...Array(16).keys()].map((i) => "device." + i)].map((t) => t + "." + f.k) : [f.t + "." + f.k]));
   const {loose} = splitMessages(card.messages, all);
@@ -1481,11 +1657,15 @@ function renderCard() {
     $("cGutter").innerHTML = gutter(ta.value, card.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    const open = [...document.querySelectorAll("#cForm details[open]")].map((d) => d.querySelector("summary").textContent);
-    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, card, {secrets: cSecrets, editing: cEditing}), status);
-    document.querySelectorAll("#cForm details").forEach((d) => { if (open.includes(d.querySelector("summary").textContent)) d.open = true; });
-    if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.setSelectionRange && el.type === "text") el.setSelectionRange(el.value.length, el.value.length); }
+    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, card, {secrets: cSecrets, editing: cEditing}), status, sub);
+    if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
+}
+// The SD card tab's selected sub-tab (WEB-64, WEB-103).
+function cardSub() {
+  const s = subs.card;
+  if (s && ((card && card.model.devices || []).some((d) => String(d.id) === s) || CARD_SUBS.some(([t]) => t === s))) return s;
+  return card ? firstDevice(card) : "0";
 }
 function cardEdit(op) {
   if (op) { cOps.push(op); cOpsLog.push(op); }
@@ -1499,7 +1679,8 @@ async function cardCheck() {
   try {
     const j = await api("/api/config/check", {method: "POST", body: ops.concat(cardSecretOps()).join("\n") + "\n\n" + text}, 10000);
     if (j.error) { $("cState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
-    Object.assign(card, {text: applySplice(text, j.splice), messages: j.messages, errors: j.errors, model: j.model});
+    // A new object: cardSaved keeps the loaded state the count compares with (WEB-117).
+    card = Object.assign({}, card, {text: applySplice(text, j.splice), messages: j.messages, errors: j.errors, model: j.model});
     renderCard();
   } catch (e) { cOps.unshift(...ops); fail(); }
 }
@@ -1606,11 +1787,20 @@ function cardEvents() {
   form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") cardInput(e.target, false); });
   form.addEventListener("change", (e) => {
     if (e.target.dataset.quirk) { quirkChange(e.target); return; }
+    if (e.target.dataset.led) {
+      const sm = scopeModel(card.model, "system", card.model.system, card.model.preset);
+      ledOps("system", sm["invert-status-led"], sm["disable-status-led"], e.target.value).forEach((op) => cardEdit(op));
+      return;
+    }
     if (e.target.dataset.f && (e.target.type === "checkbox" || e.target.tagName === "SELECT")) cardInput(e.target, true);
   });
   form.addEventListener("click", (e) => {
     const u = e.target.dataset.unset, ch = e.target.dataset.change, cl = e.target.dataset.clear, sh = e.target.dataset.show;
     if (u) { const i = u.lastIndexOf("."); cardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+    if (e.target.dataset.unsetled) {
+      const sm = scopeModel(card.model, "system", [], "");
+      for (const k of ["invert-status-led", "disable-status-led"]) if (sm[k] && sm[k].v != null) cardEdit(`unset system ${k}`);
+    }
     if (ch) { cEditing[ch] = true; renderCard(); }
     if (cl && confirm("Clear this password?")) { delete cSecrets[cl]; const i = cl.lastIndexOf("."); cardEdit(`unset ${cl.slice(0, i)} ${cl.slice(i + 1)}`); }
     if (sh) { const el = $(sh); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
@@ -1654,8 +1844,11 @@ async function showIni() {
 function start() {
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   // Selecting the sub-tab already shown reads its log again (WEB-65).
-  $("sub-log").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
-  $("follow").onchange = () => { rewatch(); if ($("follow").checked) loadLog(false); };
+  $("lSubs").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
+  $("logText").addEventListener("scroll", logScrolled);
+  $("logEnd").onclick = () => { const pre = $("logText"); pre.scrollTop = pre.scrollHeight; logFollow = true; $("logEnd").hidden = true; };
+  // The help button of a field shows its help text (WEB-107).
+  document.addEventListener("click", (e) => { if (e.target.dataset && e.target.dataset.help != null) e.target.closest(".fld").classList.toggle("showhelp"); });
   cardEvents();
   pickerEvents();
   boardEvents();
@@ -1668,6 +1861,7 @@ function start() {
 
 if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, networkText, cardText, noImagesPanel, diagRows, opName,
+    hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport};

@@ -66,7 +66,8 @@ test("web_80_web_81_disks_by_name", ["--scenario", "disks"], async (base) => {
   assert.match(rows[2], /read-only/);
   assert.match(rows[3], /Tape drive/);
   assert.match(text(page.cardText(s)), /SC32G/);
-  assert.match(text(page.diagRows(s)), /RP2350, 150\.0 MHz/);
+  assert.match(text(page.hwRows(s)), /RP2350, 150\.0 MHz/);
+  assert.match(text(page.hwRows(s)), /SCA connectornone/);
 });
 
 test("web_82_web_84_configured_media_and_activity", ["--scenario", "spork-toml"], async (base) => {
@@ -99,13 +100,14 @@ test("web_100_web_150_board_form", ["--scenario", "disks"], async (base) => {
   const b = await api(base, "/api/board");
   const h = page.renderBoardForm(schema, b, await api(base, "/api/status"));
   const t = text(h);
-  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "WiFi", "Board", "Import, export and reset"]) {
+  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "Connection", "Board", "LED", "Import", "Reset"]) {
     assert.ok(t.includes(title), title);
   }
   assert.match(h, /data-switch="ramdisk" checked/);
   assert.match(h, /data-unset="ramdisk.id"/);
   assert.match(h, /value="0">0 \(used by the SD card\)/);
-  assert.match(h, /placeholder="10\.83\.0\.1 \(built-in default\)"/);
+  assert.match(h, /placeholder="10\.83\.0\.1"/);
+  assert.doesNotMatch(h, /sca-model-led-enable/);
   const pw = h.slice(h.indexOf('data-k="web.password"'));
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
   assert.ok(s.wifi.module);
@@ -128,6 +130,13 @@ test("cfg_110_web_104_passthrough_panel", ["--scenario", "empty"], async (base) 
   assert.match(t, /ID 1 · whole SD card \(passthrough\) · Hard disk/);
   assert.match(t, /Image source: whole SD card \(passthrough, no image files found\)/);
   assert.doesNotMatch(t, /RAW:0:0xFFFFFFFF/);
+});
+
+test("web_108b_sca_board", ["--scenario", "disks", "--sca"], async (base) => {
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  assert.strictEqual(s.board.sca, true);
+  assert.match(page.renderBoardForm(schema, await api(base, "/api/board"), s, "settings"), /data-k="system\.sca-model-led-enable"/);
+  assert.match(page.renderCardForm(schema, await cardModel(base), s, "system"), /data-k="system\.sca-model-led-enable"/);
 });
 
 test("web_126_web_127_messages_next_to_fields", ["--scenario", "errors"], async (base) => {
