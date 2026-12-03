@@ -554,20 +554,26 @@ Hence:
   other (speed grade and the remaining keys).
 - WEB-107: Each field is one row: its label, followed by a colon, in a
   column of fixed width, then the input, as wide as its kind of value
-  needs (narrow for numbers and sizes, wide for paths), its unit and its
-  source. The one-line help is the tooltip of the label and the input;
-  on touch screens it shows below the field while the field has the
-  focus. An unset field is empty, or shows the effective
-  value as its placeholder; when that value comes from elsewhere than the
-  built-in default, the source is named once beside the field ("from
-  preset mac-plus", "from [defaults]", "from the file name", "from the
-  board"). A value set in the scope shows as a plain value with a small
-  "×" beside it, whose tooltip says "Remove from the card configuration,
-  use the default" (on the Board tab "Remove from the board configuration, use
-  the default"); only set fields have it. An unset checkbox shows the
-  effective state dimmed, with "default" or the source beside it, so a
-  key set to false differs from an unset one. A value converted from
-  `bluescsi.ini` shows the original line.
+  needs (narrow for numbers and sizes, wide for paths), and its unit.
+  Every field shows its effective value plainly: a checkbox is checked
+  when the value is on, a select shows the effective entry, a text field
+  shows the value set in the scope as its value and an inherited value as
+  its placeholder. The one-line help is the tooltip of the label and the
+  input; for an inherited value from elsewhere than the built-in default
+  the tooltip also names its source ("Value from preset mac-plus", "Value
+  from [defaults]", "Value from the file name", "Value from the board").
+  On touch screens the help shows below the field while the field has
+  the focus.
+- WEB-107c: A field whose key is set in the scope is marked by an accent
+  bar in the left margin of its row and has a "↺" button that removes
+  the key; an unset field has neither, so a key set to its inherited
+  value differs from an unset one. The button shows while the pointer is
+  over the row or the row has the focus, and always on touch screens.
+  Its tooltip names the value the field returns to and where that comes
+  from: "Back to the default: off", "Back to Device defaults: LAB",
+  "Back to the board's value: on". A password field keeps its own
+  remove action (WEB-111). A value converted from `bluescsi.ini` shows
+  the original line.
 - WEB-107a: A field under a heading does not repeat the heading's words:
   the schema gives such a field a short label (`sl`) the form shows, so
   under "Static WiFi address" the fields read Address, Netmask and
@@ -588,7 +594,8 @@ Hence:
 - WEB-108a: The status LED keys `invert-status-led` and
   `disable-status-led` are one choice of three: normal, inverted, off.
   Choosing one writes the keys whose inherited value differs from the
-  choice and removes the others; "×" removes both.
+  choice and removes the others. The choice is marked as set (WEB-107c)
+  while either key is set, and "↺" removes both.
 - WEB-108b: The status JSON says whether the board has an SCA connector
   (`board.sca`): the firmware takes it from the board model (the
   BlueSCSI v2 Desktop 50-pin board has none), the web simulator from its

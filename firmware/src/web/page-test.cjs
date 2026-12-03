@@ -154,20 +154,20 @@ test("web_108a_led_three_states", () => {
   const off = {v: null, e: "false", src: "default"};
   const h = page.ledHtml("system", off, off, {prefix: "b"});
   assert.match(h, /value="normal" data-led="system" checked/);
-  assert.match(text(h), /by default/);
-  assert.doesNotMatch(h, /data-unsetled/);
+  assert.doesNotMatch(text(h), /by default/);
+  assert.doesNotMatch(h, /data-unsetled|class="fld set"/);
   assert.strictEqual(JSON.stringify(page.ledOps("system", off, off, "inverted")), JSON.stringify(["set system invert-status-led true"]));
   assert.strictEqual(JSON.stringify(page.ledOps("system", off, off, "off")), JSON.stringify(["set system disable-status-led true"]));
   assert.strictEqual(JSON.stringify(page.ledOps("system", off, off, "normal")), JSON.stringify([]));
   const inv = {v: "true", e: "true", src: "board"};
   assert.match(page.ledHtml("system", inv, off, {prefix: "b"}), /value="inverted" data-led="system" checked/);
-  assert.match(page.ledHtml("system", inv, off, {prefix: "b"}), /data-unsetled="system"/);
+  assert.match(page.ledHtml("system", inv, off, {prefix: "b"}), /class="fld set"[^]*data-unsetled="system" title="Back to the default: normal">↺/);
   assert.strictEqual(JSON.stringify(page.ledOps("system", inv, off, "normal")), JSON.stringify(["unset system invert-status-led"]));
   assert.strictEqual(JSON.stringify(page.ledOps("system", inv, off, "off")), JSON.stringify(["unset system invert-status-led", "set system disable-status-led true"]));
   // An inherited "inverted" from the board needs an explicit false in the card.
   const fromBoard = {v: null, e: "true", src: "board", srcLabel: "from the board"};
   assert.strictEqual(JSON.stringify(page.ledOps("system", fromBoard, off, "normal")), JSON.stringify(["set system invert-status-led false"]));
-  assert.match(text(page.ledHtml("system", fromBoard, off, {prefix: "c"})), /from the board/);
+  assert.match(page.ledHtml("system", fromBoard, off, {prefix: "c"}), /title="[^"]*Value from the board"/);
   // One LED choice, no separate checkboxes, in the board settings.
   const bh = page.renderBoardForm(schema, b, data("status.json"), "settings");
   assert.match(bh, /data-led="system"/);
@@ -177,20 +177,23 @@ test("web_108a_led_three_states", () => {
 test("web_107_field_rows", () => {
   const f = {t: "device.1", k: "block-size", l: "Block size", h: "Logical block size", ty: "size", u: "bytes", d: "512"};
   const opt = {prefix: "c1", ids: 8, lists: {}};
-  // Inherited: the effective value as placeholder, the source named once.
+  // Inherited: the effective value as placeholder, the source in the tooltip.
   const inh = page.fieldHtml(f, {v: null, e: "1024", src: "name", srcLabel: "from the file name"}, opt);
   assert.match(inh, /placeholder="1024"/);
-  assert.strictEqual(inh.split("from the file name").length, 2);
-  assert.doesNotMatch(inh, /class="clr"/);
-  assert.match(inh, /<div class="lab" title="Logical block size"><label for="[^"]+">Block size<\/label>/);
+  assert.doesNotMatch(text(inh), /^[^]*Block size[^]*from the file name[^]*Logical/);
+  assert.doesNotMatch(inh, /class="clr"|class="src"|class="fld set"/);
+  assert.match(inh, /<div class="lab" title="Logical block size\nValue from the file name"><label for="[^"]+">Block size<\/label>/);
   // Built-in default: placeholder only, no note.
   const def = page.fieldHtml(f, {v: null, e: "512", src: "default"}, opt);
   assert.match(def, /placeholder="512"/);
   assert.doesNotMatch(def, /class="src"/);
-  // Set: the value and a "×" that removes the key.
+  // Set: the marker and a "↺" that names what the field returns to (WEB-107c).
   const set = page.fieldHtml(f, {v: "2048", e: "2048", src: "device"}, opt);
+  assert.match(set, /^<div class="fld set"/);
   assert.match(set, /value="2048" placeholder=""/);
-  assert.match(set, /data-unset="device\.1\.block-size" title="Remove from the card configuration, use the default">×/);
+  assert.match(set, /data-unset="device\.1\.block-size" title="Back to the default: 512">↺/);
+  const up = page.fieldHtml(f, {v: "2048", e: "2048", src: "device"}, Object.assign({}, opt, {back: () => ({to: "Device defaults", v: "1024"})}));
+  assert.match(up, /title="Back to Device defaults: 1024">↺/);
   // Unset with nothing effective: empty, no "not set".
   const none = page.fieldHtml({t: "device.1", k: "serial", l: "Serial", h: "", ty: "str", max: 32}, undefined, opt);
   assert.match(none, /value="" placeholder=""/);
@@ -199,10 +202,10 @@ test("web_107_field_rows", () => {
   const b = {t: "system", k: "debug", l: "Debug log", h: "", ty: "bool", d: "false"};
   const bUnset = page.fieldHtml(b, {v: null, e: "false", src: "default"}, opt);
   const bFalse = page.fieldHtml(b, {v: "false", e: "false", src: "device"}, opt);
-  assert.match(bUnset, /class="inh"/);
-  assert.match(text(bUnset), /off by default/);
-  assert.doesNotMatch(bFalse, /class="inh"|by default/);
-  assert.match(bFalse, /data-unset="system\.debug"/);
+  assert.doesNotMatch(bUnset, /class="inh"|class="fld set"| checked/);
+  assert.doesNotMatch(text(bUnset), /by default/);
+  assert.match(bFalse, /^<div class="fld set"/);
+  assert.match(bFalse, /data-unset="system\.debug" title="Back to the default: off"/);
   // Widths by kind: numbers narrow, paths wide.
   assert.match(page.fieldHtml({t: "d", k: "i", l: "I", ty: "path"}, undefined, opt), /class="w-l"/);
   assert.match(def, /class="w-n"/);
@@ -239,7 +242,7 @@ test("web_100_web_150_board_form_from_schema", () => {
   // A set value is shown as set, with an action that removes it (WEB-107).
   const id = html.slice(html.indexOf('data-k="ramdisk.id"'));
   assert.match(id.slice(0, 1200), /<option selected value="3">3/);
-  assert.match(id.slice(0, 1200), /data-unset="ramdisk.id" title="Remove from the board configuration, use the default"/);
+  assert.match(id.slice(0, 1200), /data-unset="ramdisk.id" title="Back to the default"/);
   // An inherited value is its placeholder; a built-in default names no source.
   assert.match(html, /placeholder="10\.83\.0\.1"/);
   // No folds (WEB-63a).
@@ -373,9 +376,10 @@ test("web_104_web_108_device_panels", () => {
   const p3 = html.slice(html.indexOf('data-id="3"'), html.indexOf('data-id="4"'));
   assert.match(p3, /data-k="device\.3\.tape-density"/);
   // Inherited values name their source (WEB-107).
-  assert.match(p3, /placeholder="10"[^]*?<span class="src">from preset tz30<\/span>/);
-  assert.match(p1, /placeholder="LAB"[^]*?<span class="src">from \[defaults\]<\/span>/);
-  assert.match(html.slice(html.indexOf('data-id="0"')), /placeholder="139"[^]*?<span class="src">from the system preset<\/span>/);
+  assert.match(p3, /title="Density reported until the host selects one\nValue from preset tz30"/);
+  assert.match(p1, /Value from \[defaults\]"><input type="text" class="w-s" id="f-c1device\.1-vendor" data-f="device\.1\.vendor" value="" placeholder="LAB"/);
+  assert.match(html.slice(html.indexOf('data-id="0"')), /Value from the system preset"><input[^>]*placeholder="139"/);
+  assert.doesNotMatch(html, /class="src"/);
   // No "not set" placeholders, no folds (WEB-107, WEB-63a).
   assert.doesNotMatch(html, /not set"|<details|Advanced/);
   // A value set in the scope is set, with reset (WEB-107).
@@ -490,7 +494,7 @@ test("web_151_card_override_names_the_card_value", () => {
   const h = page.renderBoardForm(schema, b, data("status.json"), "settings");
   const row = h.slice(h.indexOf('data-k="system.debug"'));
   const t = text(row.slice(0, row.indexOf('class="fmsg"')));
-  assert.match(t, /off, currently overridden by the card configuration: on/);
+  assert.match(t, /Debug log currently overridden by the card configuration: on/);
   assert.match(row, /title="Line 2 of the card configuration sets it"/);
   assert.doesNotMatch(h, /spork\.toml|line 2/);
   // Without the card's text the note names no value.
@@ -533,7 +537,8 @@ test("web_107b_eject_buttons_as_checkboxes", () => {
   assert.match(h, /title="The board's buttons that eject this device"/);
   // Inherited: dimmed, and unchecking all keeps an empty list.
   const inh = page.fieldHtml(f, {v: null, e: "[1]", src: "defaults", srcLabel: "from [defaults]"}, opt);
-  assert.match(inh, /<span class="inh"[^>]*>.*value="1" data-keep="1" checked/);
+  assert.match(inh, /value="1" data-keep="1" checked/);
+  assert.doesNotMatch(inh, /class="fld set"/);
 });
 
 test("web_104_presets_of_the_device_type", () => {

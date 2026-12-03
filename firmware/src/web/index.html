@@ -140,12 +140,17 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
   padding: 3px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); }
 .w-n { width: 7.5em; } .w-s { width: 9.5em; } .w-m { width: 14em; } .w-l { width: 28em; }
 .fld input::placeholder { color: var(--muted); font-style: italic; }
-.fld select.inh, .fld input.inh, .fld .inh input { color: var(--muted); font-style: italic; }
-.fld input[type=checkbox].inh, .fld .inh input[type=radio], .fld .inh input[type=checkbox] { opacity: .55; }
+/* A field set in its scope (WEB-107c): an accent bar in the left margin
+   and a "back" button, shown on hover and focus, always on touch screens. */
+.fld { position: relative; }
+.fld.set::before { content: ""; position: absolute; left: -11px; top: 3px; bottom: 3px; width: 3px; border-radius: 2px; background: var(--accent); }
+.fld .clr { visibility: hidden; }
+.fld:hover .clr, .fld:focus-within .clr { visibility: visible; }
+@media (hover: none) { .fld .clr { visibility: visible; } }
 .fld .unit { color: var(--muted); font-size: 13px; }
 .fld .src { color: var(--muted); font-size: 12.5px; }
 .clr { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
-.clr:hover { color: var(--bad); }
+.clr:hover { color: var(--accent); }
 .fld.err input, .fld.err select { border-color: var(--bad); }
 .fmsg .e, .msgs .e { color: var(--bad); } .fmsg .w, .msgs .w { color: var(--warn); }
 .msgs { margin: 0 0 12px; padding: 0; list-style: none; font-size: 13.5px; }
@@ -613,13 +618,22 @@ const valueWords = (f, v) => f && (f.ty === "bool" || f.ty === "boolauto") && /^
 // A board key the card configuration sets names that and the card's
 // value `cv` (WEB-151); a card WiFi key is in use while the board has none.
 function srcNote(m, f) {
-  if (!m) return "";
-  if (m.src === "card") {
-    const v = m.cv != null && !(f && f.sec) ? ": " + valueWords(f, m.cv) : "";
-    return (f && f.t === "wifi" ? "in use from the card configuration" : "currently overridden by the card configuration") + v;
-  }
-  if (m.v != null || m.src === "default" || m.src === "device") return "";
-  return m.srcLabel || SRC[m.src] || m.src;
+  if (!m || m.src !== "card") return "";
+  const v = m.cv != null && !(f && f.sec) ? ": " + valueWords(f, m.cv) : "";
+  return (f && f.t === "wifi" ? "in use from the card configuration" : "currently overridden by the card configuration") + v;
+}
+// Where an inherited value comes from, for the row's tooltip (WEB-107).
+function srcTipText(m) {
+  if (!m || m.v != null || m.src === "default" || m.src === "device" || m.src === "card") return "";
+  const l = m.srcLabel || SRC[m.src] || m.src;
+  return /^from /.test(l) ? "Value " + l : "Value: " + l;
+}
+// The tooltip of "↺" (WEB-107c): the value a field returns to and its
+// source; `back` is {to, v} of the level above, without it the default.
+function backTitle(f, back, lists) {
+  const words = (v) => f.ty === "int" && f.n && lists && lists[f.n] ? lists[f.n][+v - (f.min || 0)] || v : valueWords(f, v);
+  if (back && back.v != null) return `Back to ${back.to}: ${words(back.v)}`;
+  return f.d ? `Back to the default: ${words(f.d)}` : "Back to the default";
 }
 const srcTip = (m) => m && m.src === "card" && m.cl ? ` title="${esc(`Line ${m.cl} of the card configuration sets it`)}"` : "";
 // The value of line `n` of a TOML text as written, without its comment.
@@ -639,12 +653,13 @@ const width = (f) => f.ty === "str" ? (f.max <= 4 ? "n" : f.max <= 8 ? "s" : f.m
 // field while the field has the focus.
 function fieldRow(id, label, help, input, opt) {
   const o = opt || {};
-  const tip = help ? ` title="${esc(help)}"` : "";
+  const full = [help, o.src].filter(Boolean).join("\n");
+  const tip = full ? ` title="${esc(full)}"` : "";
   return `<div class="fld${o.cls || ""}"${o.k ? ` data-k="${esc(o.k)}"` : ""}>
     <div class="lab"${tip}><label${id ? ` for="${id}"` : ""}>${esc(label)}</label></div>
-    <div class="in"${tip}>${input}</div>${help ? `<div class="help">${esc(help)}</div>` : ""}<div class="fmsg">${o.msgs || ""}</div></div>`;
+    <div class="in"${tip}>${input}</div>${full ? `<div class="help">${esc(full)}</div>` : ""}<div class="fmsg">${o.msgs || ""}</div></div>`;
 }
-const clearBtn = (attr, title) => `<button type="button" class="clr" ${attr} title="${esc(title)}">×</button>`;
+const clearBtn = (attr, title, sym) => `<button type="button" class="clr" ${attr} title="${esc(title)}">${sym || "↺"}</button>`;
 // The values of a list field shown as a checkbox each (WEB-107b): the
 // numbers of a small range, or the names of an extension list.
 function checkValues(f, opt) {
@@ -658,7 +673,7 @@ function fieldHtml(f, m, opt) {
   const set = !!m && m.v != null;
   const eff = m && m.e != null ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
   let note = srcNote(m, f), input;
-  const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`, inh = set ? "" : ' class="inh"';
+  const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`;
   const checks = checkValues(f, opt);
   const items = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
   if (f.sec) {
@@ -668,19 +683,18 @@ function fieldHtml(f, m, opt) {
     input = `<span class="dim">${state}</span>` + (opt.disabled ? "" : opt.editing && opt.editing[key]
       ? `<input type="password" class="w-m" id="${id}"${df} value="${esc((opt.secrets || {})[key] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false"><button class="link" data-show="${id}">show</button>`
       : `<button class="link" data-change="${esc(key)}">${set || pending ? "change" : "set"}</button>`) +
-      (set && !opt.disabled ? clearBtn(`data-clear="${esc(key)}"`, "Remove the password") : "");
+      (set && !opt.disabled ? clearBtn(`data-clear="${esc(key)}"`, "Remove the password", "×") : "");
     note = "";
   } else if (f.ty === "bool") {
     const on = (set ? plain(m.v) : eff) === "true";
-    input = `<input type="checkbox" id="${id}"${df}${set ? "" : ' class="inh"'}${on ? " checked" : ""}${dis}>`;
-    if (!set) note = (on ? "on" : "off") + (note ? ", " + note : " by default");
+    input = `<input type="checkbox" id="${id}"${df}${on ? " checked" : ""}${dis}>`;
   } else if (checks && items(set ? shown(f, m.v) : eff).every((x) => checks.includes(x))) {
     // A checkbox per value (WEB-107b); unchecking the last one writes an
     // empty list while the inherited value is not empty.
     const on = new Set(items(set ? shown(f, m.v) : eff));
     const names = f.ty === "nums" && f.n && opt.lists[f.n] ? opt.lists[f.n] : checks;
     const keep = !set && on.size ? ' data-keep="1"' : "";
-    input = `<span${inh} style="display:contents">` + checks.map((v, i) => `<label class="chk"><input type="checkbox"${i ? "" : ` id="${id}"`} data-nums="${esc(key)}" value="${esc(v)}"${keep}${on.has(v) ? " checked" : ""}${dis}> ${esc(names[i])}</label>`).join(" ") + "</span>";
+    input = checks.map((v, i) => `<label class="chk"><input type="checkbox"${i ? "" : ` id="${id}"`} data-nums="${esc(key)}" value="${esc(v)}"${keep}${on.has(v) ? " checked" : ""}${dis}> ${esc(names[i])}</label>`).join(" ");
   } else if (f.ty === "name" || f.ty === "id") {
     // A select of the list (WEB-107b); names match without regard to case.
     // An unset ID shows the effective ID, or the proposed one (WEB-150).
@@ -691,7 +705,7 @@ function fieldHtml(f, m, opt) {
     const pick = f.ty === "id" && !set ? (eff !== "" ? eff : opt.propose != null ? String(opt.propose) : "") : "";
     const marks = opt.marks || {};
     if (cur && !names.includes(cur)) names.unshift(cur);
-    input = `<select id="${id}"${df}${inh}${dis}>${set || pick ? "" : `<option value="">${esc(eff)}</option>`}` +
+    input = `<select id="${id}"${df}${dis}>${set || pick ? "" : `<option value="">${esc(eff)}</option>`}` +
       names.map((n) => option(n, n + (marks[n] ? " (" + marks[n] + ")" : ""), n === (cur || pick))).join("") + "</select>";
   } else if ((f.ty === "int" && f.n && opt.lists[f.n]) || f.ty === "boolauto") {
     // Numbers with names, and on, off or auto, as a select (WEB-107b).
@@ -700,17 +714,17 @@ function fieldHtml(f, m, opt) {
     const cur = set ? plain(m.v) : "";
     if (cur && !vals.some(([v]) => v === cur)) vals.unshift([cur, cur]);
     const effName = (vals.find(([v]) => v === eff) || [eff, eff])[1];
-    input = `<select id="${id}"${df}${inh}${dis}>${set ? "" : `<option value="">${esc(effName)}</option>`}` +
+    input = `<select id="${id}"${df}${dis}>${set ? "" : `<option value="">${esc(effName)}</option>`}` +
       vals.map(([v, n]) => option(v, n, v === cur)).join("") + "</select>";
   } else {
     input = `<input type="text" class="w-${width(f)}" id="${id}"${df} value="${esc(set ? shown(f, m.v) : "")}" placeholder="${esc(set ? "" : eff)}" autocomplete="off" spellcheck="false"${dis}>`;
   }
   // A size typed with its unit letter ("64K") needs no unit beside it.
   const unit = f.u && f.u !== "bytes" && !f.sec && f.ty !== "bool" && !(f.ty === "size" && /[a-z]$/i.test(set ? shown(f, m.v) : eff)) ? `<span class="unit">${esc(f.u)}</span>` : "";
-  const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, opt.clearTitle || "Remove from the card configuration, use the default") : "";
+  const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, backTitle(f, opt.back && opt.back(f), opt.lists)) : "";
   const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
   return fieldRow(id, f.sl || f.l, f.h, input + unit + clr + (note ? `<span class="src"${srcTip(m)}>${esc(note)}</span>` : ""),
-    {k: key, msgs, cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
+    {k: key, msgs, src: set ? "" : srcTipText(m), cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
 }
 // A group of a sub-tab: a heading over a line (WEB-63a).
 const group = (title, body, tip) => body ? `<div class="grp">${title ? `<h3${tip ? ` title="${esc(tip)}"` : ""}>${esc(title)}</h3>` : ""}${body}</div>` : "";
@@ -728,12 +742,12 @@ function ledHtml(t, inv, dis, opt) {
   const card = [inv, dis].find((m) => m && m.src === "card");
   const cardNote = card ? "currently overridden by the card configuration" +
     (card.cv != null ? ": " + (cardOn(dis) ? "off" : cardOn(inv) ? "inverted" : "normal") : "") : "";
-  const note = cardNote || (set ? "" : srcNote(dis && ledOn(dis) ? dis : inv) || "by default");
+  const note = cardNote;
+  const from = set ? "" : srcTipText(dis && ledOn(dis) ? dis : inv);
   const radios = ["normal", "inverted", "off"].map((c) => `<label class="chk"><input type="radio" name="led-${esc(opt.prefix)}" value="${c}" data-led="${esc(t)}"${c === cur ? " checked" : ""}${opt.disabled ? " disabled" : ""}> ${c}</label>`).join(" ");
   return fieldRow("", "Status LED", "Inverted: the LED is on while the pin is low. Off: the LED stays off.",
-    `<span class="${set ? "" : "inh"}" style="display:contents">${radios}</span>` +
-    (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.clearTitle || "Remove from the card configuration, use the default") : "") +
-    (note ? `<span class="src"${srcTip(card)}>${esc(note)}</span>` : ""), {k: t + ".status-led"});
+    radios + (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.ledBack || "Back to the default: normal") : "") +
+    (note ? `<span class="src"${srcTip(card)}>${esc(note)}</span>` : ""), {k: t + ".status-led", src: from, cls: set ? " set" : ""});
 }
 // The operations of a LED choice: a key whose inherited value is the
 // choice is removed, the others are set (WEB-108a).
@@ -809,8 +823,7 @@ function renderBoardForm(schema, b, status, sub) {
     m.src === "card" && b.cardText && m.cl ? Object.assign({}, m, {cv: lineValue(b.cardText, m.cl)}) : m]));
   const {per} = splitMessages(b.messages, new Set(fields.map((f) => f.t + "." + f.k)));
   const ids = (b.hw && b.hw.ids) || 8;
-  const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing,
-    clearTitle: "Remove from the board configuration, use the default"};
+  const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing};
   const one = (opt) => (f) => fieldHtml(f, model[f.t + "." + f.k], Object.assign({}, base, {msgs: per[f.t + "." + f.k]}, opt));
   const of = (t) => fields.filter((f) => f.t === t);
   const html = [];
@@ -1589,7 +1602,9 @@ function devicePanel(schema, c, d, ids, dirty) {
   const table = "device." + d.id;
   const m = scopeModel(c.model, table, d.eff, d.preset);
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
-  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing};
+  const dm = scopeModel(c.model, "defaults", [], "");
+  const back = (f) => dm[f.k] && dm[f.k].v != null ? {to: "Device defaults", v: dm[f.k].v} : null;
+  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, d.type, m.device) : {}));
   const images = fs.filter((f) => f.g === "image").map(one).join("");
@@ -1647,7 +1662,12 @@ function renderCardForm(schema, c, status, sub) {
     const sm = scopeModel(c.model, "system", c.model.system, c.model.preset);
     const sfs = schema.fields.filter((f) => f.t === "system" && f.s !== "b");
     const sysQuirks = systemQuirks(c);
-    const led = ledHtml("system", sm["invert-status-led"], sm["disable-status-led"], opt);
+    // A board default set on the board is what an unset key returns to.
+    const bm = c.boardModel || {};
+    const back = (f) => f.s === "bd" && bm["system." + f.k] && bm["system." + f.k].v != null ? {to: "the board's value", v: bm["system." + f.k].v} : null;
+    const sopt = Object.assign({}, opt, {back});
+    const led = ledHtml("system", sm["invert-status-led"], sm["disable-status-led"], sopt);
+    const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, sopt, {msgs: per[f.t + "." + f.k]}));
     html.push(titled("system", (sub ? "" : "<h2>System</h2>") + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
       !!(status && status.board && status.board.sca))));
   }
@@ -1875,7 +1895,7 @@ function renderCard() {
     $("cGutter").innerHTML = gutter(ta.value, card.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, card, {secrets: cSecrets, editing: cEditing}), status, sub);
+    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, card, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null}), status, sub);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
