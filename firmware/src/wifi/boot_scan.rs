@@ -10,7 +10,7 @@
 //! region's last bytes, which the USB link leaves alone.
 
 use core::pin::Pin;
-use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 use cyw43::{A4, Aligned, ScanOptions, ScanType};
 use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
@@ -59,6 +59,8 @@ static BACK: CsCell<Option<&'static mut [u8]>> = CsCell::new(None);
 static LIST: AtomicPtr<List> = AtomicPtr::new(core::ptr::null_mut());
 /// The chip started and the scan began.
 static SCANNING: AtomicBool = AtomicBool::new(false);
+/// Results the scan delivered, with each network's repeats.
+static RESULTS: AtomicU32 = AtomicU32::new(0);
 
 /// Loads the gSPI program into PIO 0 state machine 3 and hands the chip
 /// with `work` and `list` to core 1, which scans in [`task`]. Core 0
@@ -154,10 +156,13 @@ pub async fn task() {
         let n = unsafe { &*list }.len();
         LIST.store(list, Ordering::Release);
         note(format_args!(
-            "WiFi: start-up scan found {} networks in {} ms{}; chip off ({} bytes of the region)",
+            "WiFi: start-up scan found {} networks ({} results) in {} ms{}, scan status {}; \
+             chip off ({} bytes of the region)",
             n,
+            RESULTS.load(Ordering::Relaxed),
             ms,
             if ended.is_err() { ", cut at 3 s" } else { "" },
+            cyw43::SCAN_STATUS.load(Ordering::Relaxed),
             used
         ));
     } else {
@@ -207,6 +212,7 @@ async fn run(
                 protected,
                 security: Security::of(ies, protected),
             };
+            RESULTS.store(RESULTS.load(Ordering::Relaxed) + 1, Ordering::Relaxed);
             // SAFETY: the list is this scan's until it ends.
             unsafe { &mut *list }.add(net);
         }

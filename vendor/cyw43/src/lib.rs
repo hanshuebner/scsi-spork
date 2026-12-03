@@ -28,6 +28,9 @@ use core::sync::atomic::{AtomicBool, AtomicU32};
 /// IOCTLs the chip answered with an error since power-up; each ends
 /// with an empty response.
 pub static IOCTL_ERRORS: AtomicU32 = AtomicU32::new(0);
+/// The status the last scan ended with: 0 when it completed, 4 when the
+/// chip aborted it.
+pub static SCAN_STATUS: AtomicU32 = AtomicU32::new(0);
 
 static IE_SUMMARY: core::sync::atomic::AtomicPtr<()> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());

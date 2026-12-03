@@ -846,6 +846,7 @@ impl Scanner<'_> {
     pub async fn next_with_summary(&mut self) -> Option<(BssInfo, u8)> {
         let event = self.subscriber.next_message_pure().await;
         if event.header.status != EStatus::PARTIAL {
+            crate::SCAN_STATUS.store(event.header.status, core::sync::atomic::Ordering::Relaxed);
             self.events.mask.disable_all();
             return None;
         }

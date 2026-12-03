@@ -17,3 +17,5 @@ leaves the rest of the firmware running (WEB-39):
   computed by a function the firmware sets with `set_ie_summary`
   (`Scanner::next_with_summary`), so the firmware can tell WPA, WPA2 and
   WPA3 networks apart.
+- `SCAN_STATUS` holds the status the last scan ended with, so the
+  firmware can log why a scan found nothing.
