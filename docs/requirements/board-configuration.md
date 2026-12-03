@@ -169,7 +169,8 @@ devices and the host system.
   and on the RP2040 also with the USB network link (WEB-25). The board
   configuration decides at boot which use gets it: the RAM disk when
   `[ramdisk] id` is set, WiFi when `[wifi] ssid` is set; otherwise on the
-  RP2040 the USB network link (BCF-20, WEB-25), and on an RP2350 module
+  RP2040 the USB network link (BCF-20, WEB-25), after the start-up WiFi
+  scan on a module with WiFi (WEB-155a), and on an RP2350 module
   with WiFi the WiFi link with its chip off until a network is set or
   looked for (WEB-155). With both keys set (by import or an older
   configuration) the RAM disk gets it and the log says that WiFi is off

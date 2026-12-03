@@ -1110,6 +1110,13 @@ absent is left out of the snapshot.
   The longest time away from selection since the first connection is
   reported in `/api/status` (`selection_gap_us`) and over the debug
   probe.
+- **PLT-162** SCSI readiness comes first at start-up: the targets
+  answer selections as soon after power-up as the card's start-up
+  allows. Start-up work of the network links and the web interface,
+  such as the start-up WiFi scan of WEB-155a, runs on core 1 beside
+  the card's start-up, takes no PIO state machine, DMA channel or
+  interrupt priority of the SCSI path, and core 0 never waits for it;
+  the web interface and the USB network link may come up later.
 
 ## 16. Test mode
 

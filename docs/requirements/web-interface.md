@@ -112,9 +112,10 @@ configuration (`board-configuration.md`).
   A change of these keys that gives the region to another use takes
   effect after a restart. The console's answer to the change and the log
   say `The 64 KiB RAM region goes to <use> after a restart; <use> holds
-  it now`, and the status view says it (WEB-86). On the USB link the
-  WiFi chip stays off, so "Find networks" (WEB-155) answers that WiFi
-  starts after a restart and the network is entered by name.
+  it now`, and the status view says it (WEB-86). On a module with WiFi
+  the USB link takes the region after the start-up scan of WEB-155a;
+  the WiFi chip is off from then on, and the Board tab lists the
+  networks that scan found.
 - WEB-26: RAM of the USB network link on the RP2040: the NCM packet
   buffers, the network stack with its sockets (two HTTP workers by
   WEB-16, the DHCP server, mDNS), the HTTP workers' buffers, the mDNS and
@@ -178,8 +179,9 @@ shares the XIP cache and PIO 0 with the SCSI path.
   transmit and receive one after the other. The SD card keeps PIO 1,
   whose 32 instructions the SDIO programs fill.
 - WEB-39: Power: the WiFi chip is powered only when the board
-  configuration enables WiFi (BCF-48, NET-3) or "Find networks" (WEB-155)
-  asks for a scan; its transmit peaks reach
+  configuration enables WiFi (BCF-48, NET-3), "Find networks" (WEB-155)
+  asks for a scan, or for the start-up scan of WEB-155a; its transmit
+  peaks reach
   about 300 mA. When the board runs from TERMPWR alone and WiFi is
   enabled, the firmware logs `WiFi enabled while powered from the SCSI
   bus (TERMPWR); transmit peaks draw about 300 mA`, on boards that can
@@ -854,6 +856,24 @@ Hence:
   the network announces), and channel, the configured network marked. "Other network…" takes a typed
   name for a network that hides it. The scan runs on a module with WiFi
   whose buffer is free; it powers the chip when no network is set yet.
+- WEB-155a: On an RP2040 module with WiFi whose region goes to the USB
+  network link (no `[wifi] ssid`, WEB-25), core 1 starts the WiFi chip
+  at boot in that region before the USB link takes it, scans once,
+  keeps the result and powers the chip down. The result keeps name,
+  signal, security and channel of as many networks as fit in 1 KiB,
+  each network once with its strongest signal, strongest first; names
+  that hide themselves are left out. The scan ends after 3 s at the
+  latest and keeps what it found by then; a chip that does not start
+  leaves no result. Core 0 never waits for it: the targets answer
+  selections as early as without the scan (PLT-162), and the USB
+  network link and the web interface over it come up once the scan
+  has ended. `GET /api/wifi/scan` answers with this result and
+  `"boot":true` without powering the chip; the WiFi section lists it
+  as WEB-155 does, with the note "Found at start-up · restart the
+  board to look again" and "Other network…". Without a result it
+  offers "Other network…" alone. The Connection text says: "WiFi is
+  off: no network set. This board runs either WiFi or the USB link;
+  WiFi takes over after a restart once a network is set."
 - WEB-156: Selecting a network asks for its password in a masked field
   with a show button, the security setting (`[wifi] security`) preset
   from the scanned security: WPA3 or WPA3/WPA2 as announced, otherwise
