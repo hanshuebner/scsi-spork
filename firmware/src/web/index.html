@@ -1218,6 +1218,7 @@ function devicePanel(schema, c, d, ids, dirty) {
   const pick = (g) => fs.filter((f) => f.g === g && !f.adv && fitsType(f, d.type) && f.k !== "quirks").map(one).join("");
   const pickBtn = c.readonly ? "" : `<p><button class="link" data-pick="${d.id}">Pick an image…</button></p>`;
   const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board">RAM disk settings</a></p>'
+    : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board">Passthrough settings</a></p>' + pick("image") + pickBtn
     : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + pick("image") + pickBtn
     : pick("image") + pickBtn;
   const adv = fs.filter((f) => (f.adv || f.g === "advanced") && fitsType(f, d.type)).map(one).join("");

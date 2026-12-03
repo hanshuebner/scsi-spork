@@ -433,8 +433,9 @@ pub fn card_model(
         json_bytes(out, crate::form::trim_end(&ident.product))?;
         out.write_str(flash!(",\"revision\":"))?;
         json_bytes(out, crate::form::trim_end(&ident.version))?;
+        // The whole card has no image path; the state names it.
         out.write_str(flash!(",\"image\":"))?;
-        json_bytes(out, here.path)?;
+        json_bytes(out, if here.passthrough { b"" } else { here.path })?;
         out.write_str(flash!(",\"quirks\":"))?;
         let mut q = Val::new();
         quirks(&mut q, d.quirks);
@@ -518,6 +519,12 @@ mod tests {
                 ram: true,
                 ..Present::default()
             },
+            6 => Present {
+                answers: true,
+                path: b"RAW:0:0xFFFFFFFF",
+                passthrough: true,
+                ..Present::default()
+            },
             _ => Present::default(),
         }
     }
@@ -587,6 +594,8 @@ mod tests {
         // Device states and effective identity (WEB-104, WEB-108).
         assert!(a.contains("{\"id\":0,\"state\":\"name\",\"type\":\"fixed\",\"block_size\":1024,\"vendor\":\"LAB\""), "{a}");
         assert!(a.contains("{\"id\":5,\"state\":\"ram\""), "{a}");
+        assert!(a.contains("{\"id\":6,\"state\":\"passthrough\""), "{a}");
+        assert!(!a.contains("RAW:0:0xFFFFFFFF"), "{a}");
         assert!(a.contains("{\"id\":2,\"state\":\"unused\""), "{a}");
         let path = concat!(
             env!("CARGO_MANIFEST_DIR"),

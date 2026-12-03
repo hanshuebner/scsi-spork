@@ -120,6 +120,16 @@ test("web_104_web_140_card_forms", ["--scenario", "ini"], async (base) => {
   assert.match(t, /ID 0/);
 });
 
+test("cfg_110_web_104_passthrough_panel", ["--scenario", "empty"], async (base) => {
+  await api(base, "/sim/passthrough?on=1", {method: "POST"});
+  await api(base, "/api/reload", {method: "POST"});
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  const t = text(page.renderCardForm(schema, await cardModel(base), s));
+  assert.match(t, /ID 1 · whole SD card \(passthrough\) · Hard disk/);
+  assert.match(t, /Image source: whole SD card \(passthrough, no image files found\)/);
+  assert.doesNotMatch(t, /RAW:0:0xFFFFFFFF/);
+});
+
 test("web_126_web_127_messages_next_to_fields", ["--scenario", "errors"], async (base) => {
   const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
   const c = await cardModel(base);

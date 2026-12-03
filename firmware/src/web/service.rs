@@ -589,7 +589,10 @@ fn present(id: u8, answers: u16) -> spork_config::card_form::Present<'static> {
         path: &n.path,
         by_name: n.source == Some(Origin::Name),
         ram,
-        passthrough: answers && !ram && n.source.is_none() && n.path.is_empty(),
+        // The whole card (CFG-110) answers with the RAW fallback's slot,
+        // which has no source, or with no slot on a card without a file
+        // system (BCF-47).
+        passthrough: answers && !ram && n.source.is_none(),
     }
 }
 

@@ -696,6 +696,18 @@ fn web_161_web_163_free_space_and_blank_image() {
 }
 
 #[test]
+fn cfg_110_web_104_passthrough_in_the_card_model() {
+    let s = sim("empty", |_| {});
+    let p = s.addr.port();
+    post(p, "/sim/passthrough?on=1", "");
+    post(p, "/api/reload", "");
+    let c = post(p, "/api/config/check", "\n").json();
+    let d = c.get("model").get("devices").at(1);
+    assert_eq!(d.get("state").s(), "passthrough");
+    assert_eq!(d.get("image").s(), "");
+}
+
+#[test]
 fn web_75_without_a_card() {
     let s = sim("no-card", |_| {});
     let p = s.addr.port();
