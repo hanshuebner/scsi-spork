@@ -1067,6 +1067,8 @@ const $ = (id) => document.getElementById(id);
 // The sub-tab last shown per tab (WEB-64); the SD card tab's starts at
 // the lowest ID with a device.
 const subs = {log: "ram", board: "passthrough", card: null};
+// Saved keys that take effect at the next restart (WEB-131).
+const needRestart = new Set();
 let tab = "status", logSub = "ram", status = null, bootSeen = null, gen = null, busy = false;
 let connected = false, lastOk = null, misses = 0, base = "", deviceIp = null;
 let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
@@ -1115,7 +1117,7 @@ function heartbeat() {
 }
 function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
-  gen = null; logPos = 0; restarting = false; wifiScan = null;
+  gen = null; logPos = 0; restarting = false; wifiScan = null; needRestart.clear();
   $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span><button id="noticeOk">OK</button>`;
   $("notice").hidden = false;
   $("noticeOk").onclick = () => { $("notice").hidden = true; };
@@ -1365,6 +1367,21 @@ function boardInput(el, now) {
   }
   boardEdit(raw.trim() === "" ? `unset ${t} ${k}` : `set ${t} ${k} ${tomlValue(f, raw)}`);
 }
+// WEB-134a: over WiFi, a save that leaves no web interface over WiFi
+// after the restart asks first. The question, or "" when none is due.
+function wifiCutQuestion(via, m, keys) {
+  if (via !== "wifi") return "";
+  const has = (k) => m[k] && m[k].v != null && plain(m[k].v) !== "";
+  const what = keys.includes("web.password") && !has("web.password") ? "the web password is removed"
+    : keys.includes("wifi.ssid") && !has("wifi.ssid") ? "the board has no WiFi network" : "";
+  if (!what) return "";
+  const usb = plain((m["web.usb-address"] || {}).e) || "10.83.0.1";
+  return `After the next restart ${what}, so the web interface over WiFi is off. This page then answers only over the USB link, at http://${usb}/.\n\nSave anyway?`;
+}
+function wifiCutOk(keys) {
+  const q = wifiCutQuestion(status && status.via, modelOf(board), keys);
+  return !q || confirm(q);
+}
 // Saves the board configuration; `res` shows the result (the Board
 // tab's, or the SD card tab's for its RAM disk, WEB-103a). True when saved.
 async function boardSave(res) {
@@ -1373,6 +1390,7 @@ async function boardSave(res) {
   if (board.errors) return false;
   const keys = [...new Set(changedKeys(boardSaved.model, board.model).concat(Object.keys(bSecrets)))];
   const g = applyGroups(schema, keys);
+  if (!wifiCutOk(keys)) return false;
   $("bSave").disabled = true;
   res.innerHTML = '<p class="note">Saving…</p>';
   try {
@@ -1386,6 +1404,7 @@ async function boardSave(res) {
     if (g.apply.length) out.push(`<span class="ok">Applied</span>: ${esc(g.apply.join(", "))}.`);
     if (g.neg.length) out.push(`${esc(g.neg.join(", "))}: takes effect when the host negotiates again, usually after its next bus reset.`);
     if (g.restart.length) out.push(`<span class="warn">Restart needed</span> for ${esc(g.restart.join(", "))}. <button id="bRestart">Restart</button>`);
+    g.restart.forEach((k) => needRestart.add(k));
     await loadBoard();
     res.innerHTML = `<p class="note">Saved the board configuration (save ${j.saves}). ${out.join(" ")}</p>`;
     if ($("bRestart")) $("bRestart").onclick = restart;
@@ -2030,7 +2049,8 @@ const ramCount = () => board && boardSaved ? changedKeys(boardSaved.model, board
 // narrow screens.
 function saveState(n, dest, where) {
   return n ? `<span class="warn">${plural(n, "change")}</span><span class="where"> · Save writes them to ${esc(dest)}</span>`
-    : `<span class="ok">Saved</span><span class="where"> ${esc(where)}</span>`;
+    : `<span class="ok">Saved</span><span class="where"> ${esc(where)}</span>` + (needRestart.size
+      ? ` · <span class="warn" title="${esc([...needRestart].join(", "))}">Restart to apply</span> <button data-restart="1">Restart</button>` : "");
 }
 function renderCard() {
   if (!schema) return;
@@ -2215,6 +2235,7 @@ async function cardSave(apply) {
         out.push("The host reads this at start-up; it may need a rescan or a reboot to see the change.");
     } else out.push("It applies with “Save and apply” or the next card insertion.");
     if (g.restart.length) out.push(`<span class="warn">Restart needed</span> for ${esc(g.restart.join(", "))}. <button id="cRestart">Restart</button>`);
+    g.restart.forEach((k) => needRestart.add(k));
     await loadConfig();
     $("cResult").innerHTML = `<p class="note">${out.join(" ")}</p>`;
     if ($("cRestart")) $("cRestart").onclick = restart;
@@ -2317,6 +2338,7 @@ function stickyHeights() {
   for (const [, ctl] of ctls) ro.observe(ctl);
 }
 function start() {
+  document.addEventListener("click", (e) => { if (e.target.dataset && e.target.dataset.restart) restart(); });
   stickyHeights();
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   // Selecting the sub-tab already shown reads its log again (WEB-65).
@@ -2350,7 +2372,7 @@ if (typeof module === "object" && module.exports) {
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart};
 } else {
   paletteChoice();
   start();

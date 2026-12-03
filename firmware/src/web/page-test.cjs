@@ -20,6 +20,26 @@ const tips = (h) => [...h.matchAll(/title="([^"]*)"/g)].map((m) => m[1].replace(
 const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
+test("web_134a_warns_before_cutting_off_wifi", () => {
+  const m = {"web.password": {k: "web.password", v: '"********"'}, "wifi.ssid": {k: "wifi.ssid", v: null},
+    "web.usb-address": {k: "web.usb-address", e: '"10.83.0.1"'}};
+  assert.strictEqual(page.wifiCutQuestion("usb", m, ["wifi.ssid"]), "");
+  assert.strictEqual(page.wifiCutQuestion("wifi", m, ["wifi.security"]), "");
+  assert.match(page.wifiCutQuestion("wifi", m, ["wifi.ssid"]), /no WiFi network.*only over the USB link, at http:\/\/10\.83\.0\.1\//s);
+  const noPw = {...m, "web.password": {k: "web.password", v: null}, "wifi.ssid": {k: "wifi.ssid", v: '"x"'}};
+  assert.match(page.wifiCutQuestion("wifi", noPw, ["web.password"]), /web password is removed/);
+});
+
+test("web_131_restart_to_apply_stays", () => {
+  assert.doesNotMatch(page.saveState(0, "d", "in the board's flash"), /Restart/);
+  page.needRestart.add("wifi.ssid");
+  const h = page.saveState(0, "d", "in the board's flash");
+  assert.match(text(h), /Saved in the board's flash · Restart to apply Restart/);
+  assert.match(h, /data-restart="1"/);
+  assert.match(text(page.saveState(2, "d")), /^2 changes/);
+  page.needRestart.clear();
+});
+
 test("web_80_board_at_a_glance", () => {
   const t = text(page.boardRows(data("status.json")));
   assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);

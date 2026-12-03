@@ -247,7 +247,7 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
     *bcf::board_mut() = new;
     bcf::changed(false);
     let saved = bcf::save_text(&a[..n]);
-    super::set_wifi_password(bcf::board());
+    super::save_wifi_password(bcf::board());
     let joining = join && crate::wifi::join_now(bcf::board(), crate::HW);
     let mut w = SliceWriter { buf: mb, len: 0 };
     let _ = pieces!(
@@ -805,7 +805,7 @@ pub fn board_import(mb: &mut [u8], len: usize, apply: bool) -> (Done, bool) {
         *bcf::board_mut() = new;
         bcf::changed(true);
         let saved = bcf::save_now();
-        super::set_wifi_password(bcf::board());
+        super::save_wifi_password(bcf::board());
         crate::textlog::log_info!(
             "Board configuration imported from the web interface: {} keys, {} rejected",
             counts.applied,

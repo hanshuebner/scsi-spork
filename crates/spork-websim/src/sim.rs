@@ -424,6 +424,8 @@ pub struct Sim {
     last_persist: Instant,
     last_slot: Instant,
     last_chatter: Instant,
+    /// The web password the WiFi link asks for (WEB-32).
+    served_password: Vec<u8>,
 }
 
 /// Paths the card model refers to live as long as the program: each one
@@ -617,6 +619,7 @@ impl Sim {
             last_persist: now,
             last_slot: now,
             last_chatter: now,
+            served_password: Vec::new(),
             opts,
         };
         if let Some(t) = board_text {
@@ -768,6 +771,7 @@ impl Sim {
         for m in msgs {
             self.log(&m);
         }
+        self.served_password = self.stored_web_password();
         let n = self.board.cfg.count();
         let saves = self.board.saves;
         self.log(&format!("Board configuration: {n} keys, save {saves}"));
@@ -1118,9 +1122,22 @@ impl Sim {
 
     /// The web password over WiFi (WEB-32).
     pub fn web_password(&self) -> Vec<u8> {
+        self.served_password.clone()
+    }
+
+    fn stored_web_password(&self) -> Vec<u8> {
         match self.board.cfg.get(Key::WebPassword) {
             Some(Val::Str(s)) => s.to_vec(),
             _ => Vec::new(),
+        }
+    }
+
+    /// Takes a web password saved over the web interface: a new one
+    /// applies at once, a removed one at the next restart (WEB-32).
+    pub fn save_web_password(&mut self) {
+        let pw = self.stored_web_password();
+        if !pw.is_empty() {
+            self.served_password = pw;
         }
     }
 
@@ -1913,13 +1930,18 @@ impl Sim {
         let ip6 = spork_web::net::link_local([0x02, 0x53, 0x50, 0x4b, 0xb3, 0xc4]);
         let _ = write!(
             w,
-            "{{\"firmware\":{{\"version\":\"{VERSION}\",\"commit\":\"{COMMIT}\"}},\
+            "{{\"via\":\"{}\",\"firmware\":{{\"version\":\"{VERSION}\",\"commit\":\"{COMMIT}\"}},\
              \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
              \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"E6614103E7A2B3C4\",\
              \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"10.83.0.2\",\"leased\":\"10.83.0.2\",\
              \"usb_configured\":true,\"http_requests\":{},\"mdns_answers\":0}},\
              \"core1_stack_unused\":1800,\"selection_gap_us\":{},\"region\":{{\"now\":\"{}\",\
              \"next\":\"{}\",\"usb_off\":",
+            if self.opts.link == crate::Link::Wifi {
+                "wifi"
+            } else {
+                "usb"
+            },
             self.boot_id,
             chip.name(),
             chip.clock_khz(),

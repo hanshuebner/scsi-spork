@@ -421,18 +421,20 @@ impl core::fmt::Write for SliceWriter<'_> {
 }
 
 /// The status JSON into `buf`: what core 1 knows and core 0's snapshot.
-fn status_json(id: &Identity, buf: &mut [u8]) -> usize {
+/// `via` is the link the request came over (WEB-134a).
+fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
     let mut w = SliceWriter { buf, len: 0 };
     let leased = core::net::Ipv4Addr::from(DHCP_LEASED.load(Ordering::Relaxed));
     let _ = write!(
         w,
-        "{{\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
+        "{{\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
          \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
          \"core1_stack_unused\":{},\"selection_gap_us\":{},\"region\":{{\"now\":\"{}\",\
          \"next\":\"{}\",\"usb_off\":",
+        via,
         env!("CARGO_PKG_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -576,7 +578,7 @@ async fn serve(
             let _lock = MAILBOX_LOCK.lock().await;
             // SAFETY: the lock is held and no job is in flight.
             let mb = unsafe { mailbox() };
-            let n = status_json(id, mb);
+            let n = status_json(id, mb, if password.is_some() { "wifi" } else { "usb" });
             respond(sock, "200 OK", "application/json", &mb[..n]).await?;
         }
         ("GET", "/api/events") => {

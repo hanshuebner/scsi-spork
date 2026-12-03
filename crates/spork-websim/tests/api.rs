@@ -855,6 +855,32 @@ fn web_32_wifi_link_needs_the_web_password() {
 }
 
 #[test]
+fn web_32_web_134a_removed_password_applies_at_restart() {
+    let s = sim("disks", |o| {
+        o.link = Link::Wifi;
+        o.board = Some(b"[web]\npassword = \"webpw123\"\n".to_vec());
+    });
+    let p = s.addr.port();
+    // "x:webpw123" in Base64.
+    let auth = "Authorization: Basic eDp3ZWJwdzEyMw==\r\n";
+    let call = |method: &str, path: &str, body: &[u8]| {
+        try_request(p, method, path, body, auth).expect("an answer")
+    };
+    let status = call("GET", "/api/status", b"");
+    assert!(status.json().get("via").s() == "wifi");
+    let rev = call("GET", "/api/board", b"").json().get("rev").n();
+    let put = call(
+        "PUT",
+        &format!("/api/board?rev={rev}"),
+        b"unset web password\n\n",
+    );
+    assert_eq!(put.status, 200, "{}", put.body);
+    assert!(!call("GET", "/api/board", b"").body.contains("password ="));
+    // The page that removed the password can still restart the board.
+    assert_eq!(call("GET", "/api/ping", b"").status, 200);
+}
+
+#[test]
 fn web_16_link_down_and_slow_answers() {
     let s = sim("disks", |_| {});
     let p = s.addr.port();

@@ -244,6 +244,7 @@ impl Sim {
         self.board.cfg = new;
         self.changed(false);
         let saved = self.save_text(&a[..n]);
+        self.save_web_password();
         let joining = join && self.join_now();
         let body = format!(
             "{{\"saved\":{saved},\"rev\":{},\"saves\":{},\"reload\":{reload},\"joining\":{joining}}}",
@@ -318,6 +319,7 @@ impl Sim {
             self.board.cfg = new;
             self.changed(true);
             let saved = self.save_now();
+            self.save_web_password();
             self.log(&format!(
                 "Board configuration imported from the web interface: {} keys, {} rejected",
                 counts.applied, counts.rejected

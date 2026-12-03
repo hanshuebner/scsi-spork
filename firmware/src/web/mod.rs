@@ -108,6 +108,16 @@ pub fn set_wifi_password(board: &spork_config::board::BoardConfig) {
     });
 }
 
+/// Takes a `[web] password` saved over the web interface: a new one
+/// applies at once, a removed one at the next restart, so the page that
+/// removed it can still restart the board (WEB-32).
+pub fn save_wifi_password(board: &spork_config::board::BoardConfig) {
+    use spork_config::board::{Key, Val};
+    if matches!(board.get(Key::WebPassword), Some(Val::Str(s)) if !s.is_empty()) {
+        set_wifi_password(board);
+    }
+}
+
 /// A web password for the WiFi link is set (WEB-32).
 pub fn wifi_password_set() -> bool {
     WIFI_PASSWORD.with(|p| !p.is_empty())
