@@ -280,10 +280,9 @@ Hence:
 
 - WEB-60: The page is, top to bottom: a header line (product name, the
   unique name of WEB-41, firmware version, connection state), the tab bar
-  (Status, Board, SD card, Log), and the selected tab's content. The SD
-  card tab is shown dimmed and cannot be selected while the slot holds no
-  card; it becomes selectable by itself when the firmware records a card
-  insertion (WEB-70, WEB-74). Header
+  (Status, Board, SD card, Log), and the selected tab's content. Without
+  a card the SD card tab shows the devices the board defines (WEB-75).
+  Header
   line and tab bar have the content's width and centering, sit directly
   above the content, separated from it by a line, and stay at the top of
   the window while the content scrolls.
@@ -372,10 +371,13 @@ Hence:
 - WEB-75: Without a card:
   - Status says "No SD card" once, in the SD card group; the device table
     lists what the board still answers (WEB-81) or says "No devices".
-  - The SD card tab cannot be selected (WEB-60). When it is shown as the
-    card is removed, the page switches to the Status tab and says "SD card
-    removed"; the card form's unsaved edits stay in the page. The Board
-    tab (WEB-103) stays editable.
+  - The SD card tab shows the ID row with the devices the board defines
+    (the RAM disk) and the action that puts the RAM disk at an unused ID
+    (WEB-150); the card's sub-tabs and the text view are left out, and
+    the control row says "No SD card". When the card is removed while the
+    tab is shown, the page says "SD card removed"; the card form's
+    unsaved edits stay in the page. The Board tab (WEB-103) stays
+    editable.
   - The image picker (WEB-161) is empty; the log tab shows the RAM log and
     says that `log.txt` needs a card.
   - On insertion the page reloads status, configuration and images by
@@ -516,23 +518,33 @@ Hence:
     card's `[wifi]`, used while the board has no network) and Timing.
     The tab alone opens the lowest ID with a device.
   - "Board": "These settings are stored in the board's flash. They stay
-    when the SD card is changed." Sub-tabs: RAM disk (WEB-150),
-    Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
+    when the SD card is changed." Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
     as a group), WiFi (WEB-154), Board settings (`[board]` and the board
-    defaults of BCF-22, grouped as in WEB-106), and Import, export, reset
-    (WEB-152).
+    defaults of BCF-22, grouped as in WEB-106, and a pointer to the RAM
+    disk's ID on the SD card tab), and Import, export, reset (WEB-152).
+    The Board tab holds the settings of the board itself; devices,
+    including the RAM disk the board defines, are on the SD card tab.
 
   A sub-tab whose scope has an error or a warning is marked.
-- WEB-104: Each ID sub-tab begins with a status line: the ID and its
-  state (not used, configured, found by file name, RAM disk (board),
-  whole SD card (passthrough)) and the effective device (WEB-108). Its
+- WEB-103a: The SD card tab's ID row lists every device whatever its
+  source: those of the card configuration, the RAM disk (board
+  configuration) and the whole-card passthrough disk. Fields of the board
+  configuration on the SD card tab (the RAM disk's) edit the board's
+  working copy (WEB-101): the tab's change count and save state include
+  them, Save and "Save and apply" save each configuration that has
+  changes, and Discard discards both.
+- WEB-104: Each ID sub-tab begins with a status line: the ID, where the
+  device is defined ("defined on the card", "defined on the board (RAM
+  disk)", "defined on the board (passthrough)"), its state (configured,
+  found by file name) or "not used", and the effective device (WEB-108). Its
   fields, in groups:
   - image source: none, one image (`image`), an ordered list (`images`),
     an image directory (`image-dir`), an SD card range (`RAW:` with start
     and end sector); an image found by its file name is shown read-only
     with an action that writes it as `image`. At the RAM disk's ID the
-    image source reads "RAM disk (board configuration)" with a link to the
-    RAM disk section, and the other device keys stay editable (BCF-33);
+    image source is the RAM disk section (WEB-150), and the card's
+    device keys for the ID follow, since they apply to the RAM disk
+    (BCF-33);
   - device: device type and device preset, block size,
     `max-sync-speed`. The schema names each preset's device type; the
     preset list holds the presets of the ID's effective type (in Device
@@ -753,14 +765,16 @@ Hence:
 
 ## 18. Board configuration
 
-- WEB-150: RAM disk section of the Board tab: an on/off switch, the SCSI ID (a list of
+- WEB-150: RAM disk section, on the SD card tab at the RAM disk's ID:
+  an on/off switch, the SCSI ID (a list of
   0 to N−1 that marks IDs the card configuration or a file name uses and
   the passthrough ID; with no ID set it shows the lowest unmarked ID, so
   the list never shows an empty entry),
   size with unit (default and maximum the board's buffer, BCF-41), type
   (fixed, removable) and block size. It writes `[ramdisk]` (BCF-21). The
   Status tab shows it as the medium "RAM disk, contents lost at power-off"
-  (WEB-82). The section works without a card. On the RP2040 with WiFi
+  (WEB-82). The section works without a card. An unused ID offers "Put
+  the RAM disk here", which sets `[ramdisk] id`. On the RP2040 with WiFi
   enabled the switch is disabled and the section shows the message of
   BCF-49, since the page itself is served over WiFi.
 - WEB-151: Each board key shows its effective value and source (BCF-34).

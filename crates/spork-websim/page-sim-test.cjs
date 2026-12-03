@@ -100,12 +100,13 @@ test("web_100_web_150_board_form", ["--scenario", "disks"], async (base) => {
   const b = await api(base, "/api/board");
   const h = page.renderBoardForm(schema, b, await api(base, "/api/status"));
   const t = text(h);
-  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "Connection", "Board", "LED", "Import", "Reset"]) {
+  for (const title of ["SD card passthrough", "Web interface", "Connection", "Board", "LED", "Import", "Reset"]) {
     assert.ok(t.includes(title), title);
   }
-  assert.match(h, /data-switch="ramdisk" checked/);
-  assert.match(h, /data-unset="ramdisk.id"/);
-  assert.match(h, /value="0">0 \(used by the SD card\)/);
+  const ram = page.ramdiskSection(schema, b, await api(base, "/api/status"));
+  assert.match(ram, /data-switch="ramdisk" checked/);
+  assert.match(ram, /data-unset="ramdisk.id"/);
+  assert.match(ram, /value="0">0 \(used by the SD card\)/);
   assert.match(h, /placeholder="10\.83\.0\.1"/);
   assert.doesNotMatch(h, /sca-model-led-enable/);
   const pw = h.slice(h.indexOf('data-k="web.password"'));
@@ -127,7 +128,7 @@ test("cfg_110_web_104_passthrough_panel", ["--scenario", "empty"], async (base) 
   await api(base, "/api/reload", {method: "POST"});
   const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
   const t = text(page.renderCardForm(schema, await cardModel(base), s));
-  assert.match(t, /ID 1 · whole SD card \(passthrough\) · Hard disk/);
+  assert.match(t, /ID 1 · defined on the board \(passthrough\) · Hard disk/);
   assert.match(t, /Image source: whole SD card \(passthrough, no image files found\)/);
   assert.doesNotMatch(t, /RAW:0:0xFFFFFFFF/);
   assert.match(text(page.passthroughView(s)), /the whole card, 29\.7 GiB, appears as a hard disk at ID 1/);

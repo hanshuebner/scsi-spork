@@ -239,8 +239,14 @@ test("web_100_web_150_board_form_from_schema", () => {
   const wifi = page.renderBoardForm(schema, b, data("status.json"), "wifi");
   assert.match(wifi, /data-k="wifi\.ssid"/);
   assert.doesNotMatch(wifi, /data-k="ramdisk\.id"/);
+  // The RAM disk is on the SD card tab; the Board tab points there (WEB-103).
+  assert.doesNotMatch(html, /data-k="ramdisk\./);
+  assert.match(html, /The RAM disk is a device: it is set up on the SD card tab, at its <a href="#card\/3">ID 3<\/a>/);
+  assert.ok(!page.BOARD_SUBS.some(([s]) => s === "ramdisk"));
+  const ram = page.ramdiskSection(schema, b, data("status.json"));
+  assert.match(ram, /^<div data-store="board">/);
   // A set value is shown as set, with an action that removes it (WEB-107).
-  const id = html.slice(html.indexOf('data-k="ramdisk.id"'));
+  const id = ram.slice(ram.indexOf('data-k="ramdisk.id"'));
   assert.match(id.slice(0, 1200), /<option selected value="3">3/);
   assert.match(id.slice(0, 1200), /data-unset="ramdisk.id" title="Back to the default"/);
   // An inherited value is its placeholder; a built-in default names no source.
@@ -248,8 +254,8 @@ test("web_100_web_150_board_form_from_schema", () => {
   // No folds (WEB-63a).
   assert.doesNotMatch(html, /<details|Advanced/);
   // The RAM disk switch is on; IDs the card uses are marked (WEB-150).
-  assert.match(html, /data-switch="ramdisk" checked/);
-  assert.match(html, /value="0">0 \(used by the SD card\)/);
+  assert.match(ram, /data-switch="ramdisk" checked/);
+  assert.match(ram, /value="0">0 \(used by the SD card\)/);
   // Passwords are write-only (WEB-111): their state and actions, no value.
   const pw = html.slice(html.indexOf('data-k="web.password"'));
   assert.match(text(pw.slice(0, 900)), /Password setchange×/);
@@ -271,7 +277,7 @@ test("web_150_ramdisk_off_with_wifi_on_rp2040", () => {
   const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
   b.hw.shared_ram = true;
   b.model.find((m) => m.k === "wifi.ssid").v = '"lab"';
-  const t = page.renderBoardForm(schema, b, null);
+  const t = page.ramdiskSection(schema, b, null);
   assert.match(t, /data-switch="ramdisk" checked disabled/);
   assert.match(text(t), /the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first/);
 });
@@ -361,13 +367,22 @@ test("web_156_web_157_connect", () => {
 test("web_104_web_108_device_panels", () => {
   const schema = data("schema.json"), c = data("card.json");
   c.text = ""; c.readonly = false;
+  c.board = data("board.json");
   const html = page.renderCardForm(schema, c, data("status.json"));
   const t = text(html);
-  // One panel per ID with state and the effective device (WEB-104, WEB-108).
-  assert.match(t, /ID 0 · found by file name · Hard disk, LAB HARDDRIVE 0\.1, HD0_1024\.hda/);
-  assert.match(t, /ID 1 · configured · CD-ROM drive/);
-  assert.match(t, /ID 5 · RAM disk \(board\)/);
-  assert.match(t, /Image source: RAM disk \(board configuration\)/);
+  // One panel per ID with where it is defined, its state and the effective device (WEB-104, WEB-108).
+  assert.match(t, /ID 0 · defined on the card · found by file name · Hard disk, LAB HARDDRIVE 0\.1, HD0_1024\.hda/);
+  assert.match(t, /ID 1 · defined on the card · configured · CD-ROM drive/);
+  assert.match(t, /ID 5 · defined on the board \(RAM disk\) · Hard disk/);
+  assert.match(t, /ID 6 · defined on the board \(passthrough\)/);
+  assert.match(t, /ID 2 · not used/);
+  // The RAM disk's fields edit the board configuration (WEB-103a, WEB-150).
+  const p5 = html.slice(html.indexOf('data-id="5"'), html.indexOf('data-id="6"'));
+  assert.match(p5, /<div data-store="board"><div class="grp"><h3>RAM disk \(board configuration\)<\/h3>/);
+  assert.match(p5, /data-f="ramdisk\.size"/);
+  assert.match(text(p5), /The card configuration's settings for this ID apply to the RAM disk/);
+  const p2 = html.slice(html.indexOf('data-id="2"'), html.indexOf('data-id="3"'));
+  assert.match(p2, /data-ramhere="2">Move the RAM disk here/);
   assert.match(t, /HD0_1024\.hda is used for ID 0 by its name\. Write it as image/);
   // Keys of the effective type only: CD audio for the CD-ROM, tape keys for the tape.
   const p1 = html.slice(html.indexOf('data-id="1"'), html.indexOf('data-id="2"'));
@@ -558,7 +573,7 @@ test("web_150_web_153_id_never_blank", () => {
   const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
   const id = b.model.find((m) => m.k === "ramdisk.id");
   Object.assign(id, {v: null, e: null, src: "default"});
-  const h = page.renderBoardForm(schema, b, data("status.json"), "ramdisk");
+  const h = page.ramdiskSection(schema, b, data("status.json"));
   const sel = h.slice(h.indexOf('data-f="ramdisk.id"'), h.indexOf("</select>", h.indexOf('data-f="ramdisk.id"')));
   // The lowest ID the card leaves free is shown; no empty entry.
   assert.doesNotMatch(sel, /value=""/);
@@ -586,6 +601,18 @@ test("web_153_web_153a_passthrough_in_words", () => {
   const b = page.renderBoardForm(data("schema.json"), data("board.json"), s, "passthrough");
   assert.match(text(b), /Passthrough offers the whole SD card to the host as one SCSI hard disk/);
   assert.doesNotMatch(text(b), /does not apply/);
+});
+
+test("web_75_web_103a_devices_without_card", () => {
+  const schema = data("schema.json"), s = JSON.parse(JSON.stringify(data("status-nocard.json")));
+  s.targets = [{id: 4, device: "fixed", vendor: "SPORK", product: "RAMDISK", revision: "1", medium: {kind: "ram"}}];
+  const c = page.noCardView(s);
+  assert.strictEqual(c.model.devices.find((d) => d.id === 4).state, "ram");
+  assert.strictEqual(page.cardSubtabs(schema, c, "4").includes("defaults"), false);
+  const h = page.renderCardForm(schema, c, s, "4");
+  assert.match(text(h), /ID 4 · defined on the board \(RAM disk\) · Hard disk, SPORK RAMDISK 1/);
+  const u = text(page.renderCardForm(schema, Object.assign({}, c, {board: data("board.json")}), s, "2"));
+  assert.match(u, /ID 2 · not used ?Devices from the card need an SD card\. ?Move the RAM disk here/);
 });
 
 let failed = 0;

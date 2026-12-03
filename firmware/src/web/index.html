@@ -301,7 +301,7 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 </section>
 
 <section id="card-tab">
-  <p class="lead">These settings are the card configuration, stored on the SD card. They describe the devices and the host system.</p>
+  <p class="lead" id="cLead">These settings are the card configuration, stored on the SD card. They describe the devices and the host system.</p>
   <div class="ctl">
     <span class="state" id="cState"></span>
     <span class="grow"></span>
@@ -815,9 +815,9 @@ function systemGroups(fs, one, led, quirks, sca) {
 }
 
 // The board's sub-tabs (WEB-103, WEB-150 to WEB-154).
-const BOARD_SUBS = [["ramdisk", "RAM disk"], ["passthrough", "Passthrough"], ["web", "Web interface"], ["wifi", "WiFi"],
+const BOARD_SUBS = [["passthrough", "Passthrough"], ["web", "Web interface"], ["wifi", "WiFi"],
   ["settings", "Board settings"], ["backup", "Import, export, reset"]];
-const boardSubOf = (t) => t === "board" || t === "system" ? "settings" : t;
+const boardSubOf = (t) => t === "board" || t === "system" || t === "ramdisk" ? "settings" : t;
 const boardFields = (schema) => schema.fields.filter((f) => f.s === "b" || f.s === "bd")
   .map((f) => f.s === "bd" ? Object.assign({}, f, {t: "system"}) : f);
 // Messages per key and those without a field (WEB-127).
@@ -837,10 +837,10 @@ function usedIds(status) {
 }
 // The lowest ID without a mark (WEB-150).
 const freeId = (ids, marks) => [...Array(ids).keys()].find((i) => !marks[i]) ?? 0;
-// The Board form; `sub` picks one sub-tab, without it every one. With
-// `b.cardText`, the card configuration's text, a key the card sets names
-// the card's value (WEB-151).
-function renderBoardForm(schema, b, status, sub) {
+// What the board forms share: the model (with the card's values of the
+// keys it sets when `b.cardText` holds the card configuration's text,
+// WEB-151), the messages per key and a field renderer.
+function boardCtx(schema, b) {
   const fields = boardFields(schema);
   const model = Object.fromEntries((b.model || []).map((m) => [m.k,
     m.src === "card" && b.cardText && m.cl ? Object.assign({}, m, {cv: lineValue(b.cardText, m.cl)}) : m]));
@@ -849,22 +849,32 @@ function renderBoardForm(schema, b, status, sub) {
   const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing};
   const one = (opt) => (f) => fieldHtml(f, model[f.t + "." + f.k], Object.assign({}, base, {msgs: per[f.t + "." + f.k]}, opt));
   const of = (t) => fields.filter((f) => f.t === t);
+  return {model, ids, base, one, of};
+}
+// The RAM disk's ID in the board's working copy, or null (WEB-150).
+const ramdiskId = (b) => { const m = b && (b.model || []).find((x) => x.k === "ramdisk.id"); return m && m.v != null ? +plain(m.v) : null; };
+// The RAM disk section (WEB-150), on the SD card tab at its ID; its
+// fields edit the board configuration.
+function ramdiskSection(schema, b, status) {
+  const {model, ids, one, of} = boardCtx(schema, b);
+  const on = model["ramdisk.id"] && model["ramdisk.id"].v != null;
+  const wifi = model["wifi.ssid"] && model["wifi.ssid"].v != null;
+  const disabled = !!(b.hw && b.hw.shared_ram && wifi);
+  let body = fieldRow("f-bramdisk-on", "RAM disk", "A disk in the board's RAM; it works without an SD card",
+    `<input type="checkbox" id="f-bramdisk-on" data-switch="ramdisk"${on ? " checked" : ""}${disabled ? " disabled" : ""}>`);
+  if (disabled) body += '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
+  const marks = usedIds(status);
+  const pt = model["passthrough.enabled"] && plain(model["passthrough.enabled"].e) === "true" && model["passthrough.id"];
+  if (pt && pt.e != null && !marks[plain(pt.e)]) marks[plain(pt.e)] = "passthrough";
+  body += of("ramdisk").map(one({disabled, marks, propose: freeId(ids, marks)})).join("");
+  body += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off. These settings are stored in the board's flash.</p>`;
+  return `<div data-store="board">${group("RAM disk (board configuration)", body)}</div>`;
+}
+// The Board form; `sub` picks one sub-tab, without it every one.
+function renderBoardForm(schema, b, status, sub) {
+  const {model, ids, base, one, of} = boardCtx(schema, b);
   const html = [];
   const want = (s) => !sub || sub === s;
-  if (want("ramdisk")) {
-    const on = model["ramdisk.id"] && model["ramdisk.id"].v != null;
-    const wifi = model["wifi.ssid"] && model["wifi.ssid"].v != null;
-    const disabled = !!(b.hw && b.hw.shared_ram && wifi);
-    let body = fieldRow("f-bramdisk-on", "RAM disk", "A disk in the board's RAM; it works without an SD card",
-      `<input type="checkbox" id="f-bramdisk-on" data-switch="ramdisk"${on ? " checked" : ""}${disabled ? " disabled" : ""}>`);
-    if (disabled) body += '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
-    const marks = usedIds(status);
-    const pt = model["passthrough.enabled"] && plain(model["passthrough.enabled"].e) === "true" && model["passthrough.id"];
-    if (pt && pt.e != null && !marks[plain(pt.e)]) marks[plain(pt.e)] = "passthrough";
-    body += of("ramdisk").map(one({disabled, marks, propose: freeId(ids, marks)})).join("");
-    body += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off.</p>`;
-    html.push(`<div id="b-ramdisk">${group(sub ? "" : "RAM disk", body)}</div>`);
-  }
   if (want("passthrough")) {
     const what = '<p class="lead">Passthrough offers the whole SD card to the host as one SCSI hard disk. It applies while the card in the slot has no image files; a card with image files presents its images.</p>';
     const imgs = passthroughState(status);
@@ -884,7 +894,10 @@ function renderBoardForm(schema, b, status, sub) {
   }
   if (want("settings")) {
     const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
-    html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
+    const rid = ramdiskId(b);
+    const ram = group("RAM disk", `<p>The RAM disk is a device: it is set up on the SD card tab, ${rid != null
+      ? `at its <a href="#card/${rid}">ID ${rid}</a>` : 'at an unused <a href="#card">ID</a>'}.</p>`);
+    html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}${ram}` +
       '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
@@ -1012,7 +1025,7 @@ function gutter(text, msgs) {
 const $ = (id) => document.getElementById(id);
 // The sub-tab last shown per tab (WEB-64); the SD card tab's starts at
 // the lowest ID with a device.
-const subs = {log: "ram", board: "ramdisk", card: null};
+const subs = {log: "ram", board: "passthrough", card: null};
 let tab = "status", logSub = "ram", status = null, bootSeen = null, gen = null, busy = false;
 let connected = false, lastOk = null, misses = 0, base = "", deviceIp = null;
 let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
@@ -1080,6 +1093,7 @@ async function loadStatus() {
   if (s.gen != null) gen = s.gen;
   renderStatus(s);
   cardChanged(before, s);
+  if (tab === "card" && !hasCard()) renderCard();
 }
 const hasCard = () => !status || !!(status.card && status.card.present);
 function renderStatus(s) {
@@ -1094,7 +1108,6 @@ function renderStatus(s) {
   $("net").innerHTML = netRows(s);
   $("diag").innerHTML = diagRows(s);
   $("cPass").innerHTML = passthroughView(s);
-  document.querySelector('nav.tabs a[data-tab="card"]').classList.toggle("off", !hasCard());
 }
 // WEB-75: without a card the SD card tab cannot be selected; its edits
 // stay in the page and are offered again when a card returns.
@@ -1112,12 +1125,12 @@ function cardChanged(before, s) {
   if (!before || was === is) return;
   if (!is) {
     if (tab === "card") {
-      location.hash = "#status";
       note("SD card removed" + (cardDirty() ? "; your unsaved edits of the SD card tab are kept." : "."));
+      picker = null; renderPicker(); renderCard();
     }
   } else {
     if (cardDirty()) { cardReinserted = true; note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's configuration."); }
-    else if (cfgLoaded) loadConfig();
+    else if (cfgLoaded || tab === "card") loadConfig();
   }
   if (tab === "log" && logSub === "file") loadLog(true);
 }
@@ -1177,7 +1190,6 @@ function show(hash) {
   let [t, sub] = hash.split("/");
   if (t === "config") t = "card";
   if (!SECTION[t]) t = "status";
-  if (t === "card" && !hasCard()) { t = "status"; if (location.hash !== "#status") history.replaceState(null, "", "#status"); }
   if (sub && t in subs) subs[t] = sub;
   const again = t === tab && t === "log" && subs.log === logSub;
   tab = t;
@@ -1189,7 +1201,10 @@ function show(hash) {
     loadLog(true);
   }
   if (t === "board") { loadSchema().then(() => { if (!board || (!boardDirty() && !sub)) loadBoard(); else renderBoard(); }); }
-  if (t === "card") loadSchema().then(() => { if (cardReinserted) compareReinserted(); else if (!cfgLoaded) loadConfig(); else renderCard(); });
+  if (t === "card") loadSchema().then(() => {
+    if (!board) loadBoard();
+    if (!hasCard()) renderCard(); else if (cardReinserted) compareReinserted(); else if (!cfgLoaded) loadConfig(); else renderCard();
+  });
   if (t === "status" && connected) loadStatus().catch(fail);
   if (!again) rewatch();
 }
@@ -1238,6 +1253,7 @@ function boardCount() {
 }
 function renderBoard() {
   if (!board || !schema) return;
+  if (tab === "card") renderCard();
   const n = boardCount();
   $("nBoard").hidden = !n; $("nBoard").textContent = n;
   const errs = board.errors || 0;
@@ -1248,7 +1264,7 @@ function renderBoard() {
   $("bDiscard").disabled = !n;
   $("bText").textContent = boardText ? "Back to the form" : "Edit as text";
   $("bForm").hidden = boardText; $("bTextView").hidden = !boardText;
-  const bsub = BOARD_SUBS.some(([s]) => s === subs.board) ? subs.board : "ramdisk";
+  const bsub = BOARD_SUBS.some(([s]) => s === subs.board) ? subs.board : "passthrough";
   const marked = markedSubs(board.messages, boardSubOf);
   $("bSubs").hidden = boardText;
   $("bSubs").innerHTML = subtabsHtml("board", BOARD_SUBS.map(([s, l]) => [s, l, marked.has(s) ? "mark" : ""]), bsub);
@@ -1303,28 +1319,32 @@ function boardInput(el, now) {
   }
   boardEdit(raw.trim() === "" ? `unset ${t} ${k}` : `set ${t} ${k} ${tomlValue(f, raw)}`);
 }
-async function boardSave() {
+// Saves the board configuration; `res` shows the result (the Board
+// tab's, or the SD card tab's for its RAM disk, WEB-103a). True when saved.
+async function boardSave(res) {
+  res = res && res.nodeType ? res : $("bResult");
   await bBusy;
-  if (board.errors) return;
+  if (board.errors) return false;
   const keys = [...new Set(changedKeys(boardSaved.model, board.model).concat(Object.keys(bSecrets)))];
   const g = applyGroups(schema, keys);
   $("bSave").disabled = true;
-  $("bResult").innerHTML = '<p class="note">Saving…</p>';
+  res.innerHTML = '<p class="note">Saving…</p>';
   try {
     const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: secretOps().join("\n") + "\n\n" + board.text}, 15000);
     if (j.conflict) {
-      $("bResult").innerHTML = '<p class="warn">The board configuration was changed meanwhile (console or another page). <button id="bReload">Load it</button> Your edits are discarded then.</p>';
-      $("bReload").onclick = loadBoard; renderBoard(); return;
+      res.innerHTML = '<p class="warn">The board configuration was changed meanwhile (console or another page). <button id="bReload">Load it</button> Your edits are discarded then.</p>';
+      $("bReload").onclick = loadBoard; renderBoard(); return false;
     }
-    if (j.error) { $("bResult").innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; if (j.messages) { board.messages = j.messages; board.errors = j.errors; } renderBoard(); return; }
+    if (j.error) { res.innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; if (j.messages) { board.messages = j.messages; board.errors = j.errors; } renderBoard(); return false; }
     const out = [];
     if (g.apply.length) out.push(`<span class="ok">Applied</span>: ${esc(g.apply.join(", "))}.`);
     if (g.neg.length) out.push(`${esc(g.neg.join(", "))}: takes effect when the host negotiates again, usually after its next bus reset.`);
     if (g.restart.length) out.push(`<span class="warn">Restart needed</span> for ${esc(g.restart.join(", "))}. <button id="bRestart">Restart</button>`);
     await loadBoard();
-    $("bResult").innerHTML = `<p class="note">Saved (save ${j.saves}). ${out.join(" ")}</p>`;
+    res.innerHTML = `<p class="note">Saved the board configuration (save ${j.saves}). ${out.join(" ")}</p>`;
     if ($("bRestart")) $("bRestart").onclick = restart;
-  } catch (e) { fail(); $("bResult").innerHTML = '<p class="bad">Not connected; the change may not be saved.</p>'; renderBoard(); }
+    return true;
+  } catch (e) { fail(); res.innerHTML = '<p class="bad">Not connected; the change may not be saved.</p>'; renderBoard(); return false; }
 }
 // WEB-134: restart once the bus is free; the page reconnects by itself.
 async function restart() {
@@ -1424,47 +1444,51 @@ async function wifiFromCard() {
   await loadBoard();
   note(j.joining ? "The WiFi settings are stored on the board; it joins the network now." : "The WiFi settings are stored on the board; they take effect after a restart.");
 }
+// The board form's events, also of board fields on the SD card tab (WEB-103a).
+function boardFormInput(e) { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") boardInput(e.target, false); }
+function boardFormChange(e) {
+  const el = e.target;
+  if (el.dataset.switch === "ramdisk") {
+    if (el.checked) boardEdit(`set ramdisk id ${freeId(board.hw.ids, usedIds(status))}`);
+    else boardEdit("unset ramdisk id");
+    return;
+  }
+  if (el.dataset.led) {
+    const m = modelOf(board);
+    ledOps("system", m["system.invert-status-led"], m["system.disable-status-led"], el.value).forEach((op) => boardEdit(op));
+    return;
+  }
+  if (el.dataset.f === "passthrough.enabled" && el.checked &&
+      !confirm("A card without image files will be presented to the host as one disk. The host can then overwrite everything on the card.")) {
+    el.checked = false; return;
+  }
+  if (el.dataset.f && (el.type === "checkbox" || el.tagName === "SELECT")) boardInput(el, true);
+}
+function boardFormClick(e) {
+  const u = e.target.dataset.unset, s = e.target.dataset.show, c = e.target.dataset.change, x = e.target.dataset.clear;
+  if (c) { bEditing[c] = true; renderBoard(); const el = document.querySelector(`input[data-f="${c}"]`); if (el) el.focus(); }
+  if (x && confirm("Clear this password?")) { delete bSecrets[x]; delete bEditing[x]; const i = x.indexOf("."); boardEdit(`unset ${x.slice(0, i)} ${x.slice(i + 1)}`); }
+  if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
+  if (e.target.dataset.unsetled) {
+    const m = modelOf(board);
+    for (const k of ["invert-status-led", "disable-status-led"]) if (m["system." + k] && m["system." + k].v != null) boardEdit(`unset system ${k}`);
+  }
+  if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
+  if (e.target.id === "bDownload") boardDownload();
+  if (e.target.id === "bReset") boardReset();
+  if (e.target.id === "bImportGo") boardImport(true);
+  if (e.target.id === "wifiFromCard") wifiFromCard();
+  if (e.target.id === "wifiFind") findNetworks();
+  if (e.target.id === "wifiOther") openConnect({ssid: "", protected: true});
+  if (e.target.id === "wifiSwitch") switchToWifi();
+  const row = e.target.closest && e.target.closest("tr[data-net]");
+  if (row && wifiScan && wifiScan.networks) openConnect(wifiScan.networks[+row.dataset.net]);
+}
 function boardEvents() {
   const form = $("bForm");
-  form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") boardInput(e.target, false); });
-  form.addEventListener("change", (e) => {
-    const el = e.target;
-    if (el.dataset.switch === "ramdisk") {
-      if (el.checked) boardEdit(`set ramdisk id ${freeId(board.hw.ids, usedIds(status))}`);
-      else boardEdit("unset ramdisk id");
-      return;
-    }
-    if (el.dataset.led) {
-      const m = modelOf(board);
-      ledOps("system", m["system.invert-status-led"], m["system.disable-status-led"], el.value).forEach((op) => boardEdit(op));
-      return;
-    }
-    if (el.dataset.f === "passthrough.enabled" && el.checked &&
-        !confirm("A card without image files will be presented to the host as one disk. The host can then overwrite everything on the card.")) {
-      el.checked = false; return;
-    }
-    if (el.dataset.f && (el.type === "checkbox" || el.tagName === "SELECT")) boardInput(el, true);
-  });
-  form.addEventListener("click", (e) => {
-    const u = e.target.dataset.unset, s = e.target.dataset.show, c = e.target.dataset.change, x = e.target.dataset.clear;
-    if (c) { bEditing[c] = true; renderBoard(); const el = document.querySelector(`input[data-f="${c}"]`); if (el) el.focus(); }
-    if (x && confirm("Clear this password?")) { delete bSecrets[x]; delete bEditing[x]; const i = x.indexOf("."); boardEdit(`unset ${x.slice(0, i)} ${x.slice(i + 1)}`); }
-    if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
-    if (e.target.dataset.unsetled) {
-      const m = modelOf(board);
-      for (const k of ["invert-status-led", "disable-status-led"]) if (m["system." + k] && m["system." + k].v != null) boardEdit(`unset system ${k}`);
-    }
-    if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
-    if (e.target.id === "bDownload") boardDownload();
-    if (e.target.id === "bReset") boardReset();
-    if (e.target.id === "bImportGo") boardImport(true);
-    if (e.target.id === "wifiFromCard") wifiFromCard();
-    if (e.target.id === "wifiFind") findNetworks();
-    if (e.target.id === "wifiOther") openConnect({ssid: "", protected: true});
-    if (e.target.id === "wifiSwitch") switchToWifi();
-    const row = e.target.closest && e.target.closest("tr[data-net]");
-    if (row && wifiScan && wifiScan.networks) openConnect(wifiScan.networks[+row.dataset.net]);
-  });
+  form.addEventListener("input", boardFormInput);
+  form.addEventListener("change", boardFormChange);
+  form.addEventListener("click", boardFormClick);
   form.addEventListener("change", async (e) => {
     if (e.target.id !== "bImportFile" || !e.target.files.length) return;
     const f = e.target.files[0];
@@ -1488,7 +1512,7 @@ function boardEvents() {
     const at = lines.slice(0, l - 1).join("\n").length + (l > 1 ? 1 : 0) + Math.max(0, (e.target.dataset.col || 1) - 1);
     ta.focus(); ta.setSelectionRange(at, at);
   };
-  $("bSave").onclick = boardSave;
+  $("bSave").onclick = () => boardSave();
   $("bDiscard").onclick = () => { if (confirm("Discard your board changes?")) loadBoard(); };
 }
 
@@ -1536,8 +1560,6 @@ const CSRC = {device: "set", defaults: "from [defaults]", system: "from [system]
 const DEVICE_WORDS = {fixed: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM drive", floppy: "Floppy drive",
   mo: "Magneto-optical drive", tape: "Tape drive", network: "Network adapter", zip100: "Zip 100",
   "amiga-network": "Amiga network adapter", printer: "Printer"};
-const STATE_WORDS = {unused: "not used", configured: "configured", name: "found by file name", ram: "RAM disk (board)",
-  passthrough: "whole SD card (passthrough)"};
 // The model of one scope: key → {v, line, e, src, srcLabel}.
 function scopeModel(model, table, eff, presetName) {
   const m = {};
@@ -1623,7 +1645,27 @@ function presetOpt(schema, type, m) {
   return {lists: Object.assign({}, schema.lists, {device: fit}), marks};
 }
 // One ID's sub-tab: its status line (WEB-108), then its groups.
-function devicePanel(schema, c, d, ids, dirty) {
+// Where a device is defined (WEB-104).
+const DEFINED = {ram: "defined on the board (RAM disk)", passthrough: "defined on the board (passthrough)",
+  configured: "defined on the card", name: "defined on the card"};
+// The action that puts the RAM disk at an unused ID (WEB-150).
+function ramHere(b, d) {
+  if (!b || !b.hw || !b.hw.ramdisk_max) return "";
+  const m = modelOf(b), wifi = m["wifi.ssid"] && m["wifi.ssid"].v != null;
+  if (b.hw.shared_ram && wifi) return "";
+  return `<p><button class="link" data-ramhere="${d.id}">${ramdiskId(b) != null ? "Move the RAM disk here" : "Put the RAM disk here"}</button>
+    <span class="note">a disk in the board's RAM, stored in the board configuration</span></p>`;
+}
+function devicePanel(schema, c, d, ids, dirty, status) {
+  const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
+  const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
+  const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? 'not used<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
+    : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
+  const ram = d.state === "ram" && c.board ? ramdiskSection(schema, c.board, status) : "";
+  if (c.nocard) {
+    return `<div class="dev" data-id="${d.id}"><p class="devline">${head.replace(/<span class="sub2">.*?<\/span>/, "")}</p>` +
+      (d.state === "ram" ? ram : '<p class="note">Devices from the card need an SD card.</p>' + ramHere(c.board, d)) + "</div>";
+  }
   const table = "device." + d.id;
   const m = scopeModel(c.model, table, d.eff, d.preset);
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
@@ -1634,14 +1676,11 @@ function devicePanel(schema, c, d, ids, dirty) {
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, d.type, m.device) : {}));
   const images = fs.filter((f) => f.g === "image").map(one).join("");
   const pickBtn = c.readonly ? "" : `<p><button class="link" data-pick="${d.id}">Pick an image…</button></p>`;
-  const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board/ramdisk">RAM disk settings</a></p>'
-    : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
+  const image = d.state === "ram" ? "" : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
     : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + images + pickBtn
-    : images + pickBtn;
-  const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
-  const head = `<b>ID ${d.id}</b> · ${esc(STATE_WORDS[d.state] || d.state)}${d.state === "unused" ? '<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
-    : ` · ${esc(DEVICE_WORDS[d.type] || d.type)}, <span class="mono inq">${reports}</span>${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
-  return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${group("Image", image)}` +
+    : images + pickBtn + (d.state === "unused" && !c.readonly ? ramHere(c.board, d) : "");
+  const cardKeys = ram ? '<p class="note">The card configuration\'s settings for this ID apply to the RAM disk:</p>' : "";
+  return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${ram || group("Image", image)}${cardKeys}` +
     deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false,
       {sys: systemQuirks(c), defaults: (scopeModel(c.model, "defaults", [], "").quirks || {}).v})) + "</div>";
 }
@@ -1650,10 +1689,13 @@ const CARD_SUBS = [["defaults", "Device defaults"], ["system", "System"], ["init
 const cardSubOf = (t) => t.startsWith("device.") ? t.slice(7) : t;
 const firstDevice = (c) => { const d = (c.model.devices || []).find((x) => x.state !== "unused"); return d ? String(d.id) : "0"; };
 function cardSubList(schema, c) {
+  if (c.nocard) return [];
   return CARD_SUBS.filter(([t]) => t === "defaults" || t === "system" || schema.fields.some((f) => f.t === t && f.s === "c"));
 }
 function cardSubtabs(schema, c, sel) {
   const marked = markedSubs(c.messages, cardSubOf);
+  const rid = c.board ? ramdiskId(c.board) : null;
+  if (rid != null && (c.board.messages || []).some((m) => m.t === "ramdisk")) marked.add(String(rid));
   return subtabsHtml("card", ["ID", ...(c.model.devices || []).map((d) => [String(d.id), String(d.id),
     "id" + (d.state === "unused" ? " dim" : "") + (marked.has(String(d.id)) ? " mark" : "")]), "",
   ...cardSubList(schema, c).map(([s, l]) => [s, l, marked.has(s) ? "mark" : ""])], sel);
@@ -1664,10 +1706,14 @@ function renderCardForm(schema, c, status, sub) {
   const before = c.before || {};
   const want = (s) => !sub || sub === s;
   const html = [];
+  if (c.nocard) {
+    for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, false, status));
+    return html.join("");
+  }
   if (c.readonly) html.push(`<div class="alert"><p>This configuration comes from bluescsi.ini. Convert it to a card configuration to edit it.</p>
     <p><button class="primary" id="cConvert">Convert</button></p></div>`);
   else if (c.ini) html.push('<p class="note">bluescsi.ini is on the card and is ignored. <button class="link" id="cShowIni">Show it</button></p>');
-  for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d)));
+  for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d), status));
   const {per} = splitMessages(c.messages, new Set(schema.fields.map((f) => (f.t === "device" ? "defaults" : f.t) + "." + f.k)));
   const opt = {prefix: "cd", ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing};
   const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k]}));
@@ -1876,6 +1922,7 @@ async function loadConfig() {
   $("cState").textContent = "Reading from the card…";
   try {
     const j = await api("/api/config");
+    if (!hasCard()) { renderCard(); return; }
     if (j.error) { $("cState").textContent = j.error; return; }
     let text = j.file === "spork.toml" ? j.text : "", readonly = j.file === "bluescsi.ini";
     if (readonly) {
@@ -1894,41 +1941,95 @@ function cardCount() {
   if (!card || !cardSaved) return 0;
   return new Set(changedSet(cardSaved.model.set, card.model.set).concat(Object.keys(cSecrets))).size || (card.text !== cardSaved.text ? 1 : 0);
 }
+// The SD card tab without a card (WEB-75): the IDs, with the devices
+// the board defines.
+function noCardView(status) {
+  const ids = (board && board.hw && board.hw.ids) || (status && status.bus && status.bus.ids) || 8;
+  const ts = (status && status.targets) || [];
+  const devices = [...Array(ids).keys()].map((id) => {
+    const t = ts.find((x) => x.id === id && x.medium && x.medium.kind === "ram");
+    return {id, state: t ? "ram" : "unused", type: t ? t.device : "fixed", vendor: t ? t.vendor : "", product: t ? t.product : "",
+      revision: t ? t.revision : "", image: "", quirks: [], eff: [], preset: ""};
+  });
+  return {nocard: true, readonly: true, toml: true, text: "", messages: [], errors: 0, model: {devices, set: [], system: [], preset: ""}};
+}
+// What the SD card tab shows: the card's working copy, or the view
+// without a card, with the RAM disk at the ID of the board's working
+// copy (WEB-103a).
+function cardView() {
+  const base = hasCard() ? card : noCardView(status);
+  if (!base) return null;
+  const rid = board ? ramdiskId(board) : null;
+  const devices = !board ? base.model.devices : (base.model.devices || []).map((d) => d.state === "ram" && d.id !== rid
+    ? Object.assign({}, d, {state: "unused"}) : d.id === rid && d.state !== "ram" ? Object.assign({}, d, {state: "ram"}) : d);
+  return Object.assign({}, base, {model: Object.assign({}, base.model, {devices}), board: board &&
+    Object.assign({}, board, {secrets: bSecrets, editing: bEditing, cardText: cardCfg.text})});
+}
+// Unsaved changes of the board's RAM disk keys (WEB-103a).
+const ramCount = () => board && boardSaved ? changedKeys(boardSaved.model, board.model).filter((k) => k.startsWith("ramdisk.")).length : 0;
 function renderCard() {
-  if (!card || !schema) return;
-  const n = cardCount();
+  if (!schema) return;
+  const c = cardView();
+  if (!c) return;
+  const nc = c.nocard ? 0 : cardCount(), nb = ramCount(), n = nc + nb;
   $("nCard").hidden = !n; $("nCard").textContent = n;
-  const errs = card.errors || 0;
-  $("cState").innerHTML = (card.readonly ? "bluescsi.ini (read-only)" : n ? `<span class="warn">${plural(n, "unsaved change")}</span>` : card.toml ? '<span class="ok">saved</span>' : "no card configuration yet") +
-    (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "");
-  for (const b of ["cSave", "cApply"]) $(b).disabled = card.readonly || !hasCard() || errs > 0 || !(n || !card.toml);
+  $("cLead").textContent = c.nocard ? "No SD card. The board's own devices are shown; devices from the card need one."
+    : "These settings are the card configuration, stored on the SD card. They describe the devices and the host system.";
+  const errs = c.errors || 0, berrs = nb && board.errors ? board.errors : 0;
+  const state = c.nocard ? "No SD card" : c.readonly ? "bluescsi.ini (read-only)" : !n && !c.toml ? "no card configuration yet" : "";
+  $("cState").innerHTML = (n ? `<span class="warn">${plural(n, "unsaved change")}</span>` + (state ? " · " + state : "")
+    : state || '<span class="ok">saved</span>') +
+    (errs + berrs ? ` · <span class="bad">${plural(errs + berrs, "error")} to fix before saving</span>` : "");
+  $("cState").title = $("cState").textContent;
+  const cardOk = !c.nocard && !c.readonly && errs === 0 && (nc > 0 || (!c.toml && !nb));
+  const boardOk = nb > 0 && !board.errors;
+  for (const b of ["cSave", "cApply"]) $(b).disabled = !(cardOk || boardOk) || (nc > 0 && errs > 0) || (nb > 0 && !boardOk);
   $("cDiscard").disabled = !n;
-  $("cText").textContent = cardTextView ? "Back to the form" : "Edit as text";
-  $("cForm").hidden = cardTextView; $("cTextView").hidden = !cardTextView;
-  const sub = cardSub();
-  $("cSubs").hidden = cardTextView;
-  $("cSubs").innerHTML = cardSubtabs(schema, card, sub);
-  $("imgPicker").hidden = cardTextView || !picker || String(picker.dev.id) !== sub;
+  $("cText").hidden = !!c.nocard;
+  const textView = cardTextView && !c.nocard;
+  $("cText").textContent = textView ? "Back to the form" : "Edit as text";
+  $("cForm").hidden = textView; $("cTextView").hidden = !textView;
+  const sub = cardSub(c);
+  $("cSubs").hidden = textView;
+  $("cSubs").innerHTML = cardSubtabs(schema, c, sub);
+  $("imgPicker").hidden = textView || !picker || String(picker.dev.id) !== sub || !!c.nocard;
   const all = new Set(schema.fields.flatMap((f) => f.t === "device"
     ? ["defaults", ...[...Array(16).keys()].map((i) => "device." + i)].map((t) => t + "." + f.k) : [f.t + "." + f.k]));
-  const {loose} = splitMessages(card.messages, all);
-  $("cMsgs").innerHTML = messageList(cardTextView ? card.messages : loose, cardTextView, !card.readonly);
-  if (cardTextView) {
+  const {loose} = splitMessages(c.messages, all);
+  $("cMsgs").innerHTML = messageList(textView ? c.messages : loose, textView, !c.readonly);
+  if (textView) {
     const ta = $("cTextArea");
-    ta.readOnly = card.readonly;
-    if (document.activeElement !== ta) ta.value = card.text;
-    $("cGutter").innerHTML = gutter(ta.value, card.messages);
+    ta.readOnly = c.readonly;
+    if (document.activeElement !== ta) ta.value = c.text;
+    $("cGutter").innerHTML = gutter(ta.value, c.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, card, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null}), status, sub);
+    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, c, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null}), status, sub);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
+// Save on the SD card tab (WEB-103a): the board configuration when its
+// RAM disk keys changed, then the card configuration when it changed.
+async function cardTabSave(apply) {
+  let boardMsg = "";
+  if (ramCount()) {
+    if (!(await boardSave($("cResult")))) return;
+    boardMsg = $("cResult").innerHTML;
+  }
+  if (hasCard() && card && !card.readonly && (cardCount() > 0 || (!card.toml && !boardMsg))) {
+    await cardSave(apply);
+    $("cResult").innerHTML = boardMsg + $("cResult").innerHTML;
+  } else if (hasCard() && cfgLoaded) {
+    if (cardDirty()) cardEdit(); else await loadConfig();
+    $("cResult").innerHTML = boardMsg;
+  }
+}
 // The SD card tab's selected sub-tab (WEB-64, WEB-103).
-function cardSub() {
+function cardSub(c) {
+  c = c || cardView();
   const s = subs.card;
-  if (s && ((card && card.model.devices || []).some((d) => String(d.id) === s) || CARD_SUBS.some(([t]) => t === s))) return s;
-  return card ? firstDevice(card) : "0";
+  if (s && ((c && c.model.devices || []).some((d) => String(d.id) === s) || (!(c && c.nocard) && CARD_SUBS.some(([t]) => t === s)))) return s;
+  return c ? firstDevice(c) : "0";
 }
 function cardEdit(op) {
   if (op) { cOps.push(op); cOpsLog.push(op); }
@@ -2055,8 +2156,10 @@ async function convert() {
 }
 function cardEvents() {
   const form = $("cForm");
-  form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") cardInput(e.target, false); });
+  const onBoard = (e) => e.target.closest && e.target.closest('[data-store="board"]');
+  form.addEventListener("input", (e) => { if (onBoard(e)) { boardFormInput(e); return; } if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") cardInput(e.target, false); });
   form.addEventListener("change", (e) => {
+    if (onBoard(e)) { boardFormChange(e); return; }
     if (e.target.dataset.quirk) { quirkChange(e.target); return; }
     if (e.target.dataset.nums) { numsChange(e.target); return; }
     if (e.target.dataset.led) {
@@ -2067,6 +2170,8 @@ function cardEvents() {
     if (e.target.dataset.f && (e.target.type === "checkbox" || e.target.tagName === "SELECT")) cardInput(e.target, true);
   });
   form.addEventListener("click", (e) => {
+    if (onBoard(e)) { boardFormClick(e); return; }
+    if (e.target.dataset.ramhere) { boardEdit(`set ramdisk id ${e.target.dataset.ramhere}`); return; }
     const u = e.target.dataset.unset, ch = e.target.dataset.change, cl = e.target.dataset.clear, sh = e.target.dataset.show;
     if (u) { const i = u.lastIndexOf("."); cardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
     if (e.target.dataset.unsetled) {
@@ -2094,9 +2199,13 @@ function cardEvents() {
   $("cText").onclick = () => { cardTextView = !cardTextView; if (!cardTextView) cardEdit(); renderCard(); };
   $("cTextArea").oninput = () => { $("cGutter").innerHTML = gutter($("cTextArea").value, card.messages); cardEdit(); };
   $("cTextArea").onscroll = () => { $("cGutter").scrollTop = $("cTextArea").scrollTop; };
-  $("cSave").onclick = () => cardSave(false);
-  $("cApply").onclick = () => cardSave(true);
-  $("cDiscard").onclick = () => { if (confirm("Discard your SD card changes?")) loadConfig(); };
+  $("cSave").onclick = () => cardTabSave(false);
+  $("cApply").onclick = () => cardTabSave(true);
+  $("cDiscard").onclick = () => {
+    if (!confirm("Discard your changes on this tab?" + (ramCount() ? " The board configuration's changes are discarded too." : ""))) return;
+    if (ramCount()) loadBoard();
+    if (hasCard()) loadConfig();
+  };
 }
 // WEB-75: edits kept across a removal meet the inserted card's file.
 async function compareReinserted() {
@@ -2159,7 +2268,7 @@ if (typeof module === "object" && module.exports) {
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt, passthroughView, passthroughState};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView};
 } else {
   paletteChoice();
   start();
