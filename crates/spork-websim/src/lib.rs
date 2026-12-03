@@ -100,6 +100,8 @@ pub struct Options {
     pub chip: Chip,
     /// The module has a WiFi chip (Pico W, Pico 2 W).
     pub wifi_chip: bool,
+    /// The board has an SCA connector (WEB-108b).
+    pub sca: bool,
     pub link: Link,
     pub scenario: String,
     /// Serves CD-ROM images too, which the firmware lists as not served
@@ -127,6 +129,7 @@ impl Default for Options {
         Options {
             chip: Chip::Rp2350,
             wifi_chip: true,
+            sca: false,
             link: Link::Usb,
             scenario: "disks".into(),
             all_devices: false,

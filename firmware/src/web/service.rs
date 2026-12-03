@@ -342,6 +342,7 @@ fn board_part(out: &mut String<SNAPSHOT_BYTES>) {
             passthrough_id: b.passthrough.id,
             passthrough_read_only: b.passthrough.read_only,
             passthrough_source: key_source(Key::PassthroughEnabled),
+            sca: crate::board::v2_desktop::SCA,
         },
     );
 }

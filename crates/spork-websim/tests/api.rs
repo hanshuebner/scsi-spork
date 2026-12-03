@@ -280,6 +280,24 @@ fn web_10_web_11_page_and_cors() {
 }
 
 #[test]
+fn web_108b_board_states_its_sca_connector() {
+    let s = sim("disks", |_| {});
+    assert!(
+        !get(s.addr.port(), "/api/status")
+            .get("board")
+            .get("sca")
+            .b()
+    );
+    let s = sim("disks", |o| o.sca = true);
+    assert!(
+        get(s.addr.port(), "/api/status")
+            .get("board")
+            .get("sca")
+            .b()
+    );
+}
+
+#[test]
 fn web_80_web_81_status_as_the_firmware_writes_it() {
     let s = sim("disks", |_| {});
     let st = get(s.addr.port(), "/api/status");

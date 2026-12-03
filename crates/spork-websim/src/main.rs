@@ -15,6 +15,7 @@ usage: spork-websim [options]
   --port N               port (default 8080; 0 picks a free one)
   --bind ADDR            address to listen on (default 127.0.0.1)
   --no-wifi-chip         a module without WiFi (Pico, Pico 2)
+  --sca                  a board with an SCA connector
   --link usb|wifi        the link the page comes over (default usb);
                          wifi asks for the board's [web] password
   --board FILE           board configuration text the board starts with
@@ -65,6 +66,7 @@ fn main() -> ExitCode {
                 }
                 "--bind" => bind = value("--bind")?,
                 "--no-wifi-chip" => opts.wifi_chip = false,
+                "--sca" => opts.sca = true,
                 "--link" => {
                     opts.link = match value("--link")?.as_str() {
                         "usb" => Link::Usb,

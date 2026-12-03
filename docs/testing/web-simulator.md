@@ -30,6 +30,7 @@ windows side by side.
 | `--list-scenarios` | lists the scenarios |
 | `--port N`, `--bind ADDR` | where it listens; default `127.0.0.1:8080`, port 0 picks a free one |
 | `--no-wifi-chip` | a Pico or Pico 2 without WiFi |
+| `--sca` | a board with an SCA connector: the status says so and the page shows the SCA LED setting |
 | `--link usb\|wifi` | the link the page comes over; `wifi` has two workers and asks for the board's `[web] password` (WEB-32, any user name) |
 | `--board FILE` | the board configuration text the board starts with, as stored on its flash |
 | `--state DIR` | writes the card to `DIR/card` (text files with content, image files as sparse files of their size) and the board configuration to `DIR/board.toml`, and reads both back at the next start |

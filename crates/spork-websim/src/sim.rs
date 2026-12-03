@@ -1755,6 +1755,7 @@ impl Sim {
                 passthrough_id: pt.id,
                 passthrough_read_only: pt.read_only,
                 passthrough_source: self.key_source(Key::PassthroughEnabled),
+                sca: self.opts.sca,
             },
         );
     }

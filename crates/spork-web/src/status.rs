@@ -168,6 +168,9 @@ pub struct BoardInfo {
     pub passthrough_id: u8,
     pub passthrough_read_only: bool,
     pub passthrough_source: KeySource,
+    /// The board has an SCA connector, so `sca-model-led-enable` applies
+    /// (WEB-108b).
+    pub sca: bool,
 }
 
 /// The board configuration as a JSON object.
@@ -187,12 +190,13 @@ pub fn board(out: &mut impl Write, b: &BoardInfo) {
     };
     let _ = write!(
         out,
-        ",\"ramdisk_src\":\"{}\",\"passthrough\":{{\"on\":{},\"id\":{},\"ro\":{}}},\"passthrough_src\":\"{}\"}}",
+        ",\"ramdisk_src\":\"{}\",\"passthrough\":{{\"on\":{},\"id\":{},\"ro\":{}}},\"passthrough_src\":\"{}\",\"sca\":{}}}",
         b.ramdisk_source.code(),
         b.passthrough,
         b.passthrough_id,
         b.passthrough_read_only,
-        b.passthrough_source.code()
+        b.passthrough_source.code(),
+        b.sca
     );
 }
 
@@ -464,6 +468,7 @@ mod tests {
                 passthrough_id: 1,
                 passthrough_read_only: false,
                 passthrough_source: KeySource::Default,
+                sca: false,
             },
         );
         assert_eq!(
@@ -471,7 +476,7 @@ mod tests {
             "{\"loaded\":true,\"messages\":0,\"saves\":4,\"pending\":false,\
              \"ramdisk\":{\"id\":5,\"bytes\":262144,\"block_size\":512,\"removable\":false},\
              \"ramdisk_src\":\"board\",\"passthrough\":{\"on\":false,\"id\":1,\"ro\":false},\
-             \"passthrough_src\":\"default\"}"
+             \"passthrough_src\":\"default\",\"sca\":false}"
         );
     }
 

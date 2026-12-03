@@ -3,7 +3,7 @@
 "core1_stack_unused":1800,
 "card":{"present":true,"name":"SD16G","manufacturer":27,"bytes":15931539456,"speed_class":10,"uhs_grade":1,"high_speed":true,"clock_khz":50000,"fs":"FAT32","fs_bytes":15923150848},
 "config":{"source":"defaults","toml":false,"ini":false},
-"board":{"loaded":false,"messages":0,"saves":0,"pending":false,"ramdisk":null,"ramdisk_src":"default","passthrough":{"on":false,"id":1,"ro":false},"passthrough_src":"default"},
+"board":{"loaded":false,"messages":0,"saves":0,"pending":false,"ramdisk":null,"ramdisk_src":"default","passthrough":{"on":false,"id":1,"ro":false},"passthrough_src":"default","sca":false},
 "bus":{"ids":8,"hosts":0,"resets":0},
 "load":{"messages":0,"no_images":true},
 "targets":[],"activity":[],
