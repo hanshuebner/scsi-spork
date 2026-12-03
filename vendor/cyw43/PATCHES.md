@@ -19,3 +19,6 @@ leaves the rest of the firmware running (WEB-39):
   WPA3 networks apart.
 - `SCAN_STATUS` holds the status the last scan ended with, so the
   firmware can log why a scan found nothing.
+- `BssInfo` has the two bytes of padding between `ie_offset` and
+  `ie_length` that the chip's scan record carries, so `ie_length` and
+  the information elements of a scan result are read from their place.

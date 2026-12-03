@@ -534,6 +534,8 @@ pub struct BssInfo {
     pub basic_mcs: [u8; 16],
     /// Information Elements (IE) offset.
     pub ie_offset: u16,
+    /// Aligns `ie_length` to 4 bytes, as in the chip's record.
+    reserved6: [u8; 2],
     /// Length of Information Elements (IE) in bytes.
     pub ie_length: u32,
     /// Average signal-to-noise (SNR) ratio during frame reception.
