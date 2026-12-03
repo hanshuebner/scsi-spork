@@ -644,8 +644,9 @@ Hence:
 - WEB-111: Passwords (`[wifi] password`, `[web] password` of the board,
   `[wifi] password` of `spork.toml`, `WiFiPassword` of `bluescsi.ini`) are
   write-only: the field says whether one is set, "change" opens a
-  password input with a show button for a new one, and "clear" removes
-  it. The board never sends a stored password: its texts show
+  password input for a new one, and "clear" removes it. An eye button
+  inside each password input shows and hides the typed text. The board
+  never sends a stored password: its texts show
   `"********"` in its place, the text view too, and saving a text with
   `"********"` keeps the stored value, and a new password goes to the board as an
   operation that its answers hide as well (BCF-62).
@@ -875,7 +876,7 @@ Hence:
   off: no network set. This board runs either WiFi or the USB link;
   WiFi takes over after a restart once a network is set."
 - WEB-156: Selecting a network asks for its password in a masked field
-  with a show button, the security setting (`[wifi] security`) preset
+  with an eye button (WEB-111), the security setting (`[wifi] security`) preset
   from the scanned security: WPA3 or WPA3/WPA2 as announced, otherwise
   WPA2 for a protected network. "Connect" saves `[wifi] ssid`,
   `password` and `security` (BCF-21), and the board joins the new

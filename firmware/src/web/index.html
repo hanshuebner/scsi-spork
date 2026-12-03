@@ -127,6 +127,15 @@ button { font: inherit; padding: 4px 12px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--line); background: var(--field); color: var(--ink); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
 button:disabled { opacity: .5; cursor: default; }
+.pw { position: relative; display: inline-block; }
+.pw input { padding-right: 26px; }
+.pw .eye { position: absolute; right: 3px; top: 50%; transform: translateY(-50%); width: 20px; height: 20px;
+  padding: 0; border: 0; border-radius: 3px; cursor: pointer; background: var(--muted);
+  -webkit-mask: var(--eye) center / 16px no-repeat; mask: var(--eye) center / 16px no-repeat;
+  --eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E"); }
+.pw .eye[aria-pressed=true] {
+  --eye: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3Cpath d='M3 3l18 18'/%3E%3C/svg%3E"); }
+.pw .eye:hover, .pw .eye:focus-visible { background: var(--accent); }
 button.link { border: 0; background: none; color: var(--accent); padding: 0 2px; text-decoration: underline; font-size: 13px; }
 label.chk { display: inline-flex; gap: 6px; align-items: center; }
 /* Fields (WEB-107): one row each, label column of fixed width. */
@@ -685,6 +694,17 @@ const width = (f) => f.ty === "str" ? (f.max <= 4 ? "n" : f.max <= 8 ? "s" : f.m
 // One field row: label, input, unit, source or "×", messages. The help
 // is the tooltip of label and input; on touch screens it shows below the
 // field while the field has the focus.
+// A password input shows its text while the eye inside the field is pressed.
+function eyeBtn(id) {
+  return `<button type="button" class="eye" data-show="${id}" aria-pressed="false" aria-label="Show password" title="Show password"></button>`;
+}
+function togglePw(btn) {
+  const el = $(btn.dataset.show), shown = el.type === "password";
+  el.type = shown ? "text" : "password";
+  btn.setAttribute("aria-pressed", String(shown));
+  btn.title = shown ? "Hide password" : "Show password";
+  btn.setAttribute("aria-label", btn.title);
+}
 function fieldRow(id, label, help, input, opt) {
   const o = opt || {};
   const full = [help, o.src].filter(Boolean).join("\n");
@@ -719,7 +739,7 @@ function fieldHtml(f, m, opt) {
     const pending = opt.secrets && opt.secrets[key] != null;
     const state = pending ? "new password, not saved yet" : set ? "set" : "not set";
     input = `<span class="dim">${state}</span>` + (opt.disabled ? "" : opt.editing && opt.editing[key]
-      ? `<input type="password" class="w-m" id="${id}"${df} value="${esc((opt.secrets || {})[key] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false"><button class="link" data-show="${id}">show</button>`
+      ? `<span class="pw"><input type="password" class="w-m" id="${id}"${df} value="${esc((opt.secrets || {})[key] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false">${eyeBtn(id)}</span>`
       : `<button class="link" data-change="${esc(key)}">${set || pending ? "change" : "set"}</button>`) +
       (set && !opt.disabled ? clearBtn(`data-clear="${esc(key)}"`, "Remove the password", "×") : "");
   } else if (f.ty === "bool") {
@@ -984,9 +1004,9 @@ function connectDialog(net, model) {
   const webHelp = "Over WiFi the web interface asks for this password; any user name works. Over USB it needs none.";
   return group("Connect to a network",
     fieldRow("cSsid", "Network", "", `<input type="text" class="w-l" id="cSsid" value="${esc(net.ssid)}"${net.ssid ? " readonly" : ""} maxlength="32">`) +
-    fieldRow("cPass", "Password", "8 to 63 characters, or 64 hex digits", `<input type="password" class="w-m" id="cPass" autocomplete="new-password"${net.ssid && !net.protected ? ' placeholder="open network, no password"' : ""}><button class="link" data-show="cPass">show</button>`) +
+    fieldRow("cPass", "Password", "8 to 63 characters, or 64 hex digits", `<span class="pw"><input type="password" class="w-m" id="cPass" autocomplete="new-password"${net.ssid && !net.protected ? ' placeholder="open network, no password"' : ""}>${eyeBtn("cPass")}</span>`) +
     fieldRow("cSec", "Security", "", `<select id="cSec">${["wpa2", "wpa2-aes", "wpa3", "wpa3-wpa2"].map((n) => `<option${n === (sec || "wpa2") ? " selected" : ""}>${n}</option>`).join("")}</select>`) +
-    (needWeb ? fieldRow("cWeb", "Web password", webHelp, `<input type="password" class="w-m" id="cWeb" autocomplete="new-password"><button class="link" data-show="cWeb">show</button>`) +
+    (needWeb ? fieldRow("cWeb", "Web password", webHelp, `<span class="pw"><input type="password" class="w-m" id="cWeb" autocomplete="new-password">${eyeBtn("cWeb")}</span>`) +
       `<p class="note">${webHelp}</p>` : "") +
     '<p><button class="primary" id="cGo">Connect</button> <button id="cCancel">Cancel</button></p><div id="cResult"></div>');
 }
@@ -1511,7 +1531,7 @@ function boardFormClick(e) {
     const m = modelOf(board);
     for (const k of ["invert-status-led", "disable-status-led"]) if (m["system." + k] && m["system." + k].v != null) boardEdit(`unset system ${k}`);
   }
-  if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
+  if (s) togglePw(e.target);
   if (e.target.id === "bDownload") boardDownload();
   if (e.target.id === "bReset") boardReset();
   if (e.target.id === "bImportGo") boardImport(true);
@@ -1536,7 +1556,7 @@ function boardEvents() {
   });
   $("wifiDialog").addEventListener("click", (e) => {
     const s = e.target.dataset.show;
-    if (s) { const el = $(s); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
+    if (s) togglePw(e.target);
     if (e.target.id === "cCancel") $("wifiDialog").innerHTML = "";
     if (e.target.id === "cGo") connect();
   });
@@ -2242,7 +2262,7 @@ function cardEvents() {
     }
     if (ch) { cEditing[ch] = true; renderCard(); }
     if (cl && confirm("Clear this password?")) { delete cSecrets[cl]; const i = cl.lastIndexOf("."); cardEdit(`unset ${cl.slice(0, i)} ${cl.slice(i + 1)}`); }
-    if (sh) { const el = $(sh); el.type = el.type === "password" ? "text" : "password"; e.target.textContent = el.type === "password" ? "show" : "hide"; }
+    if (sh) togglePw(e.target);
     if (e.target.dataset.pick) openPicker(+e.target.dataset.pick);
     if (e.target.dataset.adopt) cardEdit(`set device.${e.target.dataset.adopt} image ${JSON.stringify(e.target.dataset.path)}`);
     if (e.target.id === "cConvert") convert();
