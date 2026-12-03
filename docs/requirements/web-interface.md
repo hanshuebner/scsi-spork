@@ -112,7 +112,7 @@ configuration (`board-configuration.md`).
   A change of these keys that gives the region to another use takes
   effect after a restart. The console's answer to the change and the log
   say `The 64 KiB RAM region goes to <use> after a restart; <use> holds
-  it now`, and the status view says it (WEB-80). On the USB link the
+  it now`, and the status view says it (WEB-86). On the USB link the
   WiFi chip stays off, so "Find networks" (WEB-155) answers that WiFi
   starts after a restart and the network is entered by name.
 - WEB-26: RAM of the USB network link on the RP2040: the NCM packet
@@ -188,7 +188,7 @@ shares the XIP cache and PIO 0 with the SCSI path.
   When the chip does not answer on its bus, its firmware does not load or
   its configuration fails, the firmware logs `WiFi off: <reason>; the chip
   is powered down until the next restart`, powers the chip down and
-  reports the state in the status (WEB-80, WEB-154); the USB link, the
+  reports the state in the status (WEB-86, WEB-154); the USB link, the
   console and the SCSI bus keep working. An error the chip answers to a
   command later is counted (`ioctl_errors` in the status) and ends that
   command only. A join that fails is retried as WEB-33 says, and each
@@ -285,8 +285,8 @@ Hence:
   card; it becomes selectable by itself when the firmware records a card
   insertion (WEB-70, WEB-74). Header
   line and tab bar have the content's width and centering, sit directly
-  above the content and stay at the top of the window while the content
-  scrolls.
+  above the content, separated from it by a line, and stay at the top of
+  the window while the content scrolls.
 - WEB-61: The selected tab is kept in the URL fragment (`#status`,
   `#board`, `#card`, `#log`); reloading the page or opening a bookmark
   shows that tab. `#config` opens the SD card tab. `#card` without a card
@@ -309,19 +309,24 @@ Hence:
   says that the device restarted.
 - WEB-63: At a width of 360 px the page needs no horizontal scrolling;
   tables become one block per row.
-- WEB-64: Sub-tabs: a tab whose content has views of its own shows them
-  as a second row of tabs directly under the tab bar, with the content's
-  width, sticky together with the header line and the tab bar. The
-  selected sub-tab is part of the URL fragment (`#log/ram`, `#log/file`);
-  the tab alone selects its first sub-tab. Controls that act on every
-  view of the tab sit at the end of the sub-tab row.
-- WEB-65: The Log tab has the sub-tabs "RAM log" and "log.txt" (WEB-64)
-  and the toggle "Follow new lines" in the sub-tab row. With follow on,
-  the selected log updates by itself (the RAM log when the event request
-  reports a new log end, WEB-71; `log.txt` every 5 s while the tab is
-  shown) and scrolls to its end as lines arrive. With follow off the view
-  stays where it is; selecting a sub-tab, also the one already selected,
-  reads its log once.
+- WEB-63a: The content is grouped by headings and horizontal lines; the
+  page draws no boxed panels. A collapsed section has a reason of its
+  own: the page has one, "Diagnostics" of the Status tab (WEB-86).
+- WEB-64: Sub-tabs: a tab whose content has views of its own (Log,
+  WEB-65; Board and SD card, WEB-103) shows them as a row of tabs in the
+  tab bar's style, smaller, at the top of its content; only the selected
+  tab shows its sub-tab row, and only the selected sub-tab's content is
+  shown. A row that does not fit the width wraps. The selected sub-tab is
+  part of the URL fragment (`#log/ram`, `#log/file`, `#card/3`,
+  `#card/system`, `#board/wifi`); the tab alone selects the sub-tab last
+  shown in it, at first its first sub-tab.
+- WEB-65: The Log tab has the sub-tabs "RAM log" and "log.txt" (WEB-64).
+  The selected log updates by itself: the RAM log when the event request
+  reports a new log end (WEB-71), `log.txt` every 5 s while the tab is
+  shown. While the view is at its end it follows new lines; scrolling up
+  stops following and shows a small "new lines ↓" control that scrolls to
+  the end and follows again. Selecting a sub-tab, also the one already
+  selected, reads its log afresh.
 
 ## 10. Live updates
 
@@ -347,7 +352,7 @@ Hence:
   them, at the slot check of PLT-058 (OQ-WEB-9), and on boards with a
   card-detect switch (HW-31) within 100 ms of the switch changing.
 - WEB-75: Without a card:
-  - Status says "No SD card" once, in the SD card panel; the device table
+  - Status says "No SD card" once, in the SD card group; the device table
     lists what the board still answers (WEB-81) or says "No devices".
   - The SD card tab cannot be selected (WEB-60). When it is shown as the
     card is removed, the page switches to the Status tab and says "SD card
@@ -367,7 +372,7 @@ Hence:
 
 ## 11. Status view
 
-- WEB-80: The panel "This board" shows the board at a glance, one short
+- WEB-80: The group "This board" shows the board at a glance, one short
   label and value per line:
   - Role: target (emulates SCSI devices) or initiator at its ID with the
     initiator job's state;
@@ -381,13 +386,9 @@ Hence:
   - RAM disk and Passthrough: on with ID and size, or off, each with a
     badge naming the value's source (default, board, card; BCF-34);
   - Board settings: stored or factory defaults, messages of the load
-    (BCF-91), and a link to the Board tab (`#board`);
-  - Network: the links that serve the page (USB, WiFi), and for a link
-    that is off the reason in words: on the RP2040 the use that holds the
-    region of BCF-48 or the key that turns the link off (WEB-25), with
-    "after a restart" when the saved board configuration gives the region
-    to another use.
-  The card configuration line links to the SD card tab (`#card`).
+    (BCF-91), and a link to the Board tab (`#board`).
+  The card configuration line links to the SD card tab (`#card`). The
+  network links are in the Network group (WEB-86).
 - WEB-81: The table "Devices on the SCSI bus" has one row per SCSI ID the
   board answers, in ascending ID order. Columns:
   - ID;
@@ -423,14 +424,27 @@ Hence:
   CHECK CONDITION replies since power-up. Core 0 keeps these as counters
   per target, updated once per command, and publishes them with the status
   snapshot.
-- WEB-85: When CFG-110 leaves the card off the bus, a panel above the
+- WEB-85: When CFG-110 leaves the card off the bus, a note above the
   device table says "No images found on the SD card. The card is not presented
   on the SCSI bus because SD card passthrough is off.", lists the names
   looked for (CFG-110) and links to the passthrough setting (WEB-153).
-- WEB-86: Diagnostic details (chip and clock, free stack of both cores,
-  slot check counters, request counters, link addresses, the board
-  configuration's save count, BCF-6) sit in a collapsed "Details" section
-  of the Status tab.
+- WEB-86: Below the device table the Status tab has three groups, one
+  label and value per line:
+  - Hardware: chip and clock, the WiFi chip or "none", the SCA connector
+    (WEB-108b);
+  - Firmware: version and commit, uptime, the board configuration's save
+    count (BCF-6) and whether a change waits to be saved;
+  - Network: the links that serve the page (USB, WiFi) with their
+    addresses, and for a link that is off the reason in words: on the
+    RP2040 the use that holds the region of BCF-48 or the key that turns
+    the link off (WEB-25), with "after a restart" when the saved board
+    configuration gives the region to another use; the names
+    (`<host>.local`, the unique name of WEB-41), the IPv6 address, the
+    computer's address on the USB link, and the counts of HTTP requests
+    and mDNS answers.
+  A collapsed "Diagnostics" section for developers holds the free stack
+  of both cores, the slot check counters, the state generation and the
+  boot identifier (WEB-71).
 
 ## 12. Configuration: schema and model
 
@@ -443,7 +457,8 @@ Hence:
   name, label,
   one-line help, value type, unit, enumeration names, range or length,
   character set, built-in default, the device types it applies to, its
-  apply class (WEB-131) and whether it is an advanced setting. Gzipped, it
+  apply class (WEB-131) and whether it is an advanced setting (for other
+  clients; the page shows every key in its group). Gzipped, it
   is at most 8 KiB.
 - WEB-101: The SD card tab and the Board tab each work on a working copy
   held by the page: `spork.toml` and the board configuration. The
@@ -462,57 +477,89 @@ Hence:
 ## 13. Configuration: form
 
 - WEB-103: Two tabs hold the configuration, each with its own form,
-  header, save state and actions:
-  - "SD card" (`spork.toml`): Devices, Defaults for all devices, System,
-    Quirks, Initiator, Timing;
-  - "Board" (stored on this board): RAM disk, SD card passthrough,
-    Network (`[web]`, `[wifi]`), Board settings (`[board]` and the board
-    defaults of BCF-22), Import, export and reset (WEB-152).
+  save state and actions. Top to bottom each tab has a sentence saying
+  where its settings are stored, the control row (save state, "Edit as
+  text", Discard, Save and, on the SD card tab, Save and apply; WEB-130),
+  and its sub-tabs (WEB-64):
+  - "SD card": "These settings are stored on the SD card in spork.toml
+    and describe the devices and the host system." Sub-tabs: the label
+    "ID" (not a tab), then one sub-tab per SCSI ID from 0 to the board's
+    highest ID named by its number, dimmed while the ID has no device and
+    selectable to set one up; then Device defaults (WEB-105), System
+    (WEB-106), Initiator (with its USB drive keys as a group), WiFi (the
+    card's `[wifi]`, used while the board has no network) and Timing.
+    The tab alone opens the lowest ID with a device.
+  - "Board": "These settings are stored in the board's flash. They stay
+    when the SD card is changed." Sub-tabs: RAM disk (WEB-150),
+    Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
+    as a group), WiFi (WEB-154), Board settings (`[board]` and the board
+    defaults of BCF-22, grouped as in WEB-106), and Import, export, reset
+    (WEB-152).
 
-  Each tab's header says where its settings are stored; the Board tab's
-  says that board settings stay when the card is changed. Timing and the
-  advanced keys of every section are collapsed by default.
-- WEB-104: Devices holds one panel per SCSI ID from 0 to the board's
-  highest ID. The panel's header shows the ID and its state: not used,
-  configured, found by file name, RAM disk (board), whole SD card
-  (passthrough). Its fields:
+  A sub-tab whose scope has an error or a warning is marked.
+- WEB-104: Each ID sub-tab begins with a status line: the ID and its
+  state (not used, configured, found by file name, RAM disk (board),
+  whole SD card (passthrough)) and the effective device (WEB-108). Its
+  fields, in groups:
   - image source: none, one image (`image`), an ordered list (`images`),
     an image directory (`image-dir`), an SD card range (`RAW:` with start
     and end sector); an image found by its file name is shown read-only
     with an action that writes it as `image`. At the RAM disk's ID the
     image source reads "RAM disk (board configuration)" with a link to the
     RAM disk section, and the other device keys stay editable (BCF-33);
-  - device type and device preset, the preset list filtered by type;
+  - device: device type and device preset (the preset list filtered by
+    type), block size, `max-sync-speed`;
   - identity: vendor (8 characters), product (16), revision (4), serial;
-  - block size, `max-sync-speed`, quirks (WEB-110);
   - the keys of the effective device type only: eject and reinsert keys
     for removable media, audio keys for CD-ROM, capacity, early warning,
     density and volume keys for tape, geometry for disks;
-  - all other device keys under "Advanced".
-- WEB-105: "Defaults for all devices" has the fields of a device panel
-  without the image source and writes `[defaults]`.
+  - quirks (WEB-110);
+  - other: the remaining device keys.
+- WEB-105: "Device defaults" has the fields of an ID sub-tab without the
+  image source and the status line, and writes `[defaults]`.
 - WEB-106: System holds the `[system]` keys grouped as: system preset; bus
   (parity, SCSI-2, unit attention, selection latch, selection and phase
-  delays, sync speed, bus width, LUN mapping); image discovery (`scan`,
-  `dirs`); logging (`debug`, `debug-ids`); LED; USB mass storage; speed
-  grade; ROM drive.
-- WEB-107: Each field shows the effective value. A value set in the scope
-  is shown as set, with an action that removes the key; an inherited
-  value is shown as a placeholder with its source ("from preset
-  mac-plus", "built-in default", "from the file name", "board"). A value converted
-  from `bluescsi.ini` shows the original line.
-- WEB-108: The header of each device panel shows the effective device as
-  the Status tab would after an apply (type, identity, image), marked
+  delays, sync speed, bus width, LUN mapping); quirks (WEB-110); image
+  discovery (`scan`, `dirs`); logging (`debug`, `debug-ids`, hiding bus
+  free lines); LED (WEB-108a); USB mass storage; CD audio; ROM drive;
+  other (speed grade and the remaining keys).
+- WEB-107: Each field is one row: its label, followed by a colon, in a
+  column of fixed width, then the input, as wide as its kind of value
+  needs (narrow for numbers and sizes, wide for paths), its unit and its
+  source. The label's tooltip, and a small help button for touch screens,
+  give the one-line help. An unset field is empty, or shows the effective
+  value as its placeholder; when that value comes from elsewhere than the
+  built-in default, the source is named once beside the field ("from
+  preset mac-plus", "from [defaults]", "from the file name", "from the
+  board"). A value set in the scope shows as a plain value with a small
+  "×" beside it, whose tooltip says "Remove from spork.toml, use the
+  default" (on the Board tab "Remove from the board configuration, use
+  the default"); only set fields have it. An unset checkbox shows the
+  effective state dimmed, with "default" or the source beside it, so a
+  key set to false differs from an unset one. A value converted from
+  `bluescsi.ini` shows the original line.
+- WEB-108: The status line of each ID sub-tab shows the effective device
+  as the Status tab would after an apply (type, identity, image), marked
   "after apply" while the working copy differs from the loaded
   configuration.
+- WEB-108a: The status LED keys `invert-status-led` and
+  `disable-status-led` are one choice of three: normal, inverted, off.
+  Choosing one writes the keys whose inherited value differs from the
+  choice and removes the others; "×" removes both.
+- WEB-108b: The status JSON says whether the board has an SCA connector
+  (`board.sca`): the firmware takes it from the board model (the
+  BlueSCSI v2 Desktop 50-pin board has none), the web simulator from its
+  `--sca` option. The SCA LED key (`sca-model-led-enable`) is shown only
+  on a board with an SCA connector.
 - WEB-110: Quirks:
-  - In `[system]` the profiles of SCF-20 are groups of checkboxes, one per
-    quirk. Ticking a profile writes the profile name; unticking one quirk
+  - The quirks form a grid: one row per profile of SCF-20, its name in
+    the first column, its quirks in aligned columns after it.
+  - In `[system]` each quirk is a checkbox. Ticking a profile writes the profile name; unticking one quirk
     of a profile writes `-quirk`. Status-format and sense-format quirks
     are one choice each (SCF-23).
   - In `[defaults]` and each device the quirks are three-state: inherited,
     added, removed. Bus quirks (SCF-22) are shown disabled with the reason.
-  - Each device panel shows its effective quirk set (SCF-25).
+  - Each ID sub-tab shows its effective quirk set (SCF-25).
   - The page writes the shortest `quirks` array that gives the chosen set.
 - WEB-111: Passwords (`[wifi] password`, `[web] password` of the board,
   `[wifi] password` of `spork.toml`, `WiFiPassword` of `bluescsi.ini`) are
@@ -722,7 +769,7 @@ Hence:
   uses each one now. Configuration, log and `.ori` files, hidden and
   system files are left out. Listing runs on core 0 in pieces between
   SCSI commands and is paged at 128 entries per response.
-- WEB-161: The image picker of a device panel lists the files that fit the
+- WEB-161: The image picker of an ID sub-tab lists the files that fit the
   device type, with a "show all" switch, their size, and a mark on files
   another ID uses. Picking writes `image`; the list picker writes
   `images` in the chosen order; the directory picker writes `image-dir`.
@@ -731,18 +778,18 @@ Hence:
   runs between SCSI commands in pieces of at most 5 ms and shows
   "counting…" until it is done; it is kept for later picks, lowered by
   each blank image and counted again after a card change or a save.
-- WEB-162: A device panel notes when a file name on the card assigns an
+- WEB-162: An ID sub-tab notes when a file name on the card assigns an
   image to its ID by discovery ("HD3_512.hda is used for ID 3 by its
   name") and when a picked file's name implies another ID, type or block
   size.
 - WEB-163: Create blank image, from the picker: file name and size with
-  unit, the name preset from the panel's type, ID and block size and
+  unit, the name preset from the sub-tab's type, ID and block size and
   what a typed name implies shown beside it (WEB-162). The firmware creates the file by CFG-100 and CFG-101 rules (zero
   filled, contiguous where possible, refused when the file exists, the
   name has 5 characters or fewer, or the card lacks the space), writing
   between SCSI commands in pieces of at most 5 ms of card time (WEB-3).
   Progress reaches the page through WEB-70; Cancel stops the creation and
-  removes the partial file. The new file is offered for the panel's ID.
+  removes the partial file. The new file is offered for the sub-tab's ID.
 
 ## 20. Later
 
