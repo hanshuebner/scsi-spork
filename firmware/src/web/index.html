@@ -4,16 +4,48 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>scsi-spork</title>
+<script id="palette-early">try { document.documentElement.dataset.palette = localStorage.getItem("spork-palette") || "workstation"; } catch (e) { document.documentElement.dataset.palette = "workstation"; }</script>
 <style>
-:root {
-  --bg: #f7f6f3; --ink: #1d1d1b; --muted: #6b6a66; --field: #ffffff;
-  --line: #dcdad4; --accent: #b4441f; --ok: #2f7d32; --warn: #b26a00; --bad: #b3261e;
-  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --labw: 13em;
-}
+/* Colour palettes (WEB-63b): Workstation is the default; the choice is
+   kept in the browser. Each palette has a light and a dark variant. */
+:root { --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; --labw: 13em; --sheetpad: 28px;
+  --page:#aeb6bf; --sheet:#f3f4f6; --band:#5d7590; --strip:#e3e8ee; --bandink:#fff; --tabink:#fff;
+  --bg:#f3f4f6; --ink:#1b2430; --muted:#5a6574; --field:#fff; --line:#c3cbd5;
+  --accent:#00807f; --ok:#2e7d32; --warn:#a86400; --bad:#b3261e; }
+:root[data-palette=platinum] { --page:#bbbbbb; --sheet:#eeeeee; --band:#dddddd; --strip:#e4e4e4; --bandink:#000; --tabink:#111;
+  --bg:#eeeeee; --ink:#111; --muted:#555; --field:#fff; --line:#999;
+  --accent:#3e3e9e; --ok:#1d6b1d; --warn:#9a5c00; --bad:#b01818; }
+:root[data-palette=beige] { --page:#d6cfbe; --sheet:#fbf8f1; --band:#c9c0aa; --strip:#efe9dc; --bandink:#2a2722; --tabink:#2a2722;
+  --bg:#fbf8f1; --ink:#2a2722; --muted:#6e675a; --field:#fff; --line:#cfc6b2;
+  --accent:#1f5fa8; --ok:#2e7d32; --warn:#b06a00; --bad:#b3261e; }
+:root[data-palette=cube] { --page:#2b2b2b; --sheet:#f0f0f0; --band:#1a1a1a; --strip:#e2e2e2; --bandink:#f0f0f0; --tabink:#f0f0f0;
+  --bg:#f0f0f0; --ink:#141414; --muted:#5c5c5c; --field:#fff; --line:#c4c4c4;
+  --accent:#c8281e; --ok:#2e7d32; --warn:#a86400; --bad:#b3261e; }
+:root[data-palette=amber] { --page:#e9e2d3; --sheet:#fffaf0; --band:#2b2a26; --strip:#f5eedf; --bandink:#ffb000; --tabink:#ffb000;
+  --bg:#fffaf0; --ink:#2a2418; --muted:#6e6350; --field:#fff; --line:#d9ceb6;
+  --accent:#b86e00; --ok:#2e7d32; --warn:#a86400; --bad:#b3261e; }
+:root[data-palette=green] { --page:#e2ece2; --sheet:#f8fdf8; --band:#1f2620; --strip:#eaf4ea; --bandink:#4df07a; --tabink:#4df07a;
+  --bg:#f8fdf8; --ink:#1a241c; --muted:#5a6a5d; --field:#fff; --line:#c5d8c7;
+  --accent:#16803a; --ok:#2e7d32; --warn:#a86400; --bad:#b3261e; }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161615; --ink: #ecebe7; --muted: #9b9a95; --field: #1f1f1d;
-    --line: #34332f; --accent: #e07a52; --ok: #6cc070; --warn: #e0a040; --bad: #ef6b60; }
+  :root { --page:#10151b; --sheet:#1b222b; --band:#34485e; --strip:#222b36; --bandink:#e8eef5; --tabink:#e8eef5;
+    --bg:#1b222b; --ink:#e3e9f0; --muted:#97a3b2; --field:#151b22; --line:#33404e;
+    --accent:#3cc6c4; --ok:#78c27c; --warn:#e0a040; --bad:#ef6b60; }
+  :root[data-palette=platinum] { --page:#1a1a1e; --sheet:#2a2a30; --band:#3a3a42; --strip:#323238; --bandink:#eee; --tabink:#eee;
+    --bg:#2a2a30; --ink:#eee; --muted:#a8a8b0; --field:#202024; --line:#55555e;
+    --accent:#9b9bff; --ok:#7bd17b; --warn:#e8b04a; --bad:#ff7a70; }
+  :root[data-palette=beige] { --page:#16140f; --sheet:#24211b; --band:#332e25; --strip:#2b2720; --bandink:#ece6d8; --tabink:#ece6d8;
+    --bg:#24211b; --ink:#ece6d8; --muted:#a69d8a; --field:#1c1a15; --line:#463f33;
+    --accent:#6fa8ec; --ok:#78c27c; --warn:#e0a040; --bad:#ef6b60; }
+  :root[data-palette=cube] { --page:#000; --sheet:#1b1b1b; --band:#0d0d0d; --strip:#242424; --bandink:#eee; --tabink:#eee;
+    --bg:#1b1b1b; --ink:#ececec; --muted:#9a9a9a; --field:#121212; --line:#363636;
+    --accent:#ff6a4d; --ok:#78c27c; --warn:#e0a040; --bad:#ff7a70; }
+  :root[data-palette=amber] { --page:#0b0a08; --sheet:#161410; --band:#0b0a08; --strip:#1e1b15; --bandink:#ffb000; --tabink:#ffb000;
+    --bg:#161410; --ink:#ffcf70; --muted:#b08a45; --field:#0f0e0b; --line:#3a3222;
+    --accent:#ffb000; --ok:#9be36b; --warn:#ffd24a; --bad:#ff6a4d; }
+  :root[data-palette=green] { --page:#060a07; --sheet:#0f1611; --band:#060a07; --strip:#152018; --bandink:#4df07a; --tabink:#4df07a;
+    --bg:#0f1611; --ink:#8ff5a6; --muted:#4f9a62; --field:#0a100b; --line:#1f3324;
+    --accent:#4df07a; --ok:#b6f56b; --warn:#f0d24a; --bad:#ff6a4d; }
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -148,6 +180,47 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
   table.rows td { display: grid; grid-template-columns: 6.5em minmax(0, 1fr); gap: 8px; border: 0; padding: 3px 0; }
   table.rows td::before { content: attr(data-l); color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
 }
+/* The sheet: header band, one content sheet, toolbar strip (WEB-63a). */
+/* Header and main tabs: a tinted band; the active tab joins the sheet. */
+.top { background: var(--band); border-bottom: 0; }
+header h1, header #conn { color: var(--bandink); }
+header .sub { color: color-mix(in srgb, var(--bandink) 72%, var(--band)); }
+#palette { font: inherit; font-size: 12px; color: var(--bandink); background: transparent;
+  border: 1px solid color-mix(in srgb, var(--bandink) 35%, transparent); border-radius: 4px; padding: 1px 4px; }
+#palette option { color: initial; background: initial; }
+nav.tabs { gap: 4px; padding-top: 2px; }
+nav.tabs a { border-bottom: 0; margin-bottom: 0; border-radius: 7px 7px 0 0; color: var(--tabink); opacity: .7; padding: 9px 6px 10px; }
+nav.tabs a:hover { opacity: 1; background: color-mix(in srgb, var(--sheet) 40%, transparent); }
+nav.tabs a.on { opacity: 1; color: var(--ink); background: var(--sheet); box-shadow: inset 0 3px 0 var(--accent); }
+/* The sheet: one continuous surface under the tabs, full height. */
+main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: calc(100vh - 82px);
+  box-shadow: 0 0 0 1px var(--line); max-width: 1060px; }
+#notice { margin: 16px 0 0; }
+#status { padding-top: 22px; }
+/* Toolbar strip at the top of the sheet: control row, then sub-tabs. */
+#board-tab.on, #card-tab.on, #log.on { display: flex; flex-direction: column; }
+#board-tab > .ctl, #card-tab > .ctl { order: -2; }
+#board-tab > .subtabs, #card-tab > .subtabs { order: -1; }
+.ctl, .subtabs { background: var(--strip); margin-left: calc(-1 * var(--sheetpad)); margin-right: calc(-1 * var(--sheetpad));
+  padding-left: calc(var(--sheetpad) - 10px); padding-right: var(--sheetpad); }
+.ctl { margin-top: 0; margin-bottom: 0; padding-top: 10px; padding-bottom: 4px; padding-left: var(--sheetpad); }
+.ctl:has(+ .subtabs[hidden]) { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
+.subtabs { margin-bottom: 0; padding-top: 2px; }
+#log > .subtabs { padding-top: 8px; margin-bottom: 14px; }
+.subtabs .lbl { padding-left: 10px; }
+.lead { margin: 16px 0 14px; font-size: 14px; }
+#bResult:not(:empty), #cResult:not(:empty) { margin-top: 12px; }
+#bForm, #cForm, #bTextView, #cTextView { padding-top: 6px; }
+/* Section headings: sentence case, bold, with the line under them. */
+.grp { margin: 0 0 30px; }
+.grp > h2, .grp > h3, .grp > summary { text-transform: none; letter-spacing: 0; color: var(--ink);
+  font-size: 17px; font-weight: 650; padding-bottom: 6px; margin: 0 0 12px; }
+.devline { font-size: 17px; margin: 4px 0 20px; }
+@media (max-width: 700px) {
+  :root { --sheetpad: 16px; }
+  main { box-shadow: none; min-height: calc(100vh - 100px); }
+  nav.tabs { gap: 2px; }
+}
 </style>
 </head>
 <body>
@@ -156,6 +229,11 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
     <h1>scsi<span>-</span>spork</h1>
     <div class="sub" id="hdr"></div>
     <div id="conn">connecting…</div>
+    <select id="palette" aria-label="Colours" title="Colours of this page, kept in this browser">
+      <option value="workstation">Workstation</option><option value="platinum">Platinum</option>
+      <option value="beige">Beige box</option><option value="cube">Black cube</option>
+      <option value="amber">Amber</option><option value="green">Green</option>
+    </select>
   </header>
   <nav class="tabs">
     <a href="#status" data-tab="status">Status</a>
@@ -1859,6 +1937,17 @@ function start() {
   timers();
 }
 
+// ---- Colour palette (WEB-63b): a choice of this browser ----
+function paletteChoice() {
+  const root = document.documentElement, sel = document.getElementById("palette");
+  sel.value = root.dataset.palette;
+  if (!sel.value) sel.value = root.dataset.palette = "workstation";
+  sel.addEventListener("change", () => {
+    root.dataset.palette = sel.value;
+    try { localStorage.setItem("spork-palette", sel.value); } catch (e) { /* storage blocked */ }
+  });
+}
+
 if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
@@ -1866,6 +1955,7 @@ if (typeof module === "object" && module.exports) {
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport};
 } else {
+  paletteChoice();
   start();
 }
 </script>

@@ -312,6 +312,14 @@ Hence:
 - WEB-63a: The content is grouped by headings and horizontal lines; the
   page draws no boxed panels. A collapsed section has a reason of its
   own: the page has one, "Diagnostics" of the Status tab (WEB-86).
+  The header line and the tab bar form a coloured band; the selected tab
+  joins one continuous sheet that holds the content; the control row and
+  the sub-tabs form a tinted strip at the top of the sheet.
+- WEB-63b: Colour palettes: Workstation (the default), Platinum, Beige
+  box, Black cube, Amber and Green, each in a light and a dark variant
+  that follows the system's colour scheme. A selector in the header line
+  chooses the palette; the browser keeps the choice, so it applies to this
+  page only and needs no board configuration.
 - WEB-64: Sub-tabs: a tab whose content has views of its own (Log,
   WEB-65; Board and SD card, WEB-103) shows them as a row of tabs in the
   tab bar's style, smaller, at the top of its content; only the selected
