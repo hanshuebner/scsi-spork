@@ -178,7 +178,7 @@ test("web_107_field_rows", () => {
   assert.match(inh, /placeholder="1024"/);
   assert.strictEqual(inh.split("from the file name").length, 2);
   assert.doesNotMatch(inh, /class="clr"/);
-  assert.match(inh, /<label for="[^"]+" title="Logical block size">Block size<\/label>/);
+  assert.match(inh, /<div class="lab" title="Logical block size"><label for="[^"]+">Block size<\/label>/);
   // Built-in default: placeholder only, no note.
   const def = page.fieldHtml(f, {v: null, e: "512", src: "default"}, opt);
   assert.match(def, /placeholder="512"/);
@@ -245,7 +245,7 @@ test("web_100_web_150_board_form_from_schema", () => {
   assert.match(html, /value="0">0 \(used by the SD card\)/);
   // Passwords are write-only (WEB-111): their state and actions, no value.
   const pw = html.slice(html.indexOf('data-k="web.password"'));
-  assert.match(text(pw.slice(0, 900)), /Web password\? setchange×/);
+  assert.match(text(pw.slice(0, 900)), /Web password setchange×/);
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
   const editing = page.renderBoardForm(schema, Object.assign({}, b, {editing: {"web.password": true}, secrets: {"web.password": "typed"}}), null);
   assert.match(editing, /type="password" class="w-m" id="f-bweb-password" data-f="web.password" value="typed"/);
@@ -470,7 +470,7 @@ test("web_111_card_passwords_write_only", () => {
   c.model.set.push(["wifi", "password", '"[set]"', 30]);
   const html = page.renderCardForm(schema, c, null);
   const pw = html.slice(html.indexOf('data-k="wifi.password"'));
-  assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase\? setchange×/);
+  assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase setchange×/);
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
 });
 

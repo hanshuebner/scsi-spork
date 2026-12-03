@@ -534,8 +534,9 @@ Hence:
 - WEB-107: Each field is one row: its label, followed by a colon, in a
   column of fixed width, then the input, as wide as its kind of value
   needs (narrow for numbers and sizes, wide for paths), its unit and its
-  source. The label's tooltip, and a small help button for touch screens,
-  give the one-line help. An unset field is empty, or shows the effective
+  source. The one-line help is the tooltip of the label and the input;
+  on touch screens it shows below the field while the field has the
+  focus. An unset field is empty, or shows the effective
   value as its placeholder; when that value comes from elsewhere than the
   built-in default, the source is named once beside the field ("from
   preset mac-plus", "from [defaults]", "from the file name", "from the

@@ -133,13 +133,10 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 .fld { display: grid; grid-template-columns: var(--labw) minmax(0, 1fr); column-gap: 12px; align-items: baseline; padding: 3px 0; }
 .fld .lab { display: flex; gap: 4px; align-items: baseline; font-size: 14px; }
 .fld .lab label::after { content: ":"; }
-.fld .lab label[title] { cursor: help; }
-.hq { border: 1px solid var(--line); border-radius: 50%; width: 15px; height: 15px; padding: 0; font-size: 10px; line-height: 13px;
-  color: var(--muted); background: none; flex: none; }
 .fld .in { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; min-width: 0; }
 .fld .help, .fld .fmsg { grid-column: 2; font-size: 12.5px; }
 .fld .help { display: none; color: var(--muted); }
-.fld.showhelp .help { display: block; }
+@media (hover: none) { .fld:focus-within .help { display: block; } }
 .fld input[type=text], .fld input[type=password], .fld select { font: inherit; font-size: 14px; max-width: 100%;
   padding: 3px 7px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); }
 .w-n { width: 7.5em; } .w-s { width: 9.5em; } .w-m { width: 14em; } .w-l { width: 28em; }
@@ -599,12 +596,15 @@ function srcNote(m) {
 // Input width by the kind of value (WEB-107).
 const WIDTH = {int: "n", id: "n", dur: "n", sync: "n", size: "n", boolauto: "n", nums: "s", ip: "m", mac: "m", host: "m", ext: "m", path: "l", paths: "l"};
 const width = (f) => f.ty === "str" ? (f.max <= 4 ? "n" : f.max <= 8 ? "s" : f.max <= 16 ? "m" : "l") : WIDTH[f.ty] || "m";
-// One field row: label with its help, input, unit, source or "×", messages.
+// One field row: label, input, unit, source or "×", messages. The help
+// is the tooltip of label and input; on touch screens it shows below the
+// field while the field has the focus.
 function fieldRow(id, label, help, input, opt) {
   const o = opt || {};
+  const tip = help ? ` title="${esc(help)}"` : "";
   return `<div class="fld${o.cls || ""}"${o.k ? ` data-k="${esc(o.k)}"` : ""}>
-    <div class="lab"><label${id ? ` for="${id}"` : ""}${help ? ` title="${esc(help)}"` : ""}>${esc(label)}</label>${help ? '<button type="button" class="hq" data-help tabindex="-1" aria-label="Help">?</button>' : ""}</div>
-    <div class="in">${input}</div>${help ? `<div class="help">${esc(help)}</div>` : ""}<div class="fmsg">${o.msgs || ""}</div></div>`;
+    <div class="lab"${tip}><label${id ? ` for="${id}"` : ""}>${esc(label)}</label></div>
+    <div class="in"${tip}>${input}</div>${help ? `<div class="help">${esc(help)}</div>` : ""}<div class="fmsg">${o.msgs || ""}</div></div>`;
 }
 const clearBtn = (attr, title) => `<button type="button" class="clr" ${attr} title="${esc(title)}">×</button>`;
 function fieldHtml(f, m, opt) {
@@ -1926,7 +1926,6 @@ function start() {
   $("logText").addEventListener("scroll", logScrolled);
   $("logEnd").onclick = () => { const pre = $("logText"); pre.scrollTop = pre.scrollHeight; logFollow = true; $("logEnd").hidden = true; };
   // The help button of a field shows its help text (WEB-107).
-  document.addEventListener("click", (e) => { if (e.target.dataset && e.target.dataset.help != null) e.target.closest(".fld").classList.toggle("showhelp"); });
   cardEvents();
   pickerEvents();
   boardEvents();
