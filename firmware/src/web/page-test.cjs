@@ -393,8 +393,12 @@ test("web_110_quirks", () => {
   const dev = page.quirkEditor(schema, "device.3", '["-apple-cd-audio", "vms"]', ["apple-identity"], false);
   assert.match(dev, /data-quirk="apple-cd-audio">[^]*?<option value="remove" selected>/);
   assert.match(dev, /data-quirk="inquiry-254">[^]*?<option value="add" selected>/);
-  // Bus quirks are disabled with the reason in a device scope.
-  assert.match(dev, /title="acts on the bus: only in \[system\]">xebec-selection\s*<select data-quirk="xebec-selection" disabled>/);
+  // A bus quirk shows System's value with a link there.
+  assert.match(dev, /xebec-selection\s*<span class="qbus">off · bus-wide, set in <a href="#card\/system">System<\/a>/);
+  // The inherited state names its level and value.
+  assert.match(dev, /data-quirk="apple-identity"><option value="" selected>as System \(on\)/);
+  const dev2 = page.quirkEditor(schema, "device.3", null, ["omti-sense"], false, {sys: [], defaults: '["omti-sense"]'});
+  assert.match(dev2, /data-quirk="omti-sense"><option value="" selected>as defaults \(on\)/);
 });
 
 test("web_140_bluescsi_ini_read_only", () => {

@@ -566,8 +566,12 @@ Hence:
   - In `[system]` each quirk is a checkbox. Ticking a profile writes the profile name; unticking one quirk
     of a profile writes `-quirk`. Status-format and sense-format quirks
     are one choice each (SCF-23).
-  - In `[defaults]` and each device the quirks are three-state: inherited,
-    added, removed. Bus quirks (SCF-22) are shown disabled with the reason.
+  - In `[defaults]` and each device the quirks are three-state: as the
+    level above, on, off. The first state names the level it takes the
+    value from and that value ("as System (on)", "as defaults (off)").
+    Bus quirks (SCF-22) show the System value as text, "bus-wide, set in
+    System", with a link to the System sub-tab.
+  - The Quirks heading's tooltip explains the three levels.
   - Each ID sub-tab shows its effective quirk set (SCF-25).
   - The page writes the shortest `quirks` array that gives the chosen set.
 - WEB-111: Passwords (`[wifi] password`, `[web] password` of the board,

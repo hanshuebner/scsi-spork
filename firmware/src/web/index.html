@@ -157,6 +157,7 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 .qrow > b { font-weight: 600; font-size: 14px; }
 .qrow .q { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: 13.5px; }
 .quirks .q:has(select) { flex-direction: column; gap: 1px; }
+.qbus { font-size: 12.5px; color: var(--muted); }
 .qrow .q select { font: inherit; font-size: 13px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); }
 .editor { display: grid; grid-template-columns: max-content minmax(0, 1fr); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .editor pre { margin: 0; padding: 12px 6px 12px 10px; text-align: right; color: var(--muted);
@@ -644,7 +645,10 @@ function fieldHtml(f, m, opt) {
     {k: key, msgs, cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
 }
 // A group of a sub-tab: a heading over a line (WEB-63a).
-const group = (title, body) => body ? `<div class="grp">${title ? `<h3>${esc(title)}</h3>` : ""}${body}</div>` : "";
+const group = (title, body, tip) => body ? `<div class="grp">${title ? `<h3${tip ? ` title="${esc(tip)}"` : ""}>${esc(title)}</h3>` : ""}${body}</div>` : "";
+// The levels a quirk is set on (WEB-110).
+const QUIRK_TIP = "Quirks are set on three levels: System for the whole bus, Device defaults for every device, " +
+  "and each ID, which overrides the levels above. \"as System\" or \"as defaults\" takes the value from there.";
 // The status LED as one choice of three (WEB-108a): `inv` and `dis` are
 // the models of invert-status-led and disable-status-led in table `t`.
 const ledOn = (m) => !!m && (m.v != null ? plain(m.v) : plain(m.e)) === "true";
@@ -691,7 +695,7 @@ const sysGroup = (f) => f.g === "speed" || f.g === "misc" ? "other" : f.g;
 // choice, `quirks` the quirk grid; the SCA LED only on SCA boards (WEB-108b).
 function systemGroups(fs, one, led, quirks, sca) {
   return SYSTEM_GROUPS.map(([g, title]) => {
-    if (g === "quirks") return group(title, quirks || "");
+    if (g === "quirks") return group(title, quirks || "", QUIRK_TIP);
     const mine = fs.filter((f) => sysGroup(f) === g && f.k !== "quirks"
       && !(g === "led" && (f.k === "invert-status-led" || f.k === "disable-status-led"))
       && !(f.k === "sca-model-led-enable" && !sca));
@@ -1416,24 +1420,47 @@ function scopeModel(model, table, eff, presetName) {
 const deviceFields = (schema) => schema.fields.filter((f) => f.t === "device");
 // Which device fields an ID shows for its effective type (WEB-104).
 const fitsType = (f, type) => !f.dev || f.dev.includes(type);
-// Quirk grid (WEB-110): a row per profile, its quirks in aligned columns;
-// three states per quirk in a device scope.
-function quirkEditor(schema, scope, setValue, effective, isSystem) {
-  const names = (setValue ? JSON.parse(setValue.replace(/'/g, '"')) : []);
-  const added = new Set(names.filter((n) => n[0] !== "-")), removed = new Set(names.filter((n) => n[0] === "-").map((n) => n.slice(1)));
+// Quirk grid (WEB-110): a row per profile, its quirks in aligned columns.
+// In [system] a checkbox per quirk. In [defaults] and a device three
+// states: as the level above (named with its value), on, off; a bus quirk
+// shows the System value with a link there. `up` is the level above:
+// {sys: System's quirk set, defaults: the [defaults] quirks value or null}.
+function quirkEditor(schema, scope, setValue, effective, isSystem, up) {
   const prof = Object.fromEntries(schema.profiles);
   const expand = (s) => [...s].flatMap((n) => prof[n] || [n]);
-  const on = new Set(expand(added)), off = new Set(expand(removed));
+  const split = (v) => {
+    const names = v ? JSON.parse(v.replace(/'/g, '"')) : [];
+    return {on: new Set(expand(names.filter((n) => n[0] !== "-"))), off: new Set(expand(names.filter((n) => n[0] === "-").map((n) => n.slice(1))))};
+  };
+  const {on, off} = split(setValue);
   const eff = new Set(expand(effective || []));
+  const sys = new Set(expand((up && up.sys) || []));
+  const dflt = split(up && up.defaults);
   const rows = schema.profiles.map(([p, qs]) => `<div class="qrow"><b>${esc(p)}</b>` + qs.map((q) => {
-    const bus = schema.bus.includes(q);
     if (isSystem) return `<label class="q chk"><input type="checkbox" data-quirk="${esc(q)}"${eff.has(q) ? " checked" : ""}> ${esc(q)}</label>`;
+    if (schema.bus.includes(q)) return `<span class="q" title="Acts on the bus before a device is selected, so it is set for the whole bus">${esc(q)}
+      <span class="qbus">${sys.has(q) ? "on" : "off"} · bus-wide, set in <a href="#card/system">System</a></span></span>`;
     const st = on.has(q) ? "add" : off.has(q) ? "remove" : "";
-    return `<label class="q" title="${bus ? "acts on the bus: only in [system]" : ""}">${esc(q)}
-      <select data-quirk="${esc(q)}"${bus ? " disabled" : ""}><option value=""${st ? "" : " selected"}>inherited (${eff.has(q) ? "on" : "off"})</option>
+    const from = dflt.on.has(q) || dflt.off.has(q) ? "defaults" : "System";
+    return `<label class="q">${esc(q)}
+      <select data-quirk="${esc(q)}"><option value=""${st ? "" : " selected"}>as ${from} (${eff.has(q) ? "on" : "off"})</option>
       <option value="add"${st === "add" ? " selected" : ""}>on</option><option value="remove"${st === "remove" ? " selected" : ""}>off</option></select></label>`;
   }).join("") + "</div>").join("");
   return `<div class="quirks" data-scope="${esc(scope)}"><p class="note">Effective: ${esc([...eff].join(", ") || "none")}</p>${rows}</div>`;
+}
+// The quirk set of [defaults]: System's set with its own changes.
+function defaultsEffective(schema, dm, sys) {
+  const prof = Object.fromEntries(schema.profiles);
+  const names = dm.quirks && dm.quirks.v ? JSON.parse(dm.quirks.v.replace(/'/g, '"')) : [];
+  const out = new Set(sys.flatMap((n) => prof[n] || [n]));
+  for (const n of names) for (const q of prof[n.replace(/^-/, "")] || [n.replace(/^-/, "")]) n[0] === "-" ? out.delete(q) : out.add(q);
+  return [...out];
+}
+// System's quirk set: its own value, or the built-in set.
+const SYSTEM_QUIRKS = ["apple-identity", "apple-mode-page", "apple-cd-audio", "apple-image-check"];
+function systemQuirks(c) {
+  const sm = scopeModel(c.model, "system", c.model.system, c.model.preset);
+  return sm.quirks ? JSON.parse(plain(JSON.stringify(sm.quirks.e)) || "[]") : SYSTEM_QUIRKS;
 }
 // The shortest quirks array for a chosen set (WEB-110): whole profiles by
 // name, the rest by quirk.
@@ -1446,7 +1473,8 @@ function quirkArray(schema, chosen) {
 const DEVICE_GROUPS = [["type", "Device"], ["identity", "Identity"], ["removable", "Removable medium"], ["cdrom", "CD-ROM"],
   ["tape", "Tape"], ["geometry", "Geometry"], ["quirks", "Quirks"], ["advanced", "Other"]];
 function deviceGroups(fs, one, quirks) {
-  return DEVICE_GROUPS.map(([g, title]) => group(title, g === "quirks" ? quirks : fs.filter((f) => f.g === g).map(one).join(""))).join("");
+  return DEVICE_GROUPS.map(([g, title]) => g === "quirks" ? group(title, quirks, QUIRK_TIP)
+    : group(title, fs.filter((f) => f.g === g).map(one).join(""))).join("");
 }
 // One ID's sub-tab: its status line (WEB-108), then its groups.
 function devicePanel(schema, c, d, ids, dirty) {
@@ -1466,7 +1494,8 @@ function devicePanel(schema, c, d, ids, dirty) {
   const head = `<b>ID ${d.id}</b> · ${esc(STATE_WORDS[d.state] || d.state)}${d.state === "unused" ? '<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
     : ` · ${esc(DEVICE_WORDS[d.type] || d.type)}, <span class="mono inq">${reports}</span>${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
   return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${group("Image", image)}` +
-    deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false)) + "</div>";
+    deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false,
+      {sys: systemQuirks(c), defaults: (scopeModel(c.model, "defaults", [], "").quirks || {}).v})) + "</div>";
 }
 // The SD card tab's sub-tabs (WEB-103): "ID", one per ID, then the tables.
 const CARD_SUBS = [["defaults", "Device defaults"], ["system", "System"], ["initiator", "Initiator"], ["wifi", "WiFi"], ["timing", "Timing"]];
@@ -1500,13 +1529,14 @@ function renderCardForm(schema, c, status, sub) {
     const dm = scopeModel(c.model, "defaults", [], "");
     const dfs = deviceFields(schema).filter((f) => f.g !== "image" && f.k !== "quirks").map((f) => Object.assign({}, f, {t: "defaults"}));
     html.push(titled("defaults", (sub ? "" : "<h2>Device defaults</h2>") + '<p class="lead">Settings for every device; an ID\'s own settings override them.</p>' +
-      deviceGroups(dfs, one(dm), quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, [], false))));
+      deviceGroups(dfs, one(dm), quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, defaultsEffective(schema, dm, systemQuirks(c)), false,
+        {sys: systemQuirks(c), defaults: null}))));
   }
   // System (WEB-106) with its quirks (WEB-110) and LED (WEB-108a).
   if (want("system")) {
     const sm = scopeModel(c.model, "system", c.model.system, c.model.preset);
     const sfs = schema.fields.filter((f) => f.t === "system" && f.s !== "b");
-    const sysQuirks = sm.quirks ? JSON.parse(plain(JSON.stringify(sm.quirks.e)) || "[]") : ["apple-identity", "apple-mode-page", "apple-cd-audio", "apple-image-check"];
+    const sysQuirks = systemQuirks(c);
     const led = ledHtml("system", sm["invert-status-led"], sm["disable-status-led"], opt);
     html.push(titled("system", (sub ? "" : "<h2>System</h2>") + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
       !!(status && status.board && status.board.sca))));
