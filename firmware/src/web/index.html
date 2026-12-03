@@ -734,24 +734,26 @@ function fieldHtml(f, m, opt) {
     input = checks.map((v, i) => `<label class="chk"><input type="checkbox"${i ? "" : ` id="${id}"`} data-nums="${esc(key)}" value="${esc(v)}"${keep}${on.has(v) ? " checked" : ""}${dis}> ${esc(names[i])}</label>`).join(" ");
   } else if (f.ty === "name" || f.ty === "id") {
     // A select of the list (WEB-107b); names match without regard to case.
-    // An unset ID shows the effective ID, or the proposed one (WEB-150).
+    // Unset, it shows the effective value, an unset ID the proposed one
+    // (WEB-150); "none" stands for no value at all.
     const names = f.ty === "id" ? [...Array(opt.ids).keys()].map(String) : (opt.lists[f.n] || []).slice();
-    let cur = set ? plain(m.v) : "";
+    let cur = set ? plain(m.v) : eff !== "" ? eff : f.ty === "id" && opt.propose != null ? String(opt.propose) : "";
     const same = names.find((n) => n.toLowerCase() === cur.toLowerCase());
     if (same) cur = same;
-    const pick = f.ty === "id" && !set ? (eff !== "" ? eff : opt.propose != null ? String(opt.propose) : "") : "";
     const marks = opt.marks || {};
     if (cur && !names.includes(cur)) names.unshift(cur);
-    input = `<select id="${id}"${df}${dis}>${set || pick ? "" : `<option value="">${esc(eff)}</option>`}` +
-      names.map((n) => option(n, n + (marks[n] ? " (" + marks[n] + ")" : ""), n === (cur || pick))).join("") + "</select>";
+    // Device types in words; each option's value stays the TOML value.
+    const words = f.n === "type" || f.n === "ramdisk-type" ? DEVICE_WORDS : {};
+    input = `<select id="${id}"${df}${dis}>${cur ? "" : option("", "none", true)}` +
+      names.map((n) => option(n, (words[n] || n) + (marks[n] ? " (" + marks[n] + ")" : ""), n === cur)).join("") + "</select>";
   } else if ((f.ty === "int" && f.n && opt.lists[f.n]) || f.ty === "boolauto") {
-    // Numbers with names, and on, off or auto, as a select (WEB-107b).
+    // Numbers with names, and on, off or auto, as a select (WEB-107b);
+    // unset, it shows the effective value.
     const vals = f.ty === "boolauto" ? [["auto", "auto"], ["true", "on"], ["false", "off"]]
       : opt.lists[f.n].map((n, i) => [String((f.min || 0) + i), n]);
-    const cur = set ? plain(m.v) : "";
+    const cur = set ? plain(m.v) : eff;
     if (cur && !vals.some(([v]) => v === cur)) vals.unshift([cur, cur]);
-    const effName = (vals.find(([v]) => v === eff) || [eff, eff])[1];
-    input = `<select id="${id}"${df}${dis}>${set ? "" : `<option value="">${esc(effName)}</option>`}` +
+    input = `<select id="${id}"${df}${dis}>${cur ? "" : option("", "none", true)}` +
       vals.map(([v, n]) => option(v, n, v === cur)).join("") + "</select>";
   } else {
     input = `<input type="text" class="w-${width(f)}" id="${id}"${df} value="${esc(set ? shown(f, m.v) : "")}" placeholder="${esc(set ? "" : eff)}" autocomplete="off" spellcheck="false"${dis}>`;

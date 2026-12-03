@@ -548,9 +548,19 @@ test("web_107b_enumerations_as_selects", () => {
   assert.match(sg, /<select[^>]*data-f="system\.speed-grade"/);
   assert.match(sg, /<option selected value="TurboMax">TurboMax<\/option>/);
   assert.doesNotMatch(sg, /value="turbomax"/);
-  // Bus width: numbers with names.
+  // Bus width: numbers with names; unset, the effective value is selected
+  // and listed once.
   const bw = page.fieldHtml(fld("system", "max-bus-width"), {v: null, e: "0", src: "default"}, opt);
-  assert.match(bw, /<option value="">8-bit<\/option><option value="0">8-bit<\/option><option value="1">16-bit<\/option>/);
+  assert.match(bw, /<select[^>]*><option selected value="0">8-bit<\/option><option value="1">16-bit<\/option><\/select>/);
+  assert.doesNotMatch(bw, /class="fld set"/);
+  // Device types in words, the TOML value as the option's value.
+  const ty = page.fieldHtml(Object.assign({}, fld("device", "type"), {t: "device.1"}), {v: null, e: '"fixed"', src: "defaults"}, opt);
+  assert.match(ty, /<select[^>]*><option selected value="fixed">Hard disk<\/option><option value="removable">Removable disk<\/option>/);
+  assert.strictEqual((ty.match(/Hard disk/g) || []).length, 1);
+  // No preset: one "none" entry.
+  const pr = page.fieldHtml(fld("system", "system"), {v: null, e: null, src: "default"}, opt);
+  assert.match(pr, /<select[^>]*><option selected value="">none<\/option>/);
+  assert.strictEqual((pr.match(/value=""/g) || []).length, 1);
   // On, off or auto.
   const ra = page.fieldHtml(fld("initiator", "use-read10"), {v: "true", e: "true", src: "device"}, opt);
   assert.match(ra, /<option selected value="true">on<\/option>/);

@@ -596,7 +596,13 @@ Hence:
   and numbers with names (`max-bus-width` and `[initiator] bus-width`:
   8-bit, 16-bit) as a select, `true`/`false`/`"auto"` as a select of
   auto, on and off. Speed grade names match without regard to case. A
-  list of numbers from a range of at most 8 values (`eject-buttons`:
+  select lists each value once: unset, it selects the effective value
+  and carries no change marker (WEB-107c); choosing a value sets the
+  key, "↺" removes it. A select whose key has no effective value (no
+  preset, no ID) has one entry "none". Device types read in words
+  ("Hard disk", "Removable disk", "CD-ROM drive", …), each option's
+  value being the TOML value. Quirk selects keep their own entry "as
+  System"/"as defaults" (WEB-110). A list of numbers from a range of at most 8 values (`eject-buttons`:
   "Button 1", "Button 2", the board's buttons) and a list of extension
   names show a checkbox per value; unchecking the last one removes the
   key, or writes an empty list while the inherited value is not empty.
