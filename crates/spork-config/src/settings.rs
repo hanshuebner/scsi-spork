@@ -198,6 +198,20 @@ impl DevicePreset {
             .find(|(_, p)| *p == self)
             .map_or("", |(n, _)| n)
     }
+
+    /// The device type the preset sets (CFG-045, TAP-97, TAP-100).
+    pub const fn device_type(self) -> DeviceType {
+        match self {
+            DevicePreset::St32430n => DeviceType::Fixed,
+            DevicePreset::Tdc3820
+            | DevicePreset::Tz30
+            | DevicePreset::Tzk10
+            | DevicePreset::Tlz04
+            | DevicePreset::Tz85
+            | DevicePreset::Tz86
+            | DevicePreset::Tz87 => DeviceType::Tape,
+        }
+    }
 }
 
 /// `WiFiSecurity` (CFG-020).
@@ -973,19 +987,18 @@ pub(crate) fn apply_system_preset(
 
 pub(crate) fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
     d.preset = Some(p);
+    d.device_type = Some(p.device_type());
     match p {
         DevicePreset::St32430n => {
             d.vendor.preset = Some(b"SEAGATE");
             d.product.preset = Some(b"ST32430N");
             // Version: the platform revision, which is the default identity
             // revision (CFG-050), so no preset value.
-            d.device_type = Some(DeviceType::Fixed);
             d.sector_sd_begin = 0;
             d.sector_sd_end = 4_397_055;
         }
         DevicePreset::Tdc3820 => {
             // TAP-100, TAP-101: tape, QIC-525, the Tandberg identity.
-            d.device_type = Some(DeviceType::Tape);
             d.tape_density = 0x11;
             d.vendor.preset = Some(b"TANDBERG");
             d.product.preset = Some(b" TDC 3820");
@@ -1007,16 +1020,15 @@ pub(crate) fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
     }
 }
 
-/// A DEC tape drive preset (TAP-97): tape type, vendor `DEC` with
-/// `product`, `TapeCapacityMB` and `TapeDensity`. The early-warning zone
-/// keeps its default (OQ-TAP-7).
+/// A DEC tape drive preset (TAP-97): vendor `DEC` with `product`,
+/// `TapeCapacityMB` and `TapeDensity`. The early-warning zone keeps its
+/// default (OQ-TAP-7).
 fn dec_tape(
     d: &mut DeviceSettings<'_>,
     product: Option<&'static [u8]>,
     capacity_mb: u32,
     density: u8,
 ) {
-    d.device_type = Some(DeviceType::Tape);
     if product.is_some() {
         d.vendor.preset = Some(b"DEC");
         d.product.preset = product;

@@ -102,10 +102,15 @@ pub struct Field {
     pub key: &'static str,
     pub store: Store,
     pub label: &'static str,
+    /// The label under a heading that names what the label repeats
+    /// (WEB-107a); empty for the label itself.
+    pub short: &'static str,
     pub help: &'static str,
     pub ty: Ty,
     pub unit: &'static str,
-    /// The list of names for [`Ty::Name`], [`Ty::Sync`] and [`Ty::Ext`].
+    /// The list of names for [`Ty::Name`], [`Ty::Sync`] and [`Ty::Ext`];
+    /// for [`Ty::Int`] and [`Ty::Nums`] the names of the values from
+    /// `min` to `max` (WEB-107b).
     pub list: &'static str,
     /// Range of numbers, or of lengths for strings.
     pub min: i64,
@@ -136,6 +141,7 @@ impl Field {
             key,
             store: Store::Card,
             label,
+            short: "",
             help,
             ty,
             unit: "",
@@ -149,6 +155,10 @@ impl Field {
             group,
             secret: false,
         }
+    }
+    const fn short(mut self, s: &'static str) -> Self {
+        self.short = s;
+        self
     }
     const fn unit(mut self, u: &'static str) -> Self {
         self.unit = u;
@@ -357,9 +367,10 @@ pub const FIELDS: [Field; 114] = [
         "max-bus-width",
         "bus",
         "Bus width",
-        "0: 8-bit, 1: 16-bit where the board has a wide bus",
+        "16-bit where the board has a wide bus",
         Ty::Int,
     )
+    .list("width")
     .range(0, 1)
     .def("0")
     .negotiation()
@@ -421,6 +432,7 @@ pub const FIELDS: [Field; 114] = [
         "Directories searched for image files, in order",
         Ty::Paths,
     )
+    .short("Directories")
     .range(0, 10)
     .def("[\"/\"]"),
     sys(
@@ -523,10 +535,10 @@ pub const FIELDS: [Field; 114] = [
         "speed-grade",
         "speed",
         "Speed grade",
-        "Clock of the chip: Default, A, B, C, TurboMax, AudioSPDIF, Custom",
-        Ty::Str,
+        "Clock of the chip; Custom takes the clock from the timing settings",
+        Ty::Name,
     )
-    .range(0, 16)
+    .list("speed")
     .def("\"Default\"")
     .board_default()
     .restart(),
@@ -565,6 +577,7 @@ pub const FIELDS: [Field; 114] = [
         "SCSI ID of the ROM drive",
         Ty::Id,
     )
+    .short("SCSI ID")
     .adv(),
     sys(
         "disable-i2c",
@@ -616,6 +629,7 @@ pub const FIELDS: [Field; 114] = [
         "What the host sees; default from the image name",
         Ty::Name,
     )
+    .short("Type")
     .list("type")
     .def("\"fixed\""),
     dev(
@@ -625,6 +639,7 @@ pub const FIELDS: [Field; 114] = [
         "Identity and settings of a known drive",
         Ty::Name,
     )
+    .short("Preset")
     .list("device"),
     dev("vendor", "identity", "Vendor", "INQUIRY vendor", Ty::Str).range(0, 8),
     dev("product", "identity", "Product", "INQUIRY product", Ty::Str).range(0, 16),
@@ -676,9 +691,10 @@ pub const FIELDS: [Field; 114] = [
         "eject-buttons",
         "removable",
         "Eject buttons",
-        "Buttons that eject this device",
+        "The board's buttons that eject this device",
         Ty::Nums,
     )
+    .list("buttons")
     .range(1, 2)
     .on(REMOVABLE),
     dev(
@@ -738,6 +754,7 @@ pub const FIELDS: [Field; 114] = [
         "Initial volume, both channels",
         Ty::Int,
     )
+    .short("Audio volume")
     .range(0, 255)
     .def("63")
     .on(CDROM),
@@ -758,6 +775,7 @@ pub const FIELDS: [Field; 114] = [
         "Capacity limit; 0 for none",
         Ty::Size,
     )
+    .short("Capacity")
     .unit("M")
     .range(0, U32)
     .def("0")
@@ -983,6 +1001,7 @@ pub const FIELDS: [Field; 114] = [
         "Requested bus width; setting it makes it mandatory",
         Ty::Int,
     )
+    .list("width")
     .range(0, 1),
     ini(
         "msc",
@@ -997,6 +1016,7 @@ pub const FIELDS: [Field; 114] = [
         "Wait before USB drive mode",
         Ty::Dur,
     )
+    .short("Delay")
     .unit("ms")
     .range(0, U32)
     .def("300")
@@ -1043,9 +1063,9 @@ pub const FIELDS: [Field; 114] = [
         "timing",
         "Base grade",
         "Speed grade the custom timing starts from",
-        Ty::Str,
+        Ty::Name,
     )
-    .range(0, 16)
+    .list("speed")
     .def("\"Default\"")
     .restart()
     .adv(),
@@ -1199,6 +1219,7 @@ pub const FIELDS: [Field; 114] = [
         "Needed over WiFi; empty turns the WiFi server off",
         Ty::Str,
     )
+    .short("Password")
     .range(0, 64)
     .restart()
     .secret(),
@@ -1209,6 +1230,7 @@ pub const FIELDS: [Field; 114] = [
         "Static address; empty for DHCP",
         Ty::Ip,
     )
+    .short("Address")
     .restart()
     .adv(),
     brd(
@@ -1218,6 +1240,7 @@ pub const FIELDS: [Field; 114] = [
         "With a static address",
         Ty::Ip,
     )
+    .short("Netmask")
     .restart()
     .adv(),
     brd(
@@ -1227,6 +1250,7 @@ pub const FIELDS: [Field; 114] = [
         "With a static address",
         Ty::Ip,
     )
+    .short("Gateway")
     .restart()
     .adv(),
     brd("wifi", "ssid", "Network", "WiFi network to join", Ty::Str)
@@ -1276,7 +1300,7 @@ pub const FIELDS: [Field; 114] = [
         "board",
         "export-on-change",
         "Export on change",
-        "Write spork-board.toml to the card after each save",
+        "Write a copy of the board configuration to the card after each save",
         Ty::Bool,
     )
     .def("true"),
@@ -1295,6 +1319,29 @@ const TYPE_NAMES: [&str; 10] = [
     "amiga-network",
     "printer",
 ];
+
+/// Speed grade names (PLT-041), matched without regard to case.
+pub static SPEED_GRADES: [&str; 11] = [
+    "Default",
+    "TurboMax",
+    "A",
+    "B",
+    "C",
+    "AudioSPDIF",
+    "AudioI2S",
+    "WifiRM2",
+    "Base203",
+    "Base155",
+    "Custom",
+];
+
+/// The `type` name of a device type: its first name (SCF-12).
+fn type_name(t: crate::image_name::DeviceType) -> &'static str {
+    scf::DEVICE_TYPES
+        .iter()
+        .find(|(_, d)| *d == t)
+        .map_or("", |(n, _)| n)
+}
 
 /// The quirk names of `set`.
 fn members(set: crate::quirks::QuirkSet) -> impl Iterator<Item = &'static str> {
@@ -1394,7 +1441,8 @@ pub fn field(table: &str, key: &str, board: bool) -> Option<&'static Check> {
 /// Writes the schema as JSON: `{"lists":{…},"profiles":[…],"quirks":[…],
 /// "bus":[…],"fields":[…],"timing":[…]}`. Each field is an object with
 /// `t` table, `k` key, `s` store (`c`, `b`, `bd`), `l` label, `h` help,
-/// `ty` type and, where they apply, `u` unit, `n` list name, `min`/`max`,
+/// `ty` type and, where they apply, `sl` short label, `u` unit, `n` list
+/// name, `min`/`max`,
 /// `d` default, `dev` device types, `a` apply class (`neg`, `restart`),
 /// `adv`, `sec` and `g` group.
 pub fn write_json(out: &mut dyn Write) -> fmt::Result {
@@ -1410,6 +1458,19 @@ pub fn write_json(out: &mut dyn Write) -> fmt::Result {
     )?;
     out.write_str(",\"device\":")?;
     strings(out, DevicePreset::TOML_NAMES.iter().map(|n| n.0))?;
+    out.write_str(",\"device-type\":")?;
+    strings(
+        out,
+        DevicePreset::TOML_NAMES
+            .iter()
+            .map(|n| type_name(n.1.device_type())),
+    )?;
+    out.write_str(",\"speed\":")?;
+    strings(out, SPEED_GRADES.iter().copied())?;
+    out.write_str(",\"width\":")?;
+    strings(out, ["8-bit", "16-bit"].into_iter())?;
+    out.write_str(",\"buttons\":")?;
+    strings(out, ["Button 1", "Button 2"].into_iter())?;
     out.write_str(",\"sync\":")?;
     strings(out, scf::SYNC_NAMES.iter().map(|n| n.0))?;
     out.write_str(",\"security\":")?;
@@ -1482,6 +1543,9 @@ fn field_json(out: &mut dyn Write, f: &Field) -> fmt::Result {
         f.ty.name(),
         f.group
     )?;
+    if !f.short.is_empty() {
+        write!(out, ",\"sl\":\"{}\"", f.short)?;
+    }
     if !f.unit.is_empty() {
         write!(out, ",\"u\":\"{}\"", f.unit)?;
     }
@@ -1659,6 +1723,33 @@ mod tests {
             if matches!(f.ty, Ty::Name | Ty::Sync | Ty::Ext) {
                 assert!(!f.list.is_empty(), "{}", f.key);
             }
+            assert!(!f.short.contains('"'), "{}", f.key);
+        }
+    }
+
+    #[test]
+    fn web_107b_value_names_cover_the_range() {
+        let s = json();
+        for f in FIELDS
+            .iter()
+            .filter(|f| matches!(f.ty, Ty::Int | Ty::Nums) && !f.list.is_empty())
+        {
+            let at = s.find(&format!("\"{}\":[", f.list)).unwrap() + f.list.len() + 4;
+            let names = s[at..at + s[at..].find(']').unwrap()].split(',').count();
+            assert_eq!(names as i64, f.max - f.min + 1, "{}", f.key);
+        }
+    }
+
+    #[test]
+    fn web_104_device_presets_name_their_type() {
+        let s = json();
+        assert!(s.contains(
+            "\"device-type\":[\"fixed\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\"]"
+        ));
+        for (_, p) in DevicePreset::TOML_NAMES {
+            let mut d = crate::settings::DeviceSettings::default();
+            crate::settings::apply_device_preset(p, &mut d);
+            assert_eq!(d.device_type, Some(p.device_type()));
         }
     }
 }

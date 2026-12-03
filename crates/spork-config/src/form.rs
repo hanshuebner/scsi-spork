@@ -415,7 +415,7 @@ fn names_of(f: &mut dyn Write, list: &str) -> fmt::Result {
 
 /// The names of the schema's lists, comma-separated (one string each, so
 /// they stay with the other strings in flash).
-static NAME_LISTS: [(&str, &str); 10] = [
+static NAME_LISTS: [(&str, &str); 11] = [
     (
         "type",
         crate::flash!("fixed,removable,cdrom,floppy,mo,tape,network,zip100,amiga-network,printer"),
@@ -426,6 +426,10 @@ static NAME_LISTS: [(&str, &str); 10] = [
     ("ext", crate::flash!("plextor-d8")),
     ("ramdisk-type", crate::flash!("fixed,removable")),
     ("reset", crate::flash!("shared,gpio17,off")),
+    (
+        "speed",
+        crate::flash!("Default,TurboMax,A,B,C,AudioSPDIF,AudioI2S,WifiRM2,Base203,Base155,Custom"),
+    ),
     (
         "system",
         crate::flash!(
