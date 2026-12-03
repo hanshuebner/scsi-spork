@@ -903,7 +903,7 @@ function renderBoardForm(schema, b, status, sub) {
       group("Static WiFi address", '<p class="note">Empty for an address from DHCP.</p>' + fs.filter((f) => f.k.startsWith("wifi-")).map(one()).join("")) + "</div>");
   }
   if (want("wifi")) {
-    const state = `<p id="wifiState">${wifiState(status && status.wifi, model)}</p>` +
+    const state = `<p id="wifiState">${wifiState(status && status.wifi, model, status && status.region)}</p>` +
       (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note"><span${srcTip(model["wifi.ssid"])}>The WiFi settings come from the card configuration.</span> <button id="wifiFromCard">Store on the board</button></p>` : "") +
       wifiSetup(status && status.wifi, model, b.scan, status && status.region);
     html.push(`<div id="b-wifi">${group("Connection", state)}${group("Settings", of("wifi").map(one()).join(""))}</div>`);
@@ -931,11 +931,12 @@ const WHYS = ["network not found", "wrong password, or the security setting does
   "the WiFi chip does not answer", "the WiFi chip did not start"];
 // Security of a scanned network (WEB-155) as the list names it.
 const SEC_NAMES = {open: "open", wep: "WEP", wpa: "WPA", wpa2: "WPA2", "wpa3-wpa2": "WPA2/WPA3", wpa3: "WPA3", enterprise: "enterprise"};
-function wifiState(w, model) {
+function wifiState(w, model, region) {
   const ssid = model["wifi.ssid"] && model["wifi.ssid"].v != null ? plain(model["wifi.ssid"].v) : "";
   const pw = model["web.password"] && model["web.password"].v != null;
   if (!w || !w.state) {
-    if (!ssid) return "WiFi is off: no network set.";
+    if (!ssid) return "WiFi is off: no network set." + (region && region.now === "usb"
+      ? " This board runs either WiFi or the USB link; WiFi takes over after a restart once a network is set." : "");
     if (!pw) return "WiFi is off: the web interface over WiFi needs a web password (Web interface section).";
     if (model["ramdisk.id"] && model["ramdisk.id"].v != null) return "WiFi is off: the RAM disk holds the buffer WiFi needs.";
     return "WiFi is off; saved changes take effect after a restart.";
@@ -948,29 +949,33 @@ function wifiState(w, model) {
 }
 // WiFi setup (WEB-154 to WEB-157): find networks, pick one, connect.
 const bars = (rssi) => "▂▄▆█".slice(0, rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -78 ? 2 : 1);
+// The networks of a scan (WEB-155), strongest first, the configured one marked.
+function netList(networks, conf) {
+  return networks.length ? `<table class="nets"><tbody>${networks.map((n, i) => `<tr data-net="${i}" style="cursor:pointer">
+      <td><b>${esc(n.ssid)}</b>${n.ssid === conf ? ' <span class="badge board">configured</span>' : ""}</td>
+      <td class="mono" title="${n.rssi} dBm">${bars(n.rssi)}</td><td>${n.security ? SEC_NAMES[n.security] || n.security : n.protected ? "protected" : "open"}</td>
+      <td class="dim">channel ${n.ch}</td></tr>`).join("")}</tbody></table>` : '<p class="note">No networks found.</p>';
+}
 function wifiSetup(w, model, scan, region) {
   const ramdisk = model["ramdisk.id"] && model["ramdisk.id"].v != null;
+  const conf = model["wifi.ssid"] && model["wifi.ssid"].v != null ? plain(model["wifi.ssid"].v) : null;
   if (w && !w.module) return '<p class="note">This module has no WiFi chip.</p>';
+  // The USB link holds the RAM: the networks of the start-up scan (WEB-155a).
   if (w && !w.ready && region && region.now === "usb") {
-    return `<p class="note">The USB network link holds the RAM WiFi needs; the RP2040 runs one of them.
-      WiFi starts after a restart once a network is set, and the USB network link is off from then on.</p>
-      <p><button id="wifiOther">Enter a network…</button></p>`;
+    const other = '<button class="link" id="wifiOther">Other network…</button>';
+    return scan && scan.boot && scan.networks
+      ? `<p><span class="note">Found at start-up · restart the board to look again</span> ${other}</p>${netList(scan.networks, conf)}`
+      : `<p>${other}</p>`;
   }
   if (w && !w.ready) {
     return ramdisk ? `<p class="warn">The RAM disk holds the buffer WiFi needs (BCF-48).
       <button id="wifiSwitch">Switch the board to WiFi</button></p><p class="note">This removes the RAM disk, saves and restarts.</p>`
       : '<p class="note">WiFi starts after a restart.</p>';
   }
-  const conf = model["wifi.ssid"] && model["wifi.ssid"].v != null ? plain(model["wifi.ssid"].v) : null;
   let list = "";
   if (scan && scan.busy) list = '<p class="note">Looking for networks…</p>';
   else if (scan && scan.error) list = `<p class="bad">${esc(scan.error)}</p>`;
-  else if (scan && scan.networks) {
-    list = scan.networks.length ? `<table class="nets"><tbody>${scan.networks.map((n, i) => `<tr data-net="${i}" style="cursor:pointer">
-      <td><b>${esc(n.ssid)}</b>${n.ssid === conf ? ' <span class="badge board">configured</span>' : ""}</td>
-      <td class="mono" title="${n.rssi} dBm">${bars(n.rssi)}</td><td>${n.security ? SEC_NAMES[n.security] || n.security : n.protected ? "protected" : "open"}</td>
-      <td class="dim">channel ${n.ch}</td></tr>`).join("")}</tbody></table>` : '<p class="note">No networks found.</p>';
-  }
+  else if (scan && scan.networks) list = netList(scan.networks, conf);
   return `<p><button id="wifiFind">Find networks</button> <button class="link" id="wifiOther">Other network…</button></p>${list}`;
 }
 function connectDialog(net, model) {
@@ -1090,7 +1095,7 @@ function heartbeat() {
 }
 function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
-  gen = null; logPos = 0; restarting = false;
+  gen = null; logPos = 0; restarting = false; wifiScan = null;
   $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span><button id="noticeOk">OK</button>`;
   $("notice").hidden = false;
   $("noticeOk").onclick = () => { $("notice").hidden = true; };
@@ -1299,6 +1304,7 @@ function renderBoard() {
     $("bGutter").innerHTML = gutter(ta.value, board.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
+    if (bootScanDue(status, wifiScan)) bootScan();
     $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan, cardText: cardCfg.text}), status, bsub);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
@@ -1377,6 +1383,18 @@ function boardDownload() {
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], {type: "text/plain"}));
   a.download = "spork-board.toml"; a.click();
+}
+// While the USB link holds the RAM, the list of the start-up scan is fetched once (WEB-155a).
+function bootScanDue(status, scan) {
+  return !scan && !!status && !!status.wifi && status.wifi.module && !status.wifi.ready && !!status.region && status.region.now === "usb";
+}
+async function bootScan() {
+  wifiScan = {busy: true};
+  try {
+    const j = await api("/api/wifi/scan", null, 10000);
+    wifiScan = j.error ? {none: true} : j;
+  } catch (e) { wifiScan = null; return; }
+  renderBoard();
 }
 async function findNetworks() {
   wifiScan = {busy: true}; renderBoard();
@@ -2311,7 +2329,7 @@ if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
-    wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
+    wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView};
 } else {
   paletteChoice();

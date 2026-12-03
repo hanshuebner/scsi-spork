@@ -357,6 +357,8 @@ pub struct Wifi {
     /// The networks the scan finds: `default`, `none` or `many`.
     pub networks: String,
     passphrase: String,
+    /// The start-up scan's answer on the RP2040's USB link (WEB-155a).
+    pub boot_scan: Option<String>,
 }
 
 /// The control page's settings.
@@ -600,6 +602,7 @@ impl Sim {
                 fail: None,
                 networks: "default".into(),
                 passphrase: String::new(),
+                boot_scan: None,
             },
             region: Region {
                 now: Use::Unused,
@@ -900,9 +903,35 @@ impl Sim {
         w.retry_at = None;
         w.ssid.clear();
         w.ready = self.opts.wifi_chip && self.region.now == Use::Wifi;
+        self.wifi.boot_scan = None;
+        if self.opts.wifi_chip && self.region.now == Use::Usb {
+            let (list, n) = self.start_up_scan();
+            self.wifi.boot_scan = Some(list);
+            self.log(&format!("WiFi: start-up scan found {n} networks; chip off"));
+        }
         if self.wifi.ready {
             self.join_now();
         }
+    }
+
+    /// The start-up scan before the USB link takes the region
+    /// (WEB-155a): the networks in the firmware's 1 KiB list.
+    fn start_up_scan(&self) -> (String, usize) {
+        let mut list = spork_web::wifi::BootScan::<1024>::new();
+        for n in networks(&self.wifi.networks) {
+            let security = spork_web::wifi::Security::from_name(n.security)
+                .unwrap_or(spork_web::wifi::Security::Open);
+            list.add(spork_web::wifi::Net {
+                ssid: n.ssid.as_bytes(),
+                rssi: n.rssi.clamp(-128, 127) as i8,
+                channel: n.channel,
+                protected: n.security != "open",
+                security,
+            });
+        }
+        let mut s = String::new();
+        list.write_json(&mut s, 8 * 1024);
+        (s, list.len())
     }
 
     /// The board's network, or on the RP2350 the card's (BCF-32).

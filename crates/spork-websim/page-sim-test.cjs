@@ -185,6 +185,21 @@ test("web_154_web_155_wifi_setup", ["--scenario", "disks"], async (base) => {
   assert.match(text(page.wifiState(w, {"wifi.ssid": {v: '"lab"'}})), /wrong password/);
 });
 
+test("web_155a_start_up_scan_rp2040", ["--chip", "rp2040", "--scenario", "disks"], async (base) => {
+  const s = await api(base, "/api/status");
+  assert.strictEqual(s.region.now, "usb");
+  assert.ok(!s.wifi.ready);
+  assert.ok(page.bootScanDue(s, null));
+  const scan = await api(base, "/api/wifi/scan");
+  assert.strictEqual(scan.boot, true);
+  assert.strictEqual(scan.networks[0].ssid, "lab");
+  const b = await api(base, "/api/board");
+  const model = Object.fromEntries(b.model.map((m) => [m.k, m]));
+  const t = text(page.wifiSetup(s.wifi, model, scan, s.region));
+  assert.match(t, /^Found at start-up · restart the board to look again Other network… lab ▂▄▆█WPA2 channel 6/);
+  assert.match(text(page.wifiState(s.wifi, model, s.region)), /runs either WiFi or the USB link/);
+});
+
 test("bcf_48_rp2040_region", ["--chip", "rp2040", "--scenario", "disks"], async (base) => {
   const s = await api(base, "/api/status");
   assert.strictEqual(s.region.now, "usb");

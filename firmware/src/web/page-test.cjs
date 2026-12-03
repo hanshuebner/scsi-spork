@@ -51,8 +51,7 @@ test("web_25_web_80_network_links_and_region", () => {
   s.wifi = {state: 2, ip: "192.168.1.9"};
   assert.match(text(page.netRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\)WiFi 192\.168\.1\.9/);
   const w = text(page.wifiSetup({module: true, ready: false}, {}, null, {now: "usb"}));
-  assert.match(w, /USB network link holds the RAM WiFi needs/);
-  assert.match(w, /Enter a network/);
+  assert.strictEqual(w, "Other network…");
 });
 
 test("web_81_rows_in_id_order_with_words", () => {
@@ -335,6 +334,27 @@ test("web_154_wifi_state_in_words", () => {
   assert.match(text(page.wifiState({state: 0}, {"wifi.ssid": {v: '"lab"'}})), /needs a web password/);
   assert.match(text(page.wifiSetup({module: false}, {}, null)), /no WiFi chip/);
   assert.match(page.wifiSetup({module: true, ready: false}, {"ramdisk.id": {v: "3"}}, null), /id="wifiSwitch"/);
+});
+
+test("web_155a_start_up_scan_on_the_usb_link", () => {
+  const w = {module: true, ready: false, state: 0};
+  const usb = {now: "usb"};
+  const scan = {boot: true, networks: [{ssid: "lab", rssi: -48, ch: 6, protected: true, security: "wpa2"}]};
+  const t = text(page.wifiSetup(w, {}, scan, usb));
+  assert.match(t, /^Found at start-up · restart the board to look again Other network…/);
+  assert.match(t, /lab ▂▄▆█WPA2 channel 6/);
+  assert.doesNotMatch(page.wifiSetup(w, {}, scan, usb), /wifiFind/);
+  assert.match(text(page.wifiSetup(w, {}, {boot: true, networks: []}, usb)), /No networks found/);
+  assert.strictEqual(text(page.wifiSetup(w, {}, {none: true}, usb)), "Other network…");
+  assert.strictEqual(text(page.wifiState(w, {}, usb)),
+    "WiFi is off: no network set. This board runs either WiFi or the USB link; WiFi takes over after a restart once a network is set.");
+  assert.strictEqual(text(page.wifiState(w, {}, {now: "wifi"})), "WiFi is off: no network set.");
+  // The list is fetched once while the USB link holds the RAM.
+  const s = {wifi: w, region: usb};
+  assert.ok(page.bootScanDue(s, null));
+  assert.ok(!page.bootScanDue(s, scan));
+  assert.ok(!page.bootScanDue({wifi: {module: false}, region: usb}, null));
+  assert.ok(!page.bootScanDue({wifi: {module: true, ready: true}, region: {now: "wifi"}}, null));
 });
 
 test("web_155_networks_by_signal", () => {

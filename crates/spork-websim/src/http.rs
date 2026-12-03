@@ -346,10 +346,19 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
             Reply::ok("{\"restarting\":true}")
         }
         ("GET", "/api/wifi/scan") => {
-            let (ready, usb) = {
+            let (ready, usb, boot) = {
                 let s = shared.lock();
-                (s.wifi.ready, s.region.now == crate::sim::Use::Usb)
+                (
+                    s.wifi.ready,
+                    s.region.now == crate::sim::Use::Usb,
+                    s.wifi.boot_scan.clone(),
+                )
             };
+            // The start-up scan's result on the RP2040's USB link
+            // (WEB-155a).
+            if let Some(list) = boot {
+                return Some(Reply::ok(list));
+            }
             if !ready {
                 return Some(Reply::error(
                     "409 Conflict",

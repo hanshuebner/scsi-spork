@@ -790,21 +790,20 @@ fn web_56_scf_5_card_text_limit_per_chip() {
 }
 
 #[test]
-fn bcf_48_rp2040_usb_link_holds_the_region() {
+fn bcf_48_web_155a_rp2040_usb_link_holds_the_region() {
     let s = sim("disks", |o| o.chip = Chip::Rp2040);
     let p = s.addr.port();
     let st = get(p, "/api/status");
     assert_eq!(st.get("chip").s(), "RP2040");
     assert_eq!(st.get("region").get("now").s(), "usb");
     assert!(!st.get("wifi").get("ready").b());
+    // The start-up scan's list, without powering the chip (WEB-155a).
     let scan = request(p, "GET", "/api/wifi/scan", b"");
-    assert_eq!(scan.status, 409);
-    assert!(
-        scan.json()
-            .get("error")
-            .s()
-            .contains("USB network link holds its RAM")
-    );
+    assert_eq!(scan.status, 200);
+    let j = scan.json();
+    assert!(j.get("boot").b());
+    assert_eq!(j.get("networks").at(0).get("ssid").s(), "lab");
+    assert!(!get(p, "/api/status").get("wifi").get("ready").b());
     assert!(get(p, "/api/board").get("hw").get("shared_ram").b());
     // Two workers: one event request waits, the next is busy (WEB-73).
     let g = st.get("gen").n();
