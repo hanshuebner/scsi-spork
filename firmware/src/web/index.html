@@ -122,6 +122,7 @@ textarea[readonly] { opacity: .8; }
 .ctl { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 10px; }
 .ctl .grow { flex: 1; }
 .ctl .state { font-size: 13px; }
+@media (max-width: 560px) { .ctl .where { display: none; } }
 button { font: inherit; padding: 4px 12px; border-radius: 6px; cursor: pointer;
   border: 1px solid var(--line); background: var(--field); color: var(--ink); }
 button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -284,7 +285,6 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 </section>
 
 <section id="board-tab">
-  <p class="lead">These settings are stored in the board's flash. They stay when the SD card is changed.</p>
   <div class="ctl">
     <span class="state" id="bState"></span>
     <span class="grow"></span>
@@ -305,7 +305,7 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 </section>
 
 <section id="card-tab">
-  <p class="lead" id="cLead">These settings are the card configuration, stored on the SD card. They describe the devices and the host system.</p>
+  <p class="lead" id="cLead" hidden></p>
   <div class="ctl">
     <span class="state" id="cState"></span>
     <span class="grow"></span>
@@ -1277,7 +1277,7 @@ function renderBoard() {
   const n = boardCount();
   $("nBoard").hidden = !n; $("nBoard").textContent = n;
   const errs = board.errors || 0;
-  $("bState").innerHTML = (n ? `<span class="warn">${plural(n, "unsaved change")}</span>` : '<span class="ok">saved</span>') +
+  $("bState").innerHTML = saveState(n, "the board's flash", "in the board's flash") +
     (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "") +
     ` · <span class="dim">save ${board.saves}</span>`;
   $("bSave").disabled = !n || errs > 0;
@@ -1987,18 +1987,25 @@ function cardView() {
 }
 // Unsaved changes of the board's RAM disk keys (WEB-103a).
 const ramCount = () => board && boardSaved ? changedKeys(boardSaved.model, board.model).filter((k) => k.startsWith("ramdisk.")).length : 0;
+// The save state of a tab's control strip (WEB-103): where Save writes
+// the changes, or where the saved settings are; the place drops out on
+// narrow screens.
+function saveState(n, dest, where) {
+  return n ? `<span class="warn">${plural(n, "change")}</span><span class="where"> · Save writes them to ${esc(dest)}</span>`
+    : `<span class="ok">Saved</span><span class="where"> ${esc(where)}</span>`;
+}
 function renderCard() {
   if (!schema) return;
   const c = cardView();
   if (!c) return;
   const nc = c.nocard ? 0 : cardCount(), nb = ramCount(), n = nc + nb;
   $("nCard").hidden = !n; $("nCard").textContent = n;
-  $("cLead").textContent = c.nocard ? "No SD card. The board's own devices are shown; devices from the card need one."
-    : "These settings are the card configuration, stored on the SD card. They describe the devices and the host system.";
+  $("cLead").hidden = !c.nocard;
+  $("cLead").textContent = c.nocard ? "No SD card. The board's own devices are shown; devices from the card need one." : "";
   const errs = c.errors || 0, berrs = nb && board.errors ? board.errors : 0;
   const state = c.nocard ? "No SD card" : c.readonly ? "bluescsi.ini (read-only)" : !n && !c.toml ? "no card configuration yet" : "";
-  $("cState").innerHTML = (n ? `<span class="warn">${plural(n, "unsaved change")}</span>` + (state ? " · " + state : "")
-    : state || '<span class="ok">saved</span>') +
+  const dest = nc && nb ? "the SD card and the board's flash" : nb ? "the board's flash" : "the SD card";
+  $("cState").innerHTML = (n ? saveState(n, dest) + (state ? " · " + state : "") : state || saveState(0, dest, "on the SD card")) +
     (errs + berrs ? ` · <span class="bad">${plural(errs + berrs, "error")} to fix before saving</span>` : "");
   $("cState").title = $("cState").textContent;
   const cardOk = !c.nocard && !c.readonly && errs === 0 && (nc > 0 || (!c.toml && !nb));
@@ -2301,7 +2308,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

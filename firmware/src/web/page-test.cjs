@@ -532,6 +532,13 @@ test("web_151_card_override_names_the_card_value_and_the_board_value", () => {
   assert.strictEqual(page.lineValue("[t]\n", 1), null);
 });
 
+test("web_103_save_state_says_where_settings_go", () => {
+  assert.strictEqual(text(page.saveState(0, "the SD card", "on the SD card")), "Saved on the SD card");
+  assert.strictEqual(text(page.saveState(0, "the board's flash", "in the board's flash")), "Saved in the board's flash");
+  assert.strictEqual(text(page.saveState(3, "the SD card and the board's flash")), "3 changes · Save writes them to the SD card and the board's flash");
+  assert.match(page.saveState(1, "the board's flash"), /<span class="where">/);
+});
+
 test("web_107a_short_labels_under_headings", () => {
   const schema = data("schema.json"), b = data("board.json");
   const h = page.renderBoardForm(schema, b, data("status.json"), "web");

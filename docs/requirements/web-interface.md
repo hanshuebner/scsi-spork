@@ -506,20 +506,25 @@ Hence:
 ## 13. Configuration: form
 
 - WEB-103: Two tabs hold the configuration, each with its own form,
-  save state and actions. Top to bottom each tab has a sentence saying
-  where its settings are stored, the control row (save state, "Edit as
-  text", Discard, Save and, on the SD card tab, Save and apply; WEB-130),
-  and its sub-tabs (WEB-64):
-  - "SD card": "These settings are the card configuration, stored on the
-    SD card. They describe the devices and the host system." Sub-tabs: the label
+  save state and actions. Top to bottom each tab has the control row
+  (save state, "Edit as text", Discard, Save and, on the SD card tab,
+  Save and apply; WEB-130) and its sub-tabs (WEB-64). The save state is
+  one line that says where the settings go: "Saved on the SD card" or
+  "Saved in the board's flash", and with changes "3 changes · Save
+  writes them to the SD card" (Board tab: "… to the board's flash"). On
+  the SD card tab, changes that include settings the board stores (the
+  RAM disk, WEB-103a) read "… to the SD card and the board's flash", and
+  changes of those alone "… to the board's flash". On narrow screens
+  the line shows the number of changes or "Saved" alone.
+  - "SD card": without a card the tab says "No SD card. The board's own
+    devices are shown; devices from the card need one." Sub-tabs: the label
     "ID" (not a tab), then one sub-tab per SCSI ID from 0 to the board's
     highest ID named by its number, dimmed while the ID has no device and
     selectable to set one up; then Device defaults (WEB-105), System
     (WEB-106), Initiator (with its USB drive keys as a group), WiFi (the
     card's `[wifi]`, used while the board has no network) and Timing.
     The tab alone opens the lowest ID with a device.
-  - "Board": "These settings are stored in the board's flash. They stay
-    when the SD card is changed." Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
+  - "Board": Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
     as a group), WiFi (WEB-154), Board settings (`[board]` and the board
     defaults of BCF-22, grouped as in WEB-106, and a pointer to the RAM
     disk's ID on the SD card tab), and Import, export, reset (WEB-152).
