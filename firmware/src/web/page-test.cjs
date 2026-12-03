@@ -15,6 +15,8 @@ const page = sandbox.module.exports;
 const data = (name) =>
   JSON.parse(fs.readFileSync(path.join(__dirname, "../../../crates/spork-web/testdata", name), "utf8"));
 const text = (h) => h.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+// The tooltips of a piece of HTML, which hold the detail lines.
+const tips = (h) => [...h.matchAll(/title="([^"]*)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&")).join(" | ");
 const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
@@ -23,9 +25,9 @@ test("web_80_board_at_a_glance", () => {
   assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);
   assert.match(t, /Hosts seenID 7/);
   assert.match(t, /Bus resets2/);
-  assert.match(t, /Card configurationspork\.toml ⚠ 1 message/);
-  assert.match(t, /RAM diskon · ID 5 · 256 KiBboard/);
-  assert.match(t, /Passthroughoffdefault/);
+  assert.match(t, /Card configurationspork\.toml ⚠ 1 problem/);
+  assert.match(t, /RAM diskon · ID 5 · 256 KiBPassthrough/);
+  assert.match(t, /PassthroughoffBoard settings/);
   const n = text(page.boardRows(data("status-nocard.json")));
   assert.match(n, /SCSI IDsnone/);
   assert.match(n, /Hosts seennone/);
@@ -40,13 +42,13 @@ test("web_25_web_80_network_links_and_region", () => {
   // The links are in the Network group (WEB-86), not in "This board".
   assert.doesNotMatch(text(page.boardRows(s)), /Network|USB/);
   const t = text(page.netRows(s));
-  assert.match(t, /LinksUSB 10\.83\.0\.1 · WiFi off \(no \[wifi\] ssid on the board\)/);
+  assert.match(t, /LinksUSB 10\.83\.0\.1WiFi off \(no \[wifi\] ssid on the board\)Names/);
   assert.doesNotMatch(t, /After a restart/);
   s.region = {now: "usb", next: "wifi", usb_off: null, wifi_off: "x"};
   assert.match(text(page.netRows(s)), /After a restart the RAM region goes to WiFi/);
   s.region = {now: "wifi", next: "wifi", usb_off: "WiFi holds the 64 KiB of RAM it needs (BCF-48)", wifi_off: null};
   s.wifi = {state: 2, ip: "192.168.1.9"};
-  assert.match(text(page.netRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\) · WiFi 192\.168\.1\.9/);
+  assert.match(text(page.netRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\)WiFi 192\.168\.1\.9/);
   const w = text(page.wifiSetup({module: true, ready: false}, {}, null, {now: "usb"}));
   assert.match(w, /USB network link holds the RAM WiFi needs/);
   assert.match(w, /Enter a network/);
@@ -63,15 +65,15 @@ test("web_81_rows_in_id_order_with_words", () => {
   assert.match(raw[0], /QUANTUM FIREBALL {2}1080S 1\.0/);
   assert.match(rows[1], /CD-ROM drive/);
   assert.match(rows[2], /Tape drive/);
-  assert.match(rows[0], /1 GiB2,097,152 blocks of 512 bytes/);
+  assert.match(raw[0], /title="2,097,152 blocks of 512 bytes">1 GiB/);
 });
 
 test("web_82_media_in_words", () => {
   const rows = page.deviceRows(data("status.json")).split("<tr>").slice(1);
   assert.match(rows[0], /<span class="dim">images\/<\/span>HD0_512\.hda/);
   assert.match(text(rows[0]), /read-only/);
-  assert.match(text(rows[0]), /found by its file name/);
-  assert.match(text(rows[1]), /configured in spork\.toml, image 2 of the list/);
+  assert.match(tips(rows[0]), /found by its file name/);
+  assert.match(tips(rows[1]), /configured in spork\.toml, image 2 of the list/);
   assert.match(text(rows[2]), /No medium \(ejected\)/);
   assert.match(text(rows[3]), /RAM disk, contents lost at power-off/);
   assert.match(text(rows[4]), /SD card sectors 2,048 to 4,095/);
@@ -96,8 +98,9 @@ test("web_83_transfer", () => {
 });
 
 test("web_84_activity", () => {
-  const rows = page.deviceRows(data("status.json")).split("<tr>").slice(1).map(text);
-  assert.match(rows[0], /READ\(10\), 2 s ago1,203 commands · 50 MiB read · 0 bytes written · 1 CHECK CONDITION/);
+  const raw = page.deviceRows(data("status.json")).split("<tr>").slice(1), rows = raw.map(text);
+  assert.match(rows[0], /READ\(10\), 2 s ago ⚠ 1 CHECK CONDITION/);
+  assert.match(tips(raw[0]), /1,203 commands · 50 MiB read · 0 bytes written/);
   assert.match(rows[1], /no commands yet/);
   assert.strictEqual(page.opName(0x01, "tape"), "REWIND");
   assert.strictEqual(page.opName(0x01, "fixed"), "REZERO UNIT");
@@ -130,8 +133,8 @@ test("web_86_hardware_firmware_network_diagnostics", () => {
   assert.match(net, /Names.*\.local/);
   assert.match(net, /Requests/);
   const d = text(page.diagRows(s));
-  assert.match(d, /core 0 14\.7 KiB, core 1 1\.76 KiB/);
-  assert.match(d, /120 checks, 0 removals, 0 insertions/);
+  assert.match(d, /core 0 14\.7 KiBcore 1 1\.76 KiB/);
+  assert.match(d, /120 checks0 removals0 insertions/);
   assert.match(d, /Stategeneration/);
   assert.doesNotMatch(d, /RP2350|saves|HTTP/);
 });

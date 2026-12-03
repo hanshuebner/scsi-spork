@@ -390,11 +390,15 @@ Hence:
   - Bus resets: the count since power-up;
   - Card configuration (with a card): `spork.toml`, `bluescsi.ini`
     (converted) or built-in defaults, with a check mark, or the number of
-    configuration messages of the last load (SCF-10) linking to the log;
-  - RAM disk and Passthrough: on with ID and size, or off, each with a
-    badge naming the value's source (default, board, card; BCF-34);
-  - Board settings: stored or factory defaults, messages of the load
-    (BCF-91), and a link to the Board tab (`#board`).
+    problems the last load found (SCF-10) linking to the SD card tab,
+    which shows each at its setting;
+  - RAM disk and Passthrough: on with ID and size, or off; "set in
+    spork.toml" when the card overrides the board's value (BCF-34);
+  - Board settings: stored or factory defaults, the problems of the load
+    (BCF-91) linking to the Board tab, and a link to the Board tab
+    (`#board`).
+  A label with several values shows each on a line of its own; a wrapped
+  line is indented. This holds for every group of the Status tab.
   The card configuration line links to the SD card tab (`#card`). The
   network links are in the Network group (WEB-86).
 - WEB-81: The table "Devices on the SCSI bus" has one row per SCSI ID the
@@ -410,6 +414,9 @@ Hence:
     image size and the capacity limit (TAP-96);
   - Transfer (WEB-83);
   - Activity (WEB-84).
+  Each cell shows its main value; the detail (where the image came from,
+  the block count, the negotiation, the command counts) is the cell's
+  tooltip. CHECK CONDITION replies stay visible beside the last command.
 - WEB-82: The Medium column names the image by its path on the card, the
   directory part dimmed, and states special cases in words:
   - passthrough (CFG-110): "Whole SD card (passthrough, no image files
@@ -419,7 +426,7 @@ Hence:
   - image list or image directory: the current file and "2 of 3";
   - removable device without medium: "No medium (ejected)";
   - a read-only image file: a "read-only" tag.
-  A second line says where the image came from: "configured in
+  The detail says where the image came from: "configured in
   spork.toml", "found by its file name", "from bluescsi.ini", "board
   configuration".
 - WEB-83: Transfer is shown per initiator that has negotiated with the

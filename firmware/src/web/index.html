@@ -107,9 +107,8 @@ td { overflow-wrap: anywhere; }
 .note { font-size: 13px; margin: 8px 0 0; }
 .lead { margin: 0 0 10px; color: var(--muted); }
 .sub2 { display: block; color: var(--muted); font-size: 12.5px; }
-.pill, .badge { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
-.badge { margin-left: 6px; vertical-align: 1px; }
-.badge.board { border-color: var(--accent); color: var(--accent); }
+.ln { display: block; padding-left: 1.2em; text-indent: -1.2em; }
+.pill { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
 .badge.card { border-color: var(--ok); color: var(--ok); }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 /* Log (WEB-65): follows new lines while at its end. */
@@ -329,6 +328,8 @@ const ago = (ms) => ms < 1500 ? "just now" : ms < 90000 ? Math.round(ms / 1000) 
 const plural = (n, one, many) => num(n) + " " + (n === 1 ? one : many || one + "s");
 const ids = (mask) => [...Array(16).keys()].filter((i) => mask & (1 << i));
 const dl = (rows) => rows.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${v}</dd>`).join("");
+// Several values of one label, a line each; a wrapped line is indented.
+const lines = (vs) => vs.filter(Boolean).map((v) => `<span class="ln">${v}</span>`).join("");
 
 const DEVICE = {fixed: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM drive", floppy: "Floppy drive",
   mo: "Magneto-optical drive", tape: "Tape drive", zip: "Zip 100", network: "Network adapter", printer: "Printer"};
@@ -399,8 +400,15 @@ function activity(a, t, uptime) {
   if (!a || !a.n) return '<span class="dim">no commands yet</span>';
   const when = a.at == null ? "" : ", " + ago(Math.max(0, uptime - a.at));
   const parts = [plural(a.n, "command"), bytes(a.rd) + " read", bytes(a.wr) + " written"];
-  if (a.chk) parts.push(`<span class="warn">${plural(a.chk, "CHECK CONDITION")}</span>`);
-  return `${esc(opName(a.op, t.device))}${when}<span class="sub2">${parts.join(" · ")}</span>`;
+  const chk = a.chk ? ` <span class="warn">⚠ ${plural(a.chk, "CHECK CONDITION")}</span>` : "";
+  return `${esc(opName(a.op, t.device))}${when}${chk}<span class="sub2">${parts.join(" · ")}</span>`;
+}
+// A table cell whose detail line becomes its tooltip (WEB-81).
+function cell(label, html) {
+  const m = html.match(/<span class="sub2">([\s\S]*)<\/span>$/);
+  if (!m) return `<td data-l="${label}">${html}</td>`;
+  const tip = m[1].replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+  return `<td data-l="${label}" title="${esc(tip)}">${html.slice(0, m.index)}</td>`;
 }
 function deviceRows(s) {
   const acts = Object.fromEntries((s.activity || []).map((a) => [a.id, a]));
@@ -409,15 +417,14 @@ function deviceRows(s) {
     <td data-l="ID"><b>${t.id}</b></td>
     <td data-l="Device">${esc(DEVICE[t.device] || t.device)}</td>
     <td data-l="Reports as"><span class="mono inq">${esc(t.vendor)} ${esc(t.product)} ${esc(t.revision)}</span></td>
-    <td data-l="Medium">${medium(t.medium, src)}</td>
-    <td data-l="Capacity">${capacity(t)}</td>
-    <td data-l="Transfer">${transfer(t.sync)}</td>
-    <td data-l="Activity">${activity(acts[t.id], t, s.uptime_ms)}</td></tr>`);
+    ${cell("Medium", medium(t.medium, src))}
+    ${cell("Capacity", capacity(t))}
+    ${cell("Transfer", transfer(t.sync))}
+    ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`);
   return rows.join("") || '<tr><td colspan="7" class="dim">No devices</td></tr>';
 }
-// Where a board value comes from (BCF-34), as a small badge.
-const BADGE = {board: "board", card: "card", default: "default"};
-const badge = (src, line) => src ? `<span class="badge ${esc(src)}">${esc(BADGE[src] || src)}${line ? " line " + line : ""}</span>` : "";
+// A board value that spork.toml overrides (BCF-34) says so.
+const badge = (src) => src === "card" ? ' <span class="dim">· set in spork.toml</span>' : "";
 // WEB-80: the board at a glance.
 function boardRows(s) {
   const rows = [];
@@ -432,7 +439,7 @@ function boardRows(s) {
     const what = src === "spork.toml" ? '<span class="mono">spork.toml</span>'
       : src === "bluescsi.ini" ? '<span class="mono">bluescsi.ini</span> (converted)' : "built-in defaults";
     const m = s.load ? s.load.messages : 0;
-    rows.push(["Card configuration", `<a href="#card">${what}</a>` + (m ? ` <a class="warn" href="#log">⚠ ${plural(m, "message")}</a>` : ' <span class="ok">✓</span>')]);
+    rows.push(["Card configuration", `<a href="#card">${what}</a>` + (m ? ` <a class="warn" href="#card" title="The last load of the configuration found ${plural(m, "problem")}; the SD card tab shows each at its setting">⚠ ${plural(m, "problem")}</a>` : ' <span class="ok">✓</span>')]);
   }
   const b = s.board;
   if (b) {
@@ -441,7 +448,7 @@ function boardRows(s) {
     rows.push(["RAM disk", ram + badge(b.ramdisk_src)]);
     rows.push(["Passthrough", pt + badge(b.passthrough_src)]);
     const st = b.loaded ? "stored on the board" : '<span class="warn">factory defaults</span>';
-    const m = b.messages ? ` <span class="warn">⚠ ${plural(b.messages, "message")}</span>` : "";
+    const m = b.messages ? ` <a class="warn" href="#board" title="The board configuration has ${plural(b.messages, "problem")}; the Board tab shows each at its setting">⚠ ${plural(b.messages, "problem")}</a>` : "";
     rows.push(["Board settings", `${st}${m} · <a href="#board">show</a>`]);
   }
   return dl(rows);
@@ -455,9 +462,8 @@ function networkText(s) {
   parts.push(r.usb_off ? `USB off <span class="dim">(${esc(r.usb_off)})</span>` : `USB <span class="mono">${esc((s.network || {}).ip)}</span>`);
   if (r.wifi_off) parts.push(`WiFi off <span class="dim">(${esc(r.wifi_off)})</span>`);
   else parts.push(w.state === 2 && w.ip && w.ip !== "0.0.0.0" ? `WiFi <span class="mono">${esc(w.ip)}</span>` : "WiFi not joined");
-  let t = parts.join(" · ");
-  if (r.next && r.next !== r.now) t += `<br><span class="warn">After a restart the RAM region goes to ${esc(USES[r.next] || r.next)}</span>`;
-  return t;
+  if (r.next && r.next !== r.now) parts.push(`<span class="warn">After a restart the RAM region goes to ${esc(USES[r.next] || r.next)}</span>`);
+  return lines(parts);
 }
 function cardText(s) {
   const c = s.card || {};
@@ -499,19 +505,19 @@ function netRows(s) {
   const n = s.network || {}, rows = [];
   const links = networkText(s);
   if (links) rows.push(["Links", links]);
-  rows.push(["Names", `${esc(n.hostname)}.local, ${esc(n.unique_name)}.local`]);
+  rows.push(["Names", lines([`${esc(n.hostname)}.local`, `${esc(n.unique_name)}.local`])]);
   if (!links) rows.push(["Address", `<span class="mono">${esc(n.ip)}</span>`]);
   rows.push(["IPv6", `<span class="mono">${esc(n.ipv6)}</span>`]);
   rows.push(["Computer", `<span class="mono">${esc(n.leased && n.leased !== "0.0.0.0" ? n.leased : n.host_ip)}</span>`]);
-  rows.push(["Requests", `${num(n.http_requests || 0)} HTTP, ${num(n.mdns_answers || 0)} mDNS answers`]);
+  rows.push(["Requests", lines([`${num(n.http_requests || 0)} HTTP`, `${num(n.mdns_answers || 0)} mDNS answers`])]);
   return dl(rows);
 }
 function diagRows(s) {
   const sl = s.slot || {};
   return dl([
-    ["Free stack", `core 0 ${s.main_stack_unused != null ? bytes(s.main_stack_unused) : "–"}, core 1 ${bytes(s.core1_stack_unused)}`],
-    ["Slot checks", `${num(sl.checks || 0)} checks, ${sl.removals || 0} removals, ${sl.reinits || 0} insertions`],
-    ["State", `generation ${s.gen ?? "–"}, boot <span class="mono">${esc(s.boot)}</span>`],
+    ["Free stack", lines([`core 0 ${s.main_stack_unused != null ? bytes(s.main_stack_unused) : "–"}`, `core 1 ${bytes(s.core1_stack_unused)}`])],
+    ["Slot checks", lines([`${num(sl.checks || 0)} checks`, `${sl.removals || 0} removals`, `${sl.reinits || 0} insertions`])],
+    ["State", lines([`generation ${s.gen ?? "–"}`, `boot <span class="mono">${esc(s.boot)}</span>`])],
   ]);
 }
 

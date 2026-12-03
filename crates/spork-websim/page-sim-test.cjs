@@ -59,10 +59,10 @@ test("web_80_web_81_disks_by_name", ["--scenario", "disks"], async (base) => {
   const t = text(page.boardRows(s));
   assert.match(t, /SCSI IDs0, 1, 2, 4/);
   assert.match(t, /Card configurationbuilt-in defaults ✓/);
-  const rows = page.deviceRows(s).split("<tr>").slice(1).map(text);
+  const raw = page.deviceRows(s).split("<tr>").slice(1), rows = raw.map(text);
   assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "1", "2", "4"]);
   assert.match(rows[0], /Hard disk/);
-  assert.match(rows[0], /found by its file name/);
+  assert.match(raw[0], /title="found by its file name"/);
   assert.match(rows[2], /read-only/);
   assert.match(rows[3], /Tape drive/);
   assert.match(text(page.cardText(s)), /SC32G/);
@@ -74,9 +74,9 @@ test("web_82_web_84_configured_media_and_activity", ["--scenario", "spork-toml"]
   await api(base, "/sim/activity?on=1", {method: "POST"});
   await new Promise((r) => setTimeout(r, 1500));
   const s = await api(base, "/api/status");
-  const rows = page.deviceRows(s).split("<tr>").slice(1).map(text);
-  assert.match(rows[0], /configured in spork\.toml/);
-  assert.ok(rows.some((r) => /commands/.test(r) && !/no commands yet/.test(r)), rows.join("\n"));
+  const raw = page.deviceRows(s).split("<tr>").slice(1);
+  assert.match(raw[0], /title="configured in spork\.toml/);
+  assert.ok(raw.some((r) => /title="[^"]*commands/.test(r)), raw.join("\n"));
   assert.match(text(page.boardRows(s)), /Hosts seenID 7/);
 });
 
