@@ -320,6 +320,16 @@ Hence:
   that follows the system's colour scheme. A selector in the header line
   chooses the palette; the browser keeps the choice, so it applies to this
   page only and needs no board configuration.
+- WEB-63c: The control row and the sub-tab row of the Board and SD card
+  tabs, and the Log tab's sub-tab row, stay visible below the header band
+  while the content scrolls. Below a width of 700 px only a slim control
+  row (one line, the save state shortened) stays; the sub-tabs scroll
+  with the content.
+- WEB-63d: The page's own text names the two configurations "card
+  configuration" and "board configuration", in statements, notes,
+  status lines, messages and tooltips; it names no file of them.
+  `bluescsi.ini` keeps its name, since that is the file users have.
+  Messages the firmware writes (WEB-128a) may name files.
 - WEB-64: Sub-tabs: a tab whose content has views of its own (Log,
   WEB-65; Board and SD card, WEB-103) shows them as a row of tabs in the
   tab bar's style, smaller, at the top of its content; only the selected
@@ -388,12 +398,13 @@ Hence:
   - Hosts seen: the initiator IDs seen selecting since power-up, or
     "none";
   - Bus resets: the count since power-up;
-  - Card configuration (with a card): `spork.toml`, `bluescsi.ini`
+  - Card configuration (with a card): stored on the card, `bluescsi.ini`
     (converted) or built-in defaults, with a check mark, or the number of
     problems the last load found (SCF-10) linking to the SD card tab,
     which shows each at its setting;
-  - RAM disk and Passthrough: on with ID and size, or off; "set in
-    spork.toml" when the card overrides the board's value (BCF-34);
+  - RAM disk and Passthrough: on with ID and size, or off; "set by
+    the card configuration" when the card overrides the board's value
+    (BCF-34);
   - Board settings: stored or factory defaults, the problems of the load
     (BCF-91) linking to the Board tab, and a link to the Board tab
     (`#board`).
@@ -427,7 +438,7 @@ Hence:
   - removable device without medium: "No medium (ejected)";
   - a read-only image file: a "read-only" tag.
   The detail says where the image came from: "configured in
-  spork.toml", "found by its file name", "from bluescsi.ini", "board
+  the card configuration", "found by its file name", "from bluescsi.ini", "board
   configuration".
 - WEB-83: Transfer is shown per initiator that has negotiated with the
   target: "asynchronous", or "synchronous, 10.0 MB/s" with period in ns
@@ -496,8 +507,8 @@ Hence:
   where its settings are stored, the control row (save state, "Edit as
   text", Discard, Save and, on the SD card tab, Save and apply; WEB-130),
   and its sub-tabs (WEB-64):
-  - "SD card": "These settings are stored on the SD card in spork.toml
-    and describe the devices and the host system." Sub-tabs: the label
+  - "SD card": "These settings are the card configuration, stored on the
+    SD card. They describe the devices and the host system." Sub-tabs: the label
     "ID" (not a tab), then one sub-tab per SCSI ID from 0 to the board's
     highest ID named by its number, dimmed while the ID has no device and
     selectable to set one up; then Device defaults (WEB-105), System
@@ -522,8 +533,11 @@ Hence:
     with an action that writes it as `image`. At the RAM disk's ID the
     image source reads "RAM disk (board configuration)" with a link to the
     RAM disk section, and the other device keys stay editable (BCF-33);
-  - device: device type and device preset (the preset list filtered by
-    type), block size, `max-sync-speed`;
+  - device: device type and device preset, block size,
+    `max-sync-speed`. The schema names each preset's device type; the
+    preset list holds the presets of the ID's effective type (in Device
+    defaults those of its `type`, all without one), and a set preset of
+    another type stays selected, marked "not for a <type>";
   - identity: vendor (8 characters), product (16), revision (4), serial;
   - the keys of the effective device type only: eject and reinsert keys
     for removable media, audio keys for CD-ROM, capacity, early warning,
@@ -548,12 +562,25 @@ Hence:
   built-in default, the source is named once beside the field ("from
   preset mac-plus", "from [defaults]", "from the file name", "from the
   board"). A value set in the scope shows as a plain value with a small
-  "×" beside it, whose tooltip says "Remove from spork.toml, use the
-  default" (on the Board tab "Remove from the board configuration, use
+  "×" beside it, whose tooltip says "Remove from the card configuration,
+  use the default" (on the Board tab "Remove from the board configuration, use
   the default"); only set fields have it. An unset checkbox shows the
   effective state dimmed, with "default" or the source beside it, so a
   key set to false differs from an unset one. A value converted from
   `bluescsi.ini` shows the original line.
+- WEB-107a: A field under a heading does not repeat the heading's words:
+  the schema gives such a field a short label (`sl`) the form shows, so
+  under "Static WiFi address" the fields read Address, Netmask and
+  Gateway, under Device the type and preset read Type and Preset.
+- WEB-107b: A key with a fixed set of values is chosen from a list: names
+  (`type`, presets, speed grade, security, reset sensing, image handling)
+  and numbers with names (`max-bus-width` and `[initiator] bus-width`:
+  8-bit, 16-bit) as a select, `true`/`false`/`"auto"` as a select of
+  auto, on and off. Speed grade names match without regard to case. A
+  list of numbers from a range of at most 8 values (`eject-buttons`:
+  "Button 1", "Button 2", the board's buttons) and a list of extension
+  names show a checkbox per value; unchecking the last one removes the
+  key, or writes an empty list while the inherited value is not empty.
 - WEB-108: The status line of each ID sub-tab shows the effective device
   as the Status tab would after an apply (type, identity, image), marked
   "after apply" while the working copy differs from the loaded
@@ -704,8 +731,8 @@ Hence:
 
 - WEB-140: With only `bluescsi.ini` on the card, the form shows the
   configuration converted in RAM (SCF-2), read-only, under the note "This
-  configuration comes from bluescsi.ini. Convert it to spork.toml to edit
-  it." The Convert action writes `spork.toml` by SCF-4; the form then
+  configuration comes from bluescsi.ini. Convert it to a card
+  configuration to edit it." The Convert action writes `spork.toml` by SCF-4; the form then
   becomes editable and the active source is `spork.toml`. The effective
   settings are unchanged (SCF-31), so nothing is reloaded. Fields show the
   `bluescsi.ini` line they came from; the text view shows `bluescsi.ini`
@@ -720,7 +747,9 @@ Hence:
 ## 18. Board configuration
 
 - WEB-150: RAM disk section of the Board tab: an on/off switch, the SCSI ID (a list of
-  0 to N−1 that marks IDs the card configuration or a file name uses),
+  0 to N−1 that marks IDs the card configuration or a file name uses and
+  the passthrough ID; with no ID set it shows the lowest unmarked ID, so
+  the list never shows an empty entry),
   size with unit (default and maximum the board's buffer, BCF-41), type
   (fixed, removable) and block size. It writes `[ramdisk]` (BCF-21). The
   Status tab shows it as the medium "RAM disk, contents lost at power-off"
@@ -730,10 +759,13 @@ Hence:
 - WEB-151: Each board key shows its effective value and source (BCF-34).
   `GET /api/board` lists every board key with its value in TOML syntax
   (secrets as `[set]`), its source and, for a card source, the line.
-  A board default that the card overrides (BCF-31) is shown with the
-  card's value and a note "overridden by spork.toml line N"; a card WiFi
-  setting in use (BCF-32) is shown with "from the SD card" and an action
-  "Store on the board" that runs `:wifi-from-card`.
+  A board default that the card overrides (BCF-31) shows the board's own
+  value and the note "currently overridden by the card configuration:
+  <the card's value>"; the card's line is the note's tooltip. The page
+  reads the card's value from the card configuration's text. A card WiFi
+  setting in use (BCF-32) is shown with "in use from the card
+  configuration" and an action "Store on the board" that runs
+  `:wifi-from-card`.
 - WEB-152: Import, export and reset: "Download" of the board
   configuration as `spork-board.toml` (without passwords); "Import" of a
   `spork-board.toml` the browser uploads: the board checks it by BCF-64
@@ -745,7 +777,8 @@ Hence:
   the page reconnects by itself (WEB-62). Export to and import from the
   card stay on the console (BCF-82).
 - WEB-153: SD card passthrough section of the Board tab: the switch `[passthrough]
-  enabled`, the ID and read-only. Turning it on asks for confirmation:
+  enabled`, the ID (the effective ID when unset, the RAM disk's ID
+  marked) and read-only. Turning it on asks for confirmation:
   "A card without image files will be presented to the host as one disk.
   The host can then overwrite everything on the card." The section shows
   whether the card in the slot currently has images.

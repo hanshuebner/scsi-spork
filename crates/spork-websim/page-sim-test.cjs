@@ -75,7 +75,7 @@ test("web_82_web_84_configured_media_and_activity", ["--scenario", "spork-toml"]
   await new Promise((r) => setTimeout(r, 1500));
   const s = await api(base, "/api/status");
   const raw = page.deviceRows(s).split("<tr>").slice(1);
-  assert.match(raw[0], /title="configured in spork\.toml/);
+  assert.match(raw[0], /title="configured in the card configuration/);
   assert.ok(raw.some((r) => /title="[^"]*commands/.test(r)), raw.join("\n"));
   assert.match(text(page.boardRows(s)), /Hosts seenID 7/);
 });
@@ -118,7 +118,7 @@ test("web_104_web_140_card_forms", ["--scenario", "ini"], async (base) => {
   const c = await cardModel(base);
   assert.ok(c.readonly);
   const t = text(page.renderCardForm(schema, c, s));
-  assert.match(t, /This configuration comes from bluescsi\.ini\. Convert it to spork\.toml to edit it\./);
+  assert.match(t, /This configuration comes from bluescsi\.ini\. Convert it to a card configuration to edit it\./);
   assert.match(t, /ID 0/);
 });
 

@@ -141,7 +141,7 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 .w-n { width: 7.5em; } .w-s { width: 9.5em; } .w-m { width: 14em; } .w-l { width: 28em; }
 .fld input::placeholder { color: var(--muted); font-style: italic; }
 .fld select.inh, .fld input.inh, .fld .inh input { color: var(--muted); font-style: italic; }
-.fld input[type=checkbox].inh, .fld .inh input[type=radio] { opacity: .55; }
+.fld input[type=checkbox].inh, .fld .inh input[type=radio], .fld .inh input[type=checkbox] { opacity: .55; }
 .fld .unit { color: var(--muted); font-size: 13px; }
 .fld .src { color: var(--muted); font-size: 12.5px; }
 .clr { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
@@ -204,6 +204,13 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 .ctl:has(+ .subtabs[hidden]) { border-bottom: 1px solid var(--line); padding-bottom: 10px; }
 .subtabs { margin-bottom: 0; padding-top: 2px; }
 #log > .subtabs { padding-top: 8px; margin-bottom: 14px; }
+/* The control row and the sub-tabs stay below the header band while the
+   content scrolls (WEB-63c); --toph and --ctlh are their heights. */
+:root { --toph: 82px; }
+#board-tab > .ctl, #card-tab > .ctl { position: sticky; top: var(--toph); z-index: 4; }
+#board-tab > .subtabs, #card-tab > .subtabs { position: sticky; top: calc(var(--toph) + var(--ctlh, 0px)); z-index: 4; }
+#log > .subtabs { position: sticky; top: var(--toph); z-index: 4; }
+#imgPicker, #wifiDialog { scroll-margin-top: calc(var(--toph) + var(--ctlh, 0px) + 48px); }
 .subtabs .lbl { padding-left: 10px; }
 .lead { margin: 16px 0 14px; font-size: 14px; }
 #bResult:not(:empty), #cResult:not(:empty) { margin-top: 12px; }
@@ -217,6 +224,13 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
   :root { --sheetpad: 16px; }
   main { box-shadow: none; min-height: calc(100vh - 100px); }
   nav.tabs { gap: 2px; }
+  /* Narrow screens: one slim sticky control row; the sub-tabs scroll away. */
+  #board-tab > .subtabs, #card-tab > .subtabs { position: static; }
+  #board-tab > .ctl, #card-tab > .ctl { flex-wrap: nowrap; gap: 6px; padding-top: 6px; }
+  .ctl:has(+ .subtabs[hidden]) { padding-bottom: 6px; }
+  .ctl .grow { display: none; }
+  .ctl .state { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ctl button { flex: none; font-size: 13px; padding: 3px 8px; }
 }
 </style>
 </head>
@@ -276,13 +290,13 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
   <div id="bForm"></div>
   <div id="bTextView" hidden>
     <div class="editor"><pre id="bGutter"></pre><textarea id="bTextArea" spellcheck="false" autocomplete="off"></textarea></div>
-    <p class="note">The board configuration in <span class="mono">spork-board.toml</span> syntax; passwords show as
+    <p class="note">The board configuration as text; passwords show as
       <span class="mono">"********"</span> and keep their value unless replaced.</p>
   </div>
 </section>
 
 <section id="card-tab">
-  <p class="lead">These settings are stored on the SD card in <span class="mono">spork.toml</span> and describe the devices and the host system.</p>
+  <p class="lead">These settings are the card configuration, stored on the SD card. They describe the devices and the host system.</p>
   <div class="ctl">
     <span class="state" id="cState"></span>
     <span class="grow"></span>
@@ -371,7 +385,7 @@ function filePath(p) {
     : `<span class="mono"><span class="dim">${esc(p.slice(0, i + 1))}</span>${esc(p.slice(i + 1))}</span>`;
 }
 function configured(src) {
-  return src === "bluescsi.ini" ? "from bluescsi.ini" : src === "spork.toml" ? "configured in spork.toml" : "configured";
+  return src === "bluescsi.ini" ? "from bluescsi.ini" : src === "spork.toml" ? "configured in the card configuration" : "configured";
 }
 function medium(m, cfgSource) {
   const ro = m.ro ? ' <span class="pill">read-only</span>' : "";
@@ -423,8 +437,8 @@ function deviceRows(s) {
     ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`);
   return rows.join("") || '<tr><td colspan="7" class="dim">No devices</td></tr>';
 }
-// A board value that spork.toml overrides (BCF-34) says so.
-const badge = (src) => src === "card" ? ' <span class="dim">· set in spork.toml</span>' : "";
+// A board value that the card configuration overrides (BCF-34) says so.
+const badge = (src) => src === "card" ? ' <span class="dim">· set by the card configuration</span>' : "";
 // WEB-80: the board at a glance.
 function boardRows(s) {
   const rows = [];
@@ -436,7 +450,7 @@ function boardRows(s) {
   rows.push(["Bus resets", num(s.bus ? s.bus.resets : 0)]);
   if (s.card && s.card.present) {
     const src = s.config ? s.config.source : "defaults";
-    const what = src === "spork.toml" ? '<span class="mono">spork.toml</span>'
+    const what = src === "spork.toml" ? "stored on the card"
       : src === "bluescsi.ini" ? '<span class="mono">bluescsi.ini</span> (converted)' : "built-in defaults";
     const m = s.load ? s.load.messages : 0;
     rows.push(["Card configuration", `<a href="#card">${what}</a>` + (m ? ` <a class="warn" href="#card" title="The last load of the configuration found ${plural(m, "problem")}; the SD card tab shows each at its setting">⚠ ${plural(m, "problem")}</a>` : ' <span class="ok">✓</span>')]);
@@ -543,7 +557,7 @@ function tomlValue(f, raw) {
   switch (f.ty) {
     case "bool": return s === "true" ? "true" : "false";
     case "int": case "id": return s;
-    case "name": return JSON.stringify(s.toLowerCase());
+    case "name": return JSON.stringify(s);
     case "size": case "dur": case "sync": return /^\d+$/.test(s) ? s : JSON.stringify(s);
     case "boolauto": return s === "true" || s === "false" ? s : JSON.stringify(s);
     default: return JSON.stringify(s);
@@ -594,11 +608,28 @@ function applySplice(text, sp) {
 // Sources of inherited values as a field names them (WEB-107); the
 // built-in default goes without a note, its value is the placeholder.
 const SRC = {board: "from the board", card: "from the SD card"};
-function srcNote(m) {
+// A value in words: booleans as on and off.
+const valueWords = (f, v) => f && (f.ty === "bool" || f.ty === "boolauto") && /^(true|false)$/.test(v) ? (v === "true" ? "on" : "off") : shown(f || {}, v);
+// A board key the card configuration sets names that and the card's
+// value `cv` (WEB-151); a card WiFi key is in use while the board has none.
+function srcNote(m, f) {
   if (!m) return "";
-  if (m.src === "card") return `overridden by ${m.cf || "spork.toml"} line ${m.cl}`;
+  if (m.src === "card") {
+    const v = m.cv != null && !(f && f.sec) ? ": " + valueWords(f, m.cv) : "";
+    return (f && f.t === "wifi" ? "in use from the card configuration" : "currently overridden by the card configuration") + v;
+  }
   if (m.v != null || m.src === "default" || m.src === "device") return "";
   return m.srcLabel || SRC[m.src] || m.src;
+}
+const srcTip = (m) => m && m.src === "card" && m.cl ? ` title="${esc(`Line ${m.cl} of the card configuration sets it`)}"` : "";
+// The value of line `n` of a TOML text as written, without its comment.
+function lineValue(text, n) {
+  const l = (text || "").split("\n")[n - 1];
+  const m = l && /^\s*[\w.-]+\s*=\s*(.*)$/.exec(l);
+  if (!m) return null;
+  const v = m[1].trim();
+  const q = v[0] === '"' ? /^"(?:[^"\\]|\\.)*"/.exec(v) : v[0] === "'" ? /^'[^']*'/.exec(v) : null;
+  return q ? q[0] : v.replace(/\s*#.*$/, "");
 }
 // Input width by the kind of value (WEB-107).
 const WIDTH = {int: "n", id: "n", dur: "n", sync: "n", size: "n", boolauto: "n", nums: "s", ip: "m", mac: "m", host: "m", ext: "m", path: "l", paths: "l"};
@@ -614,12 +645,22 @@ function fieldRow(id, label, help, input, opt) {
     <div class="in"${tip}>${input}</div>${help ? `<div class="help">${esc(help)}</div>` : ""}<div class="fmsg">${o.msgs || ""}</div></div>`;
 }
 const clearBtn = (attr, title) => `<button type="button" class="clr" ${attr} title="${esc(title)}">×</button>`;
+// The values of a list field shown as a checkbox each (WEB-107b): the
+// numbers of a small range, or the names of an extension list.
+function checkValues(f, opt) {
+  if (f.ty === "nums" && f.min != null && f.max - f.min < 8) return [...Array(f.max - f.min + 1).keys()].map((i) => String(f.min + i));
+  if (f.ty === "ext" && opt.lists[f.n]) return opt.lists[f.n];
+  return null;
+}
+const option = (v, text, sel) => `<option${sel ? " selected" : ""} value="${esc(v)}">${esc(text)}</option>`;
 function fieldHtml(f, m, opt) {
   const key = f.t + "." + f.k, id = "f-" + opt.prefix + f.t + "-" + f.k;
   const set = !!m && m.v != null;
-  const eff = m ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
-  let note = srcNote(m), input;
-  const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`;
+  const eff = m && m.e != null ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
+  let note = srcNote(m, f), input;
+  const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`, inh = set ? "" : ' class="inh"';
+  const checks = checkValues(f, opt);
+  const items = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
   if (f.sec) {
     // WEB-111: write-only; the page never sees a stored password.
     const pending = opt.secrets && opt.secrets[key] != null;
@@ -633,21 +674,42 @@ function fieldHtml(f, m, opt) {
     const on = (set ? plain(m.v) : eff) === "true";
     input = `<input type="checkbox" id="${id}"${df}${set ? "" : ' class="inh"'}${on ? " checked" : ""}${dis}>`;
     if (!set) note = (on ? "on" : "off") + (note ? ", " + note : " by default");
+  } else if (checks && items(set ? shown(f, m.v) : eff).every((x) => checks.includes(x))) {
+    // A checkbox per value (WEB-107b); unchecking the last one writes an
+    // empty list while the inherited value is not empty.
+    const on = new Set(items(set ? shown(f, m.v) : eff));
+    const names = f.ty === "nums" && f.n && opt.lists[f.n] ? opt.lists[f.n] : checks;
+    const keep = !set && on.size ? ' data-keep="1"' : "";
+    input = `<span${inh} style="display:contents">` + checks.map((v, i) => `<label class="chk"><input type="checkbox"${i ? "" : ` id="${id}"`} data-nums="${esc(key)}" value="${esc(v)}"${keep}${on.has(v) ? " checked" : ""}${dis}> ${esc(names[i])}</label>`).join(" ") + "</span>";
   } else if (f.ty === "name" || f.ty === "id") {
-    const names = f.ty === "id" ? [...Array(opt.ids).keys()].map(String) : (opt.lists[f.n] || []);
-    const cur = set ? plain(m.v) : "";
+    // A select of the list (WEB-107b); names match without regard to case.
+    // An unset ID shows the effective ID, or the proposed one (WEB-150).
+    const names = f.ty === "id" ? [...Array(opt.ids).keys()].map(String) : (opt.lists[f.n] || []).slice();
+    let cur = set ? plain(m.v) : "";
+    const same = names.find((n) => n.toLowerCase() === cur.toLowerCase());
+    if (same) cur = same;
+    const pick = f.ty === "id" && !set ? (eff !== "" ? eff : opt.propose != null ? String(opt.propose) : "") : "";
     const marks = opt.marks || {};
     if (cur && !names.includes(cur)) names.unshift(cur);
-    input = `<select id="${id}"${df}${set ? "" : ' class="inh"'}${dis}>${set ? "" : `<option value="">${esc(eff)}</option>`}` +
-      names.map((n) => `<option${n === cur ? " selected" : ""} value="${esc(n)}">${esc(n)}${marks[n] ? " (" + esc(marks[n]) + ")" : ""}</option>`).join("") + "</select>";
+    input = `<select id="${id}"${df}${inh}${dis}>${set || pick ? "" : `<option value="">${esc(eff)}</option>`}` +
+      names.map((n) => option(n, n + (marks[n] ? " (" + marks[n] + ")" : ""), n === (cur || pick))).join("") + "</select>";
+  } else if ((f.ty === "int" && f.n && opt.lists[f.n]) || f.ty === "boolauto") {
+    // Numbers with names, and on, off or auto, as a select (WEB-107b).
+    const vals = f.ty === "boolauto" ? [["auto", "auto"], ["true", "on"], ["false", "off"]]
+      : opt.lists[f.n].map((n, i) => [String((f.min || 0) + i), n]);
+    const cur = set ? plain(m.v) : "";
+    if (cur && !vals.some(([v]) => v === cur)) vals.unshift([cur, cur]);
+    const effName = (vals.find(([v]) => v === eff) || [eff, eff])[1];
+    input = `<select id="${id}"${df}${inh}${dis}>${set ? "" : `<option value="">${esc(effName)}</option>`}` +
+      vals.map(([v, n]) => option(v, n, v === cur)).join("") + "</select>";
   } else {
     input = `<input type="text" class="w-${width(f)}" id="${id}"${df} value="${esc(set ? shown(f, m.v) : "")}" placeholder="${esc(set ? "" : eff)}" autocomplete="off" spellcheck="false"${dis}>`;
   }
   // A size typed with its unit letter ("64K") needs no unit beside it.
   const unit = f.u && f.u !== "bytes" && !f.sec && f.ty !== "bool" && !(f.ty === "size" && /[a-z]$/i.test(set ? shown(f, m.v) : eff)) ? `<span class="unit">${esc(f.u)}</span>` : "";
-  const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, opt.clearTitle || "Remove from spork.toml, use the default") : "";
+  const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, opt.clearTitle || "Remove from the card configuration, use the default") : "";
   const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
-  return fieldRow(id, f.l, f.h, input + unit + clr + (note ? `<span class="src">${esc(note)}</span>` : ""),
+  return fieldRow(id, f.sl || f.l, f.h, input + unit + clr + (note ? `<span class="src"${srcTip(m)}>${esc(note)}</span>` : ""),
     {k: key, msgs, cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
 }
 // A group of a sub-tab: a heading over a line (WEB-63a).
@@ -661,12 +723,17 @@ const ledOn = (m) => !!m && (m.v != null ? plain(m.v) : plain(m.e)) === "true";
 function ledHtml(t, inv, dis, opt) {
   const cur = ledOn(dis) ? "off" : ledOn(inv) ? "inverted" : "normal";
   const set = (inv && inv.v != null) || (dis && dis.v != null);
-  const note = set ? "" : srcNote(dis && ledOn(dis) ? dis : inv) || "by default";
+  // The card configuration's choice, from its values of the two keys.
+  const cardOn = (m) => m && m.src === "card" ? m.cv != null && plain(m.cv) === "true" : ledOn(m);
+  const card = [inv, dis].find((m) => m && m.src === "card");
+  const cardNote = card ? "currently overridden by the card configuration" +
+    (card.cv != null ? ": " + (cardOn(dis) ? "off" : cardOn(inv) ? "inverted" : "normal") : "") : "";
+  const note = cardNote || (set ? "" : srcNote(dis && ledOn(dis) ? dis : inv) || "by default");
   const radios = ["normal", "inverted", "off"].map((c) => `<label class="chk"><input type="radio" name="led-${esc(opt.prefix)}" value="${c}" data-led="${esc(t)}"${c === cur ? " checked" : ""}${opt.disabled ? " disabled" : ""}> ${c}</label>`).join(" ");
   return fieldRow("", "Status LED", "Inverted: the LED is on while the pin is low. Off: the LED stays off.",
     `<span class="${set ? "" : "inh"}" style="display:contents">${radios}</span>` +
-    (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.clearTitle || "Remove from spork.toml, use the default") : "") +
-    (note ? `<span class="src">${esc(note)}</span>` : ""), {k: t + ".status-led"});
+    (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.clearTitle || "Remove from the card configuration, use the default") : "") +
+    (note ? `<span class="src"${srcTip(card)}>${esc(note)}</span>` : ""), {k: t + ".status-led"});
 }
 // The operations of a LED choice: a key whose inherited value is the
 // choice is removed, the others are set (WEB-108a).
@@ -731,10 +798,15 @@ function usedIds(status) {
   for (const t of (status && status.targets) || []) if (t.medium && t.medium.kind !== "ram") marks[t.id] = "used by the SD card";
   return marks;
 }
-// The Board form; `sub` picks one sub-tab, without it every one.
+// The lowest ID without a mark (WEB-150).
+const freeId = (ids, marks) => [...Array(ids).keys()].find((i) => !marks[i]) ?? 0;
+// The Board form; `sub` picks one sub-tab, without it every one. With
+// `b.cardText`, the card configuration's text, a key the card sets names
+// the card's value (WEB-151).
 function renderBoardForm(schema, b, status, sub) {
   const fields = boardFields(schema);
-  const model = Object.fromEntries((b.model || []).map((m) => [m.k, m]));
+  const model = Object.fromEntries((b.model || []).map((m) => [m.k,
+    m.src === "card" && b.cardText && m.cl ? Object.assign({}, m, {cv: lineValue(b.cardText, m.cl)}) : m]));
   const {per} = splitMessages(b.messages, new Set(fields.map((f) => f.t + "." + f.k)));
   const ids = (b.hw && b.hw.ids) || 8;
   const base = {prefix: "b", ids, lists: schema.lists, secrets: b.secrets, editing: b.editing,
@@ -750,13 +822,17 @@ function renderBoardForm(schema, b, status, sub) {
     let body = fieldRow("f-bramdisk-on", "RAM disk", "A disk in the board's RAM; it works without an SD card",
       `<input type="checkbox" id="f-bramdisk-on" data-switch="ramdisk"${on ? " checked" : ""}${disabled ? " disabled" : ""}>`);
     if (disabled) body += '<p class="warn">ramdisk.id: the RAM disk and WiFi share 64 KiB of RAM on the RP2040; unset wifi.ssid first</p>';
-    body += of("ramdisk").map(one({disabled, marks: usedIds(status)})).join("");
+    const marks = usedIds(status);
+    const pt = model["passthrough.enabled"] && plain(model["passthrough.enabled"].e) === "true" && model["passthrough.id"];
+    if (pt && pt.e != null && !marks[plain(pt.e)]) marks[plain(pt.e)] = "passthrough";
+    body += of("ramdisk").map(one({disabled, marks, propose: freeId(ids, marks)})).join("");
     body += `<p class="note">The RAM disk holds up to ${bytes(b.hw ? b.hw.ramdisk_max : 0)}; its contents are lost at power-off.</p>`;
     html.push(`<div id="b-ramdisk">${group(sub ? "" : "RAM disk", body)}</div>`);
   }
   if (want("passthrough")) {
     const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
-    html.push(`<div id="b-passthrough">${group(sub ? "" : "SD card passthrough", of("passthrough").map(one()).join("") + (imgs ? `<p class="note">${imgs}</p>` : ""))}</div>`);
+    const ram = model["ramdisk.id"] && model["ramdisk.id"].v != null ? {[plain(model["ramdisk.id"].v)]: "RAM disk"} : {};
+    html.push(`<div id="b-passthrough">${group(sub ? "" : "SD card passthrough", of("passthrough").map(one({marks: ram, propose: freeId(ids, ram)})).join("") + (imgs ? `<p class="note">${imgs}</p>` : ""))}</div>`);
   }
   if (want("web")) {
     const fs = of("web");
@@ -765,19 +841,19 @@ function renderBoardForm(schema, b, status, sub) {
   }
   if (want("wifi")) {
     const state = `<p id="wifiState">${wifiState(status && status.wifi, model)}</p>` +
-      (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note">The WiFi settings come from the SD card (${esc(model["wifi.ssid"].cf || "spork.toml")} line ${model["wifi.ssid"].cl}). <button id="wifiFromCard">Store on the board</button></p>` : "") +
+      (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note"><span${srcTip(model["wifi.ssid"])}>The WiFi settings come from the card configuration.</span> <button id="wifiFromCard">Store on the board</button></p>` : "") +
       wifiSetup(status && status.wifi, model, b.scan, status && status.region);
     html.push(`<div id="b-wifi">${group("Connection", state)}${group("Settings", of("wifi").map(one()).join(""))}</div>`);
   }
   if (want("settings")) {
     const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
     html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
-      '<p class="note" style="margin:0 0 16px">The settings below are defaults for the SD card\'s <span class="mono">[system]</span>; a key that spork.toml sets overrides them.</p>' +
+      '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
   if (want("backup")) {
-    html.push(`<div id="b-backup">${group("Export", '<p><button id="bDownload">Download spork-board.toml</button> <span class="note">without passwords</span></p>')}` +
-      group("Import", '<p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a spork-board.toml</label></p><div id="bImport"></div>') +
+    html.push(`<div id="b-backup">${group("Export", '<p><button id="bDownload">Download the board configuration</button> <span class="note">without passwords</span></p>')}` +
+      group("Import", '<p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a downloaded board configuration</label></p><div id="bImport"></div>') +
       group("Reset", '<p><button id="bReset">Reset to factory defaults…</button></p>') + "</div>");
   }
   return html.join("");
@@ -990,7 +1066,7 @@ function cardChanged(before, s) {
   // again: the form's images and device states are those of the new load.
   const swapped = was && is && before.slot && s.slot && before.slot.reinits !== s.slot.reinits;
   if (was && is && (swapped || before.reloads !== s.reloads)) {
-    if (swapped && cardDirty()) { cardReinserted = true; note("Another SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's file."); }
+    if (swapped && cardDirty()) { cardReinserted = true; note("Another SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's configuration."); }
     else if (cfgLoaded && !cardDirty()) loadConfig();
     if (swapped && tab === "log" && logSub === "file") loadLog(true);
     return;
@@ -1002,7 +1078,7 @@ function cardChanged(before, s) {
       note("SD card removed" + (cardDirty() ? "; your unsaved edits of the SD card tab are kept." : "."));
     }
   } else {
-    if (cardDirty()) { cardReinserted = true; note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's file."); }
+    if (cardDirty()) { cardReinserted = true; note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's configuration."); }
     else if (cfgLoaded) loadConfig();
   }
   if (tab === "log" && logSub === "file") loadLog(true);
@@ -1099,7 +1175,23 @@ async function loadBoard() {
     board = b; boardSaved = b; bOps = []; bSecrets = {}; bEditing = {};
     $("bResult").innerHTML = "";
     renderBoard();
+    loadCardText(b);
   } catch (e) { fail(); }
+}
+// The card configuration's text, read again after each load of the
+// card, for the values of the board keys it sets (WEB-151).
+let cardCfg = {key: null, text: ""};
+async function loadCardText(b) {
+  if (!(b.model || []).some((m) => m.src === "card")) return;
+  const key = status ? `${status.reloads}/${status.slot ? status.slot.reinits : ""}` : "";
+  if (cardCfg.key === key) return;
+  try {
+    const j = await api("/api/config");
+    if (j.error) return;
+    const t = j.file === "bluescsi.ini" ? (await api("/api/config?file=converted")).text : j.text;
+    cardCfg = {key, text: t || ""};
+    renderBoard();
+  } catch (e) { /* the notes go without the card's value */ }
 }
 function boardCount() {
   if (!board || !boardSaved) return 0;
@@ -1133,7 +1225,7 @@ function renderBoard() {
     $("bGutter").innerHTML = gutter(ta.value, board.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan}), status, bsub);
+    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan, cardText: cardCfg.text}), status, bsub);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
@@ -1284,7 +1376,7 @@ async function boardImport(apply) {
   } catch (e) { fail(); out.innerHTML = '<p class="bad">Not connected.</p>'; }
 }
 async function boardReset() {
-  if (!confirm("Reset the board configuration to factory defaults? The RAM disk, passthrough, network and WiFi settings and the web password are lost; a copy goes to spork-board.old on the SD card when one is present. The board restarts.")) return;
+  if (!confirm("Reset the board configuration to factory defaults? The RAM disk, passthrough, network and WiFi settings and the web password are lost; a copy of the board configuration goes to the SD card when one is present. The board restarts.")) return;
   restarting = true; showConn();
   await api("/api/board/reset", {method: "POST"}, 3000).catch(() => {});
 }
@@ -1300,7 +1392,7 @@ function boardEvents() {
   form.addEventListener("change", (e) => {
     const el = e.target;
     if (el.dataset.switch === "ramdisk") {
-      if (el.checked) { const used = usedIds(status); const id = [...Array(board.hw.ids).keys()].find((i) => !used[i]) ?? 0; boardEdit(`set ramdisk id ${id}`); }
+      if (el.checked) boardEdit(`set ramdisk id ${freeId(board.hw.ids, usedIds(status))}`);
       else boardEdit("unset ramdisk id");
       return;
     }
@@ -1482,6 +1574,16 @@ function deviceGroups(fs, one, quirks) {
   return DEVICE_GROUPS.map(([g, title]) => g === "quirks" ? group(title, quirks, QUIRK_TIP)
     : group(title, fs.filter((f) => f.g === g).map(one).join(""))).join("");
 }
+// The device presets for a device type (WEB-104): those of the type, and
+// a set preset of another type marked; every preset without a type.
+function presetOpt(schema, type, m) {
+  const all = schema.lists.device || [], types = schema.lists["device-type"] || [];
+  const fit = type ? all.filter((n, i) => !types[i] || types[i] === type) : all;
+  const cur = m && m.v != null ? plain(m.v).toLowerCase() : "";
+  const marks = {};
+  if (cur && all.includes(cur) && !fit.includes(cur)) marks[cur] = "not for a " + (DEVICE_WORDS[type] || type).toLowerCase();
+  return {lists: Object.assign({}, schema.lists, {device: fit}), marks};
+}
 // One ID's sub-tab: its status line (WEB-108), then its groups.
 function devicePanel(schema, c, d, ids, dirty) {
   const table = "device." + d.id;
@@ -1489,7 +1591,7 @@ function devicePanel(schema, c, d, ids, dirty) {
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
   const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
-  const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}));
+  const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, d.type, m.device) : {}));
   const images = fs.filter((f) => f.g === "image").map(one).join("");
   const pickBtn = c.readonly ? "" : `<p><button class="link" data-pick="${d.id}">Pick an image…</button></p>`;
   const image = d.state === "ram" ? '<p class="note">Image source: RAM disk (board configuration) · <a href="#board/ramdisk">RAM disk settings</a></p>'
@@ -1522,8 +1624,8 @@ function renderCardForm(schema, c, status, sub) {
   const before = c.before || {};
   const want = (s) => !sub || sub === s;
   const html = [];
-  if (c.readonly) html.push(`<div class="alert"><p>This configuration comes from bluescsi.ini. Convert it to spork.toml to edit it.</p>
-    <p><button class="primary" id="cConvert">Convert to spork.toml</button></p></div>`);
+  if (c.readonly) html.push(`<div class="alert"><p>This configuration comes from bluescsi.ini. Convert it to a card configuration to edit it.</p>
+    <p><button class="primary" id="cConvert">Convert</button></p></div>`);
   else if (c.ini) html.push('<p class="note">bluescsi.ini is on the card and is ignored. <button class="link" id="cShowIni">Show it</button></p>');
   for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d)));
   const {per} = splitMessages(c.messages, new Set(schema.fields.map((f) => (f.t === "device" ? "defaults" : f.t) + "." + f.k)));
@@ -1534,8 +1636,10 @@ function renderCardForm(schema, c, status, sub) {
   if (want("defaults")) {
     const dm = scopeModel(c.model, "defaults", [], "");
     const dfs = deviceFields(schema).filter((f) => f.g !== "image" && f.k !== "quirks").map((f) => Object.assign({}, f, {t: "defaults"}));
+    const dtype = dm.type && dm.type.v != null ? plain(dm.type.v) : null;
+    const oneDefault = (f) => fieldHtml(f, dm[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k]}, f.k === "device" ? presetOpt(schema, dtype, dm.device) : {}));
     html.push(titled("defaults", (sub ? "" : "<h2>Device defaults</h2>") + '<p class="lead">Settings for every device; an ID\'s own settings override them.</p>' +
-      deviceGroups(dfs, one(dm), quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, defaultsEffective(schema, dm, systemQuirks(c)), false,
+      deviceGroups(dfs, oneDefault, quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, defaultsEffective(schema, dm, systemQuirks(c)), false,
         {sys: systemQuirks(c), defaults: null}))));
   }
   // System (WEB-106) with its quirks (WEB-110) and LED (WEB-108a).
@@ -1750,7 +1854,7 @@ function renderCard() {
   const n = cardCount();
   $("nCard").hidden = !n; $("nCard").textContent = n;
   const errs = card.errors || 0;
-  $("cState").innerHTML = (card.readonly ? "bluescsi.ini (read-only)" : n ? `<span class="warn">${plural(n, "unsaved change")}</span>` : card.toml ? '<span class="ok">saved</span>' : "no spork.toml yet") +
+  $("cState").innerHTML = (card.readonly ? "bluescsi.ini (read-only)" : n ? `<span class="warn">${plural(n, "unsaved change")}</span>` : card.toml ? '<span class="ok">saved</span>' : "no card configuration yet") +
     (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "");
   for (const b of ["cSave", "cApply"]) $(b).disabled = card.readonly || !hasCard() || errs > 0 || !(n || !card.toml);
   $("cDiscard").disabled = !n;
@@ -1826,6 +1930,14 @@ function cardInput(el, now) {
   }
   cardEdit(v === "" ? `unset ${t} ${k}` : `set ${t} ${k} ${tomlValue(f, raw)}`);
 }
+// A checkbox of a list field (WEB-107b): the checked values as the list.
+function numsChange(el) {
+  const key = el.dataset.nums, i = key.lastIndexOf("."), t = key.slice(0, i), k = key.slice(i + 1);
+  const f = cardField(t, k);
+  const on = [...$("cForm").querySelectorAll("input[data-nums]")].filter((x) => x.dataset.nums === key && x.checked).map((x) => x.value);
+  const v = "[" + on.map((x) => f.ty === "nums" ? x : JSON.stringify(x)).join(", ") + "]";
+  cardEdit(on.length || el.dataset.keep ? `set ${t} ${k} ${v}` : `unset ${t} ${k}`);
+}
 function quirkChange(el) {
   const box = el.closest(".quirks"), scope = box.dataset.scope;
   if (scope === "system") {
@@ -1863,11 +1975,11 @@ async function cardSave(apply) {
   try {
     const j = await api(`/api/config?rev=${cardSaved.rev}${apply ? "&apply=1" : ""}`, {method: "PUT", body}, 30000);
     if (j.conflict) {
-      $("cResult").innerHTML = `<p class="warn">spork.toml on the card changed meanwhile. <button id="cReapply">Load it and apply my ${plural(cOpsLog.length, "change")} again</button></p>`;
+      $("cResult").innerHTML = `<p class="warn">The card configuration changed meanwhile. <button id="cReapply">Load it and apply my ${plural(cOpsLog.length, "change")} again</button></p>`;
       $("cReapply").onclick = reapply; renderCard(); return;
     }
     if (j.error) { $("cResult").innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; renderCard(); return; }
-    const out = [`Saved ${bytes(j.bytes)} to spork.toml.`];
+    const out = [`Saved the card configuration (${bytes(j.bytes)}).`];
     if (apply) {
       if (g.apply.length) out.push('<span class="ok">Applied.</span>');
       if (g.neg.length) out.push(`${esc(g.neg.join(", "))}: takes effect when the host negotiates again, usually after its next bus reset.`);
@@ -1887,13 +1999,13 @@ async function reapply() {
   if (!ops.length) return;
   cOps.push(...ops); cOpsLog.push(...ops);
   await cardCheck();
-  $("cResult").innerHTML = `<p class="note">The card's file with your ${plural(ops.length, "change")} applied again; check and save.</p>`;
+  $("cResult").innerHTML = `<p class="note">The card configuration with your ${plural(ops.length, "change")} applied again; check and save.</p>`;
 }
 async function convert() {
-  if (!confirm("Write spork.toml converted from bluescsi.ini? bluescsi.ini stays on the card unchanged.")) return;
+  if (!confirm("Write a card configuration converted from bluescsi.ini? bluescsi.ini stays on the card unchanged.")) return;
   const j = await api("/api/config/convert", {method: "POST"}, 30000).catch(() => ({error: "not connected"}));
   if (j.error) { $("cResult").innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
-  $("cResult").innerHTML = '<p class="ok">spork.toml written; the settings are unchanged.</p>';
+  $("cResult").innerHTML = '<p class="ok">Card configuration written; the settings are unchanged.</p>';
   loadConfig();
 }
 function cardEvents() {
@@ -1901,6 +2013,7 @@ function cardEvents() {
   form.addEventListener("input", (e) => { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") cardInput(e.target, false); });
   form.addEventListener("change", (e) => {
     if (e.target.dataset.quirk) { quirkChange(e.target); return; }
+    if (e.target.dataset.nums) { numsChange(e.target); return; }
     if (e.target.dataset.led) {
       const sm = scopeModel(card.model, "system", card.model.system, card.model.preset);
       ledOps("system", sm["invert-status-led"], sm["disable-status-led"], e.target.value).forEach((op) => cardEdit(op));
@@ -1946,16 +2059,29 @@ async function compareReinserted() {
   renderCard();
   const j = await api("/api/config").catch(() => ({error: "not connected"}));
   if (j.error || j.rev === cardSaved.rev) return;
-  $("cResult").innerHTML = `<p class="warn">The inserted card's spork.toml differs from the one your edits started from; they cannot be saved as they are.
-    <button id="cReapply">Apply my ${plural(cOpsLog.length, "change")} to the card's file</button> <button id="cDrop">Discard them</button></p>`;
+  $("cResult").innerHTML = `<p class="warn">The inserted card's configuration differs from the one your edits started from; they cannot be saved as they are.
+    <button id="cReapply">Apply my ${plural(cOpsLog.length, "change")} to the card's configuration</button> <button id="cDrop">Discard them</button></p>`;
   $("cReapply").onclick = reapply; $("cDrop").onclick = loadConfig;
 }
 async function showIni() {
   const j = await api("/api/config?file=bluescsi.ini").catch(() => ({error: "not connected"}));
-  note(j.error ? j.error : "bluescsi.ini (ignored while spork.toml is on the card):\n" + j.text);
+  note(j.error ? j.error : "bluescsi.ini (ignored while the card has a card configuration):\n" + j.text);
 }
 
+// WEB-63c: the heights the sticky rows sit below.
+function stickyHeights() {
+  if (typeof ResizeObserver !== "function") return;
+  const top = document.querySelector(".top");
+  const ctls = ["board-tab", "card-tab"].map((s) => [$(s), $(s).querySelector(".ctl")]);
+  const ro = new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--toph", top.offsetHeight + "px");
+    for (const [sec, ctl] of ctls) if (ctl.offsetHeight) sec.style.setProperty("--ctlh", ctl.offsetHeight + "px");
+  });
+  ro.observe(top);
+  for (const [, ctl] of ctls) ro.observe(ctl);
+}
 function start() {
+  stickyHeights();
   window.addEventListener("hashchange", () => show(location.hash.slice(1)));
   // Selecting the sub-tab already shown reads its log again (WEB-65).
   $("lSubs").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
@@ -1988,7 +2114,7 @@ if (typeof module === "object" && module.exports) {
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt};
 } else {
   paletteChoice();
   start();

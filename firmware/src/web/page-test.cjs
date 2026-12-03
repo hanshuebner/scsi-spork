@@ -25,7 +25,8 @@ test("web_80_board_at_a_glance", () => {
   assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);
   assert.match(t, /Hosts seenID 7/);
   assert.match(t, /Bus resets2/);
-  assert.match(t, /Card configurationspork\.toml ⚠ 1 problem/);
+  assert.match(t, /Card configurationstored on the card ⚠ 1 problem/);
+  assert.doesNotMatch(t, /spork\.toml/);
   assert.match(t, /RAM diskon · ID 5 · 256 KiBPassthrough/);
   assert.match(t, /PassthroughoffBoard settings/);
   const n = text(page.boardRows(data("status-nocard.json")));
@@ -73,7 +74,7 @@ test("web_82_media_in_words", () => {
   assert.match(rows[0], /<span class="dim">images\/<\/span>HD0_512\.hda/);
   assert.match(text(rows[0]), /read-only/);
   assert.match(tips(rows[0]), /found by its file name/);
-  assert.match(tips(rows[1]), /configured in spork\.toml, image 2 of the list/);
+  assert.match(tips(rows[1]), /configured in the card configuration, image 2 of the list/);
   assert.match(text(rows[2]), /No medium \(ejected\)/);
   assert.match(text(rows[3]), /RAM disk, contents lost at power-off/);
   assert.match(text(rows[4]), /SD card sectors 2,048 to 4,095/);
@@ -189,7 +190,7 @@ test("web_107_field_rows", () => {
   // Set: the value and a "×" that removes the key.
   const set = page.fieldHtml(f, {v: "2048", e: "2048", src: "device"}, opt);
   assert.match(set, /value="2048" placeholder=""/);
-  assert.match(set, /data-unset="device\.1\.block-size" title="Remove from spork\.toml, use the default">×/);
+  assert.match(set, /data-unset="device\.1\.block-size" title="Remove from the card configuration, use the default">×/);
   // Unset with nothing effective: empty, no "not set".
   const none = page.fieldHtml({t: "device.1", k: "serial", l: "Serial", h: "", ty: "str", max: 32}, undefined, opt);
   assert.match(none, /value="" placeholder=""/);
@@ -248,7 +249,7 @@ test("web_100_web_150_board_form_from_schema", () => {
   assert.match(html, /value="0">0 \(used by the SD card\)/);
   // Passwords are write-only (WEB-111): their state and actions, no value.
   const pw = html.slice(html.indexOf('data-k="web.password"'));
-  assert.match(text(pw.slice(0, 900)), /Web password setchange×/);
+  assert.match(text(pw.slice(0, 900)), /Password setchange×/);
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
   const editing = page.renderBoardForm(schema, Object.assign({}, b, {editing: {"web.password": true}, secrets: {"web.password": "typed"}}), null);
   assert.match(editing, /type="password" class="w-m" id="f-bweb-password" data-f="web.password" value="typed"/);
@@ -277,7 +278,7 @@ test("web_115_values_and_splices", () => {
   assert.strictEqual(page.tomlValue(f("str"), "lab \"1\""), '"lab \\"1\\""');
   assert.strictEqual(page.tomlValue(f("size"), "64K"), '"64K"');
   assert.strictEqual(page.tomlValue(f("size"), "4096"), "4096");
-  assert.strictEqual(page.tomlValue(f("name"), "Removable"), '"removable"');
+  assert.strictEqual(page.tomlValue(f("name"), "TurboMax"), '"TurboMax"');
   assert.strictEqual(page.tomlValue(f("bool"), "true"), "true");
   assert.strictEqual(page.plain('"a\\"b"'), 'a"b');
   assert.strictEqual(page.applySplice("id = 3\nä = 1\n", [5, 6, "12"]), "id = 12\nä = 1\n");
@@ -408,7 +409,7 @@ test("web_140_bluescsi_ini_read_only", () => {
   const schema = data("schema.json"), c = data("card.json");
   c.readonly = true;
   const t = text(page.renderCardForm(schema, c, null));
-  assert.match(t, /This configuration comes from bluescsi\.ini\. Convert it to spork\.toml to edit it\./);
+  assert.match(t, /This configuration comes from bluescsi\.ini\. Convert it to a card configuration to edit it\./);
   c.readonly = false; c.ini = true;
   assert.match(text(page.renderCardForm(schema, c, null)), /bluescsi\.ini is on the card and is ignored/);
 });
@@ -479,6 +480,89 @@ test("web_111_card_passwords_write_only", () => {
   const pw = html.slice(html.indexOf('data-k="wifi.password"'));
   assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase setchange×/);
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
+});
+
+test("web_151_card_override_names_the_card_value", () => {
+  const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
+  const dbg = b.model.find((m) => m.k === "system.debug");
+  Object.assign(dbg, {v: null, e: null, src: "card", cl: 2, cf: "spork.toml"});
+  b.cardText = "[system]\ndebug = true # on\n";
+  const h = page.renderBoardForm(schema, b, data("status.json"), "settings");
+  const row = h.slice(h.indexOf('data-k="system.debug"'));
+  const t = text(row.slice(0, row.indexOf('class="fmsg"')));
+  assert.match(t, /off, currently overridden by the card configuration: on/);
+  assert.match(row, /title="Line 2 of the card configuration sets it"/);
+  assert.doesNotMatch(h, /spork\.toml|line 2/);
+  // Without the card's text the note names no value.
+  delete b.cardText;
+  assert.match(text(page.renderBoardForm(schema, b, null, "settings")), /currently overridden by the card configuration[^:]/);
+  assert.strictEqual(page.lineValue('a = 1\nname = "x # y" # c\n', 2), '"x # y"');
+  assert.strictEqual(page.lineValue("[t]\n", 1), null);
+});
+
+test("web_107a_short_labels_under_headings", () => {
+  const schema = data("schema.json"), b = data("board.json");
+  const h = page.renderBoardForm(schema, b, data("status.json"), "web");
+  const st = text(h.slice(h.indexOf("Static WiFi address") + 30));
+  assert.match(st, /Address .*Netmask .*Gateway/);
+  assert.doesNotMatch(st, /WiFi (address|netmask|gateway)/);
+});
+
+test("web_107b_enumerations_as_selects", () => {
+  const schema = data("schema.json"), opt = {prefix: "b", ids: 8, lists: schema.lists};
+  const fld = (t, k) => schema.fields.find((x) => x.t === t && x.k === k);
+  // Speed grades: a select; a name in other case selects its entry.
+  const sg = page.fieldHtml(fld("system", "speed-grade"), {v: '"turbomax"', e: '"turbomax"', src: "board"}, opt);
+  assert.match(sg, /<select[^>]*data-f="system\.speed-grade"/);
+  assert.match(sg, /<option selected value="TurboMax">TurboMax<\/option>/);
+  assert.doesNotMatch(sg, /value="turbomax"/);
+  // Bus width: numbers with names.
+  const bw = page.fieldHtml(fld("system", "max-bus-width"), {v: null, e: "0", src: "default"}, opt);
+  assert.match(bw, /<option value="">8-bit<\/option><option value="0">8-bit<\/option><option value="1">16-bit<\/option>/);
+  // On, off or auto.
+  const ra = page.fieldHtml(fld("initiator", "use-read10"), {v: "true", e: "true", src: "device"}, opt);
+  assert.match(ra, /<option selected value="true">on<\/option>/);
+});
+
+test("web_107b_eject_buttons_as_checkboxes", () => {
+  const schema = data("schema.json"), opt = {prefix: "c1", ids: 8, lists: schema.lists};
+  const f = Object.assign({}, schema.fields.find((x) => x.t === "device" && x.k === "eject-buttons"), {t: "device.1"});
+  const h = page.fieldHtml(f, {v: "[2]", e: "[2]", src: "device"}, opt);
+  assert.match(h, /data-nums="device\.1\.eject-buttons" value="1"> Button 1/);
+  assert.match(h, /data-nums="device\.1\.eject-buttons" value="2" checked> Button 2/);
+  assert.match(h, /title="The board's buttons that eject this device"/);
+  // Inherited: dimmed, and unchecking all keeps an empty list.
+  const inh = page.fieldHtml(f, {v: null, e: "[1]", src: "defaults", srcLabel: "from [defaults]"}, opt);
+  assert.match(inh, /<span class="inh"[^>]*>.*value="1" data-keep="1" checked/);
+});
+
+test("web_104_presets_of_the_device_type", () => {
+  const schema = data("schema.json");
+  const fixed = page.presetOpt(schema, "fixed", {v: '"tz30"'});
+  assert.deepStrictEqual([...fixed.lists.device], ["st32430n"]);
+  assert.strictEqual(fixed.marks.tz30, "not for a hard disk");
+  const f = Object.assign({}, schema.fields.find((x) => x.t === "device" && x.k === "device"), {t: "device.0"});
+  const h = page.fieldHtml(f, {v: '"tz30"', e: '"tz30"', src: "device"}, Object.assign({prefix: "c0", ids: 8}, fixed));
+  assert.match(h, /<option selected value="tz30">tz30 \(not for a hard disk\)<\/option><option value="st32430n">/);
+  assert.doesNotMatch(h, /tzk10/);
+  assert.deepStrictEqual([...page.presetOpt(schema, "tape", null).lists.device], ["tdc3820", "tz30", "tzk10", "tlz04", "tz85", "tz86", "tz87"]);
+  assert.strictEqual(page.presetOpt(schema, null, null).lists.device.length, 8);
+});
+
+test("web_150_web_153_id_never_blank", () => {
+  const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
+  const id = b.model.find((m) => m.k === "ramdisk.id");
+  Object.assign(id, {v: null, e: null, src: "default"});
+  const h = page.renderBoardForm(schema, b, data("status.json"), "ramdisk");
+  const sel = h.slice(h.indexOf('data-f="ramdisk.id"'), h.indexOf("</select>", h.indexOf('data-f="ramdisk.id"')));
+  // The lowest ID the card leaves free is shown; no empty entry.
+  assert.doesNotMatch(sel, /value=""/);
+  assert.match(sel, /<option selected value="1">1<\/option>/);
+  assert.match(sel, /value="0">0 \(used by the SD card\)/);
+  const p = page.renderBoardForm(schema, b, data("status.json"), "passthrough");
+  const ps = p.slice(p.indexOf('data-f="passthrough.id"'), p.indexOf("</select>", p.indexOf('data-f="passthrough.id"')));
+  assert.doesNotMatch(ps, /value=""/);
+  assert.match(ps, /<option selected value="1">1<\/option>/);
 });
 
 let failed = 0;
