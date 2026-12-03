@@ -360,12 +360,7 @@ fn networks_json(buf: &mut [u8]) -> usize {
 async fn read_body(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> Result<usize> {
     let len = req.content_length;
     if len > MAILBOX_BYTES {
-        json_error(
-            sock,
-            "413 Content Too Large",
-            "the body is limited to 16 KiB",
-        )
-        .await?;
+        json_error(sock, "413 Content Too Large", super::body_limited()).await?;
         return Err("body too large");
     }
     // SAFETY: the caller holds the lock and no job is in flight.
@@ -748,7 +743,7 @@ async fn serve(
                 },
                 toml,
                 ini,
-                MAILBOX_BYTES,
+                super::form::CARD_TEXT_BYTES,
                 done.b >> 8
             );
             respond_text(sock, &prefix, &mb[..done.len]).await?;

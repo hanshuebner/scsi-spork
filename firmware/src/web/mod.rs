@@ -120,12 +120,24 @@ pub fn wifi_authorized(head: &str) -> bool {
     !pw.is_empty() && spork_web::auth::authorized(head, pw.as_bytes())
 }
 
-/// Largest `spork.toml` (SCF-5) and largest piece of a log moved at once:
+/// Largest request body and largest piece of a log moved at once:
 /// 16 KiB on the RP2350, 8 KiB on the RP2040 (WEB-56).
 #[cfg(feature = "rp2350")]
 pub const MAILBOX_BYTES: usize = 16 * 1024;
 #[cfg(feature = "rp2040")]
 pub const MAILBOX_BYTES: usize = 8 * 1024;
+
+/// The answer to a request body longer than `MAILBOX_BYTES`.
+#[cfg(feature = "rp2350")]
+pub fn body_limited() -> &'static str {
+    const _: () = assert!(MAILBOX_BYTES == 16 * 1024);
+    spork_config::flash!("the body is limited to 16 KiB")
+}
+#[cfg(feature = "rp2040")]
+pub fn body_limited() -> &'static str {
+    const _: () = assert!(MAILBOX_BYTES == 8 * 1024);
+    spork_config::flash!("the body is limited to 8 KiB")
+}
 
 #[cfg(feature = "rp2350")]
 struct Mailbox(UnsafeCell<[u32; MAILBOX_BYTES / 4]>);

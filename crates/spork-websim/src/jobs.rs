@@ -63,6 +63,19 @@ impl Sim {
         self.opts.chip.transfer() / 2
     }
 
+    /// The answer to a `spork.toml` longer than half the transfer buffer.
+    fn toml_limited(&self) -> String {
+        format!("spork.toml is limited to {} KiB", self.half() / 1024)
+    }
+
+    /// The answer to a conversion longer than half the transfer buffer.
+    fn converted_limited(&self) -> String {
+        format!(
+            "the converted file is longer than {} KiB",
+            self.half() / 1024
+        )
+    }
+
     fn mailbox_full(&self, w: &Cap, what: &str) {
         if w.overflow {
             eprintln!(
@@ -390,9 +403,15 @@ impl Sim {
             let half = self.half();
             let ini = &ini[..ini.len().min(half)];
             let mut mb = vec![0u8; self.mailbox()];
-            let len = match spork_config::convert::convert(&Ini::new(ini), &mut mb, true, |_| {}) {
+            let limit = half.min(mb.len());
+            let len = match spork_config::convert::convert(
+                &Ini::new(ini),
+                &mut mb[..limit],
+                true,
+                |_| {},
+            ) {
                 Ok(len) => len,
-                Err(_) => return Err(Done::failed("the converted file is longer than 16 KiB")),
+                Err(_) => return Err(Done::failed(&self.converted_limited())),
             };
             let len = form::hide_card_secrets(&mut mb, len, None).unwrap_or(len);
             mb.truncate(len);
@@ -444,7 +463,7 @@ impl Sim {
             },
             t,
             i,
-            self.mailbox(),
+            self.half(),
             b >> 8
         );
         Ok((prefix, text))
@@ -518,7 +537,7 @@ impl Sim {
             return d;
         }
         let half = self.half();
-        let limited = "spork.toml is limited to 16 KiB";
+        let limited = &self.toml_limited();
         let start = form::text_start(req);
         let n = req.len() - start;
         if n > half {
@@ -556,7 +575,7 @@ impl Sim {
             return d;
         }
         let half = self.half();
-        let limited = "spork.toml is limited to 16 KiB";
+        let limited = &self.toml_limited();
         let file = self.file("spork.toml");
         let on_card = Self::card_revision(file.as_deref());
         let file = file.unwrap_or_default();
@@ -625,7 +644,7 @@ impl Sim {
         let ini = &ini[..ini.len().min(half)];
         let mut a = vec![0u8; half];
         let Ok(len) = spork_config::convert::convert(&Ini::new(ini), &mut a, true, |_| {}) else {
-            return Done::failed("the converted file is longer than 16 KiB");
+            return Done::failed(&self.converted_limited());
         };
         if let Some(v) = self.volume_mut() {
             v.write("spork.new", &a[..len]);

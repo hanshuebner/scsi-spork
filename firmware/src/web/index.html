@@ -1439,7 +1439,7 @@ async function loadConfig() {
     } else if (!j.toml) text = newFileText();
     const c = await api("/api/config/check", {method: "POST", body: "\n" + text}, 10000);
     if (c.error) { $("cState").textContent = c.error; return; }
-    c.text = text; c.rev = j.rev; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
+    c.text = text; c.rev = j.rev; c.max = j.max_bytes; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
     c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
     card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true; cSecrets = {}; cEditing = {};
     renderCard();
@@ -1550,7 +1550,8 @@ async function cardSave(apply) {
   const warnings = (card.messages || []).filter((m) => m.sev === "w");
   if (warnings.length && !confirm("Save with these warnings?\n\n" + warnings.map((m) => m.m).join("\n"))) return;
   const body = enc.encode(cardSecretOps().join("\n") + "\n\n" + card.text);
-  if (body.length > 16384) { $("cResult").innerHTML = `<p class="bad">${bytes(body.length)} is more than 16 KiB.</p>`; return; }
+  const size = enc.encode(card.text).length;
+  if (size > cardSaved.max) { $("cResult").innerHTML = `<p class="bad">${bytes(size)} is more than ${bytes(cardSaved.max)}.</p>`; return; }
   const keys = changedSet(cardSaved.model.set, card.model.set), g = cardGroups(keys);
   $("cSave").disabled = $("cApply").disabled = true;
   $("cResult").innerHTML = '<p class="note">Saving…</p>';

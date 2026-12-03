@@ -313,7 +313,7 @@ fn body(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Result<Vec<u8
     if req.content_length > max {
         return Err(Some(Reply::error(
             "413 Content Too Large",
-            "the body is limited to 16 KiB",
+            &format!("the body is limited to {} KiB", max / 1024),
         )));
     }
     read_body(stream, req).map_err(|_| None)

@@ -712,6 +712,26 @@ fn web_75_without_a_card() {
 }
 
 #[test]
+fn web_56_scf_5_card_text_limit_per_chip() {
+    let s = sim("spork-toml", |o| o.chip = Chip::Rp2350);
+    assert_eq!(
+        get(s.addr.port(), "/api/config").get("max_bytes").n(),
+        16384.0
+    );
+    let s = sim("spork-toml", |o| o.chip = Chip::Rp2040);
+    let p = s.addr.port();
+    let c = get(p, "/api/config");
+    assert_eq!(c.get("max_bytes").n(), 4096.0);
+    let text = format!("\n{}", "# comment line\n".repeat(300));
+    let r = post(p, "/api/config/check", &text);
+    assert_eq!(r.status, 400);
+    assert_eq!(r.json().get("error").s(), "spork.toml is limited to 4 KiB");
+    let rev = c.get("rev").n();
+    let r = request(p, "PUT", &format!("/api/config?rev={rev}"), text.as_bytes());
+    assert_eq!(r.json().get("error").s(), "spork.toml is limited to 4 KiB");
+}
+
+#[test]
 fn bcf_48_rp2040_usb_link_holds_the_region() {
     let s = sim("disks", |o| o.chip = Chip::Rp2040);
     let p = s.addr.port();
@@ -728,7 +748,6 @@ fn bcf_48_rp2040_usb_link_holds_the_region() {
             .contains("USB network link holds its RAM")
     );
     assert!(get(p, "/api/board").get("hw").get("shared_ram").b());
-    assert_eq!(get(p, "/api/config").get("max_bytes").n(), 8192.0);
     // Two workers: one event request waits, the next is busy (WEB-73).
     let g = st.get("gen").n();
     let q = format!("/api/events?gen={g}");

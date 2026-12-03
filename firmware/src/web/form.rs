@@ -285,8 +285,8 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
 
 // ---------------------------------------------------------------------
 // The SD card tab (WEB-101, WEB-115, WEB-116, WEB-126, WEB-130,
-// WEB-140): `spork.toml` up to 16 KiB in two halves of the transfer
-// buffer.
+// WEB-140): `spork.toml` in two halves of the transfer buffer, up to
+// 16 KiB on the RP2350 and 4 KiB on the RP2040.
 
 use spork_config::card_form::{self, Present};
 use spork_fs::Volume;
@@ -297,7 +297,32 @@ const TOML: &[u8] = b"spork.toml";
 const TOML_NEW: &[u8] = b"spork.new";
 const INI: &[u8] = b"bluescsi.ini";
 
-/// Two 16 KiB text buffers in the transfer buffer.
+/// The longest `spork.toml` the SD card tab edits: half the transfer
+/// buffer.
+pub const CARD_TEXT_BYTES: usize = crate::storage::TRANSFER / 2;
+
+/// The answers to a `spork.toml` longer than `CARD_TEXT_BYTES`, with the
+/// limit in their words.
+#[cfg(feature = "rp2350")]
+fn toml_limited() -> &'static str {
+    const _: () = assert!(CARD_TEXT_BYTES == 16 * 1024);
+    flash!("spork.toml is limited to 16 KiB")
+}
+#[cfg(feature = "rp2350")]
+fn converted_limited() -> &'static str {
+    flash!("the converted file is longer than 16 KiB")
+}
+#[cfg(feature = "rp2040")]
+fn toml_limited() -> &'static str {
+    const _: () = assert!(CARD_TEXT_BYTES == 4 * 1024);
+    flash!("spork.toml is limited to 4 KiB")
+}
+#[cfg(feature = "rp2040")]
+fn converted_limited() -> &'static str {
+    flash!("the converted file is longer than 4 KiB")
+}
+
+/// Two text buffers of `CARD_TEXT_BYTES` in the transfer buffer.
 fn halves() -> (&'static mut [u8], &'static mut [u8]) {
     // SAFETY: jobs run while the bus is free and no disk runs a command.
     let all = unsafe { SharedBuffer::transfer_scratch() };
@@ -412,18 +437,18 @@ pub async fn card_check(
     let start = form::text_start(&mb[..len]);
     let n = len - start;
     if n > a.len() {
-        return failed(flash!("spork.toml is limited to 16 KiB"));
+        return failed(toml_limited());
     }
     a[..n].copy_from_slice(&mb[start..len]);
     let n = match form::apply_ops(&mb[..start], a, n) {
         Ok(n) => n,
-        Err(OpError::TooLong) => return failed(flash!("spork.toml is limited to 16 KiB")),
+        Err(OpError::TooLong) => return failed(toml_limited()),
         Err(OpError::Unknown) => return failed(flash!("unknown operation")),
     };
     // The answer's text has its passwords hidden (WEB-111).
     b[..n].copy_from_slice(&a[..n]);
     let Ok(shown) = form::hide_card_secrets(b, n, None) else {
-        return failed(flash!("spork.toml is limited to 16 KiB"));
+        return failed(toml_limited());
     };
     let (s, e, ns, ne) = form::splice(&mb[start..len], &b[..shown]);
     let mut w = SliceWriter { buf: mb, len: 0 };
@@ -473,12 +498,15 @@ pub async fn card_save(
     // with its passwords hidden, which take the file's values again.
     let start = form::text_start(&mb[..len]);
     let n = len - start;
+    if n > a.len() {
+        return failed(toml_limited());
+    }
     a[..n].copy_from_slice(&mb[start..len]);
     let n = form::hide_card_secrets(a, n, Some(&b[..file_len]))
         .and_then(|n| form::apply_ops(&mb[..start], a, n));
     let len = match n {
         Ok(n) => n,
-        Err(OpError::TooLong) => return failed(flash!("spork.toml is limited to 16 KiB")),
+        Err(OpError::TooLong) => return failed(toml_limited()),
         Err(OpError::Unknown) => return failed(flash!("unknown operation")),
     };
     b[..len].copy_from_slice(&a[..len]);
@@ -527,7 +555,9 @@ pub async fn card_converted(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> 
         Err(_) => return failed(flash!("reading bluescsi.ini failed")),
     };
     let ini = spork_config::Ini::new(&b[..n]);
-    match spork_config::convert::convert(&ini, mb, true, |_| {}) {
+    // The limit of the file Convert writes (`card_convert`).
+    let limit = CARD_TEXT_BYTES.min(mb.len());
+    match spork_config::convert::convert(&ini, &mut mb[..limit], true, |_| {}) {
         Ok(len) => {
             // Passwords never leave the board (WEB-111), nor the original
             // lines kept above the keys.
@@ -538,7 +568,7 @@ pub async fn card_converted(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> 
                 ..Done::default()
             }
         }
-        Err(_) => failed(flash!("the converted file is longer than 16 KiB")),
+        Err(_) => failed(converted_limited()),
     }
 }
 
@@ -558,7 +588,7 @@ pub async fn card_convert(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> Do
     };
     let ini = spork_config::Ini::new(&b[..n]);
     let Ok(len) = spork_config::convert::convert(&ini, a, true, |_| {}) else {
-        return failed(flash!("the converted file is longer than 16 KiB"));
+        return failed(converted_limited());
     };
     match crate::cardfile::replace(vol, dev, TOML, TOML_NEW, &a[..len]).await {
         Ok(()) => {
