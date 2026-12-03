@@ -456,8 +456,8 @@ function boardRows(s) {
   rows.push(["Bus resets", num(s.bus ? s.bus.resets : 0)]);
   if (s.card && s.card.present) {
     const src = s.config ? s.config.source : "defaults";
-    const what = src === "spork.toml" ? "stored on the card"
-      : src === "bluescsi.ini" ? '<span class="mono">bluescsi.ini</span> (converted)' : "built-in defaults";
+    const what = src === "spork.toml" ? "on the SD card"
+      : src === "bluescsi.ini" ? 'converted from <span class="mono">bluescsi.ini</span>' : "built-in defaults";
     const m = s.load ? s.load.messages : 0;
     rows.push(["Card configuration", `<a href="#card">${what}</a>` + (m ? ` <a class="warn" href="#card" title="The last load of the configuration found ${plural(m, "problem")}; the SD card tab shows each at its setting">⚠ ${plural(m, "problem")}</a>` : ' <span class="ok">✓</span>')]);
   }
@@ -691,7 +691,11 @@ function checkValues(f, opt) {
   return null;
 }
 const option = (v, text, sel) => `<option${sel ? " selected" : ""} value="${esc(v)}">${esc(text)}</option>`;
+// The messages a render placed at their fields, while a form collects
+// them (WEB-127).
+let placedMsgs = null;
 function fieldHtml(f, m, opt) {
+  if (placedMsgs) for (const x of opt.msgs || []) placedMsgs.add(x);
   const key = f.t + "." + f.k, id = "f-" + opt.prefix + f.t + "-" + f.k;
   const set = !!m && m.v != null;
   const eff = m && m.e != null ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
@@ -1993,20 +1997,30 @@ function renderCard() {
   $("cSubs").hidden = textView;
   $("cSubs").innerHTML = cardSubtabs(schema, c, sub);
   $("imgPicker").hidden = textView || !picker || String(picker.dev.id) !== sub || !!c.nocard;
-  const all = new Set(schema.fields.flatMap((f) => f.t === "device"
-    ? ["defaults", ...[...Array(16).keys()].map((i) => "device." + i)].map((t) => t + "." + f.k) : [f.t + "." + f.k]));
-  const {loose} = splitMessages(c.messages, all);
-  $("cMsgs").innerHTML = messageList(textView ? c.messages : loose, textView, !c.readonly);
   if (textView) {
+    $("cMsgs").innerHTML = messageList(c.messages, true, !c.readonly);
     const ta = $("cTextArea");
     ta.readOnly = c.readonly;
     if (document.activeElement !== ta) ta.value = c.text;
     $("cGutter").innerHTML = gutter(ta.value, c.messages);
   } else {
     const focus = document.activeElement && document.activeElement.id;
-    $("cForm").innerHTML = renderCardForm(schema, Object.assign({}, c, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null}), status, sub);
+    const f = cardFormWithMessages(schema, Object.assign({}, c, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null}), status, sub);
+    $("cForm").innerHTML = f.html;
+    $("cMsgs").innerHTML = messageList(f.loose, false, !c.readonly);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
+}
+// The SD card form of sub-tab `sub` and the messages listed above it
+// (WEB-127): those of the sub-tab that no field shows, and those that
+// belong to no sub-tab, so the tab shows every message.
+function cardFormWithMessages(schema, c, status, sub) {
+  placedMsgs = new Set();
+  let html;
+  try { html = renderCardForm(schema, c, status, sub); } finally { var placed = placedMsgs; placedMsgs = null; }
+  const subs = new Set([...(c.model.devices || []).map((d) => String(d.id)), ...cardSubList(schema, c).map(([s]) => s)]);
+  const loose = (c.messages || []).filter((m) => !placed.has(m) && (!m.t || cardSubOf(m.t) === sub || !subs.has(cardSubOf(m.t))));
+  return {html, loose};
 }
 // Save on the SD card tab (WEB-103a): the board configuration when its
 // RAM disk keys changed, then the card configuration when it changed.
@@ -2267,7 +2281,7 @@ if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
-    wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
+    wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView};
 } else {
   paletteChoice();

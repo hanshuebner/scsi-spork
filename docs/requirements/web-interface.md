@@ -400,10 +400,11 @@ Hence:
   - Hosts seen: the initiator IDs seen selecting since power-up, or
     "none";
   - Bus resets: the count since power-up;
-  - Card configuration (with a card): stored on the card, `bluescsi.ini`
-    (converted) or built-in defaults, with a check mark, or the number of
-    problems the last load found (SCF-10) linking to the SD card tab,
-    which shows each at its setting;
+  - Card configuration (with a card): "on the SD card", "converted from
+    `bluescsi.ini`" or "built-in defaults", with a check mark, or the
+    number of problems the last load found (SCF-10) linking to the SD card
+    tab, which shows each at its setting. Notices of the load (the system
+    preset in use, CFG-041) go to the log and count as no problem;
   - RAM disk and Passthrough: on with ID and size, or off; "set by
     the card configuration" when the card overrides the board's value
     (BCF-34);
@@ -692,9 +693,13 @@ Hence:
   initiator ID; an incomplete static WiFi address (WEB-30). Each message
   has a severity (error: the firmware ignores the value; warning: the
   value is used, with the stated effect), its scope, key and line.
-- WEB-127: A message appears next to its field. Messages without a field
-  (syntax errors in hand-written text) appear at the top of the tab with
-  their line and a link to that line in the text view.
+- WEB-127: A message appears next to its field. Every other message
+  appears in the list at the top of the tab with its line and a link to
+  that line in the text view: messages without a field (syntax errors in
+  hand-written text, unknown tables, board settings on the card), and
+  messages whose setting the form shows in a combined control (quirks,
+  LED) or does not show for this device. The list on a sub-tab holds
+  that sub-tab's messages and those of no sub-tab.
 - WEB-128: Form and text view save only without errors. Saving from the
   text view checks the whole text first (WEB-126); while errors remain,
   Save stays disabled and the message list says what blocks it. Warnings

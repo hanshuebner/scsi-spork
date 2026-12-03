@@ -54,7 +54,7 @@ struct Local {
     card: String<512>,
     card_events: Option<u32>,
     reloads: u32,
-    /// Configuration messages of the last load (SCF-10).
+    /// Configuration problems of the last load (SCF-10).
     messages: u32,
     /// The last load found no images and passthrough is off (CFG-110).
     no_images: bool,
@@ -128,7 +128,7 @@ pub fn keep_images(ids: u16) {
 }
 
 /// Records the outcome of a load of the card configuration: its
-/// messages (SCF-10) and whether the card stays off the bus for lack of
+/// problems (SCF-10) and whether the card stays off the bus for lack of
 /// images (CFG-110).
 pub fn note_load(messages: u32, no_images: bool) {
     let l = local();

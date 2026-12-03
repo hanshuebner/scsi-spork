@@ -313,6 +313,36 @@ pub enum Diagnostic<'a> {
 }
 
 impl Diagnostic<'_> {
+    /// Whether the diagnostic reports a problem in the configuration: a
+    /// value or name that is ignored, replaced or clamped. The others are
+    /// notices about what the configuration selects; they go to the log
+    /// and count as no problem (SCF-10).
+    pub fn is_problem(&self) -> bool {
+        use Diagnostic::*;
+        match self {
+            UsingSystemPreset(_) => false,
+            UnknownSystemPreset(_)
+            | MacPlusDebugForcedOff
+            | UnknownDevicePreset { .. }
+            | InvalidValue { .. }
+            | BusWidthClamped { .. }
+            | UnknownWifiSecurity(_)
+            | InvalidWifiMac(_)
+            | Syntax(_)
+            | UnknownTable { .. }
+            | UnknownKey { .. }
+            | UnknownName { .. }
+            | BadValue { .. }
+            | DuplicateKey { .. }
+            | BusQuirkInDevice { .. }
+            | QuirkConflict { .. }
+            | NoSuchId { .. }
+            | LunNotSupported { .. }
+            | BoardSetting { .. }
+            | IncompleteStaticAddress => true,
+        }
+    }
+
     /// The line of `spork.toml` the diagnostic is about.
     pub fn line(&self) -> Option<u32> {
         use Diagnostic::*;

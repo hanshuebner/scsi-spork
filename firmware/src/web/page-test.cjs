@@ -25,7 +25,7 @@ test("web_80_board_at_a_glance", () => {
   assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);
   assert.match(t, /Hosts seenID 7/);
   assert.match(t, /Bus resets2/);
-  assert.match(t, /Card configurationstored on the card ⚠ 1 problem/);
+  assert.match(t, /Card configurationon the SD card ⚠ 1 problem/);
   assert.doesNotMatch(t, /spork\.toml/);
   assert.match(t, /RAM diskon · ID 5 · 256 KiBPassthrough/);
   assert.match(t, /PassthroughoffBoard settings/);

@@ -631,7 +631,11 @@ writes it.
 - SCF-10: Keys are lower case with `-` between words (`selection-delay`).
   An unknown key, table or value is reported in the log and the web
   interface with the line number and the closest known name, and is
-  otherwise ignored; the rest of the file still applies.
+  otherwise ignored; the rest of the file still applies. Every message
+  about a value or name that is ignored, replaced or clamped is a
+  problem; the status counts the problems of the last load (WEB-80).
+  Notices about what the configuration selects (the system preset in
+  use, CFG-041) go to the log only.
 - SCF-11: Tables:
 
 | Table | Content | CFG- equivalent |

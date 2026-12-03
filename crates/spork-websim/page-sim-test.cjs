@@ -157,6 +157,21 @@ test("web_126_web_127_messages_next_to_fields", ["--scenario", "errors"], async 
   assert.match(page.messageList(c.messages, false, true), /rename to selection-delay/);
 });
 
+test("web_127_every_message_shown_on_the_card_tab", ["--scenario", "spork-toml"], async (base) => {
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  const c = await cardModel(base);
+  const at = {sev: "w", line: 3, col: 1, t: "system", k: "selection-delay", m: "at its field"};
+  const quirk = {sev: "w", line: 3, col: 1, t: "system", k: "quirks", m: "about the quirks"};
+  const board = {sev: "w", line: 4, col: 1, t: "web", k: "hostname", m: "a board setting"};
+  const loose = {sev: "e", line: 2, col: 1, t: "", k: "", m: "syntax"};
+  const m = Object.assign({}, c, {messages: [at, quirk, board, loose]});
+  const sys = page.cardFormWithMessages(schema, m, s, "system");
+  assert.match(text(sys.html), /at its field/);
+  assert.deepStrictEqual(sys.loose.map((x) => x.m), ["about the quirks", "a board setting", "syntax"]);
+  const dev = page.cardFormWithMessages(schema, m, s, "0");
+  assert.deepStrictEqual(dev.loose.map((x) => x.m), ["a board setting", "syntax"]);
+});
+
 test("web_154_web_155_wifi_setup", ["--scenario", "disks"], async (base) => {
   const scan = await api(base, "/api/wifi/scan");
   const b = await api(base, "/api/board");

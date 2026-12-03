@@ -867,3 +867,33 @@ fn web_16_link_down_and_slow_answers() {
     assert!(t.elapsed() >= Duration::from_millis(300));
     s.with(|sim| assert_eq!(sim.ctl.slow_ms, 300));
 }
+
+#[test]
+fn scf_10_web_80_load_counts_problems_and_logs_notices() {
+    let s = sim("spork-toml", |_| {});
+    let p = s.addr.port();
+    let st = get(p, "/api/status");
+    assert_eq!(st.get("load").get("messages").n(), 0.0);
+    let log = get(p, "/api/log?from=0");
+    assert!(
+        format!("{log:?}").contains("Using system preset"),
+        "the notice is logged: {log:?}"
+    );
+    let c = get(p, "/api/config");
+    let rev = c.get("rev").n() as u32;
+    let text = c.get("text").s().to_string();
+    let ok = request(
+        p,
+        "PUT",
+        &format!("/api/config?rev={rev}&apply=1"),
+        format!("\n{text}\n[device.0]\nfoo = 1\n").as_bytes(),
+    );
+    assert_eq!(ok.status, 200, "{}", ok.body);
+    let st = get(p, "/api/status");
+    assert_eq!(st.get("load").get("messages").n(), 1.0);
+    let saved = get(p, "/api/config").get("text").s().to_string();
+    let check = post(p, "/api/config/check", &format!("\n{saved}")).json();
+    let msgs = check.get("messages").arr();
+    assert_eq!(msgs.len(), 1, "{msgs:?}");
+    assert_eq!(msgs[0].get("t").s(), "device.0");
+}

@@ -259,7 +259,7 @@ pub fn card() -> Option<&'static CardInfo> {
 /// How the board configuration was loaded at start-up (BCF-5, BCF-90).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LoadState {
-    /// A valid copy, with this many messages (unknown keys, bad values).
+    /// A valid copy, with this many problems (unknown keys, bad values).
     Loaded { messages: u32 },
     /// Factory defaults: the region was empty.
     Empty,
@@ -506,7 +506,7 @@ fn load_text(text: &mut [u8]) -> u32 {
         log_warn!("Board configuration: line {}", e)
     });
     let c = BoardConfig::from_toml(&doc, crate::HW, |d| {
-        messages += 1;
+        messages += u32::from(d.is_problem());
         log_warn!("Board configuration: {}", d)
     });
     *board_mut() = c;

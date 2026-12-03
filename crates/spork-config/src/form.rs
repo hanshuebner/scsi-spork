@@ -807,7 +807,7 @@ pub fn check_card<'a>(
         ids: board.ids,
     };
     let s = crate::Settings::from_toml_with(doc, board, bcf, hw, |d| {
-        if !matches!(d, Diagnostic::UsingSystemPreset(_)) {
+        if d.is_problem() {
             each(Message::of(d, &ctx));
         }
     });
@@ -1217,7 +1217,7 @@ mod tests {
             out.push(s);
         });
         crate::Settings::from_toml(&doc, board, |d| {
-            if matches!(d, Diagnostic::UsingSystemPreset(_)) {
+            if !d.is_problem() {
                 return;
             }
             let m = Message::of(d, &ctx);

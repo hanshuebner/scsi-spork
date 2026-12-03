@@ -905,17 +905,19 @@ async fn read_file(
 /// Most configuration messages logged per load.
 const MAX_REPORTS: u32 = 32;
 
-/// Configuration messages of the last load, for the status page (SCF-10,
+/// Configuration problems of the last load, for the status page (SCF-10,
 /// WEB-80).
 static CONFIG_MESSAGES: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
 
-/// Logs a configuration message (SCF-10). For a converted `bluescsi.ini`
-/// the message names the original line, which conversion keeps as a
-/// comment in `text`.
+/// Logs a configuration message (SCF-10) and counts it when it reports a
+/// problem. For a converted `bluescsi.ini` the message names the original
+/// line, which conversion keeps as a comment in `text`.
 #[inline(never)]
 fn report(converted: bool, text: Option<&[u8]>, count: &mut u32, d: &Diagnostic<'_>) {
     *count += 1;
-    CONFIG_MESSAGES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    if d.is_problem() {
+        CONFIG_MESSAGES.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    }
     if *count > MAX_REPORTS {
         if *count == MAX_REPORTS + 1 {
             log_info!("Further configuration messages left out");

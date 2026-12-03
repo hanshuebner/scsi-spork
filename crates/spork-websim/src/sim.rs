@@ -202,7 +202,7 @@ pub struct BoardStore {
     revision: u32,
     /// A change waits to be saved; `true` writes the text anew.
     pending: Option<bool>,
-    /// A copy was loaded at boot, with this many messages.
+    /// A copy was loaded at boot, with this many problems.
     loaded: Option<u32>,
 }
 
@@ -400,6 +400,7 @@ pub struct Sim {
     pub card_info: Option<CardInfo>,
     pub targets: Vec<Target>,
     pub noted: [Noted; 8],
+    /// Configuration problems of the last load (SCF-10).
     load_messages: u32,
     pub no_images: bool,
     /// The card is presented whole or by range: `log.txt` is not
@@ -750,14 +751,17 @@ impl Sim {
         };
         let mut buf = text.clone();
         let mut msgs = Vec::new();
+        let mut problems = 0u32;
         let doc = Document::parse(&mut buf, |e| {
+            problems += 1;
             msgs.push(format!("Board configuration: line {e}"))
         });
         let c = BoardConfig::from_toml(&doc, self.hw, |d| {
+            problems += u32::from(d.is_problem());
             msgs.push(format!("Board configuration: {d}"))
         });
         self.board.cfg = c;
-        self.board.loaded = Some(msgs.len() as u32);
+        self.board.loaded = Some(problems);
         for m in msgs {
             self.log(&m);
         }
@@ -1386,7 +1390,7 @@ impl Sim {
         let original = text[..len].to_vec();
         let mut messages = 0u32;
         let mut report = |d: &Diagnostic<'_>, lines: &mut Vec<String>| {
-            messages += 1;
+            messages += u32::from(d.is_problem());
             if !converted {
                 lines.push(format!("spork.toml: {d}"));
                 return;

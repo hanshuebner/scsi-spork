@@ -390,3 +390,14 @@ fn tap_97_dec_tape_presets() {
     assert_eq!(dev.tape_early_warning_kb(), 4096);
     assert_eq!(dev.product.resolve(tape), Some(&b"X"[..]));
 }
+
+#[test]
+fn scf_10_the_selected_preset_is_a_notice_and_ignored_values_are_problems() {
+    let (_, d) = settings("[SCSI]\nSystem=macplus\nDebug=1\n");
+    assert!(!Diagnostic::UsingSystemPreset(b"macplus").is_problem());
+    assert!(d.contains(&Diagnostic::MacPlusDebugForcedOff));
+    let problems: Vec<_> = d.iter().filter(|d| d.is_problem()).collect();
+    assert_eq!(problems, [&Diagnostic::MacPlusDebugForcedOff]);
+    let (_, d) = settings("[SCSI]\nSystem=Amiga\n");
+    assert!(d.iter().all(|d| d.is_problem()));
+}
