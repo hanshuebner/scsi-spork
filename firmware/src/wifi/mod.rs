@@ -20,6 +20,8 @@
 //!
 //! The code of this module runs from the flash (`memory/rp2350.x`).
 
+#[cfg(feature = "rp2040")]
+pub mod boot_scan;
 mod link;
 mod mdns;
 pub mod report;

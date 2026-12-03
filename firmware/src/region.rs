@@ -254,6 +254,18 @@ impl Region {
         }
     }
 
+    /// Extends the region by `more`, which directly follows it and which
+    /// nothing else uses from now on.
+    #[cfg(feature = "rp2040")]
+    pub fn extend(&mut self, more: &'static mut [u8]) {
+        assert_eq!(
+            self.base as usize + self.len,
+            more.as_ptr() as usize,
+            "RAM region not contiguous"
+        );
+        self.len += more.len();
+    }
+
     /// Places the value `f` returns in the region. Panics when the region
     /// is full, which the RAM figures of OQ-WEB-13 rule out.
     pub fn take<T>(&mut self, f: impl FnOnce() -> T) -> &'static mut T {

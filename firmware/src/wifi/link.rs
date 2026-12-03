@@ -32,13 +32,13 @@ use crate::web::{CsCell, Identity, note};
 /// The chip's firmware, its regulatory data and the module's NVRAM
 /// (`firmware/cyw43/`), read from the flash.
 #[unsafe(link_section = ".flash_rodata.cyw43_fw")]
-static FW: Aligned<A4, [u8; include_bytes!("../../cyw43/43439A0.bin").len()]> =
+pub(super) static FW: Aligned<A4, [u8; include_bytes!("../../cyw43/43439A0.bin").len()]> =
     Aligned(*include_bytes!("../../cyw43/43439A0.bin"));
 #[unsafe(link_section = ".flash_rodata.cyw43_clm")]
-static CLM: Aligned<A4, [u8; include_bytes!("../../cyw43/43439A0_clm.bin").len()]> =
+pub(super) static CLM: Aligned<A4, [u8; include_bytes!("../../cyw43/43439A0_clm.bin").len()]> =
     Aligned(*include_bytes!("../../cyw43/43439A0_clm.bin"));
 #[unsafe(link_section = ".flash_rodata.cyw43_nvram")]
-static NVRAM: Aligned<A4, [u8; include_bytes!("../../cyw43/nvram_rp2040.bin").len()]> =
+pub(super) static NVRAM: Aligned<A4, [u8; include_bytes!("../../cyw43/nvram_rp2040.bin").len()]> =
     Aligned(*include_bytes!("../../cyw43/nvram_rp2040.bin"));
 
 /// Sockets of the WiFi stack: the HTTP workers, mDNS and the DHCP client.

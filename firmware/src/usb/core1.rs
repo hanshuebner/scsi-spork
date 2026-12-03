@@ -198,6 +198,11 @@ async fn main_task(
     interrupt::SWI_IRQ_0.set_priority(Priority::P3);
     let usb_spawner = USB_EXECUTOR.start(interrupt::SWI_IRQ_0);
     usb_spawner.spawn(usb_task(OnCore1(builder.build())).unwrap());
+    // On a W module the start-up WiFi scan runs before the USB link
+    // takes the region (WEB-155a).
+    if region == Use::Usb && crate::wifi::MODULE.load(Ordering::Relaxed) {
+        spawner.spawn(crate::wifi::boot_scan::task().unwrap());
+    }
     spawner.spawn(region_task(spawner, id, ncm).unwrap());
     crate::web::console::run(acm, id, watchdog).await
 }
@@ -215,7 +220,8 @@ async fn heartbeat_task() {
 }
 
 /// Starts the use of the region once core 0 hands it over: the USB
-/// network link or the WiFi link.
+/// network link, after the start-up WiFi scan on a W module
+/// (WEB-155a), or the WiFi link.
 #[embassy_executor::task]
 async fn region_task(
     spawner: Spawner,
@@ -226,7 +232,10 @@ async fn region_task(
     crate::region::wait_decided().await;
     crate::core1_mark(5);
     match ncm {
-        Some(ncm) => crate::web::net::spawn(spawner, ncm, id),
+        Some(ncm) => {
+            crate::wifi::boot_scan::wait().await;
+            crate::web::net::spawn(spawner, ncm, id)
+        }
         None => crate::wifi::spawn(spawner, id),
     }
 }

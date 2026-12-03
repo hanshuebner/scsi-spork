@@ -221,6 +221,19 @@ async fn main(_spawner: Spawner) {
     } else {
         (image, None)
     };
+    // On a W module the start-up WiFi scan takes the rest of it on core 1
+    // while core 0 starts the card, and its list keeps the last bytes
+    // (WEB-155a).
+    #[cfg(feature = "rp2040")]
+    let (image, scan_mem) = if holder == region::Use::Usb && wireless {
+        let (head, rest) = image.split_at_mut(boot::PROBE_BYTES);
+        (
+            head,
+            Some(rest.split_at_mut(rest.len() - wifi::boot_scan::LIST_BYTES)),
+        )
+    } else {
+        (image, None)
+    };
     // The USB console runs on core 1 from here on (PLT-101).
     #[cfg(feature = "rp2040")]
     usb::start(
@@ -273,6 +286,20 @@ async fn main(_spawner: Spawner) {
         unsafe { storage::phy_words() },
     );
 
+    let mut radio = Some(wifi::Parts {
+        sm: _sm3,
+        irq: _irq0,
+        pwr: p.PIN_23,
+        dio: p.PIN_24,
+        cs: p.PIN_25,
+        clk: pin29,
+        dma: dma::Channel::new(p.DMA_CH5, Irqs),
+    });
+    #[cfg(feature = "rp2040")]
+    if let Some((work, list)) = scan_mem {
+        wifi::boot_scan::prepare(&mut common, radio.take().unwrap(), work, list);
+    }
+
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
     let (mut card, mut targets, _spare) = boot::start(
@@ -302,22 +329,11 @@ async fn main(_spawner: Spawner) {
         }
         s => s,
     };
-    if let Some(buffer) = _spare.filter(|_| holder == region::Use::Wifi) {
+    if let Some(buffer) = _spare.filter(|_| holder == region::Use::Wifi)
+        && let Some(parts) = radio.take()
+    {
         let link = wifi::link(bcf::board(), HW);
-        wifi::prepare(
-            &mut common,
-            wifi::Parts {
-                sm: _sm3,
-                irq: _irq0,
-                pwr: p.PIN_23,
-                dio: p.PIN_24,
-                cs: p.PIN_25,
-                clk: pin29,
-                dma: dma::Channel::new(p.DMA_CH5, Irqs),
-            },
-            buffer,
-            link,
-        );
+        wifi::prepare(&mut common, parts, buffer, link);
     }
     #[cfg(feature = "diag-bootsel")]
     diag::stage(50);

@@ -292,8 +292,12 @@ pub struct Card {
     stack_low: usize,
 }
 
+/// Bytes of the RAM disk buffer the start-up's SD measurement borrows.
+pub const PROBE_BYTES: usize = crate::RAMDISK_BYTES / 8;
+
 /// Brings up the card, reads the settings and opens the images; the RAM
-/// disk `image` serves its ID. The SD measurement borrows `image` first.
+/// disk `image` serves its ID. The SD measurement borrows the first
+/// [`PROBE_BYTES`] of `image` first.
 /// Without `ramdisk` the buffer is handed back for the other uses of the
 /// region (BCF-48, WEB-25).
 #[inline(never)]
@@ -307,7 +311,8 @@ pub async fn start(
         Ok(card) => {
             sd_card::log_card(&card);
             let mut card = sd_card::SdCard(card);
-            sd_card::probe(&mut card, &mut image[..]).await;
+            let probe = PROBE_BYTES.min(image.len());
+            sd_card::probe(&mut card, &mut image[..probe]).await;
             image.fill(0);
             CardState::Ready(card)
         }

@@ -35,7 +35,8 @@
 //!   checks it (WEB-115, WEB-126);
 //! - `PUT /api/board?rev=N` saves a working copy (WEB-116, WEB-130);
 //! - `GET /api/config/schema` the configuration schema (WEB-100);
-//! - `GET /api/wifi/scan` scans for WiFi networks (WEB-155);
+//! - `GET /api/wifi/scan` scans for WiFi networks (WEB-155), or answers
+//!   with the start-up scan's result on the RP2040's USB link (WEB-155a);
 //! - `GET /api/ping` the boot identifier, answered by core 1 (WEB-62);
 //! - `POST /api/restart` restarts the device once the bus is free
 //!   (WEB-134).
@@ -602,6 +603,20 @@ async fn serve(
             respond(sock, "200 OK", "application/json", b"{\"restarting\":true}").await?;
         }
         ("GET", "/api/wifi/scan") => {
+            // The start-up scan's result while the USB link holds the
+            // region (WEB-155a).
+            #[cfg(feature = "rp2040")]
+            if let Some(list) = crate::wifi::boot_scan::list() {
+                let _lock = MAILBOX_LOCK.lock().await;
+                // SAFETY: the lock is held and no job is in flight.
+                let mb = unsafe { mailbox() };
+                let max = mb.len();
+                let mut w = SliceWriter { buf: mb, len: 0 };
+                list.write_json(&mut w, max);
+                let n = w.len;
+                respond(sock, "200 OK", "application/json", &mb[..n]).await?;
+                return Ok(what);
+            }
             if !crate::wifi::READY.load(Ordering::Relaxed) {
                 let why = if crate::region::now() == crate::region::Use::Usb {
                     "WiFi starts after a restart: the USB network link holds its RAM; \

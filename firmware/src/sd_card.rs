@@ -106,8 +106,8 @@ pub fn log_card(card: &Card<Sdio<'_>>) {
     }
 }
 
-/// Logs the volume and the root directory and measures reads; `buf` is
-/// scratch space.
+/// Logs the volume and the root directory and measures reads of
+/// `buf`'s size (at most 32 KiB); `buf` is scratch space.
 pub async fn probe(card: &mut SdCard<'_>, buf: &mut [u8]) {
     match Volume::mount(card).await {
         Ok(vol) => {
@@ -136,7 +136,7 @@ pub async fn probe(card: &mut SdCard<'_>, buf: &mut [u8]) {
         }
         Err(e) => log_warn!("SD card without filesystem! ({:?})", e),
     }
-    let piece = (buf.len() / 8).min(32768);
+    let piece = buf.len().min(32768);
     measure_reads(card, &mut buf[..piece]).await;
 }
 

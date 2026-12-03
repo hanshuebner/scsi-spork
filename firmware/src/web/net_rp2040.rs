@@ -4,7 +4,9 @@
 //! USB link (`crate::usb`); once core 0 hands the region over after the
 //! card's start-up ([`prepare`]), core 1 places the NCM packet buffers,
 //! the network stack, the DHCP server, the mDNS responder, two HTTP
-//! workers and the core-0 mailbox in it ([`spawn`]).
+//! workers and the core-0 mailbox in it ([`spawn`]). On a W module it
+//! starts after the start-up WiFi scan, which holds the rest of the
+//! region until then (WEB-155a).
 
 use core::fmt::Write as _;
 use core::net::{Ipv4Addr, Ipv6Addr};
@@ -88,6 +90,11 @@ pub fn spawn(spawner: Spawner, ncm: CdcNcmClass<'static, UsbDriver>, id: &'stati
     let Some(mut region) = PREPARED.with(|p| p.take()) else {
         return;
     };
+    // The start-up WiFi scan's memory follows the part core 0 handed
+    // over (WEB-155a).
+    if let Some(more) = crate::wifi::boot_scan::give_back() {
+        region.extend(more);
+    }
     let state = region.take(NetState::<MTU, 2, 2>::new);
     let (ncm_runner, device) =
         ncm.into_embassy_net_device::<MTU, 2, 2>(state, mac_address(id.chip_id, 1));
