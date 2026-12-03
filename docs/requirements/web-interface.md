@@ -139,7 +139,9 @@ configuration (`board-configuration.md`).
   device address, so the operating system's captive-portal check opens the
   application.
 - WEB-32: Over WiFi the server is off unless `[web] password` is set; every
-  request then needs it. Access-point mode for first-time setup follows
+  request then needs it. A password saved over the web interface applies
+  at once; a removed one at the next restart, so the page that removed
+  it can still restart the board. Access-point mode for first-time setup follows
   OQ-WEB-3.
 - WEB-33: Losing the configured network does not switch the device into
   access-point mode; it keeps retrying the configured network.
@@ -750,7 +752,9 @@ Hence:
   Before saving the page lists the changed keys grouped by class; after
   saving it says per class what happened: "applied", "takes effect when
   the host negotiates again, usually after its next bus reset", "restart
-  needed" with a Restart button.
+  needed" with a Restart button. Until the device restarts, the tab's
+  save status keeps "Restart to apply" with the Restart button for the
+  saved changes that need one.
 - WEB-132: Apply runs while the bus is free and reloads only targets whose
   effective settings or image changed; the other targets keep their open
   image, sense data and transfer agreements. A target whose identity,
@@ -764,6 +768,12 @@ Hence:
 - WEB-134: `POST /api/restart` restarts the device once the bus is free.
   The page shows `restarting…` and reconnects by itself (WEB-62); on the
   USB link the computer sees the device enumerate again.
+- WEB-134a: `GET /api/status` names the link the request came over
+  (`"via"`: `"usb"` or `"wifi"`). Over WiFi, a save that leaves the board
+  without the web interface over WiFi after a restart (`[web] password`
+  or `[wifi] ssid` removed) asks for confirmation first; the question
+  says that the page then answers only over the USB link and names its
+  address (`http://<usb-address>/`).
 
 ## 17. Configuration: source files
 
