@@ -58,6 +58,7 @@ use embassy_net::tcp::TcpSocket;
 use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
 use spork_web::events::{self, Known, Waiters};
+use spork_web::head::{HeadReader, Step};
 #[cfg(feature = "rp2350")]
 use static_cell::ConstStaticCell;
 
@@ -520,25 +521,29 @@ async fn serve(
     id: &Identity,
     password: Option<&[u8]>,
 ) -> Result<String<64>> {
+    let mut reader = HeadReader::default();
     let mut have = 0;
     let head_end = loop {
-        if have == header.len() {
-            respond(
-                sock,
-                "431 Request Header Fields Too Large",
-                "text/plain",
-                b"header too large\n",
-            )
-            .await?;
-            return Err("header too large");
-        }
         let n = read(sock, &mut header[have..], HEADER_TIMEOUT).await?;
         if n == 0 {
             return Err("closed before request");
         }
-        have += n;
-        if let Some(p) = header[..have].windows(4).position(|w| w == b"\r\n\r\n") {
-            break p + 4;
+        match reader.step(header, have + n) {
+            Step::More { have: h } => have = h,
+            Step::Done { end, have: h } => {
+                have = h;
+                break end;
+            }
+            Step::TooLarge => {
+                respond(
+                    sock,
+                    "431 Request Header Fields Too Large",
+                    "text/plain",
+                    b"header too large\n",
+                )
+                .await?;
+                return Err("header too large");
+            }
         }
     };
     let head_text = core::str::from_utf8(&header[..head_end]).map_err(|_| "header not UTF-8")?;

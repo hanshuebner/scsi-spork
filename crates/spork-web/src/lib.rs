@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod events;
+pub mod head;
 pub mod json;
 pub mod net;
 pub mod status;

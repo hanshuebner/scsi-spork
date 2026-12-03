@@ -72,6 +72,12 @@ configuration (`board-configuration.md`).
     in flight beside the event request (WEB-71) and retries a refused
     connection after 1 s without showing `reconnecting…` for the first
     retry (OQ-WEB-14).
+- WEB-16a: The HTTP server keeps the request line and the header fields it
+  uses (`Content-Length`, `Authorization`) and drops every other field
+  while it reads the header, so a header of any length is accepted as long
+  as the kept lines fit the 1 KiB header buffer. Browsers send the cookies
+  of every server they have seen at the board's address, which make a
+  header several KiB long.
 
 ## 3. USB network link
 

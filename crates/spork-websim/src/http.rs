@@ -17,6 +17,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use spork_web::events::{self, Known, Waiters};
+use spork_web::head::{HeadReader, Step};
 
 use crate::jobs::ConfigFile;
 use crate::json::{query, query_text};
@@ -134,26 +135,30 @@ fn read_head(stream: &mut TcpStream) -> io::Result<Option<Request>> {
     stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
     let start = Instant::now();
     let mut buf = vec![0u8; HEADER_MAX];
+    let mut reader = HeadReader::default();
     let mut have = 0;
     let end = loop {
-        if have == buf.len() {
-            write_reply(
-                stream,
-                &Reply::text(
-                    "431 Request Header Fields Too Large",
-                    "text/plain",
-                    "header too large\n",
-                ),
-            )?;
-            return Ok(None);
-        }
         let n = stream.read(&mut buf[have..])?;
         if n == 0 {
             return Ok(None);
         }
-        have += n;
-        if let Some(p) = buf[..have].windows(4).position(|w| w == b"\r\n\r\n") {
-            break p + 4;
+        match reader.step(&mut buf, have + n) {
+            Step::More { have: h } => have = h,
+            Step::Done { end, have: h } => {
+                have = h;
+                break end;
+            }
+            Step::TooLarge => {
+                write_reply(
+                    stream,
+                    &Reply::text(
+                        "431 Request Header Fields Too Large",
+                        "text/plain",
+                        "header too large\n",
+                    ),
+                )?;
+                return Ok(None);
+            }
         }
         if start.elapsed() > HEADER_TIMEOUT {
             return Ok(None);
