@@ -570,6 +570,24 @@ test("web_150_web_153_id_never_blank", () => {
   assert.match(ps, /<option selected value="1">1<\/option>/);
 });
 
+test("web_153_web_153a_passthrough_in_words", () => {
+  const s = JSON.parse(JSON.stringify(data("status.json")));
+  assert.strictEqual(page.passthroughView(s), "");
+  assert.match(page.passthroughState(s), /^Not in effect now: passthrough is off\.$/);
+  s.board.passthrough = {on: true, id: 1, ro: false};
+  assert.strictEqual(page.passthroughState(s), "Not in effect now: the inserted card has image files.");
+  s.targets = [{id: 1, device: "fixed", medium: {kind: "passthrough", ro: false}}];
+  s.card.bytes = 31914983424;
+  const v = text(page.passthroughView(s));
+  assert.match(v, /Passthrough is in effect: the whole card, 29\.7 GiB, appears as a hard disk at ID 1\./);
+  assert.match(v, /The host can write to the card; anything on it may be overwritten\./);
+  assert.match(page.passthroughView(s), /href="#board\/passthrough"/);
+  assert.match(page.passthroughState(s), /^In effect now: the whole card, 29\.7 GiB, appears as a hard disk at ID 1\.$/);
+  const b = page.renderBoardForm(data("schema.json"), data("board.json"), s, "passthrough");
+  assert.match(text(b), /Passthrough offers the whole SD card to the host as one SCSI hard disk/);
+  assert.doesNotMatch(text(b), /does not apply/);
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try {

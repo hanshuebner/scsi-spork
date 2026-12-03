@@ -311,6 +311,7 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
     <button class="primary" id="cApply">Save and apply</button>
   </div>
   <nav class="subtabs" id="cSubs"></nav>
+  <div id="cPass"></div>
   <div id="cResult"></div>
   <ul class="msgs" id="cMsgs"></ul>
   <div id="cForm"></div>
@@ -504,6 +505,28 @@ function noImagesPanel(s) {
     (for example <span class="mono">HD1.hda</span>) in the card root and the scan directories, and in image
     directories <span class="mono">HD0</span> to <span class="mono">ZP${last}</span>.</p>
     <p><a href="#board">Passthrough setting</a></p></div>`;
+}
+// Passthrough (WEB-153, WEB-153a): the target that is the whole card.
+const ptTarget = (s) => ((s && s.targets) || []).find((t) => t.medium && t.medium.kind === "passthrough");
+const wholeCard = (s, t) => `the whole card, ${bytes(s.card && s.card.bytes)}, appears as a hard disk at ID ${t.id}`;
+function passthroughView(s) {
+  const t = ptTarget(s);
+  if (!t) return "";
+  const fs = s.card && s.card.present && !s.card.fs ? " The card has no file system the board can read." : "";
+  return `<div class="alert"><p><b>Passthrough is in effect:</b> ${wholeCard(s, t)}${t.medium.ro ? ", read-only" : ""}.${fs}</p>` +
+    (t.medium.ro ? "<p>The host can read the whole card.</p>"
+      : '<p class="warn">The host can write to the card; anything on it may be overwritten.</p>') +
+    `<p>To change this, put image files on the card (for example <span class="mono">HD0.hda</span>), or turn passthrough off:
+    <a href="#board/passthrough">Passthrough setting</a>.</p></div>`;
+}
+// The passthrough situation in words (WEB-153).
+function passthroughState(s) {
+  if (!s) return "";
+  const t = ptTarget(s);
+  if (t) return `In effect now: ${wholeCard(s, t)}.`;
+  if (!(s.board && s.board.passthrough && s.board.passthrough.on)) return "Not in effect now: passthrough is off.";
+  if (!(s.card && s.card.present)) return "Not in effect now: no SD card in the slot.";
+  return "Not in effect now: the inserted card has image files.";
 }
 // WEB-86: hardware, firmware and network, then diagnostics for developers.
 function hwRows(s) {
@@ -843,9 +866,10 @@ function renderBoardForm(schema, b, status, sub) {
     html.push(`<div id="b-ramdisk">${group(sub ? "" : "RAM disk", body)}</div>`);
   }
   if (want("passthrough")) {
-    const imgs = status && status.load ? (status.load.no_images ? "The card in the slot has no image files." : "The card in the slot has image files; passthrough does not apply to it.") : "";
+    const what = '<p class="lead">Passthrough offers the whole SD card to the host as one SCSI hard disk. It applies while the card in the slot has no image files; a card with image files presents its images.</p>';
+    const imgs = passthroughState(status);
     const ram = model["ramdisk.id"] && model["ramdisk.id"].v != null ? {[plain(model["ramdisk.id"].v)]: "RAM disk"} : {};
-    html.push(`<div id="b-passthrough">${group(sub ? "" : "SD card passthrough", of("passthrough").map(one({marks: ram, propose: freeId(ids, ram)})).join("") + (imgs ? `<p class="note">${imgs}</p>` : ""))}</div>`);
+    html.push(`<div id="b-passthrough">${group(sub ? "" : "SD card passthrough", what + of("passthrough").map(one({marks: ram, propose: freeId(ids, ram)})).join("") + (imgs ? `<p class="note">${imgs}</p>` : ""))}</div>`);
   }
   if (want("web")) {
     const fs = of("web");
@@ -1069,6 +1093,7 @@ function renderStatus(s) {
   $("fw").innerHTML = fwRows(s);
   $("net").innerHTML = netRows(s);
   $("diag").innerHTML = diagRows(s);
+  $("cPass").innerHTML = passthroughView(s);
   document.querySelector('nav.tabs a[data-tab="card"]').classList.toggle("off", !hasCard());
 }
 // WEB-75: without a card the SD card tab cannot be selected; its edits
@@ -2134,7 +2159,7 @@ if (typeof module === "object" && module.exports) {
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt, passthroughView, passthroughState};
 } else {
   paletteChoice();
   start();

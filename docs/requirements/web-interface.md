@@ -787,8 +787,21 @@ Hence:
   enabled`, the ID (the effective ID when unset, the RAM disk's ID
   marked) and read-only. Turning it on asks for confirmation:
   "A card without image files will be presented to the host as one disk.
-  The host can then overwrite everything on the card." The section shows
-  whether the card in the slot currently has images.
+  The host can then overwrite everything on the card." Above the fields
+  the section says what passthrough does: the whole SD card is offered to
+  the host as one SCSI hard disk while the card in the slot has no image
+  files (CFG-110). Below them it states the current situation: "In effect
+  now: the whole card, <size>, appears as a hard disk at ID <n>", or "Not
+  in effect now:" with the reason (passthrough is off, no SD card, the
+  inserted card has image files).
+- WEB-153a: While passthrough is in effect (a target's medium is the
+  whole card), the SD card tab begins with the passthrough view above
+  its sub-tab content, also when the card has no file system the board
+  can read: "The whole card, <size>, appears as a hard disk at ID <n>",
+  a warning that the host can write to the card and anything on it may
+  be overwritten (with read-only passthrough: that the host can read the
+  whole card), and how to change it: put image files on the card, or
+  turn passthrough off, with a link to the Board's passthrough setting.
 - WEB-154: WiFi section of the Board tab: the link's live state (off and
   why, waiting for a network, joining, joined with its address and the
   URLs `http://<address>/` and `http://<host>.local/`, or the last

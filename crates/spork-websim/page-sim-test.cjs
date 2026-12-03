@@ -130,6 +130,14 @@ test("cfg_110_web_104_passthrough_panel", ["--scenario", "empty"], async (base) 
   assert.match(t, /ID 1 · whole SD card \(passthrough\) · Hard disk/);
   assert.match(t, /Image source: whole SD card \(passthrough, no image files found\)/);
   assert.doesNotMatch(t, /RAW:0:0xFFFFFFFF/);
+  assert.match(text(page.passthroughView(s)), /the whole card, 29\.7 GiB, appears as a hard disk at ID 1/);
+});
+
+test("web_153a_passthrough_unformatted", ["--scenario", "unformatted"], async (base) => {
+  await api(base, "/sim/passthrough?on=1", {method: "POST"});
+  await api(base, "/api/reload", {method: "POST"});
+  const s = await api(base, "/api/status");
+  assert.match(text(page.passthroughView(s)), /appears as a hard disk at ID 1\. The card has no file system the board can read\./);
 });
 
 test("web_108b_sca_board", ["--scenario", "disks", "--sca"], async (base) => {
