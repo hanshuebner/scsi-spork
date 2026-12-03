@@ -200,8 +200,11 @@ async fn run(
             .await
             .map_err(|()| "the chip's configuration failed")?;
         SCANNING.store(true, Ordering::Relaxed);
+        // The chip listens for beacons on each channel; an active scan
+        // right after `init` ends at once without results (measured on a
+        // Pico W).
         let mut opts = ScanOptions::default();
-        opts.scan_type = ScanType::Active;
+        opts.scan_type = ScanType::Passive;
         let mut scanner = control.scan(opts).await;
         while let Some((b, ies)) = scanner.next_with_summary().await {
             let protected = b.capability & 0x0010 != 0;
