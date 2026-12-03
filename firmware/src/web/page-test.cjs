@@ -501,7 +501,7 @@ test("web_111_card_passwords_write_only", () => {
   assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
 });
 
-test("web_151_card_override_names_the_card_value", () => {
+test("web_151_card_override_names_the_card_value_and_the_board_value", () => {
   const schema = data("schema.json"), b = JSON.parse(JSON.stringify(data("board.json")));
   const dbg = b.model.find((m) => m.k === "system.debug");
   Object.assign(dbg, {v: null, e: null, src: "card", cl: 2, cf: "spork.toml"});
@@ -509,12 +509,25 @@ test("web_151_card_override_names_the_card_value", () => {
   const h = page.renderBoardForm(schema, b, data("status.json"), "settings");
   const row = h.slice(h.indexOf('data-k="system.debug"'));
   const t = text(row.slice(0, row.indexOf('class="fmsg"')));
-  assert.match(t, /Debug log currently overridden by the card configuration: on/);
+  assert.match(t, /Debug log on · set by the card configuration while this card is inserted show/);
+  assert.match(t, /Board value, for cards that don't set it:/);
+  assert.match(row, /<a href="#card\/system\/system\.debug">show<\/a>/);
+  assert.match(row.slice(row.indexOf('class="ovb"')), /<input type="checkbox"[^>]*data-f="system.debug"(?![^>]*checked)/);
   assert.match(row, /title="Line 2 of the card configuration sets it"/);
   assert.doesNotMatch(h, /spork\.toml|line 2/);
-  // Without the card's text the note names no value.
+  // Without the card's text the line names no value.
   delete b.cardText;
-  assert.match(text(page.renderBoardForm(schema, b, null, "settings")), /currently overridden by the card configuration[^:]/);
+  assert.match(text(page.renderBoardForm(schema, b, null, "settings")), /Debug log set by the card configuration while this card is inserted/);
+  // The LED choice and a card WiFi key read the same way.
+  for (const k of ["system.disable-status-led", "wifi.ssid"]) Object.assign(b.model.find((m) => m.k === k), {v: null, e: null, src: "card", cl: 3});
+  b.cardText = "[system]\ndebug = true\ndisable-status-led = true\n[wifi]\nssid = \"lab\"\n";
+  const led = text(page.renderBoardForm(schema, b, null, "settings"));
+  assert.match(led, /Status LED off · set by the card configuration while this card is inserted show/);
+  b.model.find((m) => m.k === "wifi.ssid").cl = 5;
+  const w = page.renderBoardForm(schema, b, null, "wifi");
+  assert.match(text(w), /lab · in use from the card configuration while the board has no network of its own show/);
+  assert.match(text(w), /Board value, used by every card once set:/);
+  assert.match(w, /href="#card\/wifi\/wifi\.ssid"/);
   assert.strictEqual(page.lineValue('a = 1\nname = "x # y" # c\n', 2), '"x # y"');
   assert.strictEqual(page.lineValue("[t]\n", 1), null);
 });

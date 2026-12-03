@@ -785,13 +785,22 @@ Hence:
 - WEB-151: Each board key shows its effective value and source (BCF-34).
   `GET /api/board` lists every board key with its value in TOML syntax
   (secrets as `[set]`), its source and, for a card source, the line.
-  A board default that the card overrides (BCF-31) shows the board's own
-  value and the note "currently overridden by the card configuration:
-  <the card's value>"; the card's line is the note's tooltip. The page
-  reads the card's value from the card configuration's text. A card WiFi
-  setting in use (BCF-32) is shown with "in use from the card
-  configuration" and an action "Store on the board" that runs
-  `:wifi-from-card`.
+  A board default that the card overrides (BCF-31) shows two lines in its
+  row, the same for every kind of control (checkbox, select, text, the
+  LED choice):
+  - the value in effect, "<the card's value> · set by the card
+    configuration while this card is inserted", with the card's line as
+    its tooltip and a link "show" to the setting on the SD card tab
+    (`#card/system/<table.key>`, which scrolls to the field and marks it);
+  - "Board value, for cards that don't set it:" with the board's own
+    control.
+  The page reads the card's value from the card configuration's text;
+  without it the first line names no value. A card WiFi setting in use
+  (BCF-32) reads "<value> · in use from the card configuration while the
+  board has no network of its own" with a link to the SD card tab's WiFi
+  sub-tab, over "Board value, used by every card once set:", and the
+  WiFi section offers "Store on the board", which runs `:wifi-from-card`.
+  Passwords show no value.
 - WEB-152: Import, export and reset: "Download" of the board
   configuration as `spork-board.toml` (without passwords); "Import" of a
   `spork-board.toml` the browser uploads: the board checks it by BCF-64

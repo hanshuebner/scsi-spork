@@ -149,6 +149,10 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 @media (hover: none) { .fld .clr { visibility: visible; } }
 .fld .unit { color: var(--muted); font-size: 13px; }
 .fld .src { color: var(--muted); font-size: 12.5px; }
+.fld .ovr, .fld .ovb { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+.fld .ovr { font-size: 14px; }
+.fld .ovl { color: var(--muted); font-size: 12.5px; }
+.fld.jump { background: var(--accent-bg, rgba(127,127,127,.15)); border-radius: 4px; transition: background 1.5s; }
 .clr { border: 0; background: none; color: var(--muted); padding: 0 4px; font-size: 16px; line-height: 1; }
 .clr:hover { color: var(--accent); }
 .fld.err input, .fld.err select { border-color: var(--bad); }
@@ -638,12 +642,19 @@ function applySplice(text, sp) {
 const SRC = {board: "from the board", card: "from the SD card"};
 // A value in words: booleans as on and off.
 const valueWords = (f, v) => f && (f.ty === "bool" || f.ty === "boolauto") && /^(true|false)$/.test(v) ? (v === "true" ? "on" : "off") : shown(f || {}, v);
-// A board key the card configuration sets names that and the card's
-// value `cv` (WEB-151); a card WiFi key is in use while the board has none.
-function srcNote(m, f) {
-  if (!m || m.src !== "card") return "";
-  const v = m.cv != null && !(f && f.sec) ? ": " + valueWords(f, m.cv) : "";
-  return (f && f.t === "wifi" ? "in use from the card configuration" : "currently overridden by the card configuration") + v;
+// A board key the card configuration sets (WEB-151): the line with the
+// card's value `words` that applies while this card is inserted, linked
+// to its field on the SD card tab, over the board's own control `input`
+// that applies to cards without the key. A card WiFi key is in use while
+// the board has no network of its own (BCF-32).
+function cardOverride(m, key, words, input) {
+  const wifi = key.startsWith("wifi.");
+  const why = wifi ? "in use from the card configuration while the board has no network of its own"
+    : "set by the card configuration while this card is inserted";
+  const v = words ? `<b>${esc(words)}</b> · ` : "";
+  const sub = wifi ? "wifi" : "system";
+  return `<div class="ovr"><span${srcTip(m)}>${v}${esc(why)}</span> <a href="#card/${sub}/${esc(key)}">show</a></div>` +
+    `<div class="ovb"><span class="ovl">${wifi ? "Board value, used by every card once set:" : "Board value, for cards that don't set it:"}</span> ${input}</div>`;
 }
 // Where an inherited value comes from, for the row's tooltip (WEB-107).
 function srcTipText(m) {
@@ -699,7 +710,7 @@ function fieldHtml(f, m, opt) {
   const key = f.t + "." + f.k, id = "f-" + opt.prefix + f.t + "-" + f.k;
   const set = !!m && m.v != null;
   const eff = m && m.e != null ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
-  let note = srcNote(m, f), input;
+  let input;
   const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`;
   const checks = checkValues(f, opt);
   const items = (v) => v.split(",").map((x) => x.trim()).filter(Boolean);
@@ -711,7 +722,6 @@ function fieldHtml(f, m, opt) {
       ? `<input type="password" class="w-m" id="${id}"${df} value="${esc((opt.secrets || {})[key] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false"><button class="link" data-show="${id}">show</button>`
       : `<button class="link" data-change="${esc(key)}">${set || pending ? "change" : "set"}</button>`) +
       (set && !opt.disabled ? clearBtn(`data-clear="${esc(key)}"`, "Remove the password", "×") : "");
-    note = "";
   } else if (f.ty === "bool") {
     const on = (set ? plain(m.v) : eff) === "true";
     input = `<input type="checkbox" id="${id}"${df}${on ? " checked" : ""}${dis}>`;
@@ -750,7 +760,9 @@ function fieldHtml(f, m, opt) {
   const unit = f.u && f.u !== "bytes" && !f.sec && f.ty !== "bool" && !(f.ty === "size" && /[a-z]$/i.test(set ? shown(f, m.v) : eff)) ? `<span class="unit">${esc(f.u)}</span>` : "";
   const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, backTitle(f, opt.back && opt.back(f), opt.lists)) : "";
   const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
-  return fieldRow(id, f.sl || f.l, f.h, input + unit + clr + (note ? `<span class="src"${srcTip(m)}>${esc(note)}</span>` : ""),
+  const own = input + unit + clr;
+  const words = m && m.cv != null && !f.sec ? valueWords(f, m.cv) : "";
+  return fieldRow(id, f.sl || f.l, f.h, m && m.src === "card" ? cardOverride(m, key, words, own) : own,
     {k: key, msgs, src: set ? "" : srcTipText(m), cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
 }
 // A group of a sub-tab: a heading over a line (WEB-63a).
@@ -767,14 +779,12 @@ function ledHtml(t, inv, dis, opt) {
   // The card configuration's choice, from its values of the two keys.
   const cardOn = (m) => m && m.src === "card" ? m.cv != null && plain(m.cv) === "true" : ledOn(m);
   const card = [inv, dis].find((m) => m && m.src === "card");
-  const cardNote = card ? "currently overridden by the card configuration" +
-    (card.cv != null ? ": " + (cardOn(dis) ? "off" : cardOn(inv) ? "inverted" : "normal") : "") : "";
-  const note = cardNote;
   const from = set ? "" : srcTipText(dis && ledOn(dis) ? dis : inv);
   const radios = ["normal", "inverted", "off"].map((c) => `<label class="chk"><input type="radio" name="led-${esc(opt.prefix)}" value="${c}" data-led="${esc(t)}"${c === cur ? " checked" : ""}${opt.disabled ? " disabled" : ""}> ${c}</label>`).join(" ");
+  const own = radios + (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.ledBack || "Back to the default: normal") : "");
+  const words = card && card.cv != null ? (cardOn(dis) ? "off" : cardOn(inv) ? "inverted" : "normal") : "";
   return fieldRow("", "Status LED", "Inverted: the LED is on while the pin is low. Off: the LED stays off.",
-    radios + (set && !opt.disabled ? clearBtn(`data-unsetled="${esc(t)}"`, opt.ledBack || "Back to the default: normal") : "") +
-    (note ? `<span class="src"${srcTip(card)}>${esc(note)}</span>` : ""), {k: t + ".status-led", src: from, cls: set ? " set" : ""});
+    card ? cardOverride(card, t + ".status-led", words, own) : own, {k: t + ".status-led", src: from, cls: set ? " set" : ""});
 }
 // The operations of a LED choice: a key whose inherited value is the
 // choice is removed, the others are set (WEB-108a).
@@ -1190,8 +1200,12 @@ function timers() {
 
 // Tabs (WEB-60, WEB-61) and sub-tabs (WEB-64).
 const SECTION = {status: "status", board: "board-tab", card: "card-tab", log: "log"};
+// A field to scroll to once the SD card tab shows it (`#card/<sub>/<key>`,
+// WEB-151).
+let jumpTo = null;
 function show(hash) {
-  let [t, sub] = hash.split("/");
+  let [t, sub, field] = hash.split("/");
+  jumpTo = t === "card" && field ? field : null;
   if (t === "config") t = "card";
   if (!SECTION[t]) t = "status";
   if (sub && t in subs) subs[t] = sub;
@@ -2008,6 +2022,13 @@ function renderCard() {
     const f = cardFormWithMessages(schema, Object.assign({}, c, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null}), status, sub);
     $("cForm").innerHTML = f.html;
     $("cMsgs").innerHTML = messageList(f.loose, false, !c.readonly);
+    const target = jumpTo && document.querySelector(`#cForm [data-k="${CSS.escape(jumpTo)}"]`);
+    if (target) {
+      jumpTo = null;
+      target.scrollIntoView({block: "center"});
+      target.classList.add("jump");
+      setTimeout(() => target.classList.remove("jump"), 1500);
+    }
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
@@ -2282,7 +2303,7 @@ if (typeof module === "object" && module.exports) {
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, srcNote, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView};
 } else {
   paletteChoice();
   start();
