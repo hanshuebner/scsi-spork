@@ -548,9 +548,13 @@ Hence:
   disk)", "defined on the board (passthrough)"), its state (configured,
   found by file name) or "not used", and the effective device (WEB-108). Its
   fields, in groups:
-  - image source: none, one image (`image`), an ordered list (`images`),
-    an image directory (`image-dir`), an SD card range (`RAW:` with start
-    and end sector); an image found by its file name is shown read-only
+  - image source, a menu: none, one image (`image`), an ordered list
+    (`images`), an image directory (`image-dir`, with `image` as its
+    first image), SD card sectors (`RAW:` with first and last sector).
+    The fields of the chosen source follow. Choosing another source
+    removes the keys of the previous one and carries its image over
+    where it fits (one image to a list's first entry and back); picking
+    a file or directory sets the source too. An image found by its file name is shown read-only
     with an action that writes it as `image`. At the RAM disk's ID the
     image source is the RAM disk section (WEB-150), and the card's
     device keys for the ID follow, since they apply to the RAM disk
