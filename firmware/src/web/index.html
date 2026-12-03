@@ -1733,6 +1733,59 @@ function ramHere(b, d) {
   return `<p><button class="link" data-ramhere="${d.id}">${ramdiskId(b) != null ? "Move the RAM disk here" : "Put the RAM disk here"}</button>
     <span class="note">a disk in the board's RAM, stored in the board configuration</span></p>`;
 }
+// WEB-104: an ID takes its images from one source, chosen in a menu;
+// the fields of that source follow. A directory wins over a list, and
+// `image` names the directory's first image or a list's first entry.
+const SOURCES = [["", "None"], ["image", "One image"], ["images", "Image list"], ["image-dir", "Image directory"], ["raw", "SD card sectors"]];
+// The source a scope's keys set; `chosen` while none is set yet.
+function sourceOf(m, chosen) {
+  const has = (k) => m[k] && m[k].v != null;
+  if (has("image-dir")) return "image-dir";
+  if (has("images")) return "images";
+  if (has("image")) return /^RAW:/i.test(plain(m.image.v)) ? "raw" : "image";
+  return chosen || "";
+}
+const rawRange = (v) => /^RAW:(\d+):(\d+)$/i.exec(plain(v) || "") || [];
+function imageSource(fs, one, m, t, chosen, opt) {
+  const src = sourceOf(m, chosen), by = Object.fromEntries(fs.map((f) => [f.k, f]));
+  const id = "f-" + opt.prefix + t + "-source", dis = opt.disabled ? " disabled" : "";
+  const menu = fieldRow(id, "Image source", "Where the device's data comes from",
+    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
+  let body = "";
+  if (src === "image") body = one(by.image);
+  if (src === "images") body = one(by.images);
+  if (src === "image-dir") body = one(by["image-dir"]) +
+    one(Object.assign({}, by.image, {l: "First image", sl: "", h: "The image in the directory to start with; empty for the first by name"}));
+  if (src === "raw") {
+    const [, a, b] = rawRange(m.image && m.image.v);
+    const box = (n, v) => `<input type="text" inputmode="numeric" class="w-s" data-raw="${esc(t)}" data-part="${n}" value="${esc(v || "")}"${dis}>`;
+    body = fieldRow(id + "-raw", "Sectors", "First and last sector of the SD card the device uses", `${box(0, a)} to ${box(1, b)}`);
+  }
+  return menu + body;
+}
+// The edits that switch scope `t` to source `to`, carrying the value over
+// where it fits.
+function sourceOps(t, m, to) {
+  const has = (k) => m[k] && m[k].v != null, ops = [];
+  const unset = (...ks) => ks.forEach((k) => { if (has(k)) ops.push(`unset ${t} ${k}`); });
+  const from = sourceOf(m, "");
+  const img = has("image") && from !== "raw" ? plain(m.image.v) : "";
+  const list = has("images") ? shown({}, m.images.v).split(",").map((x) => x.trim()).filter(Boolean) : [];
+  if (to === "") unset("image", "images", "image-dir");
+  if (to === "image") {
+    unset("images", "image-dir");
+    if (from === "raw" || from === "image-dir") unset("image");
+    else if (!img && list.length) ops.push(`set ${t} image ${JSON.stringify(list[0])}`);
+  }
+  if (to === "images") {
+    unset("image-dir", "image");
+    const l = img && from !== "image-dir" ? [img, ...list] : list;
+    if (l.length) ops.push(`set ${t} images ${JSON.stringify(l).replace(/,/g, ", ")}`);
+  }
+  if (to === "image-dir") unset("images", "image");
+  if (to === "raw") { unset("images", "image-dir"); if (from !== "raw") unset("image"); }
+  return ops;
+}
 function devicePanel(schema, c, d, ids, dirty, status) {
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
@@ -1751,8 +1804,9 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, d.type, m.device) : {}));
-  const images = fs.filter((f) => f.g === "image").map(one).join("");
-  const pickBtn = c.readonly ? "" : `<p><button class="link" data-pick="${d.id}">Pick an image…</button></p>`;
+  const images = imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt);
+  const src = sourceOf(m, cSource[table]);
+  const pickBtn = c.readonly || src === "raw" ? "" : `<p><button class="link" data-pick="${d.id}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
   const image = d.state === "ram" ? "" : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
     : d.state === "name" ? `<p class="note">${esc(d.image)} is used for ID ${d.id} by its name. <button class="link" data-adopt="${d.id}" data-path="${esc(d.image)}">Write it as image</button></p>` + images + pickBtn
     : images + pickBtn + (d.state === "unused" && !c.readonly ? ramHere(c.board, d) : "");
@@ -1965,13 +2019,13 @@ function pickerEvents() {
     if (e.target.id === "pClose") { picker = null; renderPicker(); }
     if (e.target.id === "nCreate") createBlank();
     if (e.target.id === "bCancel") api("/api/images/cancel", {method: "POST"}).then(pickerState).catch(fail);
-    if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
-    if (d.pdir) { cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
+    if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image-dir`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
+    if (d.pdir) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image`); cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
     if (d.padd) {
       const m = scopeModel(card.model, t, [], "");
       const cur = [m.images && shown({}, m.images.v), m.image && plain(m.image.v)].filter(Boolean).join(", ").split(",").map((x) => x.trim()).filter(Boolean);
       cur.push(d.padd);
-      cardEdit(`unset ${t} image`);
+      cardEdit(`unset ${t} image`); cardEdit(`unset ${t} image-dir`);
       cardEdit(`set ${t} images ${JSON.stringify(cur).replace(/,/g, ", ")}`);
     }
   });
@@ -1988,6 +2042,8 @@ function changedSet(a, b) {
 // New passwords of the card stay in the page until saved (WEB-111).
 let cSecrets = {}, cEditing = {};
 const cardSecretOps = () => Object.entries(cSecrets).map(([k, v]) => `set ${k.replace(".", " ")} ${JSON.stringify(v)}`);
+// The image source picked for a scope before any of its keys is set.
+const cSource = {};
 let card = null, cardSaved = null, cardTextView = false, cOps = [], cOpsLog = [], cTimer = null, cBusy = Promise.resolve();
 const cardDirty = () => !!card && !!cardSaved && !card.readonly && (card.text !== cardSaved.text || cOps.length > 0 || Object.keys(cSecrets).length > 0);
 function newFileText() {
@@ -2264,6 +2320,17 @@ function cardEvents() {
   form.addEventListener("change", (e) => {
     if (onBoard(e)) { boardFormChange(e); return; }
     if (e.target.dataset.quirk) { quirkChange(e.target); return; }
+    if (e.target.dataset.imgsrc) {
+      const t = e.target.dataset.imgsrc, ops = sourceOps(t, scopeModel(card.model, t, [], ""), e.target.value);
+      cSource[t] = e.target.value;
+      if (ops.length) ops.forEach((o) => cardEdit(o)); else renderCard();
+      return;
+    }
+    if (e.target.dataset.raw) {
+      const t = e.target.dataset.raw, [a, b] = [...form.querySelectorAll(`[data-raw="${t}"]`)].map((x) => x.value.trim());
+      if (/^\d+$/.test(a) && /^\d+$/.test(b)) cardEdit(`set ${t} image ${JSON.stringify(`RAW:${a}:${b}`)}`);
+      return;
+    }
     if (e.target.dataset.nums) { numsChange(e.target); return; }
     if (e.target.dataset.led) {
       const sm = scopeModel(card.model, "system", card.model.system, card.model.preset);
@@ -2372,7 +2439,7 @@ if (typeof module === "object" && module.exports) {
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
-    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart};
+    pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource};
 } else {
   paletteChoice();
   start();

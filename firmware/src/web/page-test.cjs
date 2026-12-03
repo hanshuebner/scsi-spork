@@ -40,6 +40,32 @@ test("web_131_restart_to_apply_stays", () => {
   page.needRestart.clear();
 });
 
+test("web_104_image_source_is_one_choice", () => {
+  const v = (x) => ({v: x});
+  assert.strictEqual(page.sourceOf({}, ""), "");
+  assert.strictEqual(page.sourceOf({}, "images"), "images");
+  assert.strictEqual(page.sourceOf({image: v('"a.hda"')}), "image");
+  assert.strictEqual(page.sourceOf({image: v('"RAW:0:99"')}), "raw");
+  assert.strictEqual(page.sourceOf({image: v('"a.hda"'), "image-dir": v('"/CD3"')}), "image-dir");
+  assert.strictEqual(page.sourceOf({image: v('"a.iso"'), images: v('["b.iso"]')}), "images");
+  const t = "device.1";
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"')}, "images")],
+    ["unset device.1 image", 'set device.1 images ["a.hda"]']);
+  assert.deepStrictEqual([...page.sourceOps(t, {images: v('["a.iso", "b.iso"]')}, "image")],
+    ["unset device.1 images", 'set device.1 image "a.iso"']);
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"'), "image-dir": v('"/CD3"')}, "")],
+    ["unset device.1 image", "unset device.1 image-dir"]);
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"')}, "raw")], ["unset device.1 image"]);
+  const fs = ["image", "images", "image-dir"].map((k) => ({t, k, l: k, g: "image"}));
+  const one = (f) => `[${f.l}]`;
+  const h = page.imageSource(fs, one, {"image-dir": v('"/CD3"')}, t, "", {prefix: "c1"});
+  assert.match(h, /<option selected value="image-dir">Image directory/);
+  assert.match(h, /\[image-dir\]\[First image\]/);
+  assert.doesNotMatch(h, /\[images\]/);
+  const raw = page.imageSource(fs, one, {image: v('"RAW:100:2047"')}, t, "", {prefix: "c1"});
+  assert.match(raw, /value="100"[^]*value="2047"/);
+});
+
 test("web_80_board_at_a_glance", () => {
   const t = text(page.boardRows(data("status.json")));
   assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);
