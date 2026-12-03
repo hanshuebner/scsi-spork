@@ -304,6 +304,18 @@ Questions raised while implementing, with the source that resolved them.
   of core 1's stack are the guard region `spawn_core1` sets up in the
   memory protection unit; `core1_stack_unused` counts above them, since
   core 1 faults on any access to the guard.
+  Measured for the start-up scan on the same Pico W (2026-12-03,
+  WEB-155a, PLT-162): the chip's driver state and the scan's futures
+  take 18,380 of the 39,928 bytes between the SD measurement's 8 KiB and
+  the list's 1,032 bytes; afterwards the USB link takes 40,308 of the
+  remaining 48,120 bytes. Static data grows by 216 bytes, and the main
+  stack's unused bytes drop by the same 216 (22,940 to 22,724), so its
+  peak is unchanged; core 1 kept 10,236 bytes of its stack unused. The
+  targets were ready at 158 to 166 ms after power-up with the scan and
+  152 to 165 ms without it. The scan takes 2.66 s (firmware load, the
+  chip's configuration with its fixed waits of about 0.7 s, a passive
+  scan of about 1.5 s) and found 4 to 6 networks; the USB network link
+  comes up at 2.67 s instead of 0.18 s.
 - OQ-WEB-14 (WEB-16, WEB-73): two HTTP workers on the RP2040. The event
   request holds one; a browser's speculative connection can hold the
   other until the 3 s header timeout, and the page's next request is
