@@ -544,8 +544,9 @@ pub async fn card_converted(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> 
 
 /// `POST /api/config/convert`: writes `spork.toml` converted from
 /// `bluescsi.ini` with each key's original line above it (SCF-4,
-/// WEB-140); an existing `spork.toml` stays.
-pub async fn card_convert(vol: &Volume, dev: &mut SdHandle) -> Done {
+/// WEB-140); an existing `spork.toml` stays. Answers
+/// `{"converted":true,"bytes":N,"rev":R}`.
+pub async fn card_convert(vol: &Volume, dev: &mut SdHandle, mb: &mut [u8]) -> Done {
     if crate::cardfile::exists(vol, dev, TOML).await {
         return failed(flash!("spork.toml exists; it is not overwritten"));
     }
@@ -562,7 +563,19 @@ pub async fn card_convert(vol: &Volume, dev: &mut SdHandle) -> Done {
     match crate::cardfile::replace(vol, dev, TOML, TOML_NEW, &a[..len]).await {
         Ok(()) => {
             crate::textlog::log_info!("Web interface: bluescsi.ini converted to spork.toml");
-            Done::default()
+            let mut w = SliceWriter { buf: mb, len: 0 };
+            let _ = pieces!(
+                &mut w,
+                "{\"converted\":true,\"bytes\":",
+                { len },
+                ",\"rev\":",
+                { revision(Some(&a[..len])) },
+                "}"
+            );
+            Done {
+                len: w.len,
+                ..Done::default()
+            }
         }
         Err(_) => failed(flash!("writing spork.toml failed")),
     }

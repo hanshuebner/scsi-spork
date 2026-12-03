@@ -285,12 +285,22 @@ async fn create(shared: &'static SharedCard, mb: &mut [u8], len: usize) -> Done 
 }
 
 /// `POST /api/images/cancel`: stops the blank image being written; the
-/// next piece removes the partial file (WEB-163).
-pub fn cancel_job() -> Done {
-    if let Some(c) = current().create.as_mut() {
-        c.cancel = true;
+/// next piece removes the partial file (WEB-163). Answers
+/// `{"cancelled":B}`, `true` when an image was being written.
+pub fn cancel_job(mb: &mut [u8]) -> Done {
+    let writing = match current().create.as_mut() {
+        Some(c) if matches!(c.phase, Phase::Writing) => {
+            c.cancel = true;
+            true
+        }
+        _ => false,
+    };
+    let mut w = SliceWriter { buf: mb, len: 0 };
+    let _ = pieces!(&mut w, "{\"cancelled\":", { writing }, "}");
+    Done {
+        len: w.len,
+        ..Done::default()
     }
-    Done::default()
 }
 
 /// One piece of background work while the bus is free: zeroing the blank

@@ -560,12 +560,12 @@ fn web_140_convert_writes_spork_toml() {
     assert_eq!(get(p, "/api/config").get("file").s(), "bluescsi.ini");
     let r = post(p, "/api/config/convert", "");
     assert_eq!(r.status, 200);
-    assert_eq!(
-        r.body, "",
-        "the firmware answers a conversion with an empty body"
-    );
+    let j = r.json();
+    assert!(j.get("converted").b());
+    assert!(!j.has("error"), "the page reads a conversion as JSON");
     let c = get(p, "/api/config");
     assert_eq!(c.get("source").s(), "spork.toml");
+    assert_eq!(c.get("rev").n(), j.get("rev").n());
     assert!(c.get("ini").b());
     let again = post(p, "/api/config/convert", "");
     assert_eq!(again.status, 409);
@@ -687,6 +687,9 @@ fn web_161_web_163_free_space_and_blank_image() {
     wait_for("the blank image", || {
         get(p, "/api/images/state").get("create").get("state").s() == "done"
     });
+    let c = post(p, "/api/images/cancel", "");
+    assert_eq!(c.status, 200);
+    assert!(!c.json().get("cancelled").b(), "nothing is being written");
     let st = get(p, "/api/status");
     assert_eq!(st.get("create").get("path").s(), "HD6_512.hda");
     assert_eq!(st.get("create").get("done").n(), 52_428_800.0);

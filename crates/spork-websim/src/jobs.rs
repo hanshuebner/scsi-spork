@@ -609,7 +609,8 @@ impl Sim {
         Done::ok(body)
     }
 
-    /// `POST /api/config/convert` (SCF-4, WEB-140).
+    /// `POST /api/config/convert` (SCF-4, WEB-140):
+    /// `{"converted":true,"bytes":N,"rev":R}`.
     pub fn card_convert(&mut self) -> Done {
         if let Err(d) = self.card_volume() {
             return d;
@@ -632,7 +633,10 @@ impl Sim {
         }
         self.files_changed();
         self.log("Web interface: bluescsi.ini converted to spork.toml");
-        Done::ok(String::new())
+        Done::ok(format!(
+            "{{\"converted\":true,\"bytes\":{len},\"rev\":{}}}",
+            Self::card_revision(Some(&a[..len]))
+        ))
     }
 
     /// `DELETE /api/config`.
@@ -825,12 +829,17 @@ impl Sim {
         Done::ok("{\"created\":true,\"pieces\":1}".into())
     }
 
-    /// `POST /api/images/cancel` (WEB-163).
+    /// `POST /api/images/cancel` (WEB-163): `{"cancelled":B}`, `true`
+    /// when an image was being written.
     pub fn cancel_image(&mut self) -> Done {
-        if let Some(c) = &mut self.create {
-            c.cancel = true;
-        }
-        Done::ok(String::new())
+        let writing = match &mut self.create {
+            Some(c) if c.phase == Phase::Writing => {
+                c.cancel = true;
+                true
+            }
+            _ => false,
+        };
+        Done::ok(format!("{{\"cancelled\":{writing}}}"))
     }
 
     /// The chip's name for messages that depend on it.
