@@ -56,7 +56,7 @@ use embassy_sync::signal::Signal;
 use heapless::String;
 use portable_atomic::AtomicU32;
 
-pub use service::{bus_reset, note_image, note_load, publish, reloaded, serve, wait};
+pub use service::{bus_reset, keep_images, note_image, note_load, publish, reloaded, serve, wait};
 
 /// A value both cores use, each access inside a critical section, which
 /// on the RP2350 also holds the cross-core spinlock.

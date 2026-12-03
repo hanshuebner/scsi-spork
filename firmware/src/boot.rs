@@ -546,6 +546,8 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     } else {
         0
     };
+    // The page shows the images of this load only (WEB-104).
+    crate::web::keep_images(plan.images.iter().fold(0, |m, i| m | 1 << i.0));
     for (id, slot, config, target) in plan.images {
         let image = slot_crc(&slot);
         if kept & 1 << id != 0 {

@@ -708,6 +708,34 @@ fn cfg_110_web_104_passthrough_in_the_card_model() {
 }
 
 #[test]
+fn web_75_web_104_a_new_load_shows_only_its_images() {
+    let s = sim("disks", |_| {});
+    let p = s.addr.port();
+    let images = || {
+        let c = post(p, "/api/config/check", "\n").json();
+        c.get("model")
+            .get("devices")
+            .arr()
+            .iter()
+            .map(|d| d.get("image").s().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(images()[1], "/HD1_512.hda");
+    // The page reloads its card form when either counter moves.
+    let st = get(p, "/api/status");
+    let (reinits, reloads) = (st.get("slot").get("reinits").n(), st.get("reloads").n());
+    post(p, "/sim/scenario?name=spork-toml", "");
+    let st = get(p, "/api/status");
+    assert!(st.get("card").get("present").b());
+    assert!(st.get("slot").get("reinits").n() > reinits);
+    let after = images();
+    assert_eq!(after[1], "", "{after:?}");
+    assert_eq!(after[2], "", "{after:?}");
+    post(p, "/api/reload", "");
+    assert!(get(p, "/api/status").get("reloads").n() > reloads);
+}
+
+#[test]
 fn web_75_without_a_card() {
     let s = sim("no-card", |_| {});
     let p = s.addr.port();

@@ -772,6 +772,15 @@ function renderStatus(s) {
 // stay in the page and are offered again when a card returns.
 function cardChanged(before, s) {
   const was = before && before.card && before.card.present, is = s.card && s.card.present;
+  // A card swapped between two snapshots, or the configuration loaded
+  // again: the form's images and device states are those of the new load.
+  const swapped = was && is && before.slot && s.slot && before.slot.reinits !== s.slot.reinits;
+  if (was && is && (swapped || before.reloads !== s.reloads)) {
+    if (swapped && cardDirty()) { cardReinserted = true; note("Another SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's file."); }
+    else if (cfgLoaded && !cardDirty()) loadConfig();
+    if (swapped && tab === "log" && logSub === "file") loadLog(true);
+    return;
+  }
   if (!before || was === is) return;
   if (!is) {
     if (tab === "card") {

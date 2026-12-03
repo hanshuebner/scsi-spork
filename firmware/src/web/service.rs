@@ -116,6 +116,17 @@ pub fn note_image(id: u8, slot: &Slot) {
     }
 }
 
+/// Forgets the image of each ID outside `ids` (a bit per ID): a load of
+/// the card configuration that leaves an ID without an image.
+pub fn keep_images(ids: u16) {
+    for (id, n) in local().images.iter_mut().enumerate() {
+        if ids & 1 << id == 0 {
+            n.path.clear();
+            n.source = None;
+        }
+    }
+}
+
 /// Records the outcome of a load of the card configuration: its
 /// messages (SCF-10) and whether the card stays off the bus for lack of
 /// images (CFG-110).
