@@ -463,6 +463,7 @@ impl Card {
                     return;
                 }
                 log_warn!("SD card removed, trying to reinit");
+                crate::web::card_changed();
                 count(3);
                 textlog::detach();
                 crate::bcf::set_card(None);

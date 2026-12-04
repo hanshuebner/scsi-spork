@@ -245,7 +245,15 @@ pub fn rename_plan(
 /// `{"to","blocked","fingerprint","renames":[[old,new],…],
 /// "devices":[{"id","before","after"}],"notes":[{"w","kind","id","path",
 /// "other","text"}],"quirks":[[id,[names]],…],"config":"…"}`.
-pub fn plan_json(out: &mut dyn Write, plan: &Plan, config: &[u8]) -> fmt::Result {
+///
+/// `text` is the new configuration; it goes into `"config"` with
+/// `with_config`, else `"config"` is `null` (a mailbox too small for it).
+pub fn plan_json(
+    out: &mut dyn Write,
+    plan: &Plan,
+    config: &[u8],
+    with_config: bool,
+) -> fmt::Result {
     write!(
         out,
         "{{\"to\":\"{}\",\"blocked\":{},\"fingerprint\":{},\"renames\":[",
@@ -334,7 +342,11 @@ pub fn plan_json(out: &mut dyn Write, plan: &Plan, config: &[u8]) -> fmt::Result
         out.write_char(']')?;
     }
     out.write_str("],\"config\":")?;
-    json_bytes(out, &config[..plan.len.min(config.len())])?;
+    if with_config {
+        json_bytes(out, &config[..plan.len.min(config.len())])?;
+    } else {
+        out.write_str("null")?;
+    }
     out.write_char('}')
 }
 

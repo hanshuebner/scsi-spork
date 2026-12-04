@@ -100,6 +100,14 @@ fn current() -> &'static mut State {
     s
 }
 
+/// The free space while it is known (WEB-164).
+pub fn known_free() -> Option<u64> {
+    match current().free {
+        Free::Known(n) => Some(n),
+        _ => None,
+    }
+}
+
 /// The card's files changed: the free space is counted again (WEB-161).
 pub fn files_changed() {
     let s = current();

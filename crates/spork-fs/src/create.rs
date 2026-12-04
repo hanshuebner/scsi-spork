@@ -434,6 +434,89 @@ impl Volume {
         Ok(new)
     }
 
+    /// Makes the folder `name` in the directory `dir` (WEB-171): one
+    /// cluster, zeroed, with the `.` and `..` entries on FAT. Errors as
+    /// [`Volume::create_file`].
+    pub async fn make_dir<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        dir: &[u8],
+        name: &[u8],
+    ) -> Result<DirEntry, Error<D::Error>> {
+        let parent = match self.lookup(dev, dir).await? {
+            Some(e) if e.attributes.is_dir() => e.first_cluster,
+            Some(_) => return Err(Error::NotADirectory),
+            None => 0,
+        };
+        let cb = self.cluster_bytes();
+        let mut e = self.create(dev, dir, name, cb, false).await?.entry;
+        let zero = [0u8; SECTOR_SIZE];
+        let lba = self.cluster_lba(e.first_cluster);
+        for i in 0..u64::from(self.cluster_sectors()) {
+            dev.write(lba + i, &zero).await.map_err(Error::Device)?;
+        }
+        e.attributes = crate::dir::Attributes(Attributes::DIRECTORY);
+        if self.fs_type() == FsType::ExFat {
+            e.valid_size = cb;
+        } else {
+            // `.` and `..`, the root as cluster 0 (fatgen103, section 6.7).
+            let mut sector = [0u8; SECTOR_SIZE];
+            for (k, (n, c)) in [
+                (&b".          "[..], e.first_cluster),
+                (b"..         ", parent),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let d = &mut sector[k * ENTRY..(k + 1) * ENTRY];
+                d[0..11].copy_from_slice(n);
+                d[11] = Attributes::DIRECTORY;
+                d[16..18].copy_from_slice(&DOS_DATE.to_le_bytes());
+                d[24..26].copy_from_slice(&DOS_DATE.to_le_bytes());
+                d[20..22].copy_from_slice(&((c >> 16) as u16).to_le_bytes());
+                d[26..28].copy_from_slice(&(c as u16).to_le_bytes());
+            }
+            dev.write(lba, &sector).await.map_err(Error::Device)?;
+            // A FAT directory entry has the size 0.
+            e.size = 0;
+            e.valid_size = 0;
+        }
+        self.write_size(dev, &e).await?;
+        self.write_attributes(dev, &e).await?;
+        Ok(e)
+    }
+
+    /// Removes the empty folder at `path` and frees its clusters
+    /// (WEB-171); [`Error::Exists`] while it holds entries.
+    pub async fn remove_dir<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        path: &[u8],
+    ) -> Result<(), Error<D::Error>> {
+        let Some(e) = self.lookup(dev, path).await? else {
+            return Err(Error::InvalidName);
+        };
+        let d = Dir::of(self, &e)?;
+        let mut it = d.iter();
+        let mut name = [0u8; crate::dir::NAME_BUF_LEN];
+        while let Some(x) = it.next(self, dev, &mut name).await? {
+            let n = &name[..x.name_len];
+            if n != b"." && n != b".." {
+                return Err(Error::Exists);
+            }
+        }
+        self.delete_slots(dev, e.loc).await?;
+        if self.valid_cluster(e.first_cluster) {
+            let count = e
+                .contiguous
+                .then(|| e.size.div_ceil(self.cluster_bytes()).max(1) as u32);
+            Alloc::new(self)
+                .free(self, dev, e.first_cluster, count)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Removes the name at `path` and leaves its data in place: the old
     /// name of an interrupted [`Volume::rename_entry`], whose data the
     /// new name holds.

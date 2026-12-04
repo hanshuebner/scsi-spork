@@ -497,6 +497,7 @@ async fn main(_spawner: Spawner) {
                     if apply {
                         card.reload(&mut targets).await;
                     }
+                    web::service::card_part_changed();
                     web::publish(&card, &targets);
                     away.done(Step::Background, t);
                     break 'work true;

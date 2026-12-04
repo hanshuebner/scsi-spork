@@ -26,6 +26,7 @@
 
 pub(crate) mod console;
 mod dhcp;
+mod files;
 mod form;
 pub(crate) mod http;
 mod images;
@@ -260,7 +261,24 @@ pub enum Job {
     BoardSave { len: usize, rev: u32, join: bool },
     /// Restarts the device (WEB-134).
     Restart,
+    /// A request of the conversion dialog or the Images sub-tab: its
+    /// query in the first `qlen` mailbox bytes, its body in the `len`
+    /// bytes behind it (WEB-145, WEB-164 to WEB-171).
+    Api {
+        api: files::Api,
+        qlen: usize,
+        len: usize,
+    },
 }
+
+/// The card left the slot: unfinished uploads start again (WEB-170).
+pub fn card_changed() {
+    files::card_changed();
+}
+
+/// [`Done::error`] of a job whose mailbox holds `{"error":"…"}` with a
+/// message made for the request.
+pub const FORMATTED: &str = "\u{1}";
 
 /// Core 0's answer to a [`Job`].
 #[derive(Clone, Copy, Default)]

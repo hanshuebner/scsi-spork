@@ -1006,3 +1006,44 @@ fn scf_85_a_conversion_runs_on_the_card_images() {
         check(&mut card);
     }
 }
+
+#[test]
+fn web_171_folders_are_made_and_removed() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let vol = mount(&mut card);
+        let d = block_on(vol.make_dir(&mut card, b"/", b"New Folder")).unwrap();
+        assert!(d.attributes.is_dir(), "{name}");
+        check(&mut card);
+        assert_eq!(
+            block_on(vol.make_dir(&mut card, b"/", b"new folder")),
+            Err(Error::Exists),
+            "{name}"
+        );
+        // A file in it, and a folder in that.
+        create(&mut card, "/New Folder", "a.img", 3000).unwrap();
+        let vol = mount(&mut card);
+        block_on(vol.make_dir(&mut card, b"/New Folder", b"sub")).unwrap();
+        check(&mut card);
+        let mut inside = names(&vol, &mut card, "/New Folder");
+        inside.retain(|n| n != "." && n != "..");
+        assert_eq!(inside, ["a.img", "sub"], "{name}");
+        assert_eq!(
+            block_on(vol.remove_dir(&mut card, b"/New Folder")),
+            Err(Error::Exists),
+            "{name}"
+        );
+        block_on(vol.remove_dir(&mut card, b"/New Folder/sub")).unwrap();
+        block_on(vol.remove(&mut card, b"/New Folder/a.img")).unwrap();
+        block_on(vol.remove_dir(&mut card, b"/New Folder")).unwrap();
+        assert_eq!(
+            lookup(&mut card, "/New Folder"),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        let after = check(&mut card);
+        assert_eq!(after.files, before.files, "{name}");
+        assert!(before.free - after.free <= 1, "{name}");
+    }
+}

@@ -384,6 +384,9 @@ async fn answer_job(sock: &mut TcpSocket<'_>, done: Done, status: &str) -> Resul
     let (error, len) = (done.error, done.len);
     // SAFETY: the job is done and the caller holds the lock.
     let mb = unsafe { mailbox() };
+    if error == super::FORMATTED {
+        return respond(sock, status, "application/json", &mb[..len]).await;
+    }
     if error.is_empty() {
         return respond(sock, "200 OK", "application/json", &mb[..len]).await;
     }
@@ -400,6 +403,144 @@ async fn answer_job(sock: &mut TcpSocket<'_>, done: Done, status: &str) -> Resul
     let _ = w.write_str("\"}");
     let n = w.len;
     respond(sock, status, "application/json", &mb[..n]).await
+}
+
+/// The request of the conversion dialog or the Images sub-tab a route
+/// names (WEB-145, WEB-164 to WEB-171).
+fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
+    use super::files::Api;
+    Some(match (method, path) {
+        ("GET", "/api/convert/plan") => Api::ConvertPlan,
+        ("POST", "/api/convert/run") => Api::ConvertRun,
+        ("POST", "/api/convert/retry") => Api::ConvertRetry,
+        ("GET", "/api/files") => Api::List,
+        ("GET", "/api/files/download") => Api::Download,
+        ("GET", "/api/files/upload") => Api::UploadState,
+        ("POST", "/api/files/upload") => Api::Upload,
+        ("POST", "/api/files/cancel") => Api::Cancel,
+        ("POST", "/api/files/rename") => Api::Rename,
+        ("POST", "/api/files/delete") => Api::Delete,
+        ("POST", "/api/files/mkdir") => Api::Mkdir,
+        ("POST", "/api/rom") => Api::Rom,
+        _ => return None,
+    })
+}
+
+/// Runs a request of [`api_of`]: the query goes into the mailbox, the
+/// body behind it; a download sends the file in mailbox-sized pieces,
+/// with ranges (WEB-171).
+async fn files_route(
+    sock: &mut TcpSocket<'_>,
+    req: &Request<'_>,
+    api: super::files::Api,
+    head_text: &str,
+    have: &[u8],
+) -> Result<()> {
+    let _lock = MAILBOX_LOCK.lock().await;
+    let q = req.query.as_bytes();
+    if q.len() > 512 {
+        return json_error(
+            sock,
+            "414 URI Too Long",
+            "the query is limited to 512 bytes",
+        )
+        .await;
+    }
+    if api != super::files::Api::Download {
+        // SAFETY: the lock is held and no job is in flight.
+        let mb = unsafe { mailbox() };
+        mb[..q.len()].copy_from_slice(q);
+        let qlen = q.len();
+        let len = req.content_length;
+        if len > MAILBOX_BYTES - qlen {
+            return json_error(sock, "413 Content Too Large", super::body_limited()).await;
+        }
+        let mut got = have.len().min(len);
+        mb[qlen..qlen + got].copy_from_slice(&have[..got]);
+        while got < len {
+            let n = read(sock, &mut mb[qlen + got..qlen + len], IO_TIMEOUT).await?;
+            if n == 0 {
+                return Err("body cut short");
+            }
+            got += n;
+        }
+        let done = run_job(Job::Api { api, qlen, len }).await;
+        let status = match api {
+            super::files::Api::List => "404 Not Found",
+            _ => "409 Conflict",
+        };
+        return answer_job(sock, done, status).await;
+    }
+    // A range of the file, `bytes=a-b` or `bytes=a-`.
+    let range = head_text.split("\r\n").find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        if !k.trim().eq_ignore_ascii_case("range") {
+            return None;
+        }
+        let (a, b) = v.trim().strip_prefix("bytes=")?.split_once('-')?;
+        Some((a.parse::<u64>().ok()?, b.parse::<u64>().ok()))
+    });
+    let mut offset = range.map_or(0, |r| r.0);
+    let mut first = true;
+    let mut end = 0u64;
+    loop {
+        // SAFETY: the lock is held and no job is in flight.
+        let mb = unsafe { mailbox() };
+        let mut w = SliceWriter {
+            buf: &mut mb[..],
+            len: 0,
+        };
+        let _ = write!(w, "offset={offset}&");
+        let qlen = w.len + q.len();
+        mb[qlen - q.len()..qlen].copy_from_slice(q);
+        let done = run_job(Job::Api { api, qlen, len: 0 }).await;
+        if !done.error.is_empty() {
+            return answer_job(sock, done, "404 Not Found").await;
+        }
+        let size = done.a;
+        if first {
+            first = false;
+            end = match range {
+                Some((_, Some(b))) => b.min(size.saturating_sub(1)),
+                _ => size.saturating_sub(1),
+            };
+            if size > 0 && offset > end {
+                let mut extra = String::<64>::new();
+                let _ = write!(extra, "Content-Range: bytes */{size}\r\n");
+                return head_with(sock, "416 Range Not Satisfiable", "text/plain", &extra, 0).await;
+            }
+            let total = if size == 0 { 0 } else { end + 1 - offset };
+            let mut extra = String::<160>::new();
+            let _ = extra.push_str("Accept-Ranges: bytes\r\n");
+            if range.is_some() {
+                let _ = write!(extra, "Content-Range: bytes {offset}-{end}/{size}\r\n");
+            }
+            let status = if range.is_some() {
+                "206 Partial Content"
+            } else {
+                "200 OK"
+            };
+            head_with(
+                sock,
+                status,
+                "application/octet-stream",
+                &extra,
+                total as usize,
+            )
+            .await?;
+            if total == 0 {
+                return Ok(());
+            }
+        }
+        let want = (end + 1 - offset).min(done.len as u64) as usize;
+        // SAFETY: the job is done and the lock is held.
+        let mb = unsafe { mailbox() };
+        write_all(sock, &mb[..want]).await?;
+        offset += want as u64;
+        if offset > end || want == 0 {
+            return Ok(());
+        }
+    }
 }
 
 /// `fmt::Write` into a byte slice; fails when it is full.
@@ -561,6 +702,10 @@ async fn serve(
 
     let mut what = String::<64>::new();
     let _ = write!(what, "{} {}", req.method, req.path);
+    if let Some(api) = api_of(req.method, req.path) {
+        files_route(sock, &req, api, head_text, body_have).await?;
+        return Ok(what);
+    }
 
     match (req.method, req.path) {
         ("GET", "/" | "/index.html") => {

@@ -249,7 +249,7 @@ impl Sim {
         }
         let plan = self.conv.plan.as_ref().expect("made");
         let mut s = String::new();
-        let _ = card_files::plan_json(&mut s, plan, &self.conv.config);
+        let _ = card_files::plan_json(&mut s, plan, &self.conv.config, true);
         self.conv.shown = Some(plan.fingerprint(&self.conv.config));
         // The dialog notes a bluescsi.ini that stays on the card.
         let ini = self

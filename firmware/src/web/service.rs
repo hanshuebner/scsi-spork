@@ -116,9 +116,15 @@ pub fn note_image(id: u8, slot: &Slot) {
     }
 }
 
+/// The card part of the snapshot is read again at the next publish: a
+/// conversion moved on (WEB-145).
+#[cfg(feature = "rp2350")]
+pub fn card_part_changed() {
+    local().card_events = None;
+}
+
 /// A conversion renamed `old` to `new`: an image path that is `old` or
 /// lies in the renamed directory shows its new path (SCF-85).
-#[cfg(feature = "rp2350")]
 pub fn renamed(old: &[u8], new: &[u8]) {
     for n in local().images.iter_mut() {
         let p = n.path.clone();
@@ -132,6 +138,35 @@ pub fn renamed(old: &[u8], new: &[u8]) {
         let _ = n.path.extend_from_slice(&tail[..tail.len().min(room)]);
     }
     local().card_events = None;
+}
+
+/// The image each ID has open, as slots for the Images sub-tab's
+/// mapping and in-use rules (WEB-165, WEB-168); `answers` gets a bit per
+/// ID with an image.
+pub fn open_slots(out: &mut [Option<Slot>; 16], answers: &mut u16) {
+    for (id, n) in local().images.iter().enumerate() {
+        out[id] = None;
+        let Some(source) = n.source else { continue };
+        let Ok(path) = spork_config::discovery::Path::from_slice(&n.path) else {
+            continue;
+        };
+        let (dir, _) = spork_config::discovery::split_path(&path);
+        let source = match source {
+            Origin::Configured { index } => Source::List(index),
+            Origin::Directory => Source::Directory(
+                spork_config::discovery::Path::from_slice(dir).unwrap_or_default(),
+            ),
+            Origin::Name => Source::Scan,
+        };
+        *answers |= 1 << id;
+        out[id] = Some(Slot {
+            path,
+            device_type: DeviceType::Fixed,
+            block_size: 512,
+            source,
+            rom: false,
+        });
+    }
 }
 
 /// Forgets the image of each ID outside `ids` (a bit per ID): a load of
@@ -558,6 +593,28 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             on_idle_stack(None, || block_on(crate::bcf::files::reset("web interface")))
         }
         Job::WifiFromCard => on_idle_stack(None, || super::form::wifi_from_card(mb)),
+        Job::Api { api, qlen, len } => {
+            use super::files::Api;
+            let shared = card.shared();
+            // A conversion's plan switches to the idle region as its
+            // stack itself.
+            let done = if matches!(api, Api::ConvertPlan | Api::ConvertRun | Api::ConvertRetry) {
+                super::files::serve(shared, api, mb, qlen, len)
+            } else {
+                on_idle_stack(Some("Web files"), || {
+                    super::files::serve(shared, api, mb, qlen, len)
+                })
+            };
+            // A rename or deletion can change what names assign
+            // (WEB-162, WEB-171); a conversion's end applies itself.
+            let reload = done.error.is_empty()
+                && matches!(api, super::files::Api::Rename | super::files::Api::Delete);
+            if reload {
+                local().after_reload = Some(done);
+                return true;
+            }
+            done
+        }
         Job::Board => on_idle_stack(Some("Web board form"), || super::form::get(mb)),
         Job::BoardCheck { len } => {
             on_idle_stack(Some("Web board check"), || super::form::check(mb, len))
@@ -734,7 +791,8 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
         | Job::Restart
         | Job::Board
         | Job::BoardCheck { .. }
-        | Job::BoardSave { .. } => failed("not a card job"),
+        | Job::BoardSave { .. }
+        | Job::Api { .. } => failed("not a card job"),
     }
 }
 

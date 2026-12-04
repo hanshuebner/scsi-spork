@@ -159,6 +159,11 @@ pub(crate) fn apply_class(k: Key) -> Apply {
 /// when a changed RAM disk, passthrough or other key read when the
 /// targets are set up is to apply at once, by reloading them (BCF-81).
 fn run(line: &[u8]) -> bool {
+    // A conversion's plan switches to the idle region as its stack
+    // itself (SCF-90).
+    if line.trim_ascii().starts_with(b"convert") {
+        return embassy_futures::block_on(command(line));
+    }
     on_idle_stack(Some("Console command"), || {
         embassy_futures::block_on(command(line))
     })
