@@ -305,7 +305,8 @@ cancels it. Line commands work on every build.
 - BCF-82: `:export`, `:export secrets` and `:import` run BCF-60 to BCF-65;
   `:reset-board` runs BCF-70; `:wifi-from-card` copies the card's WiFi
   keys into the board configuration (BCF-32).
-- BCF-83: `:help` lists the line commands; `h` (PLT-102) mentions them.
+- BCF-83: `:help` lists the line commands, the card mode commands of
+  SCF-90 included; `h` (PLT-102) mentions them.
 
 ## 11. Status and logging
 

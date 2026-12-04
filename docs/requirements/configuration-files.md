@@ -4,7 +4,9 @@ Configuration the firmware reads from the SD card. `spork.toml` (§15,
 SCF-) is the configuration file of the firmware; `bluescsi.ini` (§1) is
 read when `spork.toml` is absent. Sections 1 to 14 specify the keys,
 presets, image discovery and processing rules in `bluescsi.ini` syntax;
-their `spork.toml` equivalents (SCF-30) have the same meaning.
+their `spork.toml` equivalents (SCF-30) have the same meaning. Image
+discovery by file name (§8) applies in compatible card mode; in native
+card mode the card configuration assigns every device (SCF-50).
 
 ## 1. Configuration file format and loading
 
@@ -286,7 +288,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
      requested: the RAW fallback (§10).
 
   The RAM disk of the board configuration (BCF-40) is set up before step 1
-  and holds its ID (BCF-33).
+  and holds its ID (BCF-33). In native card mode (SCF-60) step 1 takes
+  the device tables, steps 2 and 3 are left out (the ROM drive is
+  presented where a table names `ROM:`), and step 4 applies.
 - **CFG-061** A directory that cannot be opened shall be logged
   (`Could not open directory: <dir>`) and skipped.
 - **CFG-062** Within a directory, entries shall be processed in on-card
@@ -616,6 +620,8 @@ writes it.
     converts it in RAM by SCF-30, and the log says so. Nothing is written to
     the card.
   - Neither present: built-in defaults (CFG-002 log line).
+
+  The card mode (SCF-51) is compatible in the last two cases.
 - SCF-3: The firmware never creates, changes or deletes `bluescsi.ini` or
   `bluescsi_timings.ini`.
 - SCF-4: Conversion to a file happens only on request: the web interface
@@ -641,7 +647,7 @@ writes it.
 | Table | Content | CFG- equivalent |
 |---|---|---|
 | `[system]` | System preset, host quirks, bus settings, delays, logging, LED, USB, image directories | `[SCSI]` global keys |
-| `[defaults]` | Device keys that apply to every ID | device keys in `[SCSI]` |
+| `[defaults]` | Device keys that apply to every ID; compatible mode only (SCF-62) | device keys in `[SCSI]` |
 | `[device.<id>]` | One SCSI ID, `<id>` decimal 0–15 | `[SCSIn]` |
 | `[device.<id>.lun.<n>]` | One LUN of that ID | LUN digit in image names |
 | `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) | `WiFi*` keys |
@@ -667,9 +673,10 @@ writes it.
 - SCF-13: Images for an ID: `image = "path"` for one image, `images = [...]`
   for an ordered list (CFG-095), `image-dir = "path"` for a directory
   (CFG-090), `image = "RAW:<first>:<last>"` for a range of card sectors
-  (CFG-085). Image discovery by file name (CFG-060 to CFG-081) stays on
-  and fills IDs without a `[device.<id>]` image; `[system] scan = false`
-  turns it off. The RAM disk is board configuration (BCF-40); an image
+  (CFG-085). In compatible mode image discovery by file name (CFG-060 to
+  CFG-081) fills IDs without a `[device.<id>]` image, and `[system] scan
+  = false` turns it off (SCF-55); native mode assigns images by the
+  device tables alone (SCF-60). The RAM disk is board configuration (BCF-40); an image
   path `RAM:` is reported and ignored.
 - SCF-14: Precedence follows CFG-010 with `[system]` for `[SCSI]`,
   `[defaults]` for the device defaults and `[device.<id>]` for `[SCSIn]`.
@@ -704,7 +711,9 @@ writes it.
   `xebec-sense`, `sense-22`) cannot be combined in one scope; the later
   name in the array wins and the conflict is reported.
 - SCF-24: Without a `quirks` key the system preset decides, as in CFG-040;
-  without a preset the set is `["apple"]` (TGT-113).
+  without a preset the set is `["apple"]` (TGT-113) in compatible mode,
+  where it is part of `original-defaults`, and empty in native mode
+  (SCF-54).
 - SCF-25: The effective quirk set per ID is logged at startup (CFG-008)
   and shown in the web interface.
 
@@ -737,3 +746,279 @@ writes it.
 - SCF-41: The parser supports format-preserving edits: changing, adding or
   removing a key keeps comments, blank lines, key order and the formatting
   of untouched lines. The web interface edits through it (WEB-12).
+
+### 15.6 Card modes
+
+- SCF-50: A card is read in one of two card modes:
+  - **compatible**: image file names assign images to SCSI IDs by the
+    rules of §8 (CFG-060 to CFG-096), the naming `bluescsi.ini` cards use;
+    the card configuration adds to what the names say (SCF-55, SCF-56);
+  - **native**: the card configuration assigns every device, and file
+    names carry no meaning (SCF-60 to SCF-63).
+- SCF-51: The mode is the key `[system] card-mode`, `"compatible"` or
+  `"native"`. It is a `[system]` key because it is a setting of the whole
+  card that the firmware needs before it reads any device table, and the
+  schema, the form and the format-preserving editor (SCF-41) handle it
+  like every other system key; the name `card-mode` keeps it apart from
+  the initiator role and USB mass-storage mode. A card without
+  `spork.toml`, a `spork.toml` without the key and a card read from
+  `bluescsi.ini` alone (SCF-2) are in compatible mode. An unknown value is
+  reported (SCF-10) and the card is read in compatible mode.
+- SCF-52: The mode changes through a conversion (SCF-80 to SCF-90), which
+  writes the key together with the renames and the explicit configuration
+  the new mode needs. A `card-mode` changed by hand (text view, card
+  reader) takes effect at the next load like any key; the web check
+  reports the change as a warning that names the IDs whose device changes
+  (WEB-126).
+- SCF-53: At every load the firmware logs the mode, `Card mode:
+  compatible` or `Card mode: native`, and the status shows it (WEB-80).
+- SCF-54: The mode also sets the protocol defaults. In compatible mode
+  the quirk set `original-defaults` of `quirks.md` is in effect for every
+  ID: the quirks that reproduce the default behaviour of `bluescsi.ini`
+  cards (the Apple quirk mode, unit attention suppressed, lenient MODE
+  SELECT and the others `quirks.md` lists), so hosts such as classic
+  Macintosh computers work as with those cards. `quirks` in `[system]`,
+  `[defaults]` and the device tables add to and remove from that set
+  (SCF-21, SCF-22). In native mode the target behaves as the standards
+  say, and each quirk is in effect only where a `quirks` key, a system
+  preset or a device personality selects it (QRK-1).
+
+### 15.7 Compatible mode
+
+- SCF-55: In compatible mode the firmware configures images by §8 and §9:
+  image directories (`image-dir`, and the directories `HDn` to `ZPn` of
+  CFG-090), image lists (`images`; `image` is a list of one; entries may
+  be `RAW:` ranges, CFG-085), discovery by file name in the scan
+  directories (`[system] dirs`, `scan`, CFG-070 to CFG-081), the prefix
+  cycles of CFG-096 and the special names of CFG-071. `[defaults]` holds
+  the device defaults (SCF-14). The LUN digit of a name follows CFG-074.
+- SCF-56: For an ID whose image is found by its name (a file, a cue
+  folder, a folder tape, or a directory `HDn` to `ZPn`), the name decides:
+  - ID and LUN (CFG-073, CFG-074);
+  - the device type, from the prefix, or from `type` when the ID's table
+    sets it (CFG-011);
+  - the block size, when the name carries one (CFG-075).
+
+  The web form shows these values read-only with their source (WEB-104a).
+  Every other device key of CFG-030 for that ID is editable: `device`,
+  the identity keys (`vendor`, `product`, `version`, `serial`,
+  `right-align-strings`, `name-from-image`), `type-modifier`,
+  `max-sync-speed`, `quirks`, the geometry, prefetch, eject, reinsert,
+  CD audio and tape keys, `vendor-extensions`,
+  `disable-mac-sanity-check`, and `block-size` when the name carries no
+  block size. For an ID whose images come from the configuration
+  (`image`, `images`, a configured `image-dir`), every device key is
+  editable, `type` and `block-size` included (CFG-095).
+
+### 15.8 Native mode
+
+- SCF-60: In native mode each device is a `[device.<id>]` table (LUN 0,
+  SCF-70) with one image source:
+  - `image`: a file, a cue folder (CDR-3) or a folder tape (TAP-30);
+  - `images`: an ordered list, cycled on eject (CFG-095);
+  - `image-dir`: an image directory, its entries chosen and cycled by
+    CFG-091 and CFG-092;
+  - `image = "RAW:<first>:<last>"`: a range of card sectors (CFG-085);
+  - `image = "ROM:"`: the ROM drive (CFG-086), which is presented only at
+    an ID whose table names it.
+
+  Network and printer devices need no image: `type = "network"`,
+  `"amiga-network"` or `"printer"` alone makes the device (NET-2,
+  PRN-1); a printer spools to `/PRn` of its ID (PRN-1).
+- SCF-61: `type` sets the device type. A table with an image and without
+  `type` gives a fixed disk, and the check reports a warning (WEB-126).
+  `block-size` sets the block size, else 512, or 2048 for optical
+  devices.
+- SCF-62: File and directory names carry no meaning in native mode: the
+  firmware assigns no image by name (CFG-070 to CFG-075, the `HDn` to
+  `ZPn` directories of CFG-090, CFG-096) and takes neither type nor block
+  size from a name (CFG-011, CFG-012). `name-from-image` still reads the
+  identity from the image's name. `[defaults]`, `[system] scan` and
+  `[system] dirs` are reported and ignored (SCF-10); the web interface
+  offers to fold `[defaults]` into the devices (WEB-105).
+- SCF-63: In native mode, kiosk restore (CFG-105), `CLEAR_ROM` and the
+  image creation commands (CFG-100) run as in compatible mode; a created
+  file is assigned to no ID. A `.rom` file is not programmed
+  (OQ-CFG-7), and `SCA_HD.hda` has no meaning (OQ-CFG-8). With no device
+  from the card, the RAW fallback of CFG-110 applies. The RAM disk
+  (BCF-40) and the SD card passthrough (BCF-45) are board devices in both
+  modes and keep their IDs (BCF-33).
+
+### 15.9 LUNs
+
+- SCF-70: `[device.<id>.lun.<n>]`, n from 0 to 7, configures LUN n of the
+  ID, in both modes. `[device.<id>.lun.0]` and `[device.<id>]` are the
+  same table. A LUN table holds an image source and the device keys; the
+  keys that act on the target as a whole, `max-sync-speed` and the bus
+  quirks (SCF-22), belong in `[device.<id>]` and are reported and ignored
+  in a LUN table. What a LUN table takes from `[device.<id>]` is open
+  question OQ-CFG-6.
+- SCF-71: The target serves LUN 0 only (TGT-2). The firmware reads and
+  checks the tables of LUNs 1 to 7 and keeps them in the file; it opens
+  none of their images and presents nothing at those LUNs, so a host
+  addressing them gets the answer of TGT-2. Each load logs, once per such
+  LUN, `SCSI ID <id> LUN <n> configured, not served: only LUN 0 is
+  supported`. This line is a notice and counts as no problem (SCF-10).
+  The web interface shows these LUNs marked "not served" (WEB-104c).
+
+### 15.10 Conversion between the modes
+
+- SCF-80: A conversion runs on an explicit request from the web interface
+  (WEB-145) or the console (SCF-90), never by itself. Conditions:
+  - the card configuration is `spork.toml`, or, for a conversion to
+    native mode, `bluescsi.ini` alone; the latter is first converted by
+    SCF-30 in RAM, and the conversion writes `spork.toml` with the
+    comments of SCF-4;
+  - the card is writable and no RAW mapping is presented (CFG-111);
+  - no conversion journal is on the card (SCF-86);
+  - the SD card tab has no unsaved changes (the page asks to save or
+    discard them first).
+- SCF-81: Plan. The firmware first computes a plan and changes nothing on
+  the card: each rename (old and new path), the new `spork.toml`, each
+  ID's device before and after, warnings and conflicts. A conflict blocks
+  the conversion and says what to change on the card; a warning does not
+  block. The plan is computed again when the run starts; when it differs
+  from the plan shown, the run stops before any change and the new plan
+  is shown.
+- SCF-82: Compatible to native, configuration. The new `spork.toml`
+  holds the effective mapping explicitly, written through the
+  format-preserving editor (SCF-41), so comments and untouched lines
+  stay:
+  - every ID with a device from the card gets `[device.<id>]` with its
+    image source, `type` and `block-size` set to their effective values;
+  - an image found by its name becomes `image` with its new path
+    (SCF-83); a prefix cycle (CFG-096) becomes `images` in the cycle
+    order of CFG-092, starting with the image open now; a directory
+    `HDn` to `ZPn` becomes `image-dir` with its new path;
+  - `image`, `images`, `image-dir` and `RAW:` entries from the
+    configuration stay, with their paths;
+  - an active ROM drive becomes `image = "ROM:"` at its ID;
+  - `name-from-image = true` becomes `vendor` and `product` with the
+    values it gives now;
+  - each key of `[defaults]` is copied into every device table that does
+    not set it, the RAM disk's ID included (BCF-33); `quirks` arrays are
+    joined, the `[defaults]` entries first; then `[defaults]` is
+    removed;
+  - the quirks the card relied on are written by name: `[system] quirks`
+    lists every quirk of `original-defaults` (SCF-54) in effect, together
+    with the card's own, and the device tables keep their additions and
+    removals; every key whose effective value came from a compatible-mode
+    default that native mode does not have is written with that value, so
+    the host keeps working after the conversion;
+  - `[system] scan` and `[system] dirs` are removed, and `[system]
+    card-mode = "native"` is set.
+
+  Every ID keeps its effective settings (tested per key and on sample
+  cards, as SCF-31), so the apply after the conversion reloads no
+  target.
+- SCF-83: Compatible to native, renames. Each file and directory whose
+  name assigned it to an ID (CFG-070 to CFG-075, CFG-090, CFG-096) is
+  renamed in its directory, its extension (after the last `.`, files
+  only) kept:
+  1. From the base name remove the two-letter prefix (CFG-072), the ID
+     character (CFG-073), the LUN digit (CFG-074), and the `_<number>`
+     that gives the block size (CFG-075).
+  2. Remove spaces, `-` and `_` at the start and the end of the rest.
+  3. When nothing remains, the base is `scsi<id>-<type>`, the ID in
+     decimal and `<type>` the type name of SCF-12.
+
+| Old name | ID | New name |
+|---|---|---|
+| `HD10_512.hda` | 1 | `scsi1-fixed.hda` |
+| `HD.img` | 1 | `scsi1-fixed.img` |
+| `HD1-MacOS9_512.img` | 1 | `MacOS9.img` |
+| `HDfoo.img` | counter (CFG-073) | `foo.img` |
+| `CD3-a.iso`, `cd3-b.bin` | 3 | `a.iso`, `b.bin` |
+| `CD3/` (CFG-090) | 3 | `scsi3-cdrom/` |
+| `TP0 - tape 01/` | 0 | `tape 01/` |
+| `HDA.hda` (Ultra Wide) | 10 | `scsi10-fixed.hda` |
+
+  These keep their names and are listed as warnings: images that
+  discovery skipped (CFG-063, the networking rule of CFG-072, CFG-079);
+  an image whose cue sheet `<base>.cue` names it (CDR-2); placeholder
+  files of network and printer devices and printer spool directories
+  (NET-2, PRN-1); files of configured lists and directories. A kiosk
+  copy `<name>.ori` (CFG-105) of a renamed file is renamed to
+  `<new name>.ori`. `bluescsi.ini` stays unchanged (SCF-3) and is ignored
+  from then on (SCF-2).
+- SCF-84: Collisions. A new name that exists in its directory, compared
+  without regard to case, or that another rename of the plan takes, gets
+  `-2`, `-3`, … appended to its base until it is free (`a-2.iso`). A
+  name longer than the file system allows is a conflict.
+- SCF-85: Run. Each step runs while the bus is free, within the bound of
+  PLT-161:
+  1. The plan is written as the journal `spork-convert.toml`: written as
+     `spork-convert.new` and renamed, as WEB-130 does for `spork.toml`.
+     It holds the target mode, the renames in order and the CRC-32 of
+     the `spork.toml` it replaces (none for a card without one).
+  2. The new configuration is written to `spork.new`.
+  3. The renames, one per step, in plan order.
+  4. `spork.new` becomes `spork.toml` (WEB-130).
+  5. The journal is removed.
+  6. The configuration is applied (WEB-132).
+
+  The targets keep answering during the run. A target whose image or
+  image directory is renamed keeps it open, its reads and writes reach
+  the same data, and the status shows the new path.
+- SCF-86: Power loss and card removal. At the next (re)initialization,
+  before kiosk restore and image configuration, a journal on the card is
+  completed: a rename whose old name exists and whose new name does not
+  is done; one whose new name exists and whose old name does not counts
+  as done; then steps 4 and 5 of SCF-85. The log says `Completing card
+  conversion to <mode>: <n> of <m> renames were done`. A
+  `spork-convert.new` without `spork-convert.toml` is removed together
+  with `spork.new`, since no rename had started. While a journal is on
+  the card, the `spork.new` rule of WEB-130 waits for it.
+- SCF-87: Errors. When a rename fails (both names exist, neither exists,
+  a write error) or `spork.new` cannot be installed, the firmware undoes
+  the renames done, in reverse order, removes `spork.new` and the
+  journal, keeps the old `spork.toml`, and reports the failed rename with
+  its reason in the log, the console and the web interface. When the
+  undo fails as well, the journal stays, the card is read by the
+  `spork.toml` on it, the status counts a problem, and the web interface
+  offers to try the completion again (WEB-146).
+- SCF-88: Native to compatible. The renames and the new `spork.toml`
+  make discovery reproduce the mapping:
+  - a device whose `image` is a file, cue folder or folder tape in the SD
+    root is renamed to
+    `<prefix><ID character>[_<block size>][-<base>].<extension>`: the
+    prefix of its type (CFG-072), the ID character (CFG-073), the block
+    size when it differs from the type's default or the base contains
+    `_`, and as base the native name after steps 1 and 2 of SCF-83, left
+    out when it is empty or equals the generated `scsi<id>-<type>` of
+    that device. `MacOS9.img` at ID 1 becomes `HD1-MacOS9.img`,
+    `scsi1-fixed.hda` becomes `HD1.hda`, `a.iso` at ID 10 with 2048-byte
+    blocks becomes `CDA-a.iso`. The device table loses `image`, `type`
+    and `block-size` when the name gives them;
+  - an image directory in the SD root of a type with a directory name
+    (CFG-090) is renamed to `<prefix><ID character>` when that name is
+    free, and `image-dir` is removed;
+  - these stay in `spork.toml` as configured keys with their names,
+    listed as "kept in the card configuration, file names cannot express
+    it": image lists, other image directories, `RAW:` ranges, the ROM
+    drive, images outside the SD root, LUN tables (SCF-70), and network
+    and printer devices (`type` alone, NET-2, PRN-1);
+  - every other device key stays in its device table;
+  - `[system] card-mode = "compatible"` is set.
+
+  In compatible mode the set `original-defaults` applies again (SCF-54).
+  The plan lists, per ID, each quirk that comes into effect through it,
+  with a switch "keep the current protocol behaviour" that writes those
+  quirks as removals (`-<quirk>`) into `[system] quirks`.
+
+  The plan runs discovery (CFG-060 to CFG-096) on the card as the renames
+  will leave it. A file that discovery would assign and that is not part
+  of the mapping (an unused `HD5.img`, a list entry in the root named
+  `reboot.img`) gets a leading `_`, which discovery skips (CFG-076), and
+  its references are updated; the plan lists each with a switch that
+  keeps its name and shows the device it then makes. A mapping that
+  discovery does not reproduce is a conflict. Collisions follow SCF-84;
+  the run follows SCF-85 to SCF-87.
+- SCF-89: A conversion renames image files, image directories and their
+  `.ori` copies only, and writes `spork.toml` only through `spork.new`.
+- SCF-90: Console line commands (BCF-83 lists them):
+  - `:mode` prints the card mode and the configuration source;
+  - `:convert native` and `:convert compatible` print the plan (renames,
+    warnings, conflicts) and wait for `y` to run it; any other key
+    cancels. The console prints each rename as it is done and the
+    outcome.

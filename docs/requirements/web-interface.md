@@ -25,9 +25,9 @@ configuration (`board-configuration.md`).
 - WEB-2: The web interface shall offer status, configuration editing, image
   file management (list, upload, download, delete, create blank), log view,
   trace control and download, initiator job control, and firmware update.
-  Status, configuration and the image functions the configuration needs
-  (list, pick, create blank) are WEB-60 to WEB-163; the rest is later work
-  (WEB-170 to WEB-173).
+  Status, configuration, the card modes and the image file management
+  are WEB-60 to WEB-171; firmware update, trace control and initiator
+  jobs are later work (WEB-172, WEB-173).
 - WEB-3: Web access to the SD card shall never delay SCSI commands
   (see core-allocation note). The HTTP server runs on core 1.
 
@@ -405,7 +405,8 @@ Hence:
     "none";
   - Bus resets: the count since power-up;
   - Card configuration (with a card): "on the SD card", "converted from
-    `bluescsi.ini`" or "built-in defaults", with a check mark, or the
+    `bluescsi.ini`" or "built-in defaults", followed by the card mode
+    ("compatible mode", "native mode", SCF-53), with a check mark, or the
     number of problems the last load found (SCF-10) linking to the SD card
     tab, which shows each at its setting. Notices of the load (the system
     preset in use, CFG-041) go to the log and count as no problem;
@@ -498,14 +499,18 @@ Hence:
   firmware applies edits to them, checks them and computes their model
   (WEB-115, WEB-126); the page renders.
 - WEB-102: The model of the working copies, per scope (card: `[system]`,
-  `[defaults]`, each SCSI ID, `[initiator]`, `[timing]`; board:
+  `[defaults]` in compatible mode, each SCSI ID with its LUNs,
+  `[initiator]`, `[timing]`; board:
   `[ramdisk]`, `[passthrough]`, `[web]`, `[wifi]`, `[board]`, board
   `[system]`): for each key the configured value and its line, the
   effective value, and the effective value's source: built-in default,
   board configuration, system preset (named), device preset (named),
   `[system]`, `[defaults]`, `[device.<id>]`, image file name, image
-  content (VHD footer, cue sheet), or a `bluescsi.ini` line (BCF-34). Sources from image names and contents refer to
-  the files on the card at the time of the request.
+  content (VHD footer, cue sheet), the card mode's quirk set
+  (`original-defaults`, SCF-54), or a `bluescsi.ini` line (BCF-34).
+  Image file names are a source in compatible mode only (SCF-62). Sources
+  from image names and contents refer to the files on the card at the
+  time of the request.
 
 ## 13. Configuration: form
 
@@ -524,8 +529,8 @@ Hence:
     devices are shown; devices from the card need one." Sub-tabs: the label
     "ID" (not a tab), then one sub-tab per SCSI ID from 0 to the board's
     highest ID named by its number, dimmed while the ID has no device and
-    selectable to set one up; then Device defaults (WEB-105), System
-    (WEB-106), Initiator (with its USB drive keys as a group), WiFi (the
+    selectable to set one up; then Images (WEB-164), Device defaults
+    (WEB-105, compatible mode), System (WEB-106), Initiator (with its USB drive keys as a group), WiFi (the
     card's `[wifi]`, used while the board has no network) and Timing.
     The tab alone opens the lowest ID with a device.
   - "Board": Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
@@ -538,7 +543,8 @@ Hence:
   A sub-tab whose scope has an error or a warning is marked.
 - WEB-103a: The SD card tab's ID row lists every device whatever its
   source: those of the card configuration, the RAM disk (board
-  configuration) and the whole-card passthrough disk. Fields of the board
+  configuration) and the whole-card passthrough disk, in both card modes
+  (SCF-63). Fields of the board
   configuration on the SD card tab (the RAM disk's) edit the board's
   working copy (WEB-101): the tab's change count and save state include
   them, Save and "Save and apply" save each configuration that has
@@ -546,19 +552,13 @@ Hence:
 - WEB-104: Each ID sub-tab begins with a status line: the ID, where the
   device is defined ("defined on the card", "defined on the board (RAM
   disk)", "defined on the board (passthrough)"), its state (configured,
-  found by file name) or "not used", and the effective device (WEB-108). Its
+  found by file name in compatible mode) or "not used", and the
+  effective device (WEB-108). Below it the LUN row of WEB-104c. Its
   fields, in groups:
-  - image source, a menu: none, one image (`image`), an ordered list
-    (`images`), an image directory (`image-dir`, with `image` as its
-    first image), SD card sectors (`RAW:` with first and last sector).
-    The fields of the chosen source follow. Choosing another source
-    removes the keys of the previous one and carries its image over
-    where it fits (one image to a list's first entry and back); picking
-    a file or directory sets the source too. An image found by its file name is shown read-only
-    with an action that writes it as `image`. At the RAM disk's ID the
-    image source is the RAM disk section (WEB-150), and the card's
-    device keys for the ID follow, since they apply to the RAM disk
-    (BCF-33);
+  - image source, by the card mode: WEB-104a (compatible), WEB-104b
+    (native). At the RAM disk's ID the image source is the RAM disk
+    section (WEB-150), and the card's device keys for the ID follow,
+    since they apply to the RAM disk (BCF-33);
   - device: device type and device preset, block size,
     `max-sync-speed`. The schema names each preset's device type; the
     preset list holds the presets of the ID's effective type (in Device
@@ -570,12 +570,51 @@ Hence:
     density and volume keys for tape, geometry for disks;
   - quirks (WEB-110);
   - other: the remaining device keys.
-- WEB-105: "Device defaults" has the fields of an ID sub-tab without the
-  image source and the status line, and writes `[defaults]`.
-- WEB-106: System holds the `[system]` keys grouped as: system preset; bus
-  (parity, SCSI-2, unit attention, selection latch, selection and phase
-  delays, sync speed, bus width, LUN mapping); quirks (WEB-110); image
-  discovery (`scan`, `dirs`); logging (`debug`, `debug-ids`, hiding bus
+- WEB-104a: Image source in compatible mode (SCF-55, SCF-56):
+  - An image found by its file name (a file, a cue folder, a folder
+    tape, a directory `HDn` to `ZPn`) is shown read-only: its path,
+    "assigned by its file name", and the ID, LUN, device type and block
+    size the name gives, each read-only with "from the file name" as its
+    source (a `type` set for the ID shows its line). The other fields
+    stay editable. A note says how to change the assignment: rename the
+    file in the Images sub-tab (WEB-171), or convert the card to native
+    mode (WEB-144).
+  - An ID without such an image has the menu: none, one image (`image`),
+    an ordered list (`images`), an image directory (`image-dir`, with
+    `image` as its first image), SD card sectors (`RAW:` with first and
+    last sector). The fields of the chosen source follow. Choosing
+    another source removes the keys of the previous one and carries its
+    image over where it fits (one image to a list's first entry and
+    back); picking a file or directory sets the source too.
+  - Picking a file for the ID also offers "Assign by its name": the file
+    is renamed so its name assigns it to this ID (the name rule of
+    SCF-88), shown before and after, as a rename of WEB-171.
+- WEB-104b: Image source in native mode (SCF-60, SCF-61): the menu of
+  WEB-104a (none, one image, an ordered list, an image directory, SD card
+  sectors) and, where a ROM drive is programmed, the ROM drive. The
+  device type is the first field of the device group; an ID with an
+  image and no `type` shows the warning of SCF-61. Type and block size
+  come from the device table alone; the picker (WEB-161) and the
+  Images sub-tab (WEB-166) set the image.
+- WEB-104c: LUNs (SCF-70, SCF-71): below the status line each ID sub-tab
+  has a row "LUN 0" followed by each configured LUN from 1 to 7 and "Add
+  LUN", which adds the lowest unused LUN. The selected LUN is part of
+  the URL fragment (`#card/3/lun/1`). A LUN from 1 to 7 shows its image
+  source and device fields, checked as LUN 0's, under the note
+  "Configured, not served: this firmware serves LUN 0 only. The host
+  sees no device at this LUN." with an action that removes its table.
+  The Status tab lists no device for it.
+- WEB-105: "Device defaults", in compatible mode, has the fields of an
+  ID sub-tab without the image source and the status line, and writes
+  `[defaults]`. Native mode has no Device defaults sub-tab; a
+  `[defaults]` table in a native `spork.toml` (SCF-62) is listed among
+  the System sub-tab's messages with two actions: "Copy into each
+  device", which folds it as SCF-82 does, and "Remove".
+- WEB-106: System holds the `[system]` keys grouped as: card mode
+  (WEB-144); system preset; bus (parity, SCSI-2, unit attention,
+  selection latch, selection and phase delays, sync speed, bus width, LUN
+  mapping); quirks (WEB-110); image discovery (`scan`, `dirs`; compatible
+  mode); logging (`debug`, `debug-ids`, hiding bus
   free lines); LED (WEB-108a); USB mass storage; CD audio; ROM drive;
   other (speed grade and the remaining keys).
 - WEB-107: Each field is one row: its label, followed by a colon, in a
@@ -706,7 +745,10 @@ Hence:
   conflicting status or sense quirks (SCF-23); bus quirks in a device
   table (SCF-22); an image path, image list entry or image directory that
   is missing on the card; one image file at two IDs; a card image for the
-  RAM disk's ID (BCF-33); RAM disk and passthrough on one ID (BCF-46); a
+  RAM disk's ID (BCF-33); RAM disk and passthrough on one ID (BCF-46); in
+  native mode a `[defaults]` table, `scan` or `dirs` (SCF-62) and a
+  device with an image and no `type` (SCF-61); a `card-mode` changed in
+  the text view, with the IDs whose device changes (SCF-52); a
   RAM disk size above the buffer (BCF-41); board tables in `spork.toml`
   (BCF-30); a block size outside the supported range or one that
   does not divide the image size; in initiator mode, a device at the
@@ -795,6 +837,41 @@ Hence:
   first save creates `spork.toml` beginning with a comment naming the file
   and the firmware version that wrote it.
 - WEB-143: The application never writes or removes `bluescsi.ini` (SCF-3).
+- WEB-144: The System sub-tab begins with the group "Card mode": the mode
+  and one sentence on its meaning, "File names assign images to SCSI IDs,
+  as on bluescsi.ini cards; the card configuration adds settings, and the
+  host quirks of those cards apply." (compatible) or "The card
+  configuration assigns every device; file names carry no meaning, and
+  the target follows the standards with the quirks chosen here."
+  (native), and the action "Convert to native mode…" or "Convert to
+  compatible mode…". With `bluescsi.ini` alone on the card, the
+  conversion to native mode is offered beside the Convert action of
+  WEB-140 (SCF-80). The form shows `card-mode` as no field of its own.
+- WEB-145: The conversion dialog shows the plan of SCF-81 before
+  anything changes: the renames (old and new name, with the ID), each
+  ID's device after the conversion, the warnings and the conflicts, each
+  conflict with what to change on the card. With unsaved changes on the
+  SD card tab it first offers to save or discard them (SCF-80).
+  - To native mode, the dialog says: "Firmware that reads bluescsi.ini
+    does not find the renamed images by their names. bluescsi.ini stays
+    on the card unchanged." when that file is on the card, and lists the
+    quirks it writes into the card configuration (SCF-82).
+  - To compatible mode, the dialog lists per ID what stays in the card
+    configuration because file names cannot express it, the files that
+    get a leading `_` with their keep switches, and the quirks that apply
+    again with the switch of SCF-88.
+
+  "Convert" runs it. The dialog shows the progress, renames done of the
+  total, through WEB-70, offers no cancel once the journal is written,
+  and ends with the outcome: "Converted to native mode: 7 files renamed,
+  no device changed", or the failed rename, its reason and that the
+  renames were undone (SCF-87). The page then reloads the configuration
+  and the images.
+- WEB-146: While a conversion journal stays on the card after a failed
+  undo (SCF-87), the SD card tab begins with a note naming the failed
+  rename and its reason and the action "Try again", which runs the
+  completion of SCF-86; file operations and conversions wait until the
+  journal is gone.
 
 ## 18. Board configuration
 
@@ -911,13 +988,15 @@ Hence:
 
 - WEB-160: `GET /api/images` lists the image candidates: files in the card
   root, the scan directories (`[system] dirs`) and configured image
-  directories, with path, size, read-only attribute, the device type, ID
-  and block size their names imply (CFG-060 to CFG-081), and the ID that
-  uses each one now. Configuration, log and `.ori` files, hidden and
+  directories, with path, size, read-only attribute, in compatible mode
+  the device type, ID and block size their names imply (CFG-060 to
+  CFG-081), and the IDs and LUNs that use each one now (WEB-165). Configuration, log and `.ori` files, hidden and
   system files are left out. Listing runs on core 0 in pieces between
   SCSI commands and is paged at 128 entries per response.
 - WEB-161: The image picker of an ID sub-tab lists the files that fit the
-  device type, with a "show all" switch, their size, and a mark on files
+  device type (in compatible mode by the name's prefix, in native mode by
+  the extensions the schema lists per device type), with a "show all"
+  switch, their size, and a mark on files
   another ID uses. Picking writes `image`; the list picker writes
   `images` in the chosen order; the directory picker writes `image-dir`.
   It shows the card's free space: the FAT32 FSInfo count where it is
@@ -925,25 +1004,116 @@ Hence:
   runs between SCSI commands in pieces of at most 5 ms and shows
   "counting…" until it is done; it is kept for later picks, lowered by
   each blank image and counted again after a card change or a save.
-- WEB-162: An ID sub-tab notes when a file name on the card assigns an
+- WEB-162: In compatible mode an ID sub-tab notes when a file name on the card assigns an
   image to its ID by discovery ("HD3_512.hda is used for ID 3 by its
   name") and when a picked file's name implies another ID, type or block
   size.
-- WEB-163: Create blank image, from the picker: file name and size with
-  unit, the name preset from the sub-tab's type, ID and block size and
-  what a typed name implies shown beside it (WEB-162). The firmware creates the file by CFG-100 and CFG-101 rules (zero
+- WEB-163: Create blank image, one dialog used by the picker and by the
+  Images sub-tab (WEB-164): file name and size with unit. From the
+  picker the name is preset from the sub-tab's type, ID and block size
+  (compatible mode: the name rule of SCF-88; native mode:
+  `scsi<id>-<type>.img`, SCF-83) and the file goes to the folder the
+  picker shows; from the Images sub-tab the name starts empty and the
+  file goes to the folder shown. In compatible mode what a typed name
+  implies is shown beside it (WEB-162). The firmware creates the file by CFG-100 and CFG-101 rules (zero
   filled, contiguous where possible, refused when the file exists, the
   name has 5 characters or fewer, or the card lacks the space), writing
   between SCSI commands in pieces of at most 5 ms of card time (WEB-3).
   Progress reaches the page through WEB-70; Cancel stops the creation and
   removes the partial file. The new file is offered for the sub-tab's ID.
 
+### 19.1 Images sub-tab
+
+- WEB-164: The SD card tab's sub-tab "Images" browses the card's folders
+  from the SD root. It shows the folder's path as a breadcrumb, then its
+  folders and files, each group sorted without regard to case, with
+  name, size and the read-only attribute, and the mapping of WEB-165.
+  Hidden and system entries show with the switch "Show hidden files".
+  Above the list it shows the card's size and free space, counted as
+  WEB-161 says and updated after each upload, deletion and blank image.
+  The folder is part of the URL fragment (`#card/images/<path>`). The
+  listing comes in pages of 128 entries (WEB-160), which the page loads
+  until the folder is complete. Actions: upload (WEB-170), download,
+  rename, delete and new folder (WEB-171), create blank image (WEB-163)
+  and assign (WEB-166).
+- WEB-165: The mapping column names each ID and LUN that uses a file or
+  folder, with its role: "ID 3 · image", "ID 4 · list, 2 of 3", "ID 5 ·
+  image directory", "ID 1 · by its name" (compatible mode), "ID 3 LUN 1 ·
+  not served" (SCF-71); "open" marks the image a target has open now.
+  Uses that the working copy adds or removes are marked "after save". In
+  compatible mode a file whose name implies an assignment that discovery
+  skipped says why ("name gives ID 6; ID 6 is taken by HD6.img",
+  CFG-063).
+- WEB-166: Assign. In native mode a file or folder has the action "Use
+  at ID…": an ID and a LUN, then for a file "as the image" or "added to
+  the list", for a folder "as image directory", or "as the image" for a
+  cue folder or a folder tape. The device type is preset for an ID
+  without one from the schema's extensions per type (WEB-161), else
+  fixed disk. The action edits the working copy (WEB-101), which Save
+  writes. In compatible mode the action is "Rename for ID…", which
+  renames the file by the name rule of SCF-88 as WEB-171 does, with what
+  the new name implies shown (WEB-162). The ID sub-tab assigns through
+  the picker (WEB-161, WEB-104a, WEB-104b).
+- WEB-167: Transfers and file operations run on core 0 between SCSI
+  commands: the data moves through the mailbox (WEB-56) in pieces of at
+  most 5 ms of card time (WEB-163), each piece while the bus is free and
+  within the bound of PLT-161, so SCSI commands come first (WEB-3). One
+  transfer runs at a time on the RP2040, two on the RP2350; the page
+  queues further files and shows per file the progress, the rate and the
+  remaining time. File operations are refused, with the reason, while
+  the card is write-protected, a RAW mapping is presented (CFG-111), the
+  board is in card-reader mode (WEB-21) or a conversion journal is on the
+  card (SCF-86).
+- WEB-168: A file a target has open (its current image, the files of its
+  current cue folder or folder tape) is neither deleted nor replaced. The
+  message names the ID and how to free the file: choose another image
+  for that ID and apply, or move its list or directory to the next
+  image. The same holds for a folder that contains such a file. Renaming
+  it is allowed (WEB-171).
+- WEB-169: The card configuration files (`spork.toml`, `spork.new`,
+  `bluescsi.ini`, `bluescsi_timings.ini`), the conversion journal
+  (`spork-convert.toml`, `spork-convert.new`) and `log.txt` can be
+  downloaded and are neither renamed, replaced nor deleted from the
+  Images sub-tab (SCF-3).
+- WEB-170: Upload of files chosen or dropped into the folder shown:
+  - Before the upload starts, the firmware checks the name by the file
+    system's rules, the free space, and the size limit of the file system
+    (4 GiB − 1 byte on FAT32); a name that exists asks to replace it,
+    which WEB-168 and WEB-169 can refuse.
+  - The file is written as `<name>.part`, reserved at its full size,
+    contiguous where possible (CFG-101), and renamed to `<name>` when it
+    is complete; a replaced file goes in that rename.
+  - The firmware keeps the received length of each unfinished upload
+    until a restart or a card change; after a lost connection or a page
+    reload the page resumes the upload from there. After a restart or a
+    card change a `<name>.part` shows as "incomplete upload" with
+    "Delete" and "Upload again", which starts from the beginning. Cancel
+    removes the `.part` file.
+- WEB-171: Download, rename, delete and folders:
+  - Download sends the file with its length and answers range requests,
+    so a browser resumes an interrupted download. A file a target has
+    open for writing is read as it is at each moment; the page says that
+    the copy may be inconsistent while the host writes and asks before
+    it starts.
+  - Rename changes a name within its folder, checked as an upload's
+    name. A file or folder the card configuration names is renamed
+    together with its references in `spork.toml`, in one journaled run
+    with one rename (SCF-85 to SCF-87); the SD card tab must have no
+    unsaved changes. A target with the file open keeps it (SCF-85). In
+    compatible mode the dialog shows what the new name implies
+    (WEB-162), and the targets whose assignment changes are reloaded
+    (WEB-132).
+  - Delete asks first, naming the file, its uses and, for a folder, the
+    count and size of the files in it, and runs in steps. References in
+    `spork.toml` to a deleted file that no target has open (a list entry
+    other than the current one) are removed in the same journaled run.
+  - "New folder" makes a folder in the folder shown, its name checked as
+    an upload's name.
+
 ## 20. Later
 
 These are planned after the configuration UI and are not part of it:
 
-- WEB-170 (later): Upload of images and other files.
-- WEB-171 (later): Download, rename and removal of files on the card.
 - WEB-172 (later): Firmware update over the web interface.
 - WEB-173 (later): Trace control and download (TRC-), initiator job
   control (INI-).

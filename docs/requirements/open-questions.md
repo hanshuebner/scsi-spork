@@ -187,7 +187,54 @@ Questions raised while implementing, with the source that resolved them.
   image directory's own first image (CFG-090, CFG-091).
 - OQ-CFG-5 (configuration-files SCF-11, TGT-2): resolved:
   `[device.<id>.lun.0]` is the device table of that ID; tables of other
-  LUNs are logged and ignored, since only LUN 0 is served.
+  LUNs are read, checked and kept, and not served while only LUN 0 is
+  served (SCF-70, SCF-71).
+- OQ-CFG-6 (configuration-files SCF-70): what a LUN table takes from
+  `[device.<id>]`. Options: a) nothing, each LUN table is complete on
+  its own; b) every device key it does not set (identity, quirks,
+  type-specific keys), the image source excepted; c) the identity
+  excepted as well, since INQUIRY tells LUNs apart by it. Recommended:
+  b), decided before LUN support lands.
+- OQ-CFG-7 (configuration-files SCF-63, CFG-077): programming the ROM
+  drive in native mode. In compatible mode a `.rom` file found by name is
+  programmed into flash. Options: a) `image = "ROM:<path>"` in a device
+  table programs that file when its content differs from the flash;
+  b) an action in the web interface and the console that programs a
+  chosen file; c) both. Recommended: b), since programming flash is a
+  one-off act.
+- OQ-CFG-8 (configuration-files SCF-63, CFG-071, CFG-122): the Ultra Wide
+  SCA model's `SCA_HD.hda` in native mode, where the backplane gives the
+  ID. Options: a) a device table `[device.sca]` that takes the ID the
+  SCA connector gives; b) an explicit ID written by the conversion, which
+  breaks when the drive moves to another backplane slot. Recommended:
+  a).
+- OQ-CFG-9 (configuration-files SCF-55, SCF-71, CFG-074): a LUN digit
+  other than 0 in an image name in compatible mode. CFG-074 serves such
+  an image as LUN 0. Once LUNs are served: a) keep CFG-074; b) assign it
+  to LUN d. b) changes the device of cards that rely on CFG-074 today.
+  Recommended: b) with the LUN milestone, with the change listed in the
+  log at load.
+- OQ-CFG-10 (configuration-files SCF-61, SCF-82): block sizes in native
+  image lists and directories. In compatible mode each file's name can
+  carry its block size (CFG-075); native mode has one `block-size` per
+  device. Until decided, the conversion writes the block size of the
+  image open now and lists the files whose names carry another one as
+  warnings. Options: a) one block size per device; b) a list entry as an
+  inline table with its own block size (`{ path = "x.iso", block-size =
+  2048 }`); c) b) for lists, and image directories take the device's.
+  Recommended: c).
+- OQ-CFG-11 (configuration-files SCF-83, SCF-88): the names conversions
+  produce, for confirmation: the generated base `scsi<id>-<type>` for
+  names that are only configuration (`HD1.img` to `scsi1-fixed.img`);
+  `-2`, `-3` for collisions; and a leading `_` that hides a file from
+  discovery when converting to compatible mode. Alternatives for the
+  last: move such files into a folder `unused/`, or leave them and let
+  them become devices.
+- OQ-CFG-12 (configuration-files SCF-83, CDR-2): a `<base>.bin` whose
+  cue sheet `<base>.cue` names it keeps both names in a conversion,
+  because the firmware does not edit cue sheets. Options: a) keep the
+  names (now); b) rename both and rewrite the `FILE` line of the cue
+  sheet. Recommended: a), as cue sheets are user files.
 - OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10
@@ -400,6 +447,15 @@ Questions raised while implementing, with the source that resolved them.
   either the RAM disk or WiFi; with both configured, WiFi stays off and
   the log says why.
 
+- OQ-WEB-20 (web-interface WEB-170): an upload resumes after a lost
+  connection while the board runs; after a restart it starts again.
+  Resuming across restarts needs the received length on the card, e.g.
+  in the directory entry's size, updated per cluster as the log does
+  (PLT-073). Is that wanted for multi-GiB uploads?
+- OQ-WEB-21 (web-interface WEB-167, WEB-170, WEB-171): throughput of
+  uploads and downloads with the bus idle, per link (USB network, WiFi,
+  RP2040 and RP2350). Measure once implemented and set a floor; until
+  then none is required.
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while
   XIP is off code from flash cannot run. A selection during the erase
