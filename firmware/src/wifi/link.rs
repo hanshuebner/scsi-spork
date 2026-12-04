@@ -25,7 +25,7 @@ use spork_config::settings::WifiSecurity;
 use super::HTTP_WORKERS;
 use super::radio::{Prepared, Settings};
 use crate::say;
-use crate::web::http::{Buffers, worker};
+use crate::web::http::{Buffers, WIFI_RX_BUF, worker};
 use crate::web::net::link_local;
 use crate::web::{CsCell, Identity, note};
 
@@ -253,7 +253,7 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
             control.set_address(mac).await;
         }
         control
-            .set_power_management(PowerManagementMode::PowerSave)
+            .set_power_management(PowerManagementMode::None)
             .await;
         let mac = control.address().await;
         for m in multicast(mac) {
@@ -313,7 +313,8 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     // Over WiFi the web interface needs its password (WEB-32); the
     // workers wait while none is set, and take a new one at once.
     for _ in 0..HTTP_WORKERS {
-        let b = region.take(Buffers::new);
+        // SAFETY: a `Buffers` is byte arrays, valid as zeros.
+        let b = unsafe { region.take_zeroed::<Buffers<WIFI_RX_BUF>>() };
         region.spawn(spawner, || async move {
             worker(stack, id, b, Some(b"")).await;
         });

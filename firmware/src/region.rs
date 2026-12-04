@@ -283,6 +283,26 @@ impl Region {
         }
     }
 
+    /// Places a `T` made of zero bytes, written in place so a large value
+    /// takes no room on the stack.
+    ///
+    /// # Safety
+    ///
+    /// All zero bytes must be a valid `T`.
+    pub unsafe fn take_zeroed<T>(&mut self) -> &'static mut T {
+        let at = self.base as usize + self.used;
+        let start = at.next_multiple_of(align_of::<T>()) - self.base as usize;
+        let end = start + size_of::<T>();
+        assert!(end <= self.len, "RAM region full");
+        self.used = end;
+        // SAFETY: as in `take`; the caller vouches for the zero value.
+        unsafe {
+            let p = self.base.add(start).cast::<T>();
+            core::ptr::write_bytes(p, 0, 1);
+            &mut *p
+        }
+    }
+
     /// Bytes placed so far, with alignment padding.
     pub fn used(&self) -> usize {
         self.used

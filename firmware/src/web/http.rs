@@ -78,7 +78,11 @@ use crate::{say, say_debug};
 pub const WORKERS: usize = 4;
 #[cfg(feature = "rp2040")]
 pub const WORKERS: usize = 2;
-const RX_BUF: usize = 1024;
+/// Receive window of a USB-link worker.
+pub const RX_BUF: usize = 1024;
+/// Receive window of a WiFi worker: the TCP window bounds an upload at
+/// window / round-trip time, so the WiFi link gets 8 KiB (WEB-170).
+pub const WIFI_RX_BUF: usize = 8 * 1024;
 const TX_BUF: usize = 1024;
 const HEADER_MAX: usize = 1024;
 /// Longest wait for the request header; browsers open connections ahead
@@ -101,17 +105,18 @@ static WAITERS: Waiters = Waiters::new(events::wait_limit(WORKERS));
 /// workers (WEB-73).
 static WIFI_WAITERS: Waiters = Waiters::new(events::wait_limit(crate::wifi::HTTP_WORKERS));
 
-/// Per-worker buffers: socket windows and the request header.
-pub struct Buffers {
-    rx: [u8; RX_BUF],
+/// Per-worker buffers: socket windows and the request header. All zero
+/// bytes is a valid value, so they can be made in place.
+pub struct Buffers<const RX: usize = RX_BUF> {
+    rx: [u8; RX],
     tx: [u8; TX_BUF],
     header: [u8; HEADER_MAX],
 }
 
-impl Buffers {
+impl<const RX: usize> Buffers<RX> {
     pub const fn new() -> Self {
         Self {
-            rx: [0; RX_BUF],
+            rx: [0; RX],
             tx: [0; TX_BUF],
             header: [0; HEADER_MAX],
         }
@@ -1015,10 +1020,10 @@ pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static
 /// One worker on `stack`; `password` is `Some` on the WiFi link, whose
 /// requests need the board's web password (WEB-32), `None` on the USB
 /// link.
-pub async fn worker(
+pub async fn worker<const RX: usize>(
     stack: Stack<'static>,
     id: &'static Identity,
-    b: &'static mut Buffers,
+    b: &'static mut Buffers<RX>,
     password: Option<&'static [u8]>,
 ) -> ! {
     let Buffers { rx, tx, header } = b;

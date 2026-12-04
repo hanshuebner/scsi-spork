@@ -117,7 +117,7 @@ pub fn spawn(spawner: Spawner, ncm: CdcNcmClass<'static, UsbDriver>, id: &'stati
         mdns::run(stack, id, b).await;
     });
     for _ in 0..http::WORKERS {
-        let b = region.take(http::Buffers::new);
+        let b = region.take(http::Buffers::<{ http::RX_BUF }>::new);
         region.spawn(spawner, || async move {
             http::worker(stack, id, b, None).await;
         });

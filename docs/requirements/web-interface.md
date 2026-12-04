@@ -1115,7 +1115,9 @@ Hence:
   - The page sends the file in pieces, one per request. A piece and the
     request's query (at most 512 bytes) fit the mailbox together
     (WEB-56): pieces are 7.5 KiB on the RP2040 and 15.5 KiB on the
-    RP2350.
+    RP2350. An upload's rate is bounded by the TCP receive window over
+    the round-trip time, so each WiFi HTTP worker has an 8 KiB receive
+    window and the WiFi chip runs without power saving.
   - The file is written as `<name>.part`, reserved at its full size,
     contiguous where possible (CFG-101), and renamed to `<name>` when it
     is complete; a replaced file goes in that rename.
