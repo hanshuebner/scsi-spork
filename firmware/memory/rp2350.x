@@ -58,9 +58,10 @@ PROVIDE(end_to_start = __start_block_addr - __end_block_addr);
  * the XIP cache not pinned as FAST_RAM): the boot module, configuration
  * parsing and discovery, card initialization and mounting, dropping the
  * card's bus on removal, the Unicode tables of name handling. The tape
- * personality, its card adapters and the firmware's calls into it
- * (module `tapes`) run from there too: a tape command
- * spends its time on the bus and the card, little in its own code. Its sections
+ * and CD-ROM personalities, their card adapters and the firmware's calls
+ * into them (modules `tapes`, `cdroms`, `media`, `buttons`) run from
+ * there too: a tape or CD-ROM command spends its time on the bus and the
+ * card, little in its own code. Its sections
  * are named after the functions' paths (v0 mangling: length-prefixed
  * module names). It runs where it is loaded, 1 MB into the flash, ahead
  * of the load images of .ram_text and .fast_text. */
@@ -96,6 +97,12 @@ SECTIONS {
         *(.text._R*8spork_fs4tape*)
         *(.text._R*10spork_tape*)
         *(.text._R*5spork5tapes*)
+        *(.text._R*11spork_cdrom*)
+        *(.text._R*5spork6cdroms*)
+        *(.text._R*8spork_fs2cd*)
+        *(.text._R*5spork5media*)
+        *(.text._R*5spork7buttons*)
+        *(.text._R*10spork_disk5eject*)
         *(.text._R*5spork7textlog*)
         /* The board configuration: start-up, console commands and saves.
          * The flash driver's routine that runs while XIP is off stays in
@@ -109,6 +116,9 @@ SECTIONS {
         *(.text._R*12embassy_sync7channel*)
         *(.text._R*12embassy_sync6signal*)
         *(.text._R*5spork5stack8on_stack*7textlog*)
+        *(.text._R*5spork5stack8on_stack*6cdroms*)
+        *(.text._R*5spork5stack8on_stack*5media*)
+        *(.text._R*8spork_fs4file*6Volume9open_file*)
         *(.text.spork_log)
         *(.text._R*9spork_log*)
         *(.text._R*8spork_fs4file*Kj8_E*)

@@ -47,6 +47,7 @@ diag-bootsel = ["rp2040"]
 scsi-core = { workspace = true, features = ["defmt"] }
 scsi-target = { workspace = true, features = ["defmt", "text-log"] }
 spork-pio.workspace = true
+spork-cdrom = { workspace = true, features = ["defmt"] }
 spork-config = { workspace = true, features = ["defmt"] }
 spork-disk = { workspace = true, features = ["defmt"] }
 spork-fs = { workspace = true, features = ["defmt"] }

@@ -7,6 +7,7 @@ use embassy_rp::Peri;
 use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1, PWM_SLICE5};
 use embassy_rp::pio;
 use scsi_target::{BusDelays, CoreQuirks, Target, TargetConfig};
+use spork_cdrom::CdConfig;
 use spork_config::board::{CardLines, CardWifi, RamDisk};
 use spork_config::convert;
 use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
@@ -30,7 +31,7 @@ use crate::sd_card;
 use crate::sdio::{SdPins, Sdio};
 use crate::storage::{CardState, EXTENTS, Image, SdHandle, SharedBuffer, SharedCard};
 use crate::textlog::{self, log_info, log_warn};
-use crate::unit::{TapeSlots, Unit};
+use crate::unit::{MediaSlots, Unit};
 
 static CARD: StaticCell<SharedCard> = StaticCell::new();
 /// The targets, taken once by [`start`].
@@ -152,7 +153,12 @@ pub struct Targets {
     as400: u16,
     /// IDs in SASI target mode (SAS-1, SAS-6, SAS-8).
     sasi: u16,
-    tapes: TapeSlots,
+    /// The slots of the tape and CD-ROM targets.
+    media: MediaSlots,
+    /// The eject buttons of each ID (bit 0 button 1, bit 1 button 2;
+    /// DSK-84), and whether the board reads its buttons (PLT-090b).
+    pub buttons: [u8; 8],
+    pub buttons_on: bool,
     /// The RAM disk being served (BCF-40).
     ram: Option<RamDisk>,
     /// The RAM disk buffer, `crate::RAMDISK_BYTES` long; null while WiFi
@@ -296,7 +302,8 @@ impl Targets {
     /// Keeps the card targets whose settings stay in the plan `images`
     /// and removes the others (WEB-132): a disk or tape whose unit and
     /// target configuration and image are the same keeps running; a
-    /// removable disk whose image alone changes stays for a medium change.
+    /// removable disk or CD-ROM whose image alone changes stays for a
+    /// medium change.
     /// The IDs kept.
     fn keep_unchanged(&mut self, images: &[(u8, Slot, UnitConfig, TargetConfig)]) -> u16 {
         let ram = self.ram_id();
@@ -319,6 +326,7 @@ impl Targets {
                                 t.config() == c
                                     && self.images[usize::from(id) & 7] == slot_crc(slot)
                             }
+                            (UnitConfig::Cd(c), Unit::Cd(cd)) => cd.config() == c,
                             _ => false,
                         }
                 });
@@ -335,11 +343,11 @@ impl Targets {
         if !self
             .targets
             .iter()
-            .any(|t| matches!(t.unit(), Unit::Tape(_)))
+            .any(|t| matches!(t.unit(), Unit::Tape(_) | Unit::Cd(_)))
         {
-            self.tapes.release();
-            crate::tapes::forget();
+            self.media.release();
         }
+        crate::media::retain(kept);
         crate::tapes::set_disks(self.targets);
         kept
     }
@@ -353,6 +361,62 @@ impl Targets {
             d.eject();
             d.replace_image(Some(img));
             d.load();
+            // The image is the one selected: no next image follows the
+            // eject.
+            let _ = d.take_events();
+        }
+    }
+
+    /// Mounts the disc of `slot` in the CD-ROM at `id` as a newly selected
+    /// image (WEB-132, CDR-64); `false` when it cannot be opened.
+    fn change_disc(&mut self, id: u8, slot: &Slot) -> bool {
+        match self.ids.iter().position(|&x| x == id) {
+            Some(i) => match self.targets[i].unit_mut() {
+                Unit::Cd(cd) => crate::cdroms::mount(cd, id, slot, true),
+                _ => false,
+            },
+            None => false,
+        }
+    }
+
+    /// Assigns the eject buttons to the targets with a removable medium:
+    /// `EjectButton` per ID, else buttons 1 and 2 to the first two
+    /// (DSK-84, DSK-85, PLT-092), and logs them (PLT-093). The board
+    /// reads its buttons with `DisableI2C` (PLT-090b).
+    fn assign_buttons(&mut self, eject: [u8; 8], disable_i2c: bool) {
+        let ram = self.ram_id();
+        let mut ejectable = 0u16;
+        for t in self.targets.iter() {
+            let removable = match t.unit() {
+                Unit::Disk(d) => d.is_removable(),
+                Unit::Tape(_) | Unit::Cd(_) => true,
+            };
+            if removable && Some(t.id()) != ram && Some(t.id()) != self.rom {
+                ejectable |= 1 << t.id();
+            }
+        }
+        let mut masks = [0u8; 16];
+        masks[..8].copy_from_slice(&eject);
+        let (masks, auto) = spork_disk::eject::assign(masks, ejectable);
+        self.buttons.copy_from_slice(&masks[..8]);
+        self.buttons_on = disable_i2c;
+        if !disable_i2c || ejectable == 0 {
+            return;
+        }
+        for (id, &m) in self.buttons.iter().enumerate() {
+            for b in [1u8, 2] {
+                if m & b != 0 {
+                    if auto {
+                        log_info!("ID: {}, Eject button: #{}", id, b);
+                    } else {
+                        log_info!("SCSI ID {}: eject button {}", id, b);
+                    }
+                }
+            }
+        }
+        let without = (0..8).filter(|&id| ejectable & 1 << id != 0 && self.buttons[id] == 0);
+        if without.count() > 0 {
+            log_info!("Removable devices without an eject button: set EjectButton to assign one");
         }
     }
 
@@ -369,8 +433,9 @@ impl Targets {
                 self.targets.remove(i);
             }
         }
-        self.tapes.release();
-        crate::tapes::forget();
+        self.media.release();
+        crate::media::retain(0);
+        crate::media::set_card(None);
         crate::tapes::set_disks(self.targets);
     }
 }
@@ -455,8 +520,10 @@ pub async fn start(
         vms: 0,
         as400: 0,
         sasi: 0,
-        // SAFETY: the one owner of the tape slots.
-        tapes: unsafe { TapeSlots::new() },
+        // SAFETY: the one owner of the media slots.
+        media: unsafe { MediaSlots::new() },
+        buttons: [0; 8],
+        buttons_on: false,
         ram: None,
         ram_buf: core::ptr::null_mut(),
         images: [0; 8],
@@ -573,6 +640,7 @@ fn slot_crc(slot: &Slot) -> u32 {
 enum UnitConfig {
     Disk(DiskConfig),
     Tape(TapeConfig),
+    Cd(CdConfig),
 }
 
 /// What the settings and discovery decided: per ID the unit and target
@@ -599,6 +667,10 @@ struct Plan {
     rom: Option<(u8, DiskConfig, TargetConfig)>,
     /// A `.rom` file to program, with its header (CFG-077, DSK-44).
     rom_program: Option<(discovery::Path, Header)>,
+    /// `EjectButton` per ID (DSK-84).
+    eject: [u8; 8],
+    /// `DisableI2C`: GPIO16 and GPIO17 are buttons (PLT-090b).
+    disable_i2c: bool,
 }
 
 /// Mounts the card, reads the configuration (SCF-2), runs discovery and
@@ -689,6 +761,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     if let Some(vol) = vol {
         textlog::attach(vol, handle, plan.raw);
     }
+    crate::media::set_card(vol.map(|v| (v, handle)));
     let kept = if keep {
         targets.keep_unchanged(&plan.images)
     } else {
@@ -704,14 +777,23 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     for (id, slot, config, target) in plan.images {
         let image = slot_crc(&slot);
         if kept & 1 << id != 0 {
-            if targets.images[usize::from(id) & 7] != image
-                && let Some(img) = open(vol.as_ref(), handle, &slot).await
-            {
+            let changed = targets.images[usize::from(id) & 7] != image
+                && match config {
+                    UnitConfig::Cd(_) => targets.change_disc(id, &slot),
+                    _ => match open(vol.as_ref(), handle, &slot).await {
+                        Some(img) => {
+                            targets.change_medium(id, img);
+                            true
+                        }
+                        None => false,
+                    },
+                };
+            if changed {
                 // The removable medium changes; the target stays.
-                targets.change_medium(id, img);
                 log_info!("SCSI ID {}: medium changed to {}", id, Text(&slot.path));
                 targets.images[usize::from(id) & 7] = image;
                 crate::web::note_image(id, &slot);
+                crate::media::remember(id, &slot);
             } else {
                 log_info!("SCSI ID {}: unchanged", id);
             }
@@ -726,6 +808,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
             slot.device_type,
             slot.block_size
         );
+        crate::media::remember(id, &slot);
         match config {
             UnitConfig::Disk(config) => {
                 if config.prefetch_bytes == 0 {
@@ -735,26 +818,31 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                     targets.push_disk(target, config, img);
                 }
             }
-            UnitConfig::Tape(config) => {
-                if targets.tapes.full() {
+            UnitConfig::Tape(_) | UnitConfig::Cd(_) => {
+                if targets.media.full() {
                     log_warn!(
-                        "---- No room for another tape, {} at a time",
-                        crate::unit::TAPE_SLOTS
+                        "---- No room for another tape or CD-ROM, {} at a time",
+                        crate::unit::MEDIA_SLOTS
                     );
                     continue;
                 }
                 let Some(vol) = vol else { continue };
-                let opened = targets.tapes.fill(|out| {
-                    on_idle_stack(Some("Opening a tape"), || {
+                let opened = targets.media.fill(|out| match config {
+                    UnitConfig::Tape(config) => on_idle_stack(Some("Opening a tape"), || {
                         crate::tapes::open(&vol, handle, &slot, config, out)
-                    })
+                    }),
+                    UnitConfig::Cd(config) => on_idle_stack(Some("Opening a CD"), || {
+                        crate::cdroms::open(&vol, handle, &slot, config, out)
+                    }),
+                    UnitConfig::Disk(_) => false,
                 });
-                if let Some(tape) = opened {
-                    targets.push(target, Unit::Tape(tape));
+                if let Some(unit) = opened.and_then(Unit::of) {
+                    targets.push(target, unit);
                 }
             }
         }
     }
+    targets.assign_buttons(plan.eject, plan.disable_i2c);
 }
 
 /// Runs `f` on the PHY's chunk buffers as its stack (RP2350): opening a
@@ -903,6 +991,8 @@ fn plan(
         images: heapless::Vec::new(),
         rom: None,
         rom_program: None,
+        eject: core::array::from_fn(|id| settings.devices[id].eject_button),
+        disable_i2c: system.disable_i2c,
     };
     let board = crate::bcf::board();
     if let Some(ram) = board.ramdisk(crate::HW) {
@@ -969,6 +1059,22 @@ fn plan(
         .iter()
         .flatten()
         .any(|slot| slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:"));
+    // The image lists stay for moving to the next image on eject
+    // (CFG-095).
+    let lists = crate::media::lists();
+    lists.clear();
+    for (id, slot) in found.slots.iter().enumerate() {
+        if let Some(slot) = slot
+            && matches!(slot.source, Source::List(_))
+            && !lists.record(&settings, id as u8)
+        {
+            log_warn!(
+                "SCSI ID {}: the image list is longer than the {} bytes kept, eject keeps the image",
+                id,
+                discovery::LIST_BYTES
+            );
+        }
+    }
     for (id, slot) in found
         .slots
         .into_iter()
@@ -1017,6 +1123,19 @@ fn plan(
             let _ = plan
                 .images
                 .push((id, slot, UnitConfig::Tape(config), target));
+            continue;
+        }
+        if slot.device_type == DeviceType::Optical {
+            // The board has no audio output (CDR-41).
+            let config = CdConfig::from_settings(
+                system,
+                device,
+                slot.block_size,
+                ident,
+                crate::firmware_id(),
+                false,
+            );
+            let _ = plan.images.push((id, slot, UnitConfig::Cd(config), target));
             continue;
         }
         if !is_disk(slot.device_type) {

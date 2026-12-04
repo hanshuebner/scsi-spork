@@ -1779,6 +1779,7 @@ dependencies = [
  "rand_core 0.10.1",
  "scsi-core",
  "scsi-target",
+ "spork-cdrom",
  "spork-config",
  "spork-disk",
  "spork-fs",

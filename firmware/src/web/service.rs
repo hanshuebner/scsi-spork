@@ -257,6 +257,17 @@ fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a>
             };
             (Device::Tape, medium, capacity)
         }
+        Unit::Cd(c) => {
+            let medium = match c.files() {
+                Some(files) if !c.is_ejected() => file_medium(noted, files.read_only()),
+                _ => Medium::Ejected,
+            };
+            let capacity = Capacity::Blocks {
+                blocks: u64::from(c.capacity()),
+                block_size: c.block_size(),
+            };
+            (Device::CdRom, medium, capacity)
+        }
     };
     let (period, offset, width) = target.transfer_mode();
     TargetInfo {

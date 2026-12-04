@@ -6,12 +6,15 @@
 mod bcf;
 mod board;
 mod boot;
+mod buttons;
 mod cardfile;
+mod cdroms;
 mod convert;
 #[allow(dead_code, reason = "pin table used as drivers land")]
 #[cfg(feature = "diag-bootsel")]
 mod diag;
 mod latency;
+mod media;
 mod phy;
 mod profile;
 mod ram_image;
@@ -269,11 +272,14 @@ async fn main(_spawner: Spawner) {
         holder,
         net_stack,
     );
-    let reset_sense = match bcf::board().reset_sensing(HW) {
-        1 => ResetSense::Gpio17(p.PIN_17),
-        2 => ResetSense::Off,
-        _ => ResetSense::Shared,
+    // GPIO17 is the RST input with reset sensing mode 1, else eject
+    // button 1 (PLT-090).
+    let (reset_sense, button1) = match bcf::board().reset_sensing(HW) {
+        1 => (ResetSense::Gpio17(p.PIN_17), None),
+        2 => (ResetSense::Off, Some(p.PIN_17)),
+        _ => (ResetSense::Shared, Some(p.PIN_17)),
     };
+    let mut buttons = buttons::Buttons::new(button1, p.PIN_16);
 
     let pio::Pio {
         mut common,
@@ -398,6 +404,9 @@ async fn main(_spawner: Spawner) {
             web::bus_reset();
             for t in targets.targets.iter_mut() {
                 t.bus_reset();
+                // CDR-66: a CD-ROM goes back to the first image.
+                let id = t.id();
+                t.unit_mut().after_command(id);
             }
             last_mode = None;
             // TGT-32: ignore the bus for 2 ms.
@@ -408,6 +417,15 @@ async fn main(_spawner: Spawner) {
         // One piece of work between commands, then a look at the bus: a
         // selection waits at most for one step (PLT-161).
         let stepped = 'work: {
+            // DSK-84: an eject button press, acted on while the bus is
+            // free.
+            if let Some((button, press)) = buttons.poll(targets.buttons_on) {
+                let t = Instant::now();
+                media::eject_button(targets.targets, &targets.buttons, button, press);
+                web::publish(&card, &targets);
+                away.done(Step::Background, t);
+                break 'work true;
+            }
             // The card slot is checked at the next moment the bus
             // is free, also while commands keep arriving (PLT-058).
             if Instant::now() >= next_check {
@@ -538,6 +556,7 @@ async fn main(_spawner: Spawner) {
                 .min(textlog::deadline())
                 .min(bcf::save_deadline(bus_idle_since))
                 .min(bcf::cmd::line_deadline())
+                .min(buttons.deadline(targets.buttons_on))
         };
         let web_request = select(web::wait(), bcf::cmd::wait_line());
         away.waiting();

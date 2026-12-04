@@ -1,0 +1,235 @@
+//! Removable media on the card: per SCSI ID the image a target holds and
+//! how discovery found it, the image lists (CFG-095), moving to the next
+//! image after an eject and to the first after a reset (DSK-80, CDR-61,
+//! CDR-66, TAP-11), the disks' events, and the eject buttons (DSK-84,
+//! PLT-091). Runs between commands, from the flash on the RP2350
+//! (`memory/rp2350.x`).
+
+use scsi_target::Target;
+use spork_config::DeviceType;
+use spork_config::discovery::{
+    ImageLists, Moved, Path, Slot, Source, first_in_set, next_in_set, split_path,
+};
+use spork_disk::eject::Press;
+use spork_fs::{CardFs, Volume};
+use spork_log::Text;
+
+use crate::storage::SdHandle;
+use crate::textlog::{log_info, log_warn};
+use crate::unit::{DiskUnit, Unit};
+
+/// How a held image was found: [`Source`] without the directory, which
+/// is the directory of the image's path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Directory,
+    List(u8),
+    Scan,
+    Raw,
+}
+
+/// The image a target holds.
+struct Holding {
+    path: Path,
+    kind: Kind,
+    device_type: DeviceType,
+    block_size: u32,
+    /// The image is the first of its set (CDR-66).
+    first: bool,
+}
+
+impl Holding {
+    fn of(slot: &Slot, first: bool) -> Self {
+        Holding {
+            path: slot.path.clone(),
+            kind: match slot.source {
+                Source::Directory(_) => Kind::Directory,
+                Source::List(i) => Kind::List(i as u8),
+                Source::Scan => Kind::Scan,
+                Source::RawFallback => Kind::Raw,
+            },
+            device_type: slot.device_type,
+            block_size: slot.block_size,
+            first,
+        }
+    }
+
+    fn slot(&self) -> Slot {
+        let source = match self.kind {
+            Kind::Directory => {
+                let (dir, _) = split_path(&self.path);
+                Source::Directory(Path::from_slice(dir).unwrap_or_default())
+            }
+            Kind::List(i) => Source::List(usize::from(i)),
+            Kind::Scan => Source::Scan,
+            Kind::Raw => Source::RawFallback,
+        };
+        Slot {
+            path: self.path.clone(),
+            device_type: self.device_type,
+            block_size: self.block_size,
+            source,
+            rom: false,
+        }
+    }
+}
+
+struct Media {
+    card: Option<(Volume, SdHandle)>,
+    held: [Option<Holding>; 8],
+    lists: ImageLists,
+}
+
+static mut MEDIA: Media = Media {
+    card: None,
+    held: [const { None }; 8],
+    lists: ImageLists::new(),
+};
+
+fn media() -> &'static mut Media {
+    // SAFETY: the targets task is the only user, one command or step
+    // between commands at a time, and holds no reference across calls.
+    unsafe { &mut *(&raw mut MEDIA).cast::<Media>() }
+}
+
+/// The card and volume the images are on; `None` without a card.
+pub fn set_card(card: Option<(Volume, SdHandle)>) {
+    media().card = card;
+}
+
+pub fn card() -> Option<(Volume, SdHandle)> {
+    media().card
+}
+
+/// The image lists, which the settings of a load fill.
+pub fn lists() -> &'static mut ImageLists {
+    &mut media().lists
+}
+
+/// Records the image a target loaded from the configuration: the first
+/// of its set.
+pub fn remember(id: u8, slot: &Slot) {
+    if let Some(h) = media().held.get_mut(usize::from(id)) {
+        *h = Some(Holding::of(slot, true));
+    }
+}
+
+/// Records the image a target moved to.
+pub fn moved(id: u8, slot: &Slot, first: bool) {
+    if let Some(h) = media().held.get_mut(usize::from(id)) {
+        *h = Some(Holding::of(slot, first));
+    }
+    crate::web::note_image(id, slot);
+}
+
+/// The image target `id` holds.
+pub fn slot(id: u8) -> Option<Slot> {
+    media()
+        .held
+        .get(usize::from(id))?
+        .as_ref()
+        .map(Holding::slot)
+}
+
+/// Forgets the images of the IDs outside `ids`.
+pub fn retain(ids: u16) {
+    for (id, h) in media().held.iter_mut().enumerate() {
+        if ids & 1 << id == 0 {
+            *h = None;
+        }
+    }
+}
+
+/// The image after the one target `id` holds (DSK-80, CDR-61, TAP-11);
+/// `None` keeps it.
+#[inline(never)]
+pub fn next(id: u8) -> Option<Moved> {
+    let m = media();
+    let (vol, card) = m.card?;
+    let slot = m.held.get(usize::from(id))?.as_ref()?.slot();
+    let mut fs = CardFs::new(card, vol);
+    next_in_set(&mut fs, &m.lists, id, &slot, false)
+}
+
+/// The first image of the set of target `id` when it holds another one
+/// (CDR-66).
+#[inline(never)]
+pub fn first(id: u8) -> Option<Slot> {
+    let m = media();
+    let held = m.held.get(usize::from(id))?.as_ref()?;
+    if held.first {
+        return None;
+    }
+    let (vol, card) = m.card?;
+    let slot = held.slot();
+    let mut fs = CardFs::new(card, vol);
+    first_in_set(&mut fs, &m.lists, id, &slot, false)
+}
+
+/// Acts on what happened in a disk (DSK-52, DSK-80, DSK-84): logs, and
+/// mounts the next image of its set after an eject, so that closing the
+/// tray presents it.
+#[inline(never)]
+pub fn disk_events(d: &mut DiskUnit, id: u8, events: spork_disk::Events) {
+    if events.geometry_mismatch {
+        log_warn!(
+            "SCSI ID {}: the capacity is not a whole number of cylinders of the reported geometry",
+            id
+        );
+    }
+    if events.eject_prevented {
+        log_info!("ID {}: eject prevented by the host", id);
+    }
+    if !events.ejected {
+        return;
+    }
+    log_info!("SCSI ID {}: medium ejected", id);
+    let Some(m) = crate::boot::on_idle_stack(Some("Choosing the next image"), || next(id)) else {
+        return;
+    };
+    let vol = card().map(|(v, _)| v);
+    let handle = card().map(|(_, c)| c);
+    let Some(handle) = handle else { return };
+    let img = crate::boot::on_idle_stack(Some("Opening the next image"), || {
+        embassy_futures::block_on(crate::boot::open(vol.as_ref(), handle, &m.slot))
+    });
+    if let Some(img) = img {
+        log_info!("SCSI ID {}: next image {}", id, Text(&m.slot.path));
+        d.replace_image(Some(img));
+        moved(id, &m.slot, m.first);
+    }
+}
+
+/// Button `button` (1 or 2) was pressed: every target whose mask holds it
+/// toggles its medium (DSK-84, PLT-091, TAP-9), and acts on the result.
+#[inline(never)]
+pub fn eject_button(targets: &mut [Target<Unit>], masks: &[u8; 8], button: u8, press: Press) {
+    let long = press == Press::Long;
+    let mut any = false;
+    for t in targets.iter_mut() {
+        let id = t.id();
+        if masks[usize::from(id) & 7] & button == 0 {
+            continue;
+        }
+        any = true;
+        match t.unit_mut() {
+            Unit::Disk(d) => d.eject_button(long),
+            Unit::Cd(c) => c.eject_button(long),
+            Unit::Tape(tape) => {
+                if tape.is_ejected() {
+                    tape.load();
+                } else {
+                    tape.eject();
+                }
+            }
+        }
+        t.unit_mut().after_command(id);
+    }
+    if !any {
+        log_info!(
+            "Eject button {} pressed, but no drives with EjectButton={} setting found!",
+            button,
+            button
+        );
+    }
+}

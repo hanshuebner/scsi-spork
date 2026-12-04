@@ -1,7 +1,7 @@
-//! The logical unit of a target: a disk, or a tape in one of the tape
-//! slots. Its methods run on every command, so the module stays in RAM;
-//! the tape personality and the calls into it (`tapes`) run from the
-//! flash (`memory/rp2350.x`).
+//! The logical unit of a target: a disk, or a tape or CD-ROM in one of
+//! the media slots. Its methods run on every command, so the module stays
+//! in RAM; the tape and CD-ROM personalities and the calls into them
+//! (`tapes`, `cdroms`) run from the flash (`memory/rp2350.x`).
 
 use scsi_core::inquiry::StandardInquiry;
 use scsi_core::{Asc, Cdb, Sense};
@@ -9,10 +9,12 @@ use scsi_target::mode::{ModeParameters, ModeSelect};
 use scsi_target::{
     CommandError, Context, DataPhase, HostMode, LogicalUnit, SENSE_DATA_MAX, Target,
 };
+use spork_cdrom::CdRom;
 use spork_disk::Disk;
-use spork_fs::CardTape;
+use spork_fs::{CardCd, CardTape};
 use spork_tape::Tape;
 
+use crate::cdroms;
 use crate::ram_image::TimerDelay;
 use crate::storage::{Image, SdHandle, SharedBuffer};
 use crate::tapes::{self, DiskPeers};
@@ -27,51 +29,65 @@ pub const TAPE_FILES: usize = 16;
 pub type TapeFiles = CardTape<SdHandle, TAPE_EXTENTS, TAPE_FILES>;
 pub type TapeUnit = Tape<TapeFiles, DiskPeers, TimerDelay, SharedBuffer>;
 
-/// Tapes served at the same time; each has a slot in RAM.
-pub const TAPE_SLOTS: usize = 1;
+/// Data files a CD may have: one per track of a full cue sheet (CDR-7).
+pub const CD_FILES: usize = spork_cdrom::cue::MAX_FILES;
 
-/// The tape slots. A slot belongs to at most one target (see
-/// [`TapeSlots`]).
-static mut TAPES: [Option<TapeUnit>; TAPE_SLOTS] = [const { None }; TAPE_SLOTS];
+pub type CdFiles = CardCd<SdHandle, { crate::storage::EXTENTS }, CD_FILES>;
+pub type CdUnit = CdRom<CdFiles, TimerDelay, SharedBuffer>;
 
-/// Hands out the tape slots to tape targets.
-pub struct TapeSlots {
+/// Tapes and CD-ROMs served at the same time; each has a slot in RAM.
+pub const MEDIA_SLOTS: usize = 1;
+
+/// What a media slot holds.
+#[allow(
+    clippy::large_enum_variant,
+    reason = "in the static slots, one unit each"
+)]
+pub enum Held {
+    Empty,
+    Tape(TapeUnit),
+    Cd(CdUnit),
+}
+
+/// The media slots. A slot belongs to at most one target (see
+/// [`MediaSlots`]).
+static mut SLOTS: [Held; MEDIA_SLOTS] = [const { Held::Empty }; MEDIA_SLOTS];
+
+/// Hands out the media slots to tape and CD-ROM targets.
+pub struct MediaSlots {
     used: usize,
 }
 
-impl TapeSlots {
+impl MediaSlots {
     /// # Safety
     ///
     /// Created once.
     pub const unsafe fn new() -> Self {
-        TapeSlots { used: 0 }
+        MediaSlots { used: 0 }
     }
 
-    /// Lets `fill` put a tape into a free slot and hands it out when
+    /// Lets `fill` put a unit into a free slot and hands the slot out when
     /// `fill` returns `true`; `None` when all slots are taken or `fill`
     /// fails.
-    pub fn fill(
-        &mut self,
-        fill: impl FnOnce(&mut Option<TapeUnit>) -> bool,
-    ) -> Option<&'static mut TapeUnit> {
-        if self.used == TAPE_SLOTS {
+    pub fn fill(&mut self, fill: impl FnOnce(&mut Held) -> bool) -> Option<&'static mut Held> {
+        if self.used == MEDIA_SLOTS {
             return None;
         }
         // SAFETY: slots below `used` belong to targets; this one belongs
         // to no target until `release`, and only this owner of the slots
         // hands it out.
-        let slot = unsafe { &mut *(&raw mut TAPES).cast::<Option<TapeUnit>>().add(self.used) };
-        *slot = None;
+        let slot = unsafe { &mut *(&raw mut SLOTS).cast::<Held>().add(self.used) };
+        *slot = Held::Empty;
         if !fill(slot) {
-            *slot = None;
+            *slot = Held::Empty;
             return None;
         }
         self.used += 1;
-        slot.as_mut()
+        Some(slot)
     }
 
     pub fn full(&self) -> bool {
-        self.used == TAPE_SLOTS
+        self.used == MEDIA_SLOTS
     }
 
     /// Frees all slots; the targets holding them are gone.
@@ -82,18 +98,38 @@ impl TapeSlots {
 
 #[allow(
     clippy::large_enum_variant,
-    reason = "in the static targets; tapes sit in their slots"
+    reason = "in the static targets; tapes and CD-ROMs sit in their slots"
 )]
 pub enum Unit {
     Disk(DiskUnit),
     Tape(&'static mut TapeUnit),
+    Cd(&'static mut CdUnit),
 }
 
 impl Unit {
-    /// Acts on what happened in a tape during the last command.
+    /// The unit of a filled media slot.
+    pub fn of(held: &'static mut Held) -> Option<Unit> {
+        match held {
+            Held::Empty => None,
+            Held::Tape(t) => Some(Unit::Tape(t)),
+            Held::Cd(c) => Some(Unit::Cd(c)),
+        }
+    }
+
+    /// Acts on what happened in the unit during the last command or
+    /// reset: the next image after an eject, the first after a reset,
+    /// and the log lines of its events.
+    #[inline(never)]
     pub fn after_command(&mut self, id: u8) {
-        if let Unit::Tape(t) = self {
-            tapes::after_command(t, id);
+        match self {
+            Unit::Disk(d) => {
+                let events = d.take_events();
+                if events != spork_disk::Events::default() {
+                    crate::media::disk_events(d, id, events);
+                }
+            }
+            Unit::Tape(t) => tapes::after_command(t, id),
+            Unit::Cd(c) => cdroms::after_command(c, id),
         }
     }
 }
@@ -117,37 +153,38 @@ pub fn read_ahead(targets: &mut [Target<Unit>]) -> bool {
 }
 
 macro_rules! each {
-    ($self:expr, $u:ident => $disk:expr, $tape:expr) => {
+    ($self:expr, $u:ident => $disk:expr, $tape:expr, $cd:expr) => {
         match $self {
             Unit::Disk($u) => $disk,
             Unit::Tape($u) => $tape,
+            Unit::Cd($u) => $cd,
         }
     };
 }
 
 impl LogicalUnit for Unit {
     fn inquiry(&self) -> StandardInquiry<'_> {
-        each!(self, u => u.inquiry(), tapes::inquiry(u))
+        each!(self, u => u.inquiry(), tapes::inquiry(u), cdroms::inquiry(u))
     }
 
     fn inquiry_for(&self, mode: HostMode) -> StandardInquiry<'_> {
-        each!(self, u => u.inquiry_for(mode), tapes::inquiry_for(u, mode))
+        each!(self, u => u.inquiry_for(mode), tapes::inquiry_for(u, mode), cdroms::inquiry_for(u, mode))
     }
 
     fn after_inquiry(&mut self) {
-        each!(self, u => u.after_inquiry(), u.after_inquiry())
+        each!(self, u => u.after_inquiry(), u.after_inquiry(), cdroms::after_inquiry(u))
     }
 
     fn take_unit_attention(&mut self) -> Option<Asc> {
-        each!(self, u => u.take_unit_attention(), tapes::take_unit_attention(u))
+        each!(self, u => u.take_unit_attention(), tapes::take_unit_attention(u), cdroms::take_unit_attention(u))
     }
 
     fn ready(&mut self) -> Result<(), Sense> {
-        each!(self, u => u.ready(), tapes::ready(u))
+        each!(self, u => u.ready(), tapes::ready(u), cdroms::ready(u))
     }
 
     fn vendor_cdb_length(&self, opcode: u8) -> Option<usize> {
-        each!(self, u => u.vendor_cdb_length(opcode), u.vendor_cdb_length(opcode))
+        each!(self, u => u.vendor_cdb_length(opcode), u.vendor_cdb_length(opcode), cdroms::vendor_cdb_length(u, opcode))
     }
 
     async fn execute<D: DataPhase>(
@@ -159,35 +196,36 @@ impl LogicalUnit for Unit {
         match self {
             Unit::Disk(u) => u.execute(ctx, cdb, data).await,
             Unit::Tape(u) => u.execute(ctx, cdb, data).await,
+            Unit::Cd(u) => u.execute(ctx, cdb, data).await,
         }
     }
 
     fn reset(&mut self) {
-        each!(self, u => u.reset(), u.reset())
+        each!(self, u => u.reset(), u.reset(), cdroms::reset(u))
     }
 
     fn device_reset(&mut self) {
-        each!(self, u => u.device_reset(), tapes::device_reset(u))
+        each!(self, u => u.device_reset(), tapes::device_reset(u), cdroms::device_reset(u))
     }
 
     fn mode_parameters(&self) -> Option<ModeParameters> {
-        each!(self, u => u.mode_parameters(), tapes::mode_parameters(u))
+        each!(self, u => u.mode_parameters(), tapes::mode_parameters(u), cdroms::mode_parameters(u))
     }
 
     fn mode_page(&self, ctx: &Context, code: u8, out: &mut [u8]) -> usize {
-        each!(self, u => u.mode_page(ctx, code, out), tapes::mode_page(u, ctx, code, out))
+        each!(self, u => u.mode_page(ctx, code, out), tapes::mode_page(u, ctx, code, out), cdroms::mode_page(u, ctx, code, out))
     }
 
     fn mode_page_for(&self, ctx: &Context, code: u8, pc: u8, out: &mut [u8]) -> usize {
-        each!(self, u => u.mode_page_for(ctx, code, pc, out), tapes::mode_page_for(u, ctx, code, pc, out))
+        each!(self, u => u.mode_page_for(ctx, code, pc, out), tapes::mode_page_for(u, ctx, code, pc, out), cdroms::mode_page_for(u, ctx, code, pc, out))
     }
 
     fn check_mode_page(&self, page: &[u8]) -> Result<(), Sense> {
-        each!(self, u => u.check_mode_page(page), u.check_mode_page(page))
+        each!(self, u => u.check_mode_page(page), u.check_mode_page(page), cdroms::check_mode_page(u, page))
     }
 
     fn check_mode_select(&self, select: &ModeSelect<'_>) -> Result<(), Sense> {
-        each!(self, u => u.check_mode_select(select), tapes::check_mode_select(u, select))
+        each!(self, u => u.check_mode_select(select), tapes::check_mode_select(u, select), cdroms::check_mode_select(u, select))
     }
 
     fn sense_data(
@@ -196,14 +234,14 @@ impl LogicalUnit for Unit {
         sense: &Sense,
         out: &mut [u8; SENSE_DATA_MAX],
     ) -> Option<usize> {
-        each!(self, u => u.sense_data(ctx, sense, out), tapes::sense_data(u, ctx, sense, out))
+        each!(self, u => u.sense_data(ctx, sense, out), tapes::sense_data(u, ctx, sense, out), cdroms::sense_data(u, ctx, sense, out))
     }
 
     fn apply_mode_select(&mut self, select: &ModeSelect<'_>) {
-        each!(self, u => u.apply_mode_select(select), tapes::apply_mode_select(u, select))
+        each!(self, u => u.apply_mode_select(select), tapes::apply_mode_select(u, select), cdroms::apply_mode_select(u, select))
     }
 
     fn data_buffer(&mut self) -> Option<&mut [u8]> {
-        each!(self, u => u.data_buffer(), u.data_buffer())
+        each!(self, u => u.data_buffer(), u.data_buffer(), cdroms::data_buffer(u))
     }
 }
