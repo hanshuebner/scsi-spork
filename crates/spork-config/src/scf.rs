@@ -201,6 +201,10 @@ pub static SYNC_NAMES: [(&str, u8); 4] = [
     ("fast-20", 20),
 ];
 
+/// Keys of a device table that act on the target as a whole; a LUN table
+/// does not take them (SCF-70).
+pub static TARGET_KEYS: [&str; 1] = ["max-sync-speed"];
+
 /// `vendor-extensions` names with their `VendorExtensions` bit.
 pub static VENDOR_EXTENSIONS: [(&str, u8); 1] = [("plextor-d8", 0)];
 
@@ -633,6 +637,7 @@ impl<'a> Settings<'a> {
         if s.card_mode == CardMode::Native {
             s.quirks = crate::settings::Quirks::None;
         }
+        let native = s.card_mode.is_native();
 
         // Step 2: system preset.
         if let Some(e) = doc.get(&["system", "system"]) {
@@ -655,6 +660,7 @@ impl<'a> Settings<'a> {
         let mut seen = Seen::default();
         let mut later = Later::default();
         let mut last_unknown: Option<&'a [u8]> = None;
+        let mut defaults_reported = false;
         for e in doc.entries() {
             let segs = e.path.segments();
             cx.pos = e.pos;
@@ -700,7 +706,27 @@ impl<'a> Settings<'a> {
                     if let Some(i) = known(&mut cx, &e, 1, "system", &SYSTEM_KEYS)
                         && dup_free(&mut cx, &mut seen.system, i, SYSTEM_KEYS[i])
                     {
+                        if native && matches!(SYSTEM_KEYS[i], "scan" | "dirs") {
+                            let d = Diagnostic::NativeIgnored {
+                                line: cx.line(),
+                                table: "system",
+                                key: segs[1],
+                            };
+                            cx.report(d);
+                            continue;
+                        }
                         system_key(&mut cx, SYSTEM_KEYS[i], e.value, &mut s, board, &mut later);
+                    }
+                }
+                b"defaults" if native => {
+                    if !defaults_reported {
+                        defaults_reported = true;
+                        let d = Diagnostic::NativeIgnored {
+                            line: cx.line(),
+                            table: "defaults",
+                            key: b"",
+                        };
+                        cx.report(d);
                     }
                 }
                 b"defaults" => {
@@ -756,7 +782,8 @@ impl<'a> Settings<'a> {
             s.debug = false;
             cx.report(Diagnostic::MacPlusDebugForcedOff);
         }
-        if !later.scan {
+        // Native mode assigns no image by name (SCF-62).
+        if !later.scan || native {
             s.dirs = [None; 10];
         }
         match later.wifi_static {
@@ -815,15 +842,34 @@ impl<'a> Settings<'a> {
             }
         }
 
-        // Step 6: [device.<id>].
+        // Step 6: [device.<id>]; the tables of LUNs 1 to 7 and of the
+        // SCA drive are read into `scratch` for their messages (SCF-63,
+        // SCF-70, SCF-71).
         let mut reported_ids = 0u32;
-        let mut reported_luns = 0u32;
+        let mut reported_luns = [0u8; 16];
+        let mut reported_sca = false;
+        let mut seen_luns = [[0u64; 8]; 16];
+        let mut seen_sca = 0u64;
         for e in doc.entries() {
             let segs = e.path.segments();
             if segs[0] != b"device" || e.array_table {
                 continue;
             }
             cx.pos = e.pos;
+            if segs.get(1) == Some(&&b"sca"[..]) && segs.len() >= 3 {
+                if !reported_sca {
+                    reported_sca = true;
+                    let d = Diagnostic::NoScaConnector { line: cx.line() };
+                    cx.report(d);
+                }
+                if let Some(i) = known(&mut cx, &e, 2, "device", &DEVICE_KEYS)
+                    && dup_free(&mut cx, &mut seen_sca, i, DEVICE_KEYS[i])
+                {
+                    let mut scratch = defaults;
+                    side_key(&mut cx, DEVICE_KEYS[i], e.value, &mut scratch, id_scope(0));
+                }
+                continue;
+            }
             let id = segs
                 .get(1)
                 .filter(|s| !s.is_empty() && s.len() <= 3 && s.iter().all(u8::is_ascii_digit))
@@ -852,17 +898,46 @@ impl<'a> Settings<'a> {
             let id = id as u8;
             let key_at = match segs {
                 [_, _, b"lun", lun, _, ..] => {
-                    let lun_n =
-                        crate::ini::parse_int(lun).filter(|_| lun.iter().all(u8::is_ascii_digit));
-                    if lun_n != Some(0) {
-                        if reported_luns & 1 << id == 0 {
-                            reported_luns |= 1 << id;
-                            let d = Diagnostic::LunNotSupported {
+                    let lun_n = crate::ini::parse_int(lun)
+                        .filter(|n| lun.iter().all(u8::is_ascii_digit) && (0..8).contains(n));
+                    let Some(lun_n) = lun_n else {
+                        let d = Diagnostic::UnknownKey {
+                            line: cx.line(),
+                            table: "device",
+                            key: lun,
+                            closest: None,
+                        };
+                        cx.report(d);
+                        continue;
+                    };
+                    if lun_n != 0 {
+                        let lun_n = lun_n as u8;
+                        devices[usize::from(id)].luns |= 1 << lun_n;
+                        if reported_luns[usize::from(id)] & 1 << lun_n == 0 {
+                            reported_luns[usize::from(id)] |= 1 << lun_n;
+                            let d = Diagnostic::LunNotServed {
                                 line: cx.line(),
                                 id,
-                                lun: lun_n.unwrap_or(0) as u32,
+                                lun: u32::from(lun_n),
                             };
                             cx.report(d);
+                        }
+                        if let Some(i) = known(&mut cx, &e, 4, "device", &DEVICE_KEYS) {
+                            let key = DEVICE_KEYS[i];
+                            let seen = &mut seen_luns[usize::from(id)][usize::from(lun_n)];
+                            if !dup_free(&mut cx, seen, i, key) {
+                                continue;
+                            }
+                            if TARGET_KEYS.contains(&key) {
+                                let d = Diagnostic::NotInLun {
+                                    line: cx.line(),
+                                    key,
+                                };
+                                cx.report(d);
+                                continue;
+                            }
+                            let mut scratch = devices[usize::from(id)];
+                            side_key(&mut cx, key, e.value, &mut scratch, id_scope(id));
                         }
                         continue;
                     }
@@ -888,7 +963,50 @@ impl<'a> Settings<'a> {
             }
         }
 
+        // SCF-61: in native mode an image without `type` is a fixed disk.
+        if native {
+            let mut warned = 0u16;
+            for e in doc.entries() {
+                if let Some((id, key)) = device_entry(&e, board)
+                    && matches!(key, b"image" | b"images" | b"image-dir")
+                    && devices[usize::from(id)].device_type.is_none()
+                    && warned & 1 << id == 0
+                {
+                    warned |= 1 << id;
+                    cx.pos = e.pos;
+                    let d = Diagnostic::NoType {
+                        line: cx.line(),
+                        id,
+                    };
+                    cx.report(d);
+                }
+            }
+        }
+
         Settings { system: s, devices }
+    }
+}
+
+fn id_scope(id: u8) -> Scope {
+    Scope::Id(id)
+}
+
+/// A key of a LUN table or of `[device.sca]`, read into a copy for its
+/// messages; bus quirks are reported as in a device table (SCF-22).
+fn side_key<'a>(
+    cx: &mut Cx<'_, 'a>,
+    key: &'static str,
+    v: Value<'a>,
+    d: &mut DeviceSettings<'a>,
+    scope: Scope,
+) {
+    match key {
+        "device" => {}
+        "quirks" => {
+            cx.key = "quirks";
+            d.quirks = cx.quirks(v, d.quirks, true);
+        }
+        _ => device_key(cx, key, v, d, scope),
     }
 }
 
@@ -1307,11 +1425,13 @@ fn device_key<'a>(
                     None,
                     None,
                     None,
-                ]
+                ];
+                d.image_block_sizes = [0; 10];
             }
             _ => {
-                if let Some(list) = cx.paths(v) {
+                if let Some((list, sizes)) = image_list(cx, v) {
                     d.images = list;
+                    d.image_block_sizes = sizes;
                 }
             }
         },
@@ -1358,6 +1478,62 @@ fn device_key<'a>(
         "initiator-start-sector" => cx.set_int(v, 0..=i64::MAX, &mut d.initiator_start_sector),
         _ => {}
     }
+}
+
+/// `images`: up to 10 entries, each a path or an inline table
+/// `{ path = "…", block-size = n }` (SCF-61); empty paths leave their
+/// slot empty.
+#[allow(clippy::type_complexity, reason = "the two arrays of the settings")]
+fn image_list<'a>(
+    cx: &mut Cx<'_, 'a>,
+    v: Value<'a>,
+) -> Option<([Option<&'a [u8]>; 10], [u16; 10])> {
+    let Value::Array(a) = v else {
+        return cx.bad();
+    };
+    let mut out = [None; 10];
+    let mut sizes = [0u16; 10];
+    for (i, (item, _)) in a.iter().enumerate() {
+        if i >= 10 {
+            return cx.bad();
+        }
+        match item {
+            Value::Str(s) => out[i] = (!s.is_empty()).then_some(s),
+            Value::Table(t) => {
+                let mut path = None;
+                for (k, val, pos) in t.iter() {
+                    cx.pos = pos;
+                    match (k, val) {
+                        (b"path", Value::Str(s)) => path = Some(s),
+                        (b"block-size", val) => {
+                            let range =
+                                i64::from(*BLOCK_SIZES.start())..=i64::from(*BLOCK_SIZES.end());
+                            cx.key = "block-size";
+                            if let Some(b) = cx.size(val, 1, range) {
+                                sizes[i] = b as u16;
+                            }
+                            cx.key = "images";
+                        }
+                        _ => {
+                            let d = Diagnostic::UnknownKey {
+                                line: cx.line(),
+                                table: "images",
+                                key: k,
+                                closest: closest(k, ["path", "block-size"].into_iter()),
+                            };
+                            cx.report(d);
+                        }
+                    }
+                }
+                match path {
+                    Some(p) => out[i] = (!p.is_empty()).then_some(p),
+                    None => return cx.bad(),
+                }
+            }
+            _ => return cx.bad(),
+        }
+    }
+    Some((out, sizes))
 }
 
 /// `vendor-extensions`: names of [`VENDOR_EXTENSIONS`] or bit numbers.

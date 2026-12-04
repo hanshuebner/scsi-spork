@@ -337,9 +337,12 @@ fn entry(out: &mut dyn Write, first: &mut bool, key: &str, v: &Val, src: &str) -
 }
 
 /// Writes the card model of the working copy `text` with its settings
-/// `s` (WEB-102): `{"set":[…],"system":[[key, value, source], …],
-/// "defaults":[…],"devices":[{"id","state","type","block_size",
-/// "vendor","product","revision","quirks","image","eff":[…]}, …]}`.
+/// `s` (WEB-102): `{"set":[…],"mode":"compatible"|"native","system":
+/// [[key, value, source], …],"defaults":[…],"devices":[{"id","state",
+/// "type","block_size","vendor","product","revision","image","named",
+/// "luns","quirks","eff":[…]}, …]}`. `named` lists the keys the image's
+/// file name decides in compatible mode, shown read-only (SCF-56,
+/// WEB-104a); `luns` the LUNs 1 to 7 with a table (SCF-70, WEB-104c).
 /// `present` tells what each ID has on the bus; `board_set` whether the
 /// board configuration sets a `[system]` key (BCF-31).
 pub fn card_model(
@@ -353,6 +356,13 @@ pub fn card_model(
 ) -> fmt::Result {
     out.write_str(flash!("{\"set\":"))?;
     set_keys(out, text)?;
+    let native = s.system.card_mode.is_native();
+    pieces!(
+        out,
+        ",\"mode\":\"",
+        { s.system.card_mode.toml_name() },
+        "\""
+    )?;
 
     // [system]: the file, the board, the preset, the default (CFG-010).
     out.write_str(flash!(",\"system\":["))?;
@@ -406,11 +416,15 @@ pub fn card_model(
         let configured = text
             .split(|&b| b == b'\n')
             .any(|l| l.trim_ascii() == header.as_bytes());
-        let name = image_name(
-            here.path.rsplit(|&b| b == b'/').next().unwrap_or(b""),
-            board.ids > 8,
-        )
-        .filter(|_| here.by_name);
+        // The name that assigned the image: the file's, else its
+        // directory's (`CD3/a.iso`, CFG-090).
+        let by_name = here.by_name && here.answers && !native;
+        let mut segments = here.path.rsplit(|&b| b == b'/');
+        let file_name = segments.next().unwrap_or(b"");
+        let dir_name = segments.next().unwrap_or(b"");
+        let name = image_name(file_name, board.ids > 8)
+            .or_else(|| image_name(dir_name, board.ids > 8))
+            .filter(|_| by_name);
         let t = d
             .device_type
             .or(name.map(|n| n.device_type))
@@ -429,8 +443,8 @@ pub fn card_model(
         let state = match () {
             _ if here.ram => flash!("ram"),
             _ if here.passthrough => flash!("passthrough"),
+            _ if by_name => flash!("name"),
             _ if configured => flash!("configured"),
-            _ if here.by_name && here.answers => flash!("name"),
             _ if here.answers => flash!("configured"),
             _ => flash!("unused"),
         };
@@ -454,7 +468,25 @@ pub fn card_model(
         // The whole card has no image path; the state names it.
         out.write_str(flash!(",\"image\":"))?;
         json_bytes(out, if here.passthrough { b"" } else { here.path })?;
-        out.write_str(flash!(",\"quirks\":"))?;
+        out.write_str(flash!(",\"named\":["))?;
+        if by_name {
+            out.write_str(flash!("\"image\""))?;
+            if d.device_type.is_none() && name.is_some() {
+                out.write_str(flash!(",\"type\""))?;
+            }
+            if name.is_some_and(|n| n.block_size.is_some()) {
+                out.write_str(flash!(",\"block-size\""))?;
+            }
+        }
+        out.write_str(flash!("],\"luns\":["))?;
+        let mut sep = "";
+        for lun in 1..8u8 {
+            if d.luns & 1 << lun != 0 {
+                pieces!(out, { sep }, { lun })?;
+                sep = ",";
+            }
+        }
+        out.write_str(flash!("],\"quirks\":"))?;
         let mut q = Val::new();
         quirks(&mut q, d.quirks);
         out.write_str(q.as_str())?;

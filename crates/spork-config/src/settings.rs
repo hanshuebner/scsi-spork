@@ -24,6 +24,20 @@ pub struct Board {
     pub cd_audio_default: bool,
 }
 
+impl CardMode {
+    /// The value of `[system] card-mode`.
+    pub fn toml_name(self) -> &'static str {
+        match self {
+            CardMode::Compatible => "compatible",
+            CardMode::Native => "native",
+        }
+    }
+
+    pub fn is_native(self) -> bool {
+        self == CardMode::Native
+    }
+}
+
 /// Host quirks profile (CFG-130).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -327,8 +341,27 @@ pub enum Diagnostic<'a> {
     },
     /// `[device.<id>]` for an ID the board does not have; ignored.
     NoSuchId { line: u32, id: u32 },
-    /// `[device.<id>.lun.<n>]` with a LUN other than 0 (TGT-2); ignored.
-    LunNotSupported { line: u32, id: u8, lun: u32 },
+    /// `[device.<id>.lun.<n>]` with a LUN other than 0: read, checked
+    /// and kept, and not served while the target serves LUN 0 only
+    /// (SCF-71). A notice.
+    LunNotServed { line: u32, id: u8, lun: u32 },
+    /// A key that acts on the whole target in a LUN table; ignored
+    /// (SCF-70).
+    NotInLun { line: u32, key: &'static str },
+    /// `[defaults]`, `[system] scan` or `[system] dirs` in native mode;
+    /// ignored (SCF-62).
+    NativeIgnored {
+        line: u32,
+        table: &'static str,
+        key: &'a [u8],
+    },
+    /// `[device.sca]` on a board without an SCA connector (SCF-63). A
+    /// notice.
+    NoScaConnector { line: u32 },
+    /// In native mode a device with an image and no `type`; it is a
+    /// fixed disk (SCF-61). A warning of the check (WEB-126), not a
+    /// problem.
+    NoType { line: u32, id: u8 },
     /// A board configuration key in the card configuration (BCF-30,
     /// BCF-32); ignored.
     BoardSetting {
@@ -349,7 +382,9 @@ impl Diagnostic<'_> {
     pub fn is_problem(&self) -> bool {
         use Diagnostic::*;
         match self {
-            UsingSystemPreset(_) => false,
+            UsingSystemPreset(_) | LunNotServed { .. } | NoScaConnector { .. } | NoType { .. } => {
+                false
+            }
             UnknownSystemPreset(_)
             | MacPlusDebugForcedOff
             | UnknownDevicePreset { .. }
@@ -366,7 +401,8 @@ impl Diagnostic<'_> {
             | BusQuirkInDevice { .. }
             | QuirkConflict { .. }
             | NoSuchId { .. }
-            | LunNotSupported { .. }
+            | NotInLun { .. }
+            | NativeIgnored { .. }
             | BoardSetting { .. }
             | IncompleteStaticAddress => true,
         }
@@ -385,7 +421,11 @@ impl Diagnostic<'_> {
             | BusQuirkInDevice { line, .. }
             | QuirkConflict { line, .. }
             | NoSuchId { line, .. }
-            | LunNotSupported { line, .. }
+            | LunNotServed { line, .. }
+            | NotInLun { line, .. }
+            | NativeIgnored { line, .. }
+            | NoScaConnector { line }
+            | NoType { line, .. }
             | BoardSetting { line, .. } => Some(line),
             _ => None,
         }
@@ -527,9 +567,40 @@ impl<'a> Diagnostic<'a> {
                 At(line, lines)
             ),
             NoSuchId { line, id } => write!(f, "{}this board has no SCSI ID {id}", At(line, lines)),
-            LunNotSupported { line, id, lun } => write!(
+            LunNotServed { line, id, lun } => write!(
                 f,
-                "{}LUN {lun} of SCSI ID {id} is not supported, only LUN 0",
+                "{}SCSI ID {id} LUN {lun} configured, not served: only LUN 0 is supported",
+                At(line, lines)
+            ),
+            NotInLun { line, key } => write!(
+                f,
+                "{}{key} acts on the whole target and belongs in [device.<id>]; ignored in a LUN table",
+                At(line, lines)
+            ),
+            NativeIgnored { line, table, key } => {
+                if key.is_empty() {
+                    write!(
+                        f,
+                        "{}[{table}] has no meaning in native card mode; ignored",
+                        At(line, lines)
+                    )
+                } else {
+                    write!(
+                        f,
+                        "{}[{table}] {} has no meaning in native card mode; ignored",
+                        At(line, lines),
+                        Bytes(key)
+                    )
+                }
+            }
+            NoScaConnector { line } => write!(
+                f,
+                "{}[device.sca] configured, this board has no SCA connector",
+                At(line, lines)
+            ),
+            NoType { line, id } => write!(
+                f,
+                "{}[device.{id}] has an image and no type; it is a fixed disk",
                 At(line, lines)
             ),
             BoardSetting { line, table, key } => write!(
@@ -688,6 +759,11 @@ pub struct DeviceSettings<'a> {
     pub img_dir: Option<&'a [u8]>,
     /// `IMG0` to `IMG9`.
     pub images: [Option<&'a [u8]>; 10],
+    /// The `block-size` of each `images` entry given as an inline table
+    /// (SCF-61); 0 takes the device's.
+    pub image_block_sizes: [u16; 10],
+    /// The LUNs 1 to 7 with a table of their own (SCF-70), as bits.
+    pub luns: u8,
     pub eject_button: u8,
     pub eject_blink_times: u32,
     pub eject_blink_period_ms: u32,
@@ -732,6 +808,8 @@ impl Default for DeviceSettings<'_> {
             prefetch_bytes: 8192,
             img_dir: None,
             images: [None; 10],
+            image_block_sizes: [0; 10],
+            luns: 0,
             eject_button: 0,
             eject_blink_times: 20,
             eject_blink_period_ms: 50,

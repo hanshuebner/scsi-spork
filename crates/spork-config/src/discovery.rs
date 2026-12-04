@@ -236,6 +236,9 @@ pub fn discover<F: Fs>(
         ..Discovery::default()
     };
 
+    // Native mode assigns by the device tables alone (SCF-60, SCF-62).
+    let native = settings.system.card_mode.is_native();
+
     // Step 1: image directories and lists per ID.
     let mut root_dirs = None;
     for id in 0..hw.ids {
@@ -258,9 +261,23 @@ pub fn discover<F: Fs>(
     // Step 2: scanned directories. IDs from names are claimed first; names
     // without an ID then take the lowest free ID (OQ-PLT-1).
     let dirs = settings.system.dirs;
-    for pass in [Pass::Named, Pass::Unnamed] {
-        for dir in dirs.iter().flatten() {
-            scan(fs, settings, hw, dir, pass, &mut found, &mut event);
+    if native {
+        // CLEAR_ROM and the create commands of the root still run; what
+        // they create is assigned to no ID (SCF-63).
+        scan(
+            fs,
+            settings,
+            hw,
+            b"/",
+            Pass::Commands,
+            &mut found,
+            &mut event,
+        );
+    } else {
+        for pass in [Pass::Named, Pass::Unnamed] {
+            for dir in dirs.iter().flatten() {
+                scan(fs, settings, hw, dir, pass, &mut found, &mut event);
+            }
         }
     }
 
@@ -294,6 +311,8 @@ pub fn raw_fallback() -> Slot {
 enum Pass {
     Named,
     Unnamed,
+    /// The command files alone (native mode, SCF-63).
+    Commands,
 }
 
 fn block_size(settings: &Settings<'_>, id: u8, t: DeviceType, from_name: Option<u32>) -> u32 {
@@ -321,7 +340,7 @@ fn scan<F: Fs>(
             Ok(Some(i)) => i,
             Ok(None) => return,
             Err(NotFound) => {
-                if pass == Pass::Named {
+                if pass != Pass::Unnamed {
                     event(Event::CouldNotOpenDir(dir));
                 }
                 return;
@@ -341,6 +360,11 @@ fn scan<F: Fs>(
         let kind = image_name::classify(&name, hw.wide);
         // Another directory is an image only with a cue sheet (CFG-070);
         // it is read only when its name makes it a candidate in this pass.
+        if pass == Pass::Commands
+            && (info.is_dir || !matches!(kind, NameKind::ClearRom | NameKind::Create(_)))
+        {
+            continue;
+        }
         if info.is_dir && !device_folder(&name, hw.wide) {
             let candidate = match &kind {
                 NameKind::Image(img) => (pass == Pass::Named) == img.id.is_some(),
@@ -352,12 +376,12 @@ fn scan<F: Fs>(
             }
         }
         match kind {
-            NameKind::ClearRom if pass == Pass::Named && !info.is_dir => {
+            NameKind::ClearRom if pass != Pass::Unnamed && !info.is_dir => {
                 fs.clear_rom(&path);
                 index -= 1;
                 handled = Some(name.clone());
             }
-            NameKind::Create(result) if pass == Pass::Named && !info.is_dir => match result {
+            NameKind::Create(result) if pass != Pass::Unnamed && !info.is_dir => match result {
                 Ok(cmd) => {
                     if fs.create_image(dir, &name, &cmd) {
                         index -= 1;
@@ -376,7 +400,7 @@ fn scan<F: Fs>(
             },
             NameKind::Compressed if pass == Pass::Named => event(Event::Compressed(&name)),
             NameKind::Image(img) => {
-                if (pass == Pass::Named) != img.id.is_some() {
+                if pass == Pass::Commands || (pass == Pass::Named) != img.id.is_some() {
                     continue;
                 }
                 claim(settings, hw, &path, &name, img, info, found, event);
@@ -459,8 +483,10 @@ fn image_directory<F: Fs>(
     event: &mut impl FnMut(Event<'_>),
 ) -> Option<Slot> {
     let device = &settings.devices[usize::from(id)];
+    let native = settings.system.card_mode.is_native();
     let (dir, dir_type) = match device.img_dir {
         Some(dir) => (path_of(dir)?, None),
+        None if native => return None,
         None => root_dirs
             .get_or_insert_with(|| RootDirs::read(fs, hw))
             .default_image_directory(id, event)?,
@@ -476,7 +502,9 @@ fn image_directory<F: Fs>(
         event(Event::ImageDirectoryEmpty(&dir));
         return None;
     };
-    let from_name = image_name::image_name(&first, hw.wide).and_then(|n| n.block_size);
+    let from_name = image_name::image_name(&first, hw.wide)
+        .and_then(|n| n.block_size)
+        .filter(|_| !native);
     let path = join(&dir, &first)?;
     Some(Slot {
         path,
@@ -634,13 +662,19 @@ fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
         .find_map(|(i, p)| p.map(|p| (i, p)))?;
     let device_type = device.device_type.unwrap_or(DeviceType::Fixed);
     let name = img.rsplit(|&b| b == b'/').next().unwrap_or(img);
-    let from_name = image_name::image_name(name, false).and_then(|n| n.block_size);
+    // An entry's own block size (SCF-61); in compatible mode the name's.
+    let from_entry = Some(u32::from(device.image_block_sizes[index])).filter(|&b| b != 0);
+    let from_name = if settings.system.card_mode.is_native() {
+        None
+    } else {
+        image_name::image_name(name, false).and_then(|n| n.block_size)
+    };
     Some(Slot {
         path: path_of(img)?,
         device_type,
-        block_size: block_size(settings, id, device_type, from_name),
+        block_size: block_size(settings, id, device_type, from_entry.or(from_name)),
         source: Source::List(index),
-        rom: false,
+        rom: img == b"ROM:",
     })
 }
 

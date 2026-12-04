@@ -415,7 +415,8 @@ fn names_of(f: &mut dyn Write, list: &str) -> fmt::Result {
 
 /// The names of the schema's lists, comma-separated (one string each, so
 /// they stay with the other strings in flash).
-static NAME_LISTS: [(&str, &str); 11] = [
+static NAME_LISTS: [(&str, &str); 12] = [
+    ("card-mode", crate::flash!("compatible,native")),
     (
         "type",
         crate::flash!("fixed,removable,cdrom,floppy,mo,tape,network,zip100,amiga-network,printer"),
@@ -700,7 +701,12 @@ impl<'a> Message<'a> {
             BusQuirkInDevice { quirk, .. } => pieces!(f, {At(p.table, p.key)}, " = ", {Bytes(p.value)}, ": quirk \"", {quirk}, "\" acts on the bus and is used only in [system] quirks"),
             QuirkConflict { dropped, kept, .. } => pieces!(f, {At(p.table, p.key)}, " = ", {Bytes(p.value)}, ": quirks \"", {dropped}, "\" and \"", {kept}, "\" answer the same question differently; \"", {kept}, "\" is used, remove one of them"),
             NoSuchId { id, .. } => pieces!(f, "[device.", {id}, "]: this board has SCSI IDs 0 to ", {ctx.ids.saturating_sub(1)}, "; the table is ignored"),
-            LunNotSupported { id, lun, .. } => pieces!(f, "[device.", {id}, ".lun.", {lun}, "]: only LUN 0 is supported; the table is ignored"),
+            LunNotServed { id, lun, .. } => pieces!(f, "[device.", {id}, ".lun.", {lun}, "]: configured, not served: this firmware serves LUN 0 only"),
+            NotInLun { key, .. } => pieces!(f, {At(p.table, key.as_bytes())}, ": acts on the whole target; set it in [device.<id>], it is ignored in a LUN table"),
+            NativeIgnored { table, key: [], .. } => pieces!(f, "[", {table}, "]: native card mode has no device defaults; the table is ignored (copy its keys into each device)"),
+            NativeIgnored { table, key, .. } => pieces!(f, "[", {table}, "] ", {Bytes(key)}, ": native card mode assigns no image by its name; the key is ignored"),
+            NoScaConnector { .. } => f.write_str(crate::flash!("[device.sca]: this board has no SCA connector; the table is kept for a board that has one")),
+            NoType { id, .. } => pieces!(f, "[device.", {id}, "]: an image without type is a fixed disk; set type"),
             BoardSetting { table, key, .. } => pieces!(f, "[", {table}, "] ", {Bytes(key)}, ": a board setting, ignored on the card; set it on the Board tab"),
             IncompleteStaticAddress => f.write_str(crate::flash!("[web] wifi-address, wifi-netmask and wifi-gateway: set all three for a static address, or none for DHCP")),
             UnknownSystemPreset(name) => {
@@ -807,7 +813,7 @@ pub fn check_card<'a>(
         ids: board.ids,
     };
     let s = crate::Settings::from_toml_with(doc, board, bcf, hw, |d| {
-        if d.is_problem() {
+        if d.is_problem() || matches!(d, Diagnostic::NoType { .. }) {
             each(Message::of(d, &ctx));
         }
     });

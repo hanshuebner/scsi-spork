@@ -261,7 +261,7 @@ fn scf_10_unknown_names_are_reported_with_the_closest_known_name() {
             "line 10: unknown key vendr in [device], did you mean vendor?",
             "line 11: unknown key bogus-thing in [device]",
             "line 13: this board has no SCSI ID 9",
-            "line 15: LUN 1 of SCSI ID 2 is not supported, only LUN 0",
+            "line 15: SCSI ID 2 LUN 1 configured, not served: only LUN 0 is supported",
         ]
     );
     assert!(s.system.debug, "the first value is used");

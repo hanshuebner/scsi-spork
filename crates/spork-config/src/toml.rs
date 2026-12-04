@@ -779,8 +779,83 @@ pub enum Value<'a> {
     Bool(bool),
     Float,
     Array(Array<'a>),
-    /// An inline table inside an array.
-    Table,
+    /// An inline table inside an array; [`Table::iter`] yields its
+    /// entries.
+    Table(Table<'a>),
+}
+
+/// An inline table inside an array.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Table<'a> {
+    text: &'a [u8],
+    start: usize,
+}
+
+impl<'a> Table<'a> {
+    /// The key, value and position of each entry, in text order. Dotted
+    /// keys yield their last segment.
+    pub fn iter(&self) -> TableIter<'a> {
+        TableIter {
+            text: self.text,
+            pos: self.start + 1,
+        }
+    }
+
+    /// The value of `key`.
+    pub fn get(&self, key: &str) -> Option<Value<'a>> {
+        self.iter()
+            .find(|(k, _, _)| *k == key.as_bytes())
+            .map(|e| e.1)
+    }
+}
+
+/// Entries of an inline table.
+pub struct TableIter<'a> {
+    text: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Iterator for TableIter<'a> {
+    type Item = (&'a [u8], Value<'a>, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let t = self.text;
+        let mut p = gap(t, self.pos);
+        if p >= t.len() || t[p] == b'}' {
+            self.pos = t.len();
+            return None;
+        }
+        let start = p;
+        let mut key: &[u8];
+        loop {
+            let (segment, q) = match at(t, p) {
+                SINGLE | MULTI | b'"' | b'\'' => read_string(t, p),
+                _ => {
+                    let mut q = p;
+                    while q < t.len() && is_bare(t[q]) {
+                        q += 1;
+                    }
+                    (&t[p..q], q)
+                }
+            };
+            key = segment;
+            let r = skip_ws(t, q);
+            if at(t, r) != b'.' || q == p {
+                p = r.max(q);
+                break;
+            }
+            p = r + 1;
+        }
+        if at(t, p) != b'=' {
+            self.pos = t.len();
+            return None;
+        }
+        let q = skip_ws(t, p + 1);
+        let (v, end) = read_value(t, q);
+        let end = gap(t, end.max(q + 1));
+        self.pos = if at(t, end) == b',' { end + 1 } else { end };
+        Some((key, v, start))
+    }
 }
 
 /// An array value; [`Array::iter`] yields its elements.
@@ -975,7 +1050,7 @@ fn read_value(text: &[u8], p: usize) -> (Value<'_>, usize) {
             (Value::Str(s), q)
         }
         b'[' => (Value::Array(Array { text, start: p }), skip_value(text, p)),
-        b'{' => (Value::Table, skip_value(text, p)),
+        b'{' => (Value::Table(Table { text, start: p }), skip_value(text, p)),
         _ => {
             let end = token_end(text, p).max(p + 1).min(text.len());
             let token = &text[p.min(end)..end];

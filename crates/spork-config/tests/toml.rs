@@ -17,7 +17,13 @@ fn show(v: &Value<'_>) -> String {
         Value::Int(n) => n.to_string(),
         Value::Bool(b) => b.to_string(),
         Value::Float => "float".into(),
-        Value::Table => "table".into(),
+        Value::Table(t) => {
+            let items: Vec<String> = t
+                .iter()
+                .map(|(k, v, _)| format!("{} = {}", String::from_utf8_lossy(k), show(&v)))
+                .collect();
+            format!("{{{}}}", items.join(", "))
+        }
         Value::Array(a) => {
             let items: Vec<String> = a.iter().map(|(v, _)| show(&v)).collect();
             format!("[{}]", items.join(", "))
