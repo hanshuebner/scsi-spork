@@ -804,7 +804,9 @@ fallback for CD-ROM commands not handled in section 9.
 - CDR-66: A bus reset or BUS DEVICE RESET message shall stop all audio
   and, for each CD-ROM not in `StartEjected` state: when the target has
   multiple images and is not on the first, mount the first image; otherwise
-  close an ejected tray. An ABORT message ends only the issuing initiator's
+  close an ejected tray. The first image is the one that sorts first in
+  the order of CFG-092 among the images of the set, or the first
+  non-empty entry of an image list (CFG-095). An ABORT message ends only the issuing initiator's
   command and leaves audio, tray and image as they are (SCSI-2 6.6.1:
   "Previously established conditions … shall not be changed").
 - CDR-67: Eject buttons shall act on CD-ROMs per DSK-84 using CDR-61/62.

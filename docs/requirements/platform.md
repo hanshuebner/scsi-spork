@@ -572,6 +572,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | v2 S/PDIF builds on 2023_09a+ | button 1 = GPIO16 |
 | Ultra, Ultra Wide | no physical buttons; the front panel takes their place |
 
+  On the BlueSCSI v2 Desktop board with bus reset sensing on GPIO17
+  (BRD-1a), GPIO17 is the RST input: button 1 is unavailable and button 2
+  stays on GPIO16.
 - **PLT-090a** On pre-09a boards, where buttons share the ATN and ACK input
   pins, button inputs shall be sampled only while the bus is free (BSY and
   SEL negated) and the board is not selected. ATN and ACK are negated
