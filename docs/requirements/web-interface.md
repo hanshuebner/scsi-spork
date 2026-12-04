@@ -271,7 +271,9 @@ Hence:
   serves: the status snapshot, the configuration schema (WEB-100) and the
   configuration model (WEB-102). Labels, help texts and layout live in the
   page and the schema, both served gzipped from flash, so the firmware's
-  RAM use per request does not grow with the form.
+  RAM use per request does not grow with the form. The page carries its
+  icon inline (a `data:` URL), so a browser opening it requests nothing
+  else from the device.
 - WEB-56: The firmware parses, edits and validates `spork.toml` and the
   board configuration with `spork-config` (SCF-40, SCF-41, BCF-10) and is the only parser the device-served
   page uses. Each response that needs the parser or the card is built on
@@ -298,8 +300,10 @@ Hence:
   when the device has not answered for 3 s, `restarting…` after a restart
   (WEB-134). Every request has a time limit (the event request 25 s, the
   others 5 s), so a link that is gone counts as a failure. On every tab
-  the page sends a heartbeat, `GET /api/ping`, every second, which core 1
-  answers without core 0; a heartbeat without an answer within 1.5 s or
+  the page sends a heartbeat, `GET /api/ping`, every second in which no
+  other request was answered, which core 1 answers without core 0; every
+  answered request counts as a heartbeat, so the heartbeat takes an HTTP
+  worker only on an otherwise quiet link; a heartbeat without an answer within 1.5 s or
   a network error counts as a miss, and two misses in a row show
   `reconnecting…`, so the header shows it within 3 s of the link going
   away. A failed request is retried at once; while the device stays unreachable the page

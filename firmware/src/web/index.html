@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>scsi-spork</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='3' width='14' height='10' rx='2' fill='%23607590'/%3E%3Crect x='4' y='6' width='8' height='4' fill='%23fff'/%3E%3C/svg%3E">
 <script id="palette-early">try { document.documentElement.dataset.palette = localStorage.getItem("spork-palette") || "workstation"; } catch (e) { document.documentElement.dataset.palette = "workstation"; }</script>
 <style>
 /* Colour palettes (WEB-63b): Workstation is the default; the choice is
@@ -1110,7 +1111,7 @@ const subs = {log: "ram", board: "passthrough", card: null};
 // Saved keys that take effect at the next restart (WEB-131).
 const needRestart = new Set();
 let tab = "status", logSub = "ram", status = null, bootSeen = null, gen = null, busy = false;
-let connected = false, lastOk = null, misses = 0, base = "", deviceIp = null;
+let connected = false, lastOk = null, lastAnswer = 0, misses = 0, base = "", deviceIp = null;
 let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
 
 // Every request ends after `ms` (WEB-62): a request on a link that is gone
@@ -1119,6 +1120,7 @@ async function api(path, opts, ms, ctl) {
   ctl = ctl || new AbortController();
   const t = setTimeout(() => ctl.abort(), ms || 5000);
   const r = await fetch(base + path, Object.assign({cache: "no-store", signal: ctl.signal}, opts)).finally(() => clearTimeout(t));
+  lastAnswer = Date.now();
   const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
   if (!r.ok && !j.error) j.error = "HTTP " + r.status;
   return j;
@@ -1152,6 +1154,8 @@ let restarting = false;
 function heartbeat() {
   setInterval(async () => {
     if (navigator.onLine === false) { fail(); return; }
+    // WEB-62: any answer within the last second counts as the heartbeat.
+    if (connected && Date.now() - lastAnswer < 1000) return;
     try { const j = await api("/api/ping", null, 1500); online(j.boot); } catch (e) { fail(); }
   }, 1000);
 }
