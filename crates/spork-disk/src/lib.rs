@@ -13,9 +13,11 @@ pub mod disk;
 pub mod eject;
 pub mod geometry;
 pub mod mac;
+pub mod sasi;
 pub mod store;
 pub mod vhd;
 
 pub use disk::{Buffer, Disk, DiskConfig, Events, PREFETCH_MAX, out_of_range, rel_adr};
 pub use geometry::{FloppyFormat, Geometry};
+pub use sasi::{HostGeometry, SasiController};
 pub use store::{Delay, ImageStore, NoDelay, StoreError};

@@ -48,6 +48,21 @@ pub struct Context {
     pub mode: crate::HostMode,
 }
 
+/// How a unit's command set treats an operation code (SAS-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum CommandSet {
+    /// The rules of TGT-73: the engine's own commands, then the unit.
+    Standard,
+    /// The unit executes it, also where the engine has a command of that
+    /// code (INQUIRY, REPORT LUNS, MODE SENSE); the checks of TGT-73 rules
+    /// 8 to 11 still come first.
+    Unit,
+    /// Not in the command set: INVALID COMMAND OPERATION CODE before
+    /// every other rule but TGT-73 rules 1 and 2.
+    Invalid,
+}
+
 /// Data phases offered to a logical unit while it executes a command.
 pub trait DataPhase {
     async fn data_in(&mut self, data: &[u8]) -> Result<(), BusError>;
@@ -82,6 +97,13 @@ pub trait LogicalUnit {
 
     /// Readiness for TEST UNIT READY and media access (TGT-75).
     fn ready(&mut self) -> Result<(), Sense>;
+
+    /// How the unit's command set treats `opcode` (SAS-2); every code is
+    /// [`CommandSet::Standard`] unless a personality says otherwise.
+    /// REQUEST SENSE is always the engine's.
+    fn command_set(&self, _opcode: u8) -> CommandSet {
+        CommandSet::Standard
+    }
 
     /// CDB length for operation codes outside the standard groups
     /// (groups 3, 6 and 7); `None` rejects the opcode.

@@ -246,6 +246,24 @@ stands for a device's set: the first of `as400`, `pc-9801-55`, `ewsd`,
 `x68000`, `xebec`, `omti`, `apple` with a quirk in the set; the VMS quirk
 applies per ID.
 
+## SASI controllers
+
+`device` in `[device.<id>]` names a SASI controller personality for that
+ID (SAS-8): `"sasi"` (generic SASI), `"xebec-s1410"`, `"xebec-s1420"`,
+`"omti-5000"`, `"dtc-510"`, `"sa1400"`, `"wd1002-shd"` or `"acb-4000"`.
+The ID becomes a fixed disk in SASI target mode with the controller's
+command set, status byte and sense layout (SAS-2). A geometry the host
+sets with the controller's parameter command limits the capacity until
+the board restarts (SAS-3); the file `<image>.geometry.txt` that keeps it
+with the image (SAS-3a) is on the roadmap. For the
+Xebec selection timing add `quirks = ["xebec-selection"]` to `[system]`.
+
+```toml
+[device.0]
+device = "xebec-s1410"
+image = "xt-10mb.img"
+```
+
 ## Messages
 
 Each syntax error is logged with line and column, and its statement is

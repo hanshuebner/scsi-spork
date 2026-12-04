@@ -9,7 +9,7 @@ use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 use crate::diag::{self, TRANSLATE_LEN};
 use crate::mode::{self, ModeParameters, SelectRequest, SenseRequest};
 use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
-use crate::unit::{CommandError, Context, DataPhase, LogicalUnit, SENSE_DATA_MAX};
+use crate::unit::{CommandError, CommandSet, Context, DataPhase, LogicalUnit, SENSE_DATA_MAX};
 
 /// Initiator slots: IDs 0–15 plus one for selections without an initiator ID.
 const SLOTS: usize = 17;
@@ -766,13 +766,25 @@ impl<L: LogicalUnit> Target<L> {
                 _ => {}
             }
         }
+        // SAS-2: a personality's command set comes first.
+        let set = match op {
+            opcode::REQUEST_SENSE => CommandSet::Standard,
+            _ => self.unit.command_set(op),
+        };
+        if set == CommandSet::Invalid {
+            return Err(illegal(asc::INVALID_COMMAND_OPERATION_CODE));
+        }
         if flag_without_link {
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));
         }
         match op {
-            opcode::INQUIRY => return self.inquiry(phy, lun, cdb).await,
+            opcode::INQUIRY if set == CommandSet::Standard => {
+                return self.inquiry(phy, lun, cdb).await;
+            }
             opcode::REQUEST_SENSE => return self.request_sense(phy, slot, lun, cdb).await,
-            opcode::REPORT_LUNS => return report_luns(phy, cdb).await,
+            opcode::REPORT_LUNS if set == CommandSet::Standard => {
+                return report_luns(phy, cdb).await;
+            }
             _ => {}
         }
         // TGT-73 step 8: an unsupported LUN, before the unit attention of

@@ -150,8 +150,8 @@ pub struct Targets {
     vms: u16,
     /// IDs with the AS/400 quirk (TGT-55).
     as400: u16,
-    /// SASI target mode for every ID (SAS-1, SAS-6).
-    sasi: bool,
+    /// IDs in SASI target mode (SAS-1, SAS-6, SAS-8).
+    sasi: u16,
     tapes: TapeSlots,
     /// The RAM disk being served (BCF-40).
     ram: Option<RamDisk>,
@@ -176,7 +176,7 @@ impl Targets {
         target.set_quirks(self.core[usize::from(id & 0x0F)]);
         target.set_vms_quirk(self.vms & 1 << id != 0);
         target.set_as400_quirk(self.as400 & 1 << id != 0);
-        target.set_sasi(self.sasi);
+        target.set_sasi(self.sasi & 1 << id != 0);
         if self.targets.push(target).is_ok() {
             let _ = self.ids.push(id);
         }
@@ -454,7 +454,7 @@ pub async fn start(
         core: [CoreQuirks::default(); 16],
         vms: 0,
         as400: 0,
-        sasi: false,
+        sasi: 0,
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
         ram: None,
@@ -585,8 +585,8 @@ struct Plan {
     vms: u16,
     /// IDs with the AS/400 quirk.
     as400: u16,
-    /// SASI target mode (SAS-1).
-    sasi: bool,
+    /// IDs in SASI target mode (SAS-1).
+    sasi: u16,
     /// `Debug` and `DebugLogMask` (PLT-074).
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
@@ -870,15 +870,32 @@ fn plan(
     let mut core = [CoreQuirks::default(); 16];
     for (c, d) in core.iter_mut().zip(&settings.devices) {
         *c = core_quirks(d.quirks);
+        // SAS-2: a SASI personality brings its status and sense formats.
+        if let Some(sasi) = d.preset.and_then(DevicePreset::sasi) {
+            *c = spork_disk::sasi::core_quirks(sasi, *c);
+        }
     }
+    // SAS-1a: the X68000-SASI preset selects SASI target mode for every ID
+    // (SAS-6), a SASI device preset for its own (SAS-8).
+    let sasi = if system.preset == Some(SystemPreset::X68000Sasi) {
+        u16::MAX
+    } else {
+        (0..crate::BOARD.ids)
+            .filter(|&id| {
+                settings.devices[usize::from(id)]
+                    .preset
+                    .and_then(DevicePreset::sasi)
+                    .is_some()
+            })
+            .fold(0u16, |m, id| m | 1 << id)
+    };
     let mut plan = Plan {
         scsi2: system.enable_scsi2,
         bus: BusQuirks::of(system),
         core,
         vms,
         as400,
-        // SAS-1a: the X68000-SASI preset selects SASI target mode (SAS-6).
-        sasi: system.preset == Some(SystemPreset::X68000Sasi),
+        sasi,
         debug: (system.debug, system.debug_log_mask),
         raw: false,
         no_images: false,

@@ -5,13 +5,14 @@ use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Asc, BlockRange, Cdb, Sense, SenseKey, opcode};
 use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters, ModeSelect};
-use scsi_target::{BusError, CommandError, Context, DataPhase, HostMode, LogicalUnit};
+use scsi_target::{BusError, CommandError, CommandSet, Context, DataPhase, HostMode, LogicalUnit};
 use spork_config::DeviceType;
 use spork_config::identity::Identity;
 use spork_config::quirks::Quirk;
 use spork_config::settings::{DeviceSettings, Quirks, SystemSettings};
 
 use crate::geometry::{FloppyFormat, Geometry};
+use crate::sasi::{self, HostGeometry, SasiController};
 use crate::store::{Delay, ImageStore, StoreError};
 
 /// Iomega non-sense command of the Zip 100 (DSK-96).
@@ -105,6 +106,9 @@ pub struct DiskConfig {
     /// `PrefetchBytes`: bytes read ahead after a READ, up to
     /// [`PREFETCH_MAX`]; 0 turns read-ahead off (DSK-99).
     pub prefetch_bytes: u32,
+    /// The SASI controller personality of the device preset (SAS-2,
+    /// SAS-8).
+    pub sasi: Option<SasiController>,
 }
 
 impl DiskConfig {
@@ -135,6 +139,7 @@ impl DiskConfig {
             reinsert_on_inquiry: device.reinsert_cd_on_inquiry,
             start_ejected: device.start_ejected,
             prefetch_bytes: device.prefetch_bytes,
+            sasi: device.preset.and_then(|p| p.sasi()),
         }
     }
 }
@@ -153,6 +158,9 @@ pub struct Events {
     /// A host read the geometry pages and the capacity is not a whole
     /// number of cylinders; log the warning once (DSK-52).
     pub geometry_mismatch: bool,
+    /// The host set the drive geometry of a SASI personality: store
+    /// [`Disk::host_geometry`] with the image (SAS-3a).
+    pub geometry_set: bool,
 }
 
 /// The transfer buffer of a [`Disk`]. Data phases pause only at block
@@ -205,6 +213,8 @@ pub struct Disk<S, T, B = [u8; 8192]> {
     firmware_tail: [u8; FIRMWARE_ID_MAX + 1],
     firmware_tail_len: usize,
     ahead: Option<ReadAhead>,
+    /// The drive geometry a host set on a SASI personality (SAS-3).
+    host_geometry: Option<HostGeometry>,
     buf: B,
 }
 
@@ -324,6 +334,18 @@ fn sense_at(key: SenseKey, a: Asc, lba: u64) -> CommandError {
 
 fn illegal(a: Asc) -> CommandError {
     sense(SenseKey::IllegalRequest, a)
+}
+
+/// A parameter list outside the manual's ranges (SAS-3): invalid command
+/// on the controllers whose code tables have no parameter error, illegal
+/// parameter on the others.
+fn parameter_error(c: SasiController) -> CommandError {
+    match c {
+        SasiController::XebecS1410 | SasiController::Wd1002Shd => {
+            illegal(asc::INVALID_COMMAND_OPERATION_CODE)
+        }
+        _ => illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST),
+    }
 }
 
 /// LOGICAL UNIT NOT READY, INITIALIZING COMMAND REQUIRED (DSK-75).
@@ -454,6 +476,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             // A 00h byte follows the string.
             firmware_tail_len: FIRMWARE_ID_MAX + 1,
             ahead: None,
+            host_geometry: None,
             buf,
         }
     }
@@ -468,11 +491,27 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     }
 
     /// Capacity in blocks of the live block size, from the image size at
-    /// this moment (DSK-21, DSK-70).
+    /// this moment (DSK-21, DSK-70); on a SASI personality at most what
+    /// the host-set geometry addresses (SAS-3).
     pub fn capacity(&self) -> u64 {
-        self.image
+        let image = self
+            .image
             .as_ref()
-            .map_or(0, |i| i.size() / u64::from(self.block_size))
+            .map_or(0, |i| i.size() / u64::from(self.block_size));
+        match (self.config.sasi, self.host_geometry) {
+            (Some(c), Some(g)) => image.min(g.blocks(c)),
+            _ => image,
+        }
+    }
+
+    /// The drive geometry in effect on a SASI personality (SAS-3).
+    pub fn host_geometry(&self) -> Option<HostGeometry> {
+        self.host_geometry
+    }
+
+    /// Sets the drive geometry, as stored with the image (SAS-3a).
+    pub fn set_host_geometry(&mut self, g: Option<HostGeometry>) {
+        self.host_geometry = g;
     }
 
     pub fn image(&self) -> Option<&S> {
@@ -1093,6 +1132,138 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         Ok(())
     }
 
+    /// The commands of a SASI personality beyond the standard ones
+    /// (SAS-9 to SAS-17, SAS-3).
+    async fn sasi_command<D: DataPhase>(
+        &mut self,
+        c: SasiController,
+        command: sasi::Command,
+        cdb: &Cdb<'_>,
+        data: &mut D,
+    ) -> Result<(), CommandError> {
+        use sasi::Command::*;
+        let lba = cdb.field(1, 3) & 0x1F_FFFF;
+        match command {
+            Standard => Err(CommandError::Unsupported),
+            Ready => Ok(self.readiness()?),
+            Track => {
+                self.readiness()?;
+                self.check_address(lba)
+            }
+            Format => {
+                self.readiness()?;
+                self.check_writable()
+            }
+            Discard { len, track } => {
+                if track {
+                    self.readiness()?;
+                    self.check_address(lba)?;
+                }
+                Ok(self.discard(len, data).await?)
+            }
+            Zeros(n) => {
+                let zeros = [0u8; 1];
+                for _ in 0..n {
+                    data.data_in(&zeros).await?;
+                }
+                Ok(())
+            }
+            BufferOut(len) => {
+                self.drop_read_ahead();
+                let len = len.unwrap_or(self.block_size as usize);
+                let buf = self.buf.bytes();
+                let len = len.min(buf.len());
+                data.data_out(&mut buf[..len]).await?;
+                Ok(())
+            }
+            BufferIn(len) => {
+                self.drop_read_ahead();
+                let len = len.unwrap_or(self.block_size as usize);
+                let buf = self.buf.bytes();
+                let len = len.min(buf.len());
+                data.data_in(&buf[..len]).await?;
+                Ok(())
+            }
+            SetGeometry => {
+                let mut p = [0u8; 10];
+                let n = sasi::parameter_len(c);
+                data.data_out(&mut p[..n]).await?;
+                let g = HostGeometry::from_parameters(c, &p[..n], self.block_size)
+                    .map_err(|_| parameter_error(c))?;
+                self.set_geometry(g);
+                Ok(())
+            }
+            GetGeometry => {
+                let p = self.host_geometry.map_or([0; 10], |g| g.s1420_parameters());
+                data.data_in(&p).await?;
+                Ok(())
+            }
+            AcbModeSelect => self.acb_mode_select(cdb, data).await,
+            AcbModeSense => {
+                let alloc = cdb.field(4, 1) as usize;
+                let g = self.host_geometry.unwrap_or_default();
+                let (d, n) =
+                    sasi::acb_mode_sense(&g, self.capacity(), self.block_size, alloc >= 22);
+                let n = n.min(alloc);
+                if n > 0 {
+                    data.data_in(&d[..n]).await?;
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// MODE SELECT of the ACB-4000 (SAS-3): the block size, and from 22
+    /// bytes on the drive parameters.
+    async fn acb_mode_select<D: DataPhase>(
+        &mut self,
+        cdb: &Cdb<'_>,
+        data: &mut D,
+    ) -> Result<(), CommandError> {
+        let len = cdb.field(4, 1) as usize;
+        let mut p = [0u8; 22];
+        if len < 12 {
+            self.discard(len, data).await?;
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
+        let take = len.min(p.len());
+        data.data_out(&mut p[..take]).await?;
+        self.discard(len - take, data).await?;
+        let block_size = u32::from_be_bytes([0, p[9], p[10], p[11]]);
+        if !matches!(block_size, 256 | 512 | 1024) {
+            return Err(illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST));
+        }
+        let g = if take >= 22 && p[12] == 0x01 {
+            Some(
+                HostGeometry::from_parameters(SasiController::Acb4000, &p, block_size)
+                    .map_err(|_| illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST))?,
+            )
+        } else {
+            None
+        };
+        self.drop_read_ahead();
+        self.block_size = block_size;
+        if let Some(g) = g {
+            self.set_geometry(g);
+        }
+        Ok(())
+    }
+
+    fn set_geometry(&mut self, g: HostGeometry) {
+        self.host_geometry = Some(g);
+        self.events.geometry_set = true;
+    }
+
+    /// Fails with the illegal-address code when `lba` lies beyond the
+    /// capacity (SAS-9).
+    fn check_address(&self, lba: u64) -> Result<(), CommandError> {
+        let capacity = self.capacity();
+        if lba >= capacity {
+            return Err(out_of_range(lba, capacity));
+        }
+        Ok(())
+    }
+
     /// Geometry reported in the mode pages (DSK-38, DSK-48 to DSK-50).
     fn geometry(&self) -> Geometry {
         let blocks = self.capacity();
@@ -1167,6 +1338,13 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
         self.unit_readiness()
     }
 
+    fn command_set(&self, opcode: u8) -> CommandSet {
+        match self.config.sasi {
+            Some(c) => sasi::command_set(c, opcode),
+            None => CommandSet::Standard,
+        }
+    }
+
     async fn execute<D: DataPhase>(
         &mut self,
         ctx: &Context,
@@ -1174,6 +1352,13 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
         data: &mut D,
     ) -> Result<(), CommandError> {
         use DeviceType::*;
+        if let Some(c) = self.config.sasi {
+            match sasi::command(c, cdb.opcode()) {
+                Some(sasi::Command::Standard) => {}
+                Some(command) => return self.sasi_command(c, command, cdb, data).await,
+                None => return Err(illegal(asc::INVALID_COMMAND_OPERATION_CODE)),
+            }
+        }
         let byte_check = cdb.field(1, 1) & 0x02 != 0;
         if rel_adr(cdb) {
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));

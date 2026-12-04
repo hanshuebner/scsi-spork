@@ -174,6 +174,30 @@ pub enum DevicePreset {
     Tz86,
     /// DEC TZ87, CompacTape III (TAP-97).
     Tz87,
+    /// A SASI controller personality (SAS-2, SAS-8).
+    Sasi(SasiController),
+}
+
+/// The SASI controller personalities (SAS-2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum SasiController {
+    /// The Shugart SASI Design Specification Rev F (SAS-10).
+    Generic,
+    /// Xebec S1410 (SAS-11).
+    XebecS1410,
+    /// Xebec S1420 (SAS-12).
+    XebecS1420,
+    /// OMTI 5000 series (SAS-13).
+    Omti5000,
+    /// Data Technology DTC 510 (SAS-14).
+    Dtc510,
+    /// Shugart SA1400 (SAS-15).
+    Sa1400,
+    /// Western Digital WD1002-SHD (SAS-16).
+    Wd1002Shd,
+    /// Adaptec ACB-4000 (SAS-17).
+    Acb4000,
 }
 
 impl DevicePreset {
@@ -194,8 +218,9 @@ impl DevicePreset {
             .map(|&(_, p)| p)
     }
 
-    /// Every preset with its `spork.toml` name.
-    pub const TOML_NAMES: [(&'static str, DevicePreset); 8] = [
+    /// Every preset with its `spork.toml` name. The SASI controllers
+    /// (SAS-8) have no `bluescsi.ini` name.
+    pub const TOML_NAMES: [(&'static str, DevicePreset); 16] = [
         ("st32430n", DevicePreset::St32430n),
         ("tdc3820", DevicePreset::Tdc3820),
         ("tz30", DevicePreset::Tz30),
@@ -204,6 +229,20 @@ impl DevicePreset {
         ("tz85", DevicePreset::Tz85),
         ("tz86", DevicePreset::Tz86),
         ("tz87", DevicePreset::Tz87),
+        ("sasi", DevicePreset::Sasi(SasiController::Generic)),
+        (
+            "xebec-s1410",
+            DevicePreset::Sasi(SasiController::XebecS1410),
+        ),
+        (
+            "xebec-s1420",
+            DevicePreset::Sasi(SasiController::XebecS1420),
+        ),
+        ("omti-5000", DevicePreset::Sasi(SasiController::Omti5000)),
+        ("dtc-510", DevicePreset::Sasi(SasiController::Dtc510)),
+        ("sa1400", DevicePreset::Sasi(SasiController::Sa1400)),
+        ("wd1002-shd", DevicePreset::Sasi(SasiController::Wd1002Shd)),
+        ("acb-4000", DevicePreset::Sasi(SasiController::Acb4000)),
     ];
 
     pub fn toml_name(self) -> &'static str {
@@ -213,10 +252,18 @@ impl DevicePreset {
             .map_or("", |(n, _)| n)
     }
 
-    /// The device type the preset sets (CFG-045, TAP-97, TAP-100).
+    /// The SASI controller of a SASI personality (SAS-8).
+    pub const fn sasi(self) -> Option<SasiController> {
+        match self {
+            DevicePreset::Sasi(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// The device type the preset sets (CFG-045, TAP-97, TAP-100, SAS-8).
     pub const fn device_type(self) -> DeviceType {
         match self {
-            DevicePreset::St32430n => DeviceType::Fixed,
+            DevicePreset::St32430n | DevicePreset::Sasi(_) => DeviceType::Fixed,
             DevicePreset::Tdc3820
             | DevicePreset::Tz30
             | DevicePreset::Tzk10
@@ -1163,6 +1210,9 @@ pub(crate) fn apply_device_preset(p: DevicePreset, d: &mut DeviceSettings<'_>) {
             d.sector_sd_begin = 0;
             d.sector_sd_end = 4_397_055;
         }
+        // SAS-8: a fixed disk; the personality acts in the disk unit and
+        // the target engine.
+        DevicePreset::Sasi(_) => {}
         DevicePreset::Tdc3820 => {
             // TAP-100, TAP-101: tape, QIC-525, the Tandberg identity.
             d.tape_density = 0x11;

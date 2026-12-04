@@ -1758,7 +1758,7 @@ mod tests {
     fn web_104_device_presets_name_their_type() {
         let s = json();
         assert!(s.contains(
-            "\"device-type\":[\"fixed\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\"]"
+            "\"device-type\":[\"fixed\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"tape\",\"fixed\",\"fixed\",\"fixed\",\"fixed\",\"fixed\",\"fixed\",\"fixed\",\"fixed\"]"
         ));
         for (_, p) in DevicePreset::TOML_NAMES {
             let mut d = crate::settings::DeviceSettings::default();

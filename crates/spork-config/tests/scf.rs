@@ -614,3 +614,23 @@ mod board {
         assert_eq!(s.system.wifi_password, b"");
     }
 }
+
+#[test]
+fn sas_8_sasi_personalities_are_device_presets() {
+    use spork_config::settings::SasiController;
+    let (s, d) = settings(
+        "[system]\ncard-mode = \"native\"\n\
+         [device.0]\ndevice = \"xebec-s1410\"\n\
+         [device.1]\ndevice = \"OMTI-5000\"\n\
+         [device.2]\ndevice = \"sasi\"\n",
+    );
+    assert!(d.is_empty(), "{d:?}");
+    let sasi = |id: usize| s.devices[id].preset.and_then(DevicePreset::sasi);
+    assert_eq!(sasi(0), Some(SasiController::XebecS1410));
+    assert_eq!(sasi(1), Some(SasiController::Omti5000));
+    assert_eq!(sasi(2), Some(SasiController::Generic));
+    assert_eq!(s.devices[0].device_type, Some(DeviceType::Fixed));
+    assert_eq!(sasi(3), None);
+    // bluescsi.ini has no SASI device preset.
+    assert_eq!(DevicePreset::from_name(b"xebec-s1410"), None);
+}

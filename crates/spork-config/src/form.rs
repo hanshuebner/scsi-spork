@@ -442,7 +442,9 @@ static NAME_LISTS: [(&str, &str); 12] = [
     ),
     (
         "device",
-        crate::flash!("st32430n,tdc3820,tz30,tzk10,tlz04,tz85,tz86,tz87"),
+        crate::flash!(
+            "st32430n,tdc3820,tz30,tzk10,tlz04,tz85,tz86,tz87,sasi,xebec-s1410,xebec-s1420,omti-5000,dtc-510,sa1400,wd1002-shd,acb-4000"
+        ),
     ),
     ("", crate::flash!("")),
 ];

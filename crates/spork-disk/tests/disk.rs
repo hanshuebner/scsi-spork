@@ -113,6 +113,7 @@ fn config(device_type: DeviceType) -> DiskConfig {
         reinsert_on_inquiry: true,
         start_ejected: false,
         prefetch_bytes: 8192,
+        sasi: None,
     }
 }
 
@@ -1873,4 +1874,237 @@ fn sas_1a_bus_behaviour_selects_no_sasi_mode() {
     let mut t = with_core(CoreQuirks::default(), true);
     let s = sense_layouts(&mut t, sasi_host);
     assert!(s.iter().all(|s| s.len() == 18 && s[0] & 0x7F == 0x70));
+}
+
+// SASI controller personalities (SAS-2, SAS-3, SAS-8 to SAS-17).
+
+use spork_disk::sasi::{self, SasiController};
+
+fn sasi_disk(c: SasiController) -> Target<TestDisk> {
+    let mut cfg = config(DeviceType::Fixed);
+    cfg.sasi = Some(c);
+    let mut t = target_with::<8192>(cfg, Mem::new(BLOCKS * 512), false);
+    t.set_quirks(sasi::core_quirks(c, CoreQuirks::default()));
+    t.set_sasi(true);
+    t
+}
+
+/// Status of `cdb`, and the error code of the 4-byte sense after it.
+fn sasi_run(t: &mut Target<TestDisk>, cdb: &[u8]) -> (Vec<u8>, u8) {
+    let status = select(t, sasi_host(cdb)).status();
+    let sense = select(t, sasi_host(&[0x03, 0, 0, 0, 4, 0])).data_in();
+    (status, sense[0] & 0x7F)
+}
+
+fn read6(lba: u32, blocks: u8) -> [u8; 6] {
+    [
+        0x08,
+        (lba >> 16) as u8 & 0x1F,
+        (lba >> 8) as u8,
+        lba as u8,
+        blocks,
+        0,
+    ]
+}
+
+const REPORT_LUNS_16: [u8; 12] = [0xA0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 0, 0];
+
+#[test]
+fn sas_2_sas_9_every_personality_reads_and_rejects_foreign_commands() {
+    use SasiController::*;
+    for c in [
+        Generic, XebecS1410, XebecS1420, Omti5000, Dtc510, Sa1400, Wd1002Shd, Acb4000,
+    ] {
+        let mut t = sasi_disk(c);
+        let ini = select(&mut t, sasi_host(&read6(3, 2)));
+        assert_eq!(ini.status(), [0x00], "{c:?}");
+        assert_eq!(ini.data_in().len(), 1024);
+        assert_eq!(sasi_run(&mut t, &TUR), (vec![0x00], 0x00));
+        assert_eq!(sasi_run(&mut t, &[0x01, 0, 0, 0, 0, 0]), (vec![0x00], 0x00));
+        // Beyond the capacity: illegal disk address.
+        assert_eq!(sasi_run(&mut t, &read6(BLOCKS as u32, 1)).1, 0x21, "{c:?}");
+        // REPORT LUNS is in no SASI command set.
+        assert_eq!(sasi_run(&mut t, &REPORT_LUNS_16).1, 0x20, "{c:?}");
+        // INQUIRY only on the generic personality; opcode 12h is READ
+        // INITIALIZE DATA on the S1420.
+        let ini = select(&mut t, sasi_host(&[0x12, 0, 0, 0, 36, 0]));
+        match c {
+            Generic => assert_eq!(ini.data_in().len(), 36),
+            XebecS1420 => assert_eq!(ini.data_in(), [0; 10]),
+            _ => assert_eq!(ini.data_in().len(), 0, "{c:?}"),
+        }
+    }
+    // SASI target mode without a personality serves both.
+    let mut t = with_core(CoreQuirks::default(), false);
+    t.set_sasi(true);
+    assert_eq!(sasi_run(&mut t, &REPORT_LUNS_16).0, [0x00]);
+}
+
+#[test]
+fn sas_2_status_bytes_of_the_personalities() {
+    use SasiController::*;
+    // A command to LUN 1 fails; the status carries the drive bits where
+    // the manual puts them.
+    let lun1 = [0x00, 0x20, 0, 0, 0, 0];
+    for (c, status) in [
+        (Generic, 0x02),
+        (Acb4000, 0x02),
+        (XebecS1410, 0x22),
+        (XebecS1420, 0x22),
+        (Omti5000, 0x22),
+        (Dtc510, 0x22),
+        (Sa1400, 0x22),
+        (Wd1002Shd, 0x22),
+    ] {
+        let mut t = sasi_disk(c);
+        let ini = select(&mut t, sasi_host(&lun1));
+        assert_eq!(ini.status(), [status], "{c:?}");
+        assert_eq!(ini.sent(Phase::MessageIn), [vec![0x00]]);
+    }
+    // OMTI links (TGT-118); the Xebec reads LINK as a step option.
+    let linked = [0x00, 0, 0, 0, 0, 0x01];
+    let ini = select(&mut sasi_disk(Omti5000), sasi_host(&linked).command(&TUR));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(&mut sasi_disk(XebecS1410), sasi_host(&linked));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.sent(Phase::MessageIn), [vec![0x00]]);
+}
+
+#[test]
+fn sas_11_sas_16_xebec_s1410_and_wd_vendor_commands() {
+    use SasiController::*;
+    for c in [XebecS1410, Wd1002Shd] {
+        let mut t = sasi_disk(c);
+        // Sector buffer: write, read back.
+        let block: Vec<u8> = (0..512).map(|i| (i * 7) as u8).collect();
+        let ini = select(&mut t, sasi_host(&[0x0F, 0, 0, 0, 0, 0]).data(&block));
+        assert_eq!(ini.status(), [0x00]);
+        let ini = select(&mut t, sasi_host(&[0x10, 0, 0, 0, 0, 0]));
+        assert_eq!(ini.data_in(), block);
+        // ECC burst length, alternate track, diagnostics, track formats.
+        let ini = select(&mut t, sasi_host(&[0x0D, 0, 0, 0, 0, 0]));
+        assert_eq!(ini.data_in(), [0x00]);
+        let ini = select(
+            &mut t,
+            sasi_host(&[0x0E, 0, 0, 0x11, 0, 0]).data(&[0, 0, 0x22]),
+        );
+        assert_eq!(ini.status(), [0x00]);
+        for op in [0xE0, 0xE3, 0xE4, 0x05, 0x06, 0x07] {
+            assert_eq!(sasi_run(&mut t, &[op, 0, 0, 0, 0, 0]), (vec![0x00], 0x00));
+        }
+        // FORMAT DRIVE has no data phase, whatever byte 1 holds.
+        assert_eq!(sasi_run(&mut t, &[0x04, 0x10, 0, 0, 0, 0]).0, [0x00]);
+        // Not in the set: START STOP UNIT.
+        assert_eq!(sasi_run(&mut t, &[0x1B, 0, 0, 0, 1, 0]).1, 0x20);
+    }
+}
+
+#[test]
+fn sas_3_initialize_drive_characteristics_limits_the_capacity() {
+    use SasiController::*;
+    for c in [XebecS1410, Wd1002Shd] {
+        let mut t = sasi_disk(c);
+        // Until a geometry is set the image decides.
+        assert_eq!(sasi_run(&mut t, &read6(BLOCKS as u32 - 1, 1)).0, [0x00]);
+        // 2 cylinders, 1 head, 17 sectors per track: 34 blocks.
+        let p = [0x00, 0x02, 0x01, 0x00, 0x80, 0x00, 0x40, 0x0B];
+        let ini = select(&mut t, sasi_host(&[0x0C, 0, 0, 0, 0, 0]).data(&p));
+        assert_eq!(ini.status(), [0x00]);
+        assert!(t.unit_mut().take_events().geometry_set);
+        let g = t.unit().host_geometry().unwrap();
+        assert_eq!((g.cylinders, g.heads, g.sectors), (2, 1, 17));
+        assert_eq!(sasi_run(&mut t, &read6(33, 1)).0, [0x00]);
+        assert_eq!(sasi_run(&mut t, &read6(34, 1)).1, 0x21);
+        assert_eq!(sasi_run(&mut t, &[0x0B, 0, 0, 40, 0, 0]).1, 0x21);
+        // Nine heads: the invalid-command code of these controllers, and
+        // the geometry stays.
+        let bad = [0x00, 0x02, 0x09, 0x00, 0x80, 0x00, 0x40, 0x0B];
+        let ini = select(&mut t, sasi_host(&[0x0C, 0, 0, 0, 0, 0]).data(&bad));
+        assert_eq!(ini.status(), [0x02]);
+        let ini = select(&mut t, sasi_host(&[0x03, 0, 0, 0, 4, 0]));
+        assert_eq!(ini.data_in()[0], 0x20);
+        assert_eq!(t.unit().host_geometry(), Some(g));
+        // A geometry stored with the image applies on the next mount.
+        let mut t2 = sasi_disk(c);
+        t2.unit_mut().set_host_geometry(Some(g));
+        assert_eq!(sasi_run(&mut t2, &read6(34, 1)).1, 0x21);
+    }
+}
+
+#[test]
+fn sas_3_sas_12_s1420_initialize_format_and_read_back() {
+    let mut t = sasi_disk(SasiController::XebecS1420);
+    // 3 cylinders (cylinder 0 holds the parameters), 1 head, 512 bytes.
+    let p = [0x00, 0x03, 0x01, 0x00, 0x02, 0x00, 0x80, 0x00, 0x40, 0x0B];
+    let ini = select(&mut t, sasi_host(&[0x11, 0, 0, 0, 0, 0]).data(&p));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(&mut t, sasi_host(&[0x12, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.data_in(), p);
+    assert_eq!(sasi_run(&mut t, &read6(33, 1)).0, [0x00]);
+    assert_eq!(sasi_run(&mut t, &read6(34, 1)).1, 0x21);
+    // Sector size code 00b: illegal parameter.
+    let mut bad = p;
+    bad[4] = 0;
+    let ini = select(&mut t, sasi_host(&[0x11, 0, 0, 0, 0, 0]).data(&bad));
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(&mut t, sasi_host(&[0x03, 0, 0, 0, 4, 0]));
+    assert_eq!(ini.data_in()[0], 0x22);
+    // FORMAT TRACKS takes a track count; READ VERIFY checks the address.
+    let ini = select(&mut t, sasi_host(&[0x06, 0, 0, 0, 0, 0]).data(&[0, 1]));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(sasi_run(&mut t, &[0x09, 0, 0, 40, 1, 0]).1, 0x21);
+    // 0Ch is reserved on the S1420.
+    assert_eq!(sasi_run(&mut t, &[0x0C, 0, 0, 0, 0, 0]).1, 0x20);
+}
+
+#[test]
+fn sas_3_sas_13_omti_assign_disk_parameters_and_buffer() {
+    let mut t = sasi_disk(SasiController::Omti5000);
+    // 2 heads, 1 cylinder, 17 sectors per track.
+    let p = [9, 0x3C, 0, 1, 0, 0, 0x80, 0, 16, 0];
+    let ini = select(&mut t, sasi_host(&[0xC2, 0, 0, 0, 0, 0]).data(&p));
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(sasi_run(&mut t, &read6(33, 1)).0, [0x00]);
+    assert_eq!(sasi_run(&mut t, &read6(34, 1)).1, 0x21);
+    let block = vec![0x5A; 512];
+    select(&mut t, sasi_host(&[0xEF, 0, 0, 0, 0, 0]).data(&block));
+    assert_eq!(
+        select(&mut t, sasi_host(&[0xEC, 0, 0, 0, 0, 0])).data_in(),
+        block
+    );
+    assert_eq!(sasi_run(&mut t, &[0xC0, 0, 0, 0, 0, 0]).0, [0x00]);
+}
+
+#[test]
+fn sas_3_sas_17_acb_4000_mode_select_and_sense() {
+    let mut t = sasi_disk(SasiController::Acb4000);
+    let mut p = [0u8; 22];
+    p[3] = 8;
+    p[10] = 0x02;
+    p[12] = 1;
+    p[14] = 2; // 2 cylinders
+    p[15] = 1; // 1 head
+    let ini = select(&mut t, sasi_host(&[0x15, 0, 0, 0, 22, 0]).data(&p));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(&mut t, sasi_host(&[0x1A, 0, 0, 0, 22, 0]));
+    let mut expect = p;
+    expect[7] = 34;
+    assert_eq!(ini.data_in(), expect);
+    let ini = select(&mut t, sasi_host(&[0x1A, 0, 0, 0, 12, 0]));
+    assert_eq!(ini.data_in(), expect[..12]);
+    // READ CAPACITY reports the geometry's last block.
+    let ini = select(&mut t, sasi_host(&[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.data_in(), [0, 0, 0, 33, 0, 0, 2, 0]);
+    // Block size 1000: refused.
+    p[10] = 0x03;
+    p[11] = 0xE8;
+    let ini = select(&mut t, sasi_host(&[0x15, 0, 0, 0, 22, 0]).data(&p));
+    assert_eq!(ini.status(), [0x02]);
+    // The 1024-byte data buffer.
+    let data = vec![0xA5; 1024];
+    select(&mut t, sasi_host(&[0x13, 0, 0, 0, 0, 0]).data(&data));
+    assert_eq!(
+        select(&mut t, sasi_host(&[0x14, 0, 0, 0, 0, 0])).data_in(),
+        data
+    );
 }

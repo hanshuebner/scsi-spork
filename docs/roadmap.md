@@ -52,9 +52,10 @@ lands.
      speed runs at 20.8 MHz (6 cycles per clock), raw reads 8.1 MB/s.
    - Deferred: logic-analyzer measurements (selection response, data
      setup before REQ, sampling after ACK, the RP2040 floors of TGT-38).
-   - Open: the TGT-30 log line (CDB, phase, byte count); the Xebec
-     selection timings (TGT-13, TGT-14), which come with the quirk
-     configuration; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
+   - Open: the TGT-30 log line (CDB, phase, byte count); a logic-analyzer
+     check of the Xebec selection timings (TGT-120: 1 ms delay, SEL held
+     up to 10 ms), which the PHY applies from `[system]
+     quirks`; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
      20 (TGT-37), which come with the configuration.
 2. **SD card and configuration.** SDIO driver, FAT access, `spork.toml`
    (SCF-) and `bluescsi.ini` (CFG-), image discovery and naming (CFG-060 to
@@ -155,10 +156,13 @@ lands.
      SAS-6).
    - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges) and
      the firmware wiring of the disk (eject buttons, LED blink, next image
-     on eject, log lines for the `Events`); the AS/400 and EWSD
-     target-core quirks and the OMTI and Xebec status, link and selection
-     quirks (TGT-117, TGT-118, TGT-120, TGT-121, TGT-123 to TGT-127);
-     first boot of a real host.
+     on eject, log lines for the `Events`); the AS/400 target-core
+     section (TGT-154 to TGT-170); first boot of a real host.
+   - In place (host-tested): the OMTI, Xebec, X68000 and EWSD quirks of
+     the target core: the LUN in the status byte, OMTI links, the Xebec
+     status byte and selection, TEST UNIT READY 28h/03h, the EWSD status
+     delay, its one unit attention and 22-byte sense (TGT-117, TGT-118,
+     TGT-120, TGT-121, TGT-123 to TGT-127).
    - In place (host-tested): the target core follows SCSI-2 with the
      quirks of `quirks.md` sections 1 to 4 and 8 selectable, and the
      compatible card mode applies `original-defaults` (QRK-1a). Open: the
@@ -240,10 +244,18 @@ lands.
      and `.bin`/`.cue` pairs, cue discovery and the CDR-6 name check,
      next image on eject, first image after reset, log lines for the
      `Events`); the audio outputs (I2S, S/PDIF) and the one-player rule
-     across targets (CDR-50); removable, MO, floppy and the SASI
-     controller personalities: their command sets, host-set geometry
-     stored with the image, several drives as LUNs and SASI imaging as
-     initiator (SAS-2 to SAS-4, SAS-7).
+     across targets (CDR-50); removable, MO and floppy; the SASI
+     geometry file next to the image, read at mount and written on the
+     disk's `geometry_set` event (SAS-3a); several drives as LUNs (SAS-4,
+     which needs the engine to serve LUNs other than 0); the DTC 520, MD21
+     and MT02 personalities (OQ-SAS-3); SASI imaging as initiator (SAS-7).
+   - In place (host-tested): the SASI controller personalities as device
+     presets (`sasi`, `xebec-s1410`, `xebec-s1420`, `omti-5000`,
+     `dtc-510`, `sa1400`, `wd1002-shd`, `acb-4000`) with their command
+     sets, status bytes and sense layouts, and the geometry a host sets
+     with the parameter command limiting the capacity (SAS-2, SAS-3,
+     SAS-8 to SAS-17); the firmware puts each such ID in SASI target
+     mode.
 7. **USB** mass storage and console; firmware update from SD.
    - Next: the generated drive with status and configuration files on
      both chips (USB-1 to USB-51): the RP2040 gets the drive interface
