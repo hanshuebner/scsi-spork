@@ -257,7 +257,9 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; }
 .xfers { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13.5px; }
 .xfers li { padding: 2px 0; font-variant-numeric: tabular-nums; } .xfers progress { width: 8em; vertical-align: middle; }
-.xfers .xa { display: inline-block; min-width: 23ch; } .xfers .xr { display: inline-block; min-width: 11ch; } .xfers .xl { display: inline-block; min-width: 12ch; }
+.xfers .xf { display: inline-grid; justify-items: end; margin-left: 1em; white-space: nowrap; vertical-align: middle; }
+.xfers .xf > span { grid-area: 1 / 1; } .xfers .xg { visibility: hidden; }
+.xfers li > button, .xfers li > a { margin-left: 1em; }
 #cFiles.drop { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 4px; }
 @media (max-width: 700px) {
   :root { --sheetpad: 16px; }
@@ -2363,11 +2365,23 @@ function transferText(t, now) {
   const pct = t.size ? Math.floor(t.received * 100 / t.size) : 100;
   const secs = Math.max(0.001, ((now || 0) - (t.t0 || 0)) / 1000), rate = (t.received - (t.b0 || 0)) / secs;
   const left = rate > 0 ? Math.ceil((t.size - t.received) / rate) : null;
-  // Fixed-width fields with tabular digits keep the bar and the figures in
-  // place while the values change.
-  return `${name}: <progress max="100" value="${pct}"></progress> <span class="xa">${bytes(t.received)} of ${bytes(t.size)} (${pct} %)</span>` +
-    ` <span class="xr">${rate > 0 ? `${bytes(Math.round(rate))}/s` : ""}</span>` +
-    ` <span class="xl">${left != null ? `· ${leftText(left)} left` : ""}</span>`;
+  // Each figure has a fixed number of decimals and sits right-aligned in a
+  // field as wide as its longest value, with tabular digits, so nothing
+  // moves while the values change; the fields have equal gaps.
+  const unit = ["bytes", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  while (t.size >= 1024 ** (i + 1) && i < unit.length - 1) i++;
+  const dec = i ? 2 : 0, total = (t.size / 1024 ** i).toFixed(dec);
+  const amount = `${(t.received / 1024 ** i).toFixed(dec)} of ${total} ${unit[i]}`;
+  // A field holds its value over an invisible copy of its longest value,
+  // so its width is exactly that of the longest value.
+  const field = (cls, text, longest) => `<span class="xf ${cls}"><span>${text}</span><span class="xg" aria-hidden="true">${longest}</span></span>`;
+  const r = rate >= 1024 * 1024 ? `${(rate / 1048576).toFixed(2)} MiB/s` : rate > 0 ? `${(rate / 1024).toFixed(1)} KiB/s` : "";
+  return `${name}: <progress max="100" value="${pct}"></progress>` +
+    field("xp", `${pct} %`, "100 %") +
+    field("xa", amount, `${total} of ${total} ${unit[i]}`) +
+    field("xr", r, "1023.9 KiB/s") +
+    field("xl", left != null ? `${leftText(left)} left` : "", "60 min left");
 }
 // The paths of a TOML value: a string, or the strings of an array (an
 // inline table's only string is its path, SCF-61).
