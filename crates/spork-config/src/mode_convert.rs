@@ -262,6 +262,26 @@ fn norm(path: &[u8]) -> Path {
     p
 }
 
+/// `path` with a leading `/`, as the renames hold paths.
+pub fn rooted(path: &[u8]) -> Path {
+    norm(path)
+}
+
+/// `text` with each quoted reference to the path `old` replaced by `new`
+/// (with and without the leading `/`), into `out`; its length, `None`
+/// when it does not fit.
+pub fn replace_paths(text: &[u8], old: &[u8], new: &[u8], out: &mut [u8]) -> Option<usize> {
+    let buf = out.get_mut(..text.len())?;
+    buf.copy_from_slice(text);
+    let mut t = Text {
+        out,
+        len: text.len(),
+        overflow: false,
+    };
+    t.replace_path(old, new);
+    (!t.overflow).then_some(t.len)
+}
+
 // ---------------------------------------------------------------------
 // The card as the plan sees it.
 

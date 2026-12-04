@@ -570,3 +570,30 @@ mod tests {
         assert_eq!(c.observe(2, 6, 6000), Some(6000));
     }
 }
+
+/// A card conversion as the status shows it (WEB-145, WEB-146).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Conversion<'a> {
+    /// Renames done and total while a conversion runs.
+    pub running: Option<(u16, u16)>,
+    /// The outcome of the last run, empty before one.
+    pub outcome: &'a [u8],
+    /// A conversion journal stays on the card after a failed undo.
+    pub journal: bool,
+}
+
+/// The card mode and the conversion inside `"config"` (SCF-53, WEB-80,
+/// WEB-145, WEB-146): `,"mode":"native","convert":{"running":true,
+/// "done":3,"total":7,"outcome":"…","journal":false}`.
+pub fn conversion(out: &mut impl Write, mode: &str, c: &Conversion<'_>) {
+    let (running, done, total) = match c.running {
+        Some((d, t)) => (true, d, t),
+        None => (false, 0, 0),
+    };
+    let _ = write!(
+        out,
+        ",\"mode\":\"{mode}\",\"convert\":{{\"running\":{running},\"done\":{done},\"total\":{total},\"outcome\":"
+    );
+    json::string(out, c.outcome);
+    let _ = write!(out, ",\"journal\":{}}}", c.journal);
+}

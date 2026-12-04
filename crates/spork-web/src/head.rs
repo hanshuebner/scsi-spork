@@ -3,7 +3,7 @@
 //! as it arrives.
 
 /// Header fields the server reads.
-const KEPT: [&[u8]; 2] = [b"content-length", b"authorization"];
+const KEPT: [&[u8]; 3] = [b"content-length", b"authorization", b"range"];
 
 /// The header reader's state over one buffer: `buf[..kept]` holds the
 /// complete lines kept so far, the bytes after it the line being read.

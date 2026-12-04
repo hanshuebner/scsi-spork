@@ -922,3 +922,326 @@ fn scf_10_web_80_load_counts_problems_and_logs_notices() {
     assert_eq!(msgs.len(), 1, "{msgs:?}");
     assert_eq!(msgs[0].get("t").s(), "device.0");
 }
+
+// ---------------------------------------------------------------------
+// Card modes, conversions and the Images sub-tab (SCF-53, WEB-145,
+// WEB-146, WEB-164 to WEB-171).
+
+fn config(port: u16) -> J {
+    get(port, "/api/status").get("config").clone()
+}
+
+fn names(listing: &J) -> Vec<String> {
+    listing
+        .get("entries")
+        .arr()
+        .iter()
+        .map(|e| e.get("n").s().to_string())
+        .collect()
+}
+
+fn entry<'a>(listing: &'a J, name: &str) -> &'a J {
+    listing
+        .get("entries")
+        .arr()
+        .iter()
+        .find(|e| e.get("n").s() == name)
+        .unwrap_or_else(|| panic!("{name} not listed"))
+}
+
+fn uses(listing: &J, name: &str) -> Vec<String> {
+    entry(listing, name)
+        .get("uses")
+        .arr()
+        .iter()
+        .map(|u| u.s().to_string())
+        .collect()
+}
+
+#[test]
+fn scf_53_web_80_status_names_the_card_mode() {
+    let s = sim("disks", |_| {});
+    let c = config(s.addr.port());
+    assert_eq!(c.get("mode").s(), "compatible");
+    assert!(!c.get("convert").get("running").b());
+    let s = sim("native", |_| {});
+    assert_eq!(config(s.addr.port()).get("mode").s(), "native");
+}
+
+fn run_conversion(port: u16, query: &str) -> J {
+    let plan = get(port, &format!("/api/convert/plan?{query}"));
+    assert!(!plan.get("blocked").b(), "{plan:?}");
+    // Without the fingerprint of the plan shown the run does not start.
+    let a = post(port, &format!("/api/convert/run?{query}"), "");
+    assert_eq!(a.status, 409, "{}", a.body);
+    let f = plan.get("fingerprint").n() as u64;
+    let a = post(
+        port,
+        &format!("/api/convert/run?{query}&fingerprint={f}"),
+        "",
+    );
+    assert_eq!(a.status, 200, "{}", a.body);
+    wait_for("the conversion", || {
+        let c = config(port);
+        !c.get("convert").get("running").b() && !c.get("convert").get("outcome").s().is_empty()
+    });
+    plan
+}
+
+#[test]
+fn web_145_conversion_to_native_runs_in_steps() {
+    let s = sim("disks", |_| {});
+    let p = s.addr.port();
+    let plan = get(p, "/api/convert/plan?to=native");
+    let renames: Vec<(String, String)> = plan
+        .get("renames")
+        .arr()
+        .iter()
+        .map(|r| (r.at(0).s().to_string(), r.at(1).s().to_string()))
+        .collect();
+    assert!(
+        renames.contains(&("/HD0_512.hda".into(), "/scsi0-fixed.hda".into())),
+        "{renames:?}"
+    );
+    assert!(
+        renames.contains(&("/CD3_2048.iso".into(), "/scsi3-cdrom.iso".into())),
+        "{renames:?}"
+    );
+    assert!(plan.get("config").s().contains("card-mode = \"native\""));
+    assert_eq!(plan.get("to").s(), "native");
+    let d0 = plan
+        .get("devices")
+        .arr()
+        .iter()
+        .find(|d| d.get("id").n() == 0.0)
+        .unwrap();
+    assert_eq!(d0.get("after").get("path").s(), "/scsi0-fixed.hda");
+    run_conversion(p, "to=native");
+    let c = config(p);
+    assert_eq!(c.get("mode").s(), "native");
+    assert_eq!(c.get("source").s(), "spork.toml");
+    assert!(
+        c.get("convert")
+            .get("outcome")
+            .s()
+            .starts_with("Converted to native mode: "),
+        "{c:?}"
+    );
+    let root = get(p, "/api/files?dir=/");
+    assert!(names(&root).contains(&"scsi0-fixed.hda".to_string()));
+    assert!(!names(&root).contains(&"HD0_512.hda".to_string()));
+    assert_eq!(uses(&root, "scsi0-fixed.hda"), ["ID 0 · image · open"]);
+}
+
+#[test]
+fn web_145_conversion_to_compatible_hides_and_keeps() {
+    let s = sim("native", |_| {});
+    let p = s.addr.port();
+    let plan = get(p, "/api/convert/plan?to=compatible");
+    let notes = plan.get("notes").arr();
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.get("kind").s() == "hidden" && n.get("path").s() == "/HD6.img"),
+        "{notes:?}"
+    );
+    assert!(
+        notes
+            .iter()
+            .any(|n| n.get("kind").s() == "kept-in-config" && n.get("id").n() == 2.0)
+    );
+    assert!(!plan.get("quirks").arr().is_empty());
+    // The switch keeps HD6.img; the plan says which device it makes.
+    let kept = get(p, "/api/convert/plan?to=compatible&keep=%2FHD6.img");
+    assert!(
+        kept.get("notes")
+            .arr()
+            .iter()
+            .any(|n| n.get("kind").s() == "kept-name")
+    );
+    run_conversion(p, "to=compatible");
+    let c = config(p);
+    assert_eq!(c.get("mode").s(), "compatible");
+    let root = get(p, "/api/files?dir=/");
+    assert!(
+        names(&root).contains(&"HD0-MacOS9.img".to_string()),
+        "{:?}",
+        names(&root)
+    );
+    assert!(names(&root).contains(&"_HD6.img".to_string()));
+    assert_eq!(uses(&root, "HD0-MacOS9.img"), ["ID 0 · by its name · open"]);
+}
+
+#[test]
+fn web_164_165_listing_with_its_mapping() {
+    let s = sim("native", |_| {});
+    let p = s.addr.port();
+    let root = get(p, "/api/files?dir=/");
+    // Folders first, then files, each without regard to case.
+    assert_eq!(names(&root)[0], "discs");
+    assert_eq!(uses(&root, "MacOS9.img"), ["ID 0 · image · open"]);
+    assert!(entry(&root, "spork.toml").get("prot").b());
+    assert!(root.get("free").n() > 0.0 && root.get("next") == &J::Null);
+    let discs = get(p, "/api/files?dir=%2Fdiscs");
+    assert_eq!(uses(&discs, "a.iso"), ["ID 2 · list, 1 of 2"]);
+    assert_eq!(uses(&discs, "b.bin"), ["ID 2 · list, 2 of 2"]);
+    assert_eq!(uses(&discs, "extra.iso"), ["ID 2 LUN 1 · not served"]);
+    let s = sim("disks", |_| {});
+    let root = get(s.addr.port(), "/api/files?dir=/");
+    assert_eq!(uses(&root, "HD0_512.hda"), ["ID 0 · by its name · open"]);
+    let s = sim("many", |_| {});
+    let a = get(s.addr.port(), "/api/files?dir=archive");
+    assert_eq!(a.get("entries").arr().len(), 120);
+    let a = get(s.addr.port(), "/api/files?dir=archive&from=100");
+    assert_eq!(names(&a)[0], "disk-100.hda");
+}
+
+#[test]
+fn web_170_upload_resumes_and_lands_under_its_name() {
+    let s = sim("native", |_| {});
+    let p = s.addr.port();
+    let a = request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fnew.img&offset=0&size=10",
+        b"01234",
+    );
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(a.json().get("received").n(), 5.0);
+    let root = get(p, "/api/files?dir=/");
+    assert!(entry(&root, "new.img.part").get("resume").b());
+    // After a lost connection the page asks how far it got.
+    assert_eq!(
+        get(p, "/api/files/upload?path=%2Fnew.img")
+            .get("received")
+            .n(),
+        5.0
+    );
+    let a = request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fnew.img&offset=5&size=10",
+        b"56789",
+    );
+    assert!(a.json().get("done").b(), "{}", a.body);
+    let root = get(p, "/api/files?dir=/");
+    assert_eq!(entry(&root, "new.img").get("s").n(), 10.0);
+    assert!(!names(&root).contains(&"new.img.part".to_string()));
+    // A name that exists asks first; the configuration files and open
+    // images are never replaced (WEB-168, WEB-169).
+    let a = request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fnew.img&offset=0&size=3",
+        b"abc",
+    );
+    assert_eq!((a.status, a.json().get("error").s()), (409, "exists"));
+    let a = request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fspork.toml&offset=0&size=3&replace=1",
+        b"abc",
+    );
+    assert_eq!(a.status, 409);
+    let a = request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2FMacOS9.img&offset=0&size=3&replace=1",
+        b"abc",
+    );
+    assert!(
+        a.json().get("error").s().contains("ID 0 has it open"),
+        "{}",
+        a.body
+    );
+    let a = request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fbad%3F.img&offset=0&size=3",
+        b"abc",
+    );
+    assert_eq!(a.status, 409);
+    // Cancel removes the part.
+    request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fx.img&offset=0&size=9",
+        b"abc",
+    );
+    assert_eq!(post(p, "/api/files/cancel?path=%2Fx.img", "").status, 200);
+    assert!(!names(&get(p, "/api/files?dir=/")).contains(&"x.img.part".to_string()));
+}
+
+#[test]
+fn web_171_download_answers_ranges() {
+    let s = sim("native", |_| {});
+    let p = s.addr.port();
+    let a = request(p, "GET", "/api/files/download?path=%2FREADME.txt", b"");
+    assert_eq!(a.status, 200);
+    assert_eq!(a.body, "Images of the lab.\r\n");
+    assert!(a.head.contains("Accept-Ranges: bytes"));
+    let a = try_request(
+        p,
+        "GET",
+        "/api/files/download?path=%2FREADME.txt",
+        b"",
+        "Range: bytes=7-8\r\n",
+    )
+    .unwrap();
+    assert_eq!(a.status, 206);
+    assert_eq!(a.body, "of");
+    assert!(a.head.contains("Content-Range: bytes 7-8/20"), "{}", a.head);
+    // The configuration files download too (WEB-169).
+    assert_eq!(
+        request(p, "GET", "/api/files/download?path=spork.toml", b"").status,
+        200
+    );
+}
+
+#[test]
+fn web_168_171_rename_delete_and_folders() {
+    let s = sim("native", |_| {});
+    let p = s.addr.port();
+    // A file the configuration names is renamed with its references.
+    let a = post(p, "/api/files/rename?path=%2Fscratch.hda&to=work.hda", "");
+    assert_eq!(a.status, 200, "{}", a.body);
+    let toml = get(p, "/api/config?file=spork.toml");
+    assert!(
+        toml.get("text").s().contains("image = \"work.hda\""),
+        "{toml:?}"
+    );
+    assert_eq!(
+        uses(&get(p, "/api/files?dir=/"), "work.hda"),
+        ["ID 5 · image · open"]
+    );
+    // Open images, named images and configuration files stay.
+    let a = post(p, "/api/files/delete?path=%2FMacOS9.img", "");
+    assert!(
+        a.json().get("error").s().starts_with("ID 0 has it open"),
+        "{}",
+        a.body
+    );
+    let a = post(p, "/api/files/delete?path=%2Fdiscs%2Fextra.iso", "");
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(post(p, "/api/files/delete?path=spork.toml", "").status, 409);
+    assert_eq!(
+        post(p, "/api/files/rename?path=spork.toml&to=x.toml", "").status,
+        409
+    );
+    assert_eq!(post(p, "/api/files/delete?path=HD6.img", "").status, 200);
+    // Folders.
+    assert_eq!(post(p, "/api/files/mkdir?path=%2Fold", "").status, 200);
+    assert_eq!(post(p, "/api/files/mkdir?path=%2Fold", "").status, 409);
+    request(
+        p,
+        "POST",
+        "/api/files/upload?path=%2Fold%2Fa.img&offset=0&size=2",
+        b"ab",
+    );
+    let a = post(p, "/api/files/delete?path=%2Fold", "");
+    assert_eq!(a.json().get("deleted").n(), 1.0, "{}", a.body);
+    assert!(!names(&get(p, "/api/files?dir=/")).contains(&"old".to_string()));
+    // The ROM drive is not in this firmware.
+    let a = post(p, "/api/rom?path=MacOS9.img", "");
+    assert!(a.json().get("error").s().contains("no ROM drive"));
+}

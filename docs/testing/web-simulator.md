@@ -53,6 +53,7 @@ Board tab, `spork.toml`, blank images and the log.
 | `errors` | `spork.toml` with an unknown key, a value out of range and an image that is missing |
 | `empty` | a card without image files: not presented unless passthrough is on (CFG-110) |
 | `many` | 200 image files in two folders, for the paged image list (WEB-160) |
+| `native` | `spork.toml` in native card mode: configured disks, a CD-ROM list with a raw-sector entry, a LUN table (not served), an image without `type`, an unused `HD6.img` |
 | `unformatted` | a card without a file system: presented whole with passthrough on |
 | `no-card` | the slot is empty |
 
@@ -105,6 +106,19 @@ not count against the workers.
 - Blank images at 20 MB/s with progress in the status, cancel, and the
   free space: known at once on FAT32, counted for about a second on
   exFAT (WEB-161, WEB-163).
+- Card conversions (SCF-80 to SCF-90): the plan of `spork-config`
+  (`GET /api/convert/plan?to=native|compatible[&keep-protocol=1][&keep=<path>]`),
+  the run after `POST /api/convert/run` with the plan's fingerprint, one
+  rename per 100 ms tick with progress and outcome in the status's
+  `config.convert`, and the completion of a journal at every load and on
+  `POST /api/convert/retry`.
+- The Images sub-tab's files (WEB-164 to WEB-171): `GET /api/files` with
+  the mapping column, `GET /api/files/download` with ranges, uploads
+  through `<name>.part` that resume within one run
+  (`POST|GET /api/files/upload`, `POST /api/files/cancel`), rename with
+  the configuration's references in one journaled run, delete and new
+  folders with the rules of WEB-168 and WEB-169, and `POST /api/rom`.
+  Uploaded files keep their content in memory up to 64 MiB.
 - The RAM log of 16 KiB and `log.txt` on the card.
 - The workers: a connection holds one from its accept until it closes,
   one without a complete header within 3 s is closed, and one that finds

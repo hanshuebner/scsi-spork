@@ -12,3 +12,4 @@ publish = false
 spork-config.workspace = true
 spork-log.workspace = true
 spork-web.workspace = true
+heapless.workspace = true

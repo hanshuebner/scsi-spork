@@ -271,7 +271,7 @@ impl discovery::Fs for DiscoveryFs<'_> {
 
 /// The cards the simulator offers; `--scenario` and the control page
 /// pick one by name.
-pub const SCENARIOS: [(&str, &str); 9] = [
+pub const SCENARIOS: [(&str, &str); 10] = [
     (
         "disks",
         "image files found by their names: three hard disks (one read-only), a CD-ROM, a tape and a disk in a folder that is not scanned; no configuration file",
@@ -299,6 +299,10 @@ pub const SCENARIOS: [(&str, &str); 9] = [
     (
         "many",
         "200 image files in two folders, for the paged image list",
+    ),
+    (
+        "native",
+        "spork.toml in native card mode: configured disks, a CD-ROM list, a LUN table, an image without type, an unused image named HD6",
     ),
     ("unformatted", "a card without a file system"),
     ("no-card", "the slot is empty"),
@@ -340,6 +344,27 @@ block-size = 520
 
 [device.1]
 image = "HD1_512.hda"
+"#;
+
+const NATIVE_TOML: &str = r#"# A card in native mode: the configuration assigns every device.
+[system]
+card-mode = "native"
+quirks = ["apple"]
+
+[device.0]
+type = "fixed"
+image = "MacOS9.img"
+vendor = "QUANTUM"
+
+[device.2]
+type = "cdrom"
+images = ["discs/a.iso", { path = "discs/b.bin", block-size = 2352 }]
+
+[device.2.lun.1]
+image = "discs/extra.iso"
+
+[device.5]
+image = "scratch.hda"
 "#;
 
 /// A card of 32 GB as SanDisk ships it.
@@ -402,6 +427,16 @@ pub fn scenario(name: &str) -> Option<Option<Card>> {
             v.write("spork.toml", ERRORS_TOML.as_bytes());
             v.image("HD1_512.hda", 200 * MIB, false);
             v.image("HD3_512.hda", 100 * MIB, false);
+        }
+        "native" => {
+            v.write("spork.toml", NATIVE_TOML.as_bytes());
+            v.image("MacOS9.img", 500 * MIB, false);
+            v.image("discs/a.iso", 600 * MIB, true);
+            v.image("discs/b.bin", 700 * MIB, true);
+            v.image("discs/extra.iso", 100 * MIB, true);
+            v.image("scratch.hda", 100 * MIB, false);
+            v.image("HD6.img", 20 * MIB, false);
+            v.write("README.txt", b"Images of the lab.\r\n");
         }
         "empty" => {
             v.write("README.txt", b"An empty card.\r\n");

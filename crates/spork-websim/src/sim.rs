@@ -426,6 +426,15 @@ pub struct Sim {
     last_chatter: Instant,
     /// The web password the WiFi link asks for (WEB-32).
     served_password: Vec<u8>,
+    /// The card mode of the last load (SCF-53).
+    pub mode: spork_config::settings::CardMode,
+    /// What discovery gave each ID at the last load.
+    pub slots: Vec<Option<discovery::Slot>>,
+    /// A card conversion and its outcome (SCF-85, WEB-145).
+    pub conv: crate::files::Conversion,
+    /// Bytes received of each unfinished upload, until a restart or a
+    /// card change (WEB-170, OQ-WEB-20).
+    pub uploads: std::collections::BTreeMap<String, (u64, u64)>,
 }
 
 /// Paths the card model refers to live as long as the program: each one
@@ -620,6 +629,10 @@ impl Sim {
             last_slot: now,
             last_chatter: now,
             served_password: Vec::new(),
+            mode: Default::default(),
+            slots: vec![None; 16],
+            conv: Default::default(),
+            uploads: Default::default(),
             opts,
         };
         if let Some(t) = board_text {
@@ -1385,6 +1398,18 @@ impl Sim {
     }
 
     fn reload_targets(&mut self) {
+        // A conversion journal is completed before the card is read
+        // (SCF-86).
+        if !self.conv.running()
+            && let Some(v) = self.volume_mut()
+        {
+            let mut buf = vec![0u8; 64 * 1024];
+            let c = spork_config::mode_convert::complete(v, &mut buf);
+            self.conv.completed(c);
+            if let Some(l) = crate::files::completion_line(c) {
+                self.log(&l);
+            }
+        }
         let hw = self.hw;
         let board = self.board.cfg.clone();
         let mut lines = Vec::new();
@@ -1572,6 +1597,9 @@ impl Sim {
             discovery::Discovery::default()
         };
         let mut raw = false;
+        self.mode = settings.system.card_mode;
+        lines.push(format!("Card mode: {}", self.mode.toml_name()));
+        self.slots = found.slots.to_vec();
         for (id, slot) in found
             .slots
             .into_iter()
@@ -1761,7 +1789,7 @@ impl Sim {
         };
         let _ = write!(
             out,
-            ",\"config\":{{\"source\":\"{}\",\"toml\":{},\"ini\":{}}}",
+            ",\"config\":{{\"source\":\"{}\",\"toml\":{},\"ini\":{}",
             if toml {
                 "spork.toml"
             } else if ini {
@@ -1772,6 +1800,13 @@ impl Sim {
             toml,
             ini
         );
+        let c = status::Conversion {
+            running: self.conv.progress(),
+            outcome: self.conv.outcome.as_bytes(),
+            journal: self.conv.stuck,
+        };
+        status::conversion(out, self.mode.toml_name(), &c);
+        let _ = out.write_str("}");
     }
 
     fn key_source(&self, k: Key) -> KeySource {
@@ -2039,6 +2074,7 @@ impl Sim {
         if self.ctl.activity {
             self.tick_activity();
         }
+        self.tick_convert();
         if self.ctl.chatter && now - self.last_chatter >= Duration::from_millis(1500) {
             self.last_chatter = now;
             self.chatter();

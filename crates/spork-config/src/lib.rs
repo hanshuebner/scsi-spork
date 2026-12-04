@@ -7,6 +7,7 @@
 
 pub mod board;
 pub mod board_flash;
+pub mod card_files;
 pub mod card_form;
 pub mod convert;
 pub mod discovery;

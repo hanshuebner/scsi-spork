@@ -197,7 +197,6 @@ mod run {
 
     /// Progress of the run for the status (WEB-145): renames done and
     /// total.
-    #[allow(dead_code, reason = "read by the web interface's conversion endpoints")]
     pub fn progress() -> Option<(u16, u16)> {
         state()
             .runner
@@ -209,7 +208,6 @@ mod run {
     static OUTCOME: crate::web::CsCell<heapless::String<160>> =
         crate::web::CsCell::new(heapless::String::new());
 
-    #[allow(dead_code, reason = "read by the web interface's conversion endpoints")]
     pub fn outcome(out: &mut heapless::String<160>) {
         OUTCOME.with(|o| out.clone_from(o));
     }

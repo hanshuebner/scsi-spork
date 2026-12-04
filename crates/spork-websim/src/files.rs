@@ -1,0 +1,830 @@
+//! Card conversions (SCF-80 to SCF-90, WEB-144 to WEB-146) and the
+//! files of the Images sub-tab (WEB-164 to WEB-171) on the simulated
+//! card, with the conversion logic and the JSON of `spork-config` the
+//! firmware uses.
+
+use core::fmt::Write as _;
+
+use spork_config::card_files::{self, Open};
+use spork_config::discovery::{Hardware, Options};
+use spork_config::mode_convert::{self, Completion, Files, IoError, Plan, Progress, Runner};
+use spork_config::settings::{CardMode, Settings};
+use spork_config::toml::Document;
+use spork_config::{Ini, convert};
+
+use crate::card::{self, Volume};
+use crate::json::query;
+use crate::sim::{BOARD, Done, PLATFORM, Reply, Sim};
+
+/// The simulated card's file operations, as `spork_fs::CardFs` does them
+/// on the SD card.
+impl Files for Volume {
+    fn exists(&mut self, path: &[u8]) -> Result<bool, IoError> {
+        let p = String::from_utf8_lossy(path);
+        Ok(card::norm(&p).is_empty() || self.lookup(&p).is_some())
+    }
+
+    fn rename(&mut self, from: &[u8], to: &[u8]) -> Result<(), IoError> {
+        let (from, to) = (String::from_utf8_lossy(from), String::from_utf8_lossy(to));
+        if self.lookup(&to).is_some() || self.lookup(&from).is_none() {
+            return Err(IoError);
+        }
+        let (old, new) = (card::norm(&from).to_string(), card::norm(&to).to_string());
+        let prefix = format!("{}/", old.to_ascii_lowercase());
+        for e in &mut self.entries {
+            if e.path.eq_ignore_ascii_case(&old) {
+                e.path = new.clone();
+            } else if e.path.to_ascii_lowercase().starts_with(&prefix) {
+                e.path = format!("{new}/{}", &e.path[prefix.len()..]);
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, path: &[u8], data: &[u8]) -> Result<(), IoError> {
+        Volume::write(self, &String::from_utf8_lossy(path), data);
+        Ok(())
+    }
+
+    fn read(&mut self, path: &[u8], buf: &mut [u8]) -> Result<Option<usize>, IoError> {
+        Ok(Volume::read(self, &String::from_utf8_lossy(path)).map(|d| {
+            let n = d.len().min(buf.len());
+            buf[..n].copy_from_slice(&d[..n]);
+            n
+        }))
+    }
+
+    fn remove(&mut self, path: &[u8]) -> Result<(), IoError> {
+        Volume::remove(self, &String::from_utf8_lossy(path));
+        Ok(())
+    }
+
+    fn same_file(&mut self, _: &[u8], _: &[u8]) -> Result<bool, IoError> {
+        Ok(false)
+    }
+
+    fn unlink(&mut self, path: &[u8]) -> Result<(), IoError> {
+        Files::remove(self, path)
+    }
+}
+
+/// A card conversion of the simulator: the plan shown, its run and its
+/// outcome.
+#[derive(Default)]
+pub struct Conversion {
+    plan: Option<Box<Plan>>,
+    config: Vec<u8>,
+    journal: String,
+    runner: Option<Runner>,
+    /// The fingerprint of the plan last shown (SCF-81).
+    shown: Option<u32>,
+    pub outcome: String,
+    /// A journal stays on the card (WEB-146).
+    pub stuck: bool,
+}
+
+impl Conversion {
+    pub fn running(&self) -> bool {
+        self.runner.is_some_and(|r| !r.finished())
+    }
+
+    pub fn progress(&self) -> Option<(u16, u16)> {
+        self.runner
+            .filter(|r| !r.finished())
+            .map(|r| (r.done, r.total))
+    }
+
+    pub fn completed(&mut self, c: Completion) {
+        self.stuck = matches!(c, Completion::Failed { .. });
+    }
+}
+
+/// The log line of a completion (SCF-86).
+pub fn completion_line(c: Completion) -> Option<String> {
+    Some(match c {
+        Completion::None => return None,
+        Completion::Discarded => "Card conversion journal removed; no rename had started".into(),
+        Completion::Completed { mode, done, total } => format!(
+            "Completing card conversion to {}: {done} of {total} renames were done",
+            mode.toml_name()
+        ),
+        Completion::RolledBack { mode, total } => format!(
+            "Card conversion to {} rolled back: the new spork.toml was incomplete; {total} renames undone where done",
+            mode.toml_name()
+        ),
+        Completion::Failed { index, why } => format!(
+            "Card conversion journal stays on the card: rename {} failed, {why}; the card is read by its spork.toml",
+            index + 1
+        ),
+    })
+}
+
+/// Every value of `key` in a query string, decoded.
+fn all(q: &str, key: &str) -> Vec<String> {
+    q.split('&')
+        .filter_map(|kv| kv.split_once('='))
+        .filter(|(k, _)| *k == key)
+        .filter_map(|(_, v)| crate::json::query_text(&format!("x={v}"), "x"))
+        .collect()
+}
+
+fn text_of(q: &str, key: &str) -> Option<String> {
+    crate::json::query_text(q, key)
+}
+
+const HW: Hardware = Hardware {
+    wide: false,
+    ids: BOARD.ids,
+    wifi: false,
+};
+
+impl Sim {
+    /// The configuration text a conversion starts from (SCF-80) and
+    /// whether it is `spork.toml`.
+    fn conversion_text(&self, target: CardMode) -> Result<(Vec<u8>, bool), String> {
+        let v = self.volume().ok_or("no SD card")?;
+        if let Some(t) = v.read("spork.toml") {
+            return Ok((t.to_vec(), true));
+        }
+        if target != CardMode::Native {
+            return Err("the card has no spork.toml".into());
+        }
+        let ini = v.read("bluescsi.ini").unwrap_or(&[]);
+        let mut text = vec![0u8; 16 * 1024];
+        let n = convert::convert(&Ini::new(ini), &mut text, true, |_| {})
+            .map_err(|_| "bluescsi.ini takes more than 16 KiB converted")?;
+        text.truncate(n);
+        Ok((text, false))
+    }
+
+    /// Refuses file operations and conversions while they cannot run
+    /// (WEB-146, WEB-167).
+    fn files_busy(&self) -> Result<(), String> {
+        let c = self.card.as_ref().ok_or("no SD card")?;
+        if c.volume.is_none() {
+            return Err("the SD card has no file system".into());
+        }
+        if self.conv.running() {
+            return Err("a card conversion is running".into());
+        }
+        if self.conv.stuck
+            || self
+                .volume()
+                .is_some_and(|v| v.lookup("spork-convert.toml").is_some())
+        {
+            return Err("a conversion journal is on the card; complete it first".into());
+        }
+        if self
+            .slots
+            .iter()
+            .flatten()
+            .any(|s| s.path.starts_with(b"RAW:"))
+        {
+            return Err("a RAW mapping of the card is presented (CFG-111)".into());
+        }
+        Ok(())
+    }
+
+    /// Computes the plan of the query `to`, `keep-protocol`, `keep`
+    /// (SCF-81) and keeps it.
+    fn make_plan(&mut self, q: &str) -> Result<(), String> {
+        let target = match query(q, "to") {
+            Some("native") => CardMode::Native,
+            Some("compatible") => CardMode::Compatible,
+            _ => return Err("to=native or to=compatible".into()),
+        };
+        self.files_busy()?;
+        let (text, toml) = self.conversion_text(target)?;
+        let keep_names = all(q, "keep");
+        let keep: Vec<&[u8]> = keep_names.iter().map(|k| k.as_bytes()).collect();
+        let mut doc_buf = text.clone();
+        let doc = Document::parse(&mut doc_buf, |_| {});
+        let board = self.board.cfg.clone();
+        let settings = Settings::from_toml_with(&doc, BOARD, &board, self.hw, |_| {});
+        let pt = board.passthrough(self.hw);
+        let input = mode_convert::Input {
+            target,
+            board: BOARD,
+            hw: HW,
+            opts: Options {
+                initiator: false,
+                ramdisk: board.ramdisk(self.hw).map(|r| r.id),
+                passthrough: pt.enabled.then_some(pt.id),
+            },
+            platform: PLATFORM,
+            keep_protocol: query(q, "keep-protocol") == Some("1"),
+            keep_names: &keep,
+        };
+        let mut out = vec![0u8; 16 * 1024];
+        let mut scratch = vec![0u8; 16 * 1024];
+        let v = self.volume_mut().ok_or("no SD card")?;
+        let plan = mode_convert::plan(
+            &mut card::DiscoveryFs(v),
+            &text,
+            &settings,
+            &input,
+            &mut out,
+            &mut scratch,
+        );
+        out.truncate(plan.len);
+        let mut journal = String::new();
+        mode_convert::write_journal(
+            &mut journal,
+            target,
+            toml.then(|| spork_config::board_flash::crc32(&text)),
+            spork_config::board_flash::crc32(&out),
+            &plan.renames,
+        )
+        .map_err(|_| "the journal does not fit")?;
+        self.conv.plan = Some(Box::new(plan));
+        self.conv.config = out;
+        self.conv.journal = journal;
+        Ok(())
+    }
+
+    /// `GET /api/convert/plan` (WEB-145).
+    pub fn convert_plan(&mut self, q: &str) -> Done {
+        if let Err(e) = self.make_plan(q) {
+            return Done::failed(&e);
+        }
+        let plan = self.conv.plan.as_ref().expect("made");
+        let mut s = String::new();
+        let _ = card_files::plan_json(&mut s, plan, &self.conv.config);
+        self.conv.shown = Some(plan.fingerprint(&self.conv.config));
+        // The dialog notes a bluescsi.ini that stays on the card.
+        let ini = self
+            .volume()
+            .is_some_and(|v| v.file("bluescsi.ini").is_some());
+        s.pop();
+        let _ = write!(s, ",\"ini\":{ini}}}");
+        Done::ok(s)
+    }
+
+    /// `POST /api/convert/run`: the plan again, compared with the one
+    /// shown (`fingerprint`), then the run in steps (SCF-81, SCF-85).
+    pub fn convert_run(&mut self, q: &str) -> Done {
+        let shown = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok());
+        if let Err(e) = self.make_plan(q) {
+            return Done::failed(&e);
+        }
+        let plan = self.conv.plan.as_ref().expect("made");
+        if plan.blocked() {
+            return Done::failed("conflicts block the conversion");
+        }
+        if shown.is_none() || shown != Some(plan.fingerprint(&self.conv.config)) {
+            return Done::failed("the card changed: the plan differs from the one shown");
+        }
+        let n = plan.renames.len();
+        self.log(&format!(
+            "Converting the card to {} mode: {n} renames",
+            plan.target.toml_name()
+        ));
+        self.conv.runner = Some(Runner::new(n));
+        self.conv.outcome.clear();
+        self.publish();
+        Done::ok(format!("{{\"running\":true,\"total\":{n}}}"))
+    }
+
+    /// One step of a running conversion per tick (SCF-85).
+    pub(crate) fn tick_convert(&mut self) {
+        if !self.conv.running() {
+            return;
+        }
+        let journal = std::mem::take(&mut self.conv.journal);
+        let config = std::mem::take(&mut self.conv.config);
+        let mut runner = self.conv.runner.take().expect("running");
+        let progress = match self.volume_mut() {
+            Some(v) => runner.step(v, journal.as_bytes(), &config),
+            None => Progress::Stuck,
+        };
+        self.conv.journal = journal;
+        self.conv.config = config;
+        self.conv.runner = Some(runner);
+        let plan = self.conv.plan.as_ref().expect("planned");
+        let target = plan.target.toml_name();
+        match progress {
+            Progress::Renamed(i) => {
+                let r = &plan.renames[usize::from(i)];
+                let line = format!(
+                    "Renamed {} to {}",
+                    String::from_utf8_lossy(&r.old),
+                    String::from_utf8_lossy(&r.new)
+                );
+                self.log(&line);
+                self.files_changed();
+            }
+            Progress::Done => {
+                let n = plan.renames.len();
+                self.conv.outcome = format!("Converted to {target} mode: {n} files renamed");
+                let o = self.conv.outcome.clone();
+                self.log(&o);
+                self.files_changed();
+                self.reload();
+            }
+            Progress::Undone => {
+                let (i, why) = runner.failure.unwrap_or((0, mode_convert::Failure::Io));
+                let name = plan
+                    .renames
+                    .get(usize::from(i))
+                    .map_or("spork.new".into(), |r| {
+                        String::from_utf8_lossy(&r.old).into_owned()
+                    });
+                self.conv.outcome = format!(
+                    "Not converted: renaming {name} failed: {why}; the renames were undone"
+                );
+                let o = self.conv.outcome.clone();
+                self.log(&o);
+                self.files_changed();
+            }
+            Progress::Stuck => {
+                self.conv.stuck = true;
+                self.conv.outcome = "Not converted, and undoing failed: the journal stays on the card; try again to complete it".into();
+                let o = self.conv.outcome.clone();
+                self.log(&o);
+            }
+            Progress::Working | Progress::Undid(_) | Progress::Failed(..) => {}
+        }
+    }
+
+    /// `POST /api/convert/retry`: the completion of a journal that stayed
+    /// (WEB-146).
+    pub fn convert_retry(&mut self) -> Done {
+        let Some(v) = self.volume_mut() else {
+            return Done::failed("no SD card");
+        };
+        let mut buf = vec![0u8; 64 * 1024];
+        let c = mode_convert::complete(v, &mut buf);
+        self.conv.completed(c);
+        if let Some(l) = completion_line(c) {
+            self.log(&l);
+        }
+        self.files_changed();
+        self.reload();
+        if self.conv.stuck {
+            Done::failed("the conversion journal still fails, see the log")
+        } else {
+            Done::ok("{\"completed\":true}".into())
+        }
+    }
+
+    /// The settings of the card configuration, for the mapping column.
+    fn with_settings<T>(&self, f: impl FnOnce(&Settings<'_>, &[u8]) -> T) -> T {
+        let text = self
+            .volume()
+            .and_then(|v| v.read("spork.toml"))
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default();
+        let mut buf = text.clone();
+        let doc = Document::parse(&mut buf, |_| {});
+        let s = Settings::from_toml_with(&doc, BOARD, &self.board.cfg, self.hw, |_| {});
+        f(&s, &text)
+    }
+
+    fn answers(&self) -> u16 {
+        self.targets.iter().fold(0, |m, t| m | 1 << t.id)
+    }
+
+    /// `GET /api/files?dir=…&from=…&hidden=1`: a page of the folder's
+    /// entries, folders first, each group sorted without regard to case,
+    /// with size, attributes and uses (WEB-164, WEB-165).
+    pub fn files_list(&mut self, q: &str) -> Done {
+        let dir = text_of(q, "dir").unwrap_or_else(|| "/".into());
+        let from: usize = query(q, "from").and_then(|f| f.parse().ok()).unwrap_or(0);
+        let hidden = query(q, "hidden") == Some("1");
+        let Some(v) = self.volume() else {
+            return Done::failed("no SD card");
+        };
+        let Some(list) = v.list(&dir) else {
+            return Done::failed("no such folder");
+        };
+        let mut list: Vec<card::Entry> = list
+            .into_iter()
+            .filter(|e| hidden || !e.hidden)
+            .cloned()
+            .collect();
+        list.sort_by(|a, b| {
+            b.dir.cmp(&a.dir).then_with(|| {
+                a.path
+                    .to_ascii_lowercase()
+                    .cmp(&b.path.to_ascii_lowercase())
+            })
+        });
+        let (bytes, free) = (v.bytes, v.free());
+        let answers = self.answers();
+        let slots = self.slots.clone();
+        let uploads = self.uploads.clone();
+        let s = self.with_settings(|settings, text| {
+            let mut luns = heapless::Vec::new();
+            card_files::lun_images(text, &mut luns);
+            let open = Open {
+                slots: &slots,
+                answers,
+            };
+            let mut s = String::new();
+            let _ = write!(s, "{{\"dir\":");
+            spork_web::json::string(&mut s, card_files::joined(dir.as_bytes(), b"").as_slice());
+            let _ = write!(s, ",\"size\":{bytes},\"free\":{free},\"entries\":[");
+            let page = list.iter().skip(from).take(card_files::PAGE);
+            for (i, e) in page.enumerate() {
+                let name = e.path.rsplit('/').next().unwrap_or("");
+                let path = card_files::joined(dir.as_bytes(), name.as_bytes());
+                let _ = s.write_str(if i == 0 { "{\"n\":" } else { ",{\"n\":" });
+                spork_web::json::string(&mut s, name.as_bytes());
+                let part = name.ends_with(".part");
+                let resumable = part
+                    && uploads.contains_key(&String::from_utf8_lossy(&path[..path.len() - 5]).into_owned());
+                let _ = write!(
+                    s,
+                    ",\"d\":{},\"s\":{},\"ro\":{},\"h\":{},\"prot\":{},\"part\":{},\"resume\":{},\"open\":",
+                    e.dir,
+                    e.size,
+                    e.read_only,
+                    e.hidden,
+                    card_files::protected(&path),
+                    part,
+                    resumable
+                );
+                match open.holder(&path) {
+                    Some(id) => {
+                        let _ = write!(s, "{id}");
+                    }
+                    None => s.push_str("null"),
+                }
+                s.push_str(",\"uses\":[");
+                let _ = card_files::write_uses(&mut s, &path, settings, &open, &luns);
+                s.push_str("]}");
+            }
+            let next = from + card_files::PAGE;
+            let _ = write!(
+                s,
+                "],\"next\":{}}}",
+                if next < list.len() {
+                    next.to_string()
+                } else {
+                    "null".into()
+                }
+            );
+            s
+        });
+        Done::ok(s)
+    }
+
+    /// `GET /api/files/download?path=…` with an optional `Range: bytes=a-b`
+    /// (WEB-171).
+    pub fn download(&self, q: &str, head: &str) -> Reply {
+        let Some(path) = text_of(q, "path") else {
+            return Reply::error("400 Bad Request", "path= names the file");
+        };
+        let Some(e) = self.volume().and_then(|v| v.file(&path)) else {
+            return Reply::error("404 Not Found", "no such file");
+        };
+        let size = e.size;
+        let range = head.split("\r\n").find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            if !k.trim().eq_ignore_ascii_case("range") {
+                return None;
+            }
+            let (a, b) = v.trim().strip_prefix("bytes=")?.split_once('-')?;
+            let a: u64 = a.parse().ok()?;
+            let b: u64 = if b.is_empty() {
+                size - 1
+            } else {
+                b.parse().ok()?
+            };
+            Some((a, b.min(size.saturating_sub(1))))
+        });
+        let (start, end) = range.unwrap_or((0, size.saturating_sub(1)));
+        if size > 0 && start > end {
+            let mut r = Reply::text("416 Range Not Satisfiable", "text/plain", Vec::new());
+            r.extra = format!("Content-Range: bytes */{size}\r\n");
+            return r;
+        }
+        if end - start >= 256 << 20 {
+            return Reply::error(
+                "413 Content Too Large",
+                "the simulator sends at most 256 MiB at once; ask for a range",
+            );
+        }
+        let len = if size == 0 { 0 } else { end + 1 - start };
+        let body: Vec<u8> = match &e.data {
+            Some(d) => d[start as usize..(start + len) as usize].to_vec(),
+            None => (start..start + len).map(|i| (i % 251) as u8).collect(),
+        };
+        let name = path.rsplit('/').next().unwrap_or("file");
+        let mut r = Reply::text(
+            if range.is_some() {
+                "206 Partial Content"
+            } else {
+                "200 OK"
+            },
+            "application/octet-stream",
+            body,
+        );
+        r.extra = format!(
+            "Accept-Ranges: bytes\r\nContent-Disposition: attachment; filename=\"{name}\"\r\n"
+        );
+        if range.is_some() {
+            r.extra.push_str(&format!(
+                "Content-Range: bytes {start}-{}/{size}\r\n",
+                start + len.max(1) - 1
+            ));
+        }
+        r
+    }
+
+    /// Why `path` may not be replaced or deleted (WEB-168, WEB-169).
+    fn guarded(&self, path: &[u8]) -> Option<String> {
+        if card_files::protected(path) {
+            return Some(format!(
+                "{} is a card configuration file; the Images sub-tab only downloads it",
+                String::from_utf8_lossy(card_files::trim(path))
+            ));
+        }
+        let open = Open {
+            slots: &self.slots,
+            answers: self.answers(),
+        };
+        open.holder(path).map(|id| {
+            format!(
+                "ID {id} has it open: choose another image for ID {id} and apply, or move its list or directory to the next image"
+            )
+        })
+    }
+
+    /// `GET /api/files/upload?path=…`: the bytes received of an upload
+    /// that has not finished in this power-up (WEB-170, OQ-WEB-20).
+    pub fn upload_state(&self, q: &str) -> Done {
+        let path = text_of(q, "path").unwrap_or_default();
+        let key =
+            String::from_utf8_lossy(&card_files::joined(path.as_bytes(), b"")[..]).into_owned();
+        let key = key.trim_end_matches('/').to_string();
+        match self.uploads.get(&key) {
+            Some((n, size)) => Done::ok(format!("{{\"received\":{n},\"size\":{size}}}")),
+            None => Done::ok("{\"received\":0}".into()),
+        }
+    }
+
+    /// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]` with a
+    /// piece of the file as the body: written into `<name>.part`,
+    /// reserved at its full size, renamed to `<name>` when complete
+    /// (WEB-170).
+    pub fn upload(&mut self, q: &str, body: &[u8]) -> Done {
+        if let Err(e) = self.files_busy() {
+            return Done::failed(&e);
+        }
+        let (Some(path), Some(offset), Some(size)) = (
+            text_of(q, "path"),
+            query(q, "offset").and_then(|o| o.parse::<u64>().ok()),
+            query(q, "size").and_then(|o| o.parse::<u64>().ok()),
+        ) else {
+            return Done::failed("path=, offset= and size= describe the piece");
+        };
+        let full = card_files::joined(path.as_bytes(), b"");
+        let key = String::from_utf8_lossy(&full)
+            .trim_end_matches('/')
+            .to_string();
+        let name = key.rsplit('/').next().unwrap_or("").to_string();
+        let part = format!("{key}.part");
+        if offset == 0 {
+            if let Some(why) = card_files::name_problem(name.as_bytes()) {
+                return Done::failed(why);
+            }
+            let v = self.volume().expect("checked");
+            let exfat = v.kind == "exFAT";
+            if size > card_files::max_file(exfat) {
+                return Done::failed("FAT32 holds files up to 4 GiB - 1 byte");
+            }
+            if v.lookup(&key).is_some() {
+                if query(q, "replace") != Some("1") {
+                    return Done::failed("exists");
+                }
+                if let Some(why) = self.guarded(key.as_bytes()) {
+                    return Done::failed(&why);
+                }
+            }
+            if size > v.free() {
+                return Done::failed("the SD card has not enough free space");
+            }
+            let v = self.volume_mut().expect("checked");
+            v.write(&part, &vec![0u8; size.min(64 << 20) as usize]);
+            if size > 64 << 20 {
+                v.image(&part, size, false);
+            }
+            self.uploads.insert(key.clone(), (0, size));
+        }
+        let Some(&(received, total)) = self.uploads.get(&key) else {
+            return Done::failed("no upload of this file in this power-up; start again");
+        };
+        if offset != received || total != size {
+            return Done::ok(format!(
+                "{{\"received\":{received},\"size\":{total},\"done\":false}}"
+            ));
+        }
+        let end = received + body.len() as u64;
+        if end > total {
+            return Done::failed("the piece goes past the file's size");
+        }
+        if let Some(e) = self.volume_mut().and_then(|v| {
+            let i = v
+                .entries
+                .iter()
+                .position(|e| e.path.eq_ignore_ascii_case(card::norm(&part)))?;
+            Some(&mut v.entries[i])
+        }) && let Some(d) = e.data.as_mut()
+        {
+            d[received as usize..end as usize].copy_from_slice(body);
+        }
+        let done = end == total;
+        if done {
+            self.uploads.remove(&key);
+            let v = self.volume_mut().expect("checked");
+            v.remove(&key);
+            v.rename(&part, &key);
+            self.log(&format!("Uploaded {key}, {total} bytes"));
+            self.files_changed();
+        } else {
+            self.uploads.insert(key, (end, total));
+        }
+        Done::ok(format!(
+            "{{\"received\":{end},\"size\":{total},\"done\":{done}}}"
+        ))
+    }
+
+    /// `POST /api/files/cancel?path=…`: the upload's `.part` file goes
+    /// (WEB-170).
+    pub fn upload_cancel(&mut self, q: &str) -> Done {
+        let path = text_of(q, "path").unwrap_or_default();
+        let key = String::from_utf8_lossy(&card_files::joined(path.as_bytes(), b""))
+            .trim_end_matches('/')
+            .to_string();
+        self.uploads.remove(&key);
+        if let Some(v) = self.volume_mut() {
+            v.remove(&format!("{key}.part"));
+        }
+        self.files_changed();
+        Done::ok("{\"cancelled\":true}".into())
+    }
+
+    /// `POST /api/files/rename?path=…&to=<name>`: a rename within the
+    /// folder; references in the card configuration follow in one
+    /// journaled run (WEB-171).
+    pub fn file_rename(&mut self, q: &str) -> Done {
+        if let Err(e) = self.files_busy() {
+            return Done::failed(&e);
+        }
+        let (Some(path), Some(to)) = (text_of(q, "path"), text_of(q, "to")) else {
+            return Done::failed("path= and to= name the file and its new name");
+        };
+        if let Some(why) = card_files::name_problem(to.as_bytes()) {
+            return Done::failed(why);
+        }
+        let old = card_files::joined(path.as_bytes(), b"");
+        let old = String::from_utf8_lossy(&old)
+            .trim_end_matches('/')
+            .to_string();
+        if card_files::protected(old.as_bytes()) {
+            return Done::failed("a card configuration file keeps its name");
+        }
+        let v = self.volume().expect("checked");
+        if v.lookup(&old).is_none() {
+            return Done::failed("no such file or folder");
+        }
+        let parent = old.rsplit_once('/').map_or("", |(d, _)| d);
+        let new = format!("{parent}/{to}");
+        if v.lookup(&new).is_some() && !new.eq_ignore_ascii_case(&old) {
+            return Done::failed("a file or folder of that name exists");
+        }
+        let text = v.read("spork.toml").map(<[u8]>::to_vec);
+        let mut out = vec![0u8; 16 * 1024];
+        let plan = text.as_ref().and_then(|t| {
+            card_files::rename_plan(self.mode, t, old.as_bytes(), new.as_bytes(), &mut out)
+        });
+        let changes_config = text
+            .as_ref()
+            .zip(plan.as_ref())
+            .is_some_and(|(t, p)| t[..] != out[..p.len]);
+        let v = self.volume_mut().expect("checked");
+        if let (true, Some(p)) = (changes_config, plan) {
+            let config = out[..p.len].to_vec();
+            let mut journal = String::new();
+            let _ = mode_convert::write_journal(
+                &mut journal,
+                p.target,
+                text.as_ref().map(|t| spork_config::board_flash::crc32(t)),
+                spork_config::board_flash::crc32(&config),
+                &p.renames,
+            );
+            let mut r = Runner::new(1);
+            while !r.finished() {
+                r.step(v, journal.as_bytes(), &config);
+            }
+            if r.step != mode_convert::Step::Done {
+                return Done::failed("the rename failed and was undone");
+            }
+        } else if !Files::rename(v, old.as_bytes(), new.as_bytes()).is_ok() {
+            return Done::failed("the rename failed");
+        }
+        self.log(&format!("Renamed {old} to {new}"));
+        self.files_changed();
+        // The name may assign the file in compatible mode (WEB-162).
+        self.reload();
+        Done::ok(format!(
+            "{{\"renamed\":{}}}",
+            crate::json::string(new.as_bytes())
+        ))
+    }
+
+    /// `POST /api/files/delete?path=…` (WEB-171): a folder with what is in
+    /// it; refused for files a target has open, the configuration files,
+    /// and files the card configuration names.
+    pub fn file_delete(&mut self, q: &str) -> Done {
+        if let Err(e) = self.files_busy() {
+            return Done::failed(&e);
+        }
+        let Some(path) = text_of(q, "path") else {
+            return Done::failed("path= names the file");
+        };
+        let p = card_files::joined(path.as_bytes(), b"");
+        let p = String::from_utf8_lossy(&p)
+            .trim_end_matches('/')
+            .to_string();
+        if let Some(why) = self.guarded(p.as_bytes()) {
+            return Done::failed(&why);
+        }
+        let named = self.with_settings(|s, _| {
+            s.devices.iter().enumerate().find_map(|(id, d)| {
+                let hit = d.images.iter().flatten().any(|i| {
+                    card_files::trim(i).eq_ignore_ascii_case(card_files::trim(p.as_bytes()))
+                }) || d.img_dir.is_some_and(|i| {
+                    card_files::trim(i).eq_ignore_ascii_case(card_files::trim(p.as_bytes()))
+                });
+                hit.then_some(id)
+            })
+        });
+        if let Some(id) = named {
+            return Done::failed(&format!(
+                "the card configuration names it at ID {id}; choose another image there first"
+            ));
+        }
+        let v = self.volume_mut().expect("checked");
+        let Some(e) = v.lookup(&p).cloned() else {
+            return Done::failed("no such file or folder");
+        };
+        let (mut files, mut bytes) = (0u64, 0u64);
+        if e.dir {
+            let prefix = format!("{}/", card::norm(&p).to_ascii_lowercase());
+            v.entries.retain(|x| {
+                let inside = x.path.to_ascii_lowercase().starts_with(&prefix);
+                if inside && !x.dir {
+                    files += 1;
+                    bytes += x.size;
+                }
+                !inside
+            });
+            v.entries
+                .retain(|x| !x.path.eq_ignore_ascii_case(card::norm(&p)));
+        } else {
+            files = 1;
+            bytes = e.size;
+            v.remove(&p);
+        }
+        self.log(&format!("Deleted {p}"));
+        self.files_changed();
+        self.reload();
+        Done::ok(format!("{{\"deleted\":{files},\"bytes\":{bytes}}}"))
+    }
+
+    /// `POST /api/files/mkdir?path=…` (WEB-171).
+    pub fn file_mkdir(&mut self, q: &str) -> Done {
+        if let Err(e) = self.files_busy() {
+            return Done::failed(&e);
+        }
+        let Some(path) = text_of(q, "path") else {
+            return Done::failed("path= names the folder");
+        };
+        let name = path.trim_end_matches('/').rsplit('/').next().unwrap_or("");
+        if let Some(why) = card_files::name_problem(name.as_bytes()) {
+            return Done::failed(why);
+        }
+        let v = self.volume_mut().expect("checked");
+        if v.lookup(&path).is_some() {
+            return Done::failed("a file or folder of that name exists");
+        }
+        v.mkdir(&path);
+        self.files_changed();
+        Done::ok("{\"made\":true}".into())
+    }
+
+    /// `POST /api/rom?path=…` (SCF-63, WEB-166): the file and the ROM
+    /// drive's content; this firmware has no ROM drive.
+    pub fn rom(&self, q: &str) -> Done {
+        let path = text_of(q, "path").unwrap_or_default();
+        match self.volume().and_then(|v| v.file(&path)) {
+            Some(e) => Done::failed(&format!(
+                "{} has {} bytes; this firmware has no ROM drive, nothing is programmed",
+                path, e.size
+            )),
+            None => Done::failed("no such file"),
+        }
+    }
+}

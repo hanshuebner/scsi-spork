@@ -475,6 +475,21 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         }
         ("POST", "/api/images/cancel") => shared.job(|s| s.cancel_image()).answer("409 Conflict"),
         ("POST", "/api/config/convert") => shared.job(|s| s.card_convert()).answer("409 Conflict"),
+        ("GET", "/api/convert/plan") => shared.job(|s| s.convert_plan(q)).answer("409 Conflict"),
+        ("POST", "/api/convert/run") => shared.job(|s| s.convert_run(q)).answer("409 Conflict"),
+        ("POST", "/api/convert/retry") => shared.job(|s| s.convert_retry()).answer("409 Conflict"),
+        ("GET", "/api/files") => shared.job(|s| s.files_list(q)).answer("404 Not Found"),
+        ("GET", "/api/files/download") => shared.job(|s| s.download(q, &req.head)),
+        ("GET", "/api/files/upload") => shared.job(|s| s.upload_state(q)).answer("409 Conflict"),
+        ("POST", "/api/files/upload") => {
+            let b = body!();
+            shared.job(|s| s.upload(q, &b)).answer("409 Conflict")
+        }
+        ("POST", "/api/files/cancel") => shared.job(|s| s.upload_cancel(q)).answer("409 Conflict"),
+        ("POST", "/api/files/rename") => shared.job(|s| s.file_rename(q)).answer("409 Conflict"),
+        ("POST", "/api/files/delete") => shared.job(|s| s.file_delete(q)).answer("409 Conflict"),
+        ("POST", "/api/files/mkdir") => shared.job(|s| s.file_mkdir(q)).answer("409 Conflict"),
+        ("POST", "/api/rom") => shared.job(|s| s.rom(q)).answer("409 Conflict"),
         ("DELETE", "/api/config") => {
             let d = shared.job(|s| s.card_delete());
             if d.error.is_empty() {

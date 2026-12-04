@@ -12,6 +12,7 @@
 //! (`docs/testing/web-simulator.md`).
 
 pub mod card;
+pub mod files;
 pub mod http;
 pub mod jobs;
 pub mod json;

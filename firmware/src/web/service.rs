@@ -51,7 +51,7 @@ struct Noted {
 struct Local {
     images: [Noted; 8],
     /// The card part of the snapshot and the slot events it reflects.
-    card: String<512>,
+    card: String<768>,
     card_events: Option<u32>,
     reloads: u32,
     /// Configuration problems of the last load (SCF-10).
@@ -252,7 +252,7 @@ struct CardSummary {
 }
 
 /// The card part: the card, its file system and the configuration files.
-async fn card_part(shared: &'static SharedCard, out: &mut String<512>) {
+async fn card_part(shared: &'static SharedCard, out: &mut String<768>) {
     out.clear();
     let info = match &*shared.borrow() {
         CardState::Ready(card) => {
@@ -308,7 +308,7 @@ async fn card_part(shared: &'static SharedCard, out: &mut String<512>) {
     };
     let _ = write!(
         out,
-        ",\"config\":{{\"source\":\"{}\",\"toml\":{},\"ini\":{}}}",
+        ",\"config\":{{\"source\":\"{}\",\"toml\":{},\"ini\":{}",
         if toml {
             "spork.toml"
         } else if ini {
@@ -319,6 +319,23 @@ async fn card_part(shared: &'static SharedCard, out: &mut String<512>) {
         toml,
         ini
     );
+    #[cfg(feature = "rp2350")]
+    let mut outcome = String::<160>::new();
+    #[cfg(feature = "rp2350")]
+    crate::convert::outcome(&mut outcome);
+    #[cfg(feature = "rp2350")]
+    let c = status::Conversion {
+        running: crate::convert::progress(),
+        outcome: outcome.as_bytes(),
+        journal: crate::convert::journal_stuck(),
+    };
+    #[cfg(feature = "rp2040")]
+    let c = status::Conversion {
+        journal: crate::convert::journal_stuck(),
+        ..status::Conversion::default()
+    };
+    status::conversion(out, crate::convert::mode().toml_name(), &c);
+    let _ = out.push('}');
 }
 
 async fn exists(vol: &Volume, dev: &mut SdHandle, name: &[u8]) -> bool {

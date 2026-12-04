@@ -1853,6 +1853,7 @@ dependencies = [
 name = "spork-websim"
 version = "0.1.0"
 dependencies = [
+ "heapless",
  "spork-config",
  "spork-log",
  "spork-web",
