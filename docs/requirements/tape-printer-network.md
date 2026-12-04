@@ -34,8 +34,9 @@ Conventions:
   revision = the board's platform revision string. When the system uses Apple
   quirks, the defaults shall be vendor `SPORK`, product `APPLE_TAPE`. The
   per-device `Vendor`, `Product`, `Version` keys shall override them.
-- TAP-3: Standard INQUIRY for a tape shall carry the firmware identification
-  suffix described in TGT-97 (it is not suppressed for tapes).
+- TAP-3: Standard INQUIRY for a tape shall carry the 20-byte firmware
+  identification of TGT-97 in bytes 36-55 (it is not suppressed for
+  tapes).
 - TAP-4: A target shall become a tape when any of the following holds
   (ID character `n` is `0`–`9`, or `A`–`F` for IDs 10–15 on wide boards):
   - an image file in the image search directory whose name starts with `TP`

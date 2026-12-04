@@ -50,8 +50,8 @@ Conventions:
   The device preset `Device=ST32430N` shall set type fixed, vendor `SEAGATE`,
   product `ST32430N`, and a raw SD sector range 0–4397055.
 - DSK-10: The standard INQUIRY response for all block and optical types shall
-  append, after the 36 standard bytes, the ASCII string
-  `<platform name>v<firmware version>` followed by one 00h byte, and the
+  append, after the 36 standard bytes, the 20-byte firmware identification
+  of TGT-97 (`spork <board> <yymmdd>` and 00h bytes up to byte 55), and the
   additional length shall cover these bytes.
 - DSK-11: For Zip 100 the INQUIRY response shall instead append 86 Iomega
   vendor bytes: `08/20/96` at offset 36, zeros through offset 95, and

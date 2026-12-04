@@ -660,14 +660,15 @@ Conventions:
   | 32-35 | Revision (4 chars) |
   | 36- | Vendor-specific firmware identification |
 
-  Bytes 36 onward for all device types except DaynaPORT network, Zip and
-  printer: the
-  ASCII string `<platform name>v<firmware version>` (no space before `v`)
-  followed by one 00h byte; byte 4 = 31 + string length
-  + 1. Platform names: `scsi-spork Pico`, `scsi-spork Pico DaynaPORT`,
-  `scsi-spork Pico 2`, `scsi-spork Pico 2 DaynaPORT`, `scsi-spork Ultra`,
-  `scsi-spork`, `scsi-spork RP2040` (per board build). The firmware version is a
-  date `YYYY.MM.DD`.
+  Bytes 36-55 for all device types except DaynaPORT network, Zip and
+  printer: the firmware identification, 20 bytes: the ASCII string
+  `spork <board> <yymmdd>` followed by 00h bytes up to byte 55 (at least
+  one), for example `spork Pico2W 261204` and one 00h byte; byte 4 = 51.
+  `<board>` names the module and board the firmware runs on, at most 6
+  characters: `Pico` (Pico), `PicoW` (Pico W), `Pico2` (Pico 2),
+  `Pico2W` (Pico 2 W), `Ultra` (Ultra), `UltraW` (Ultra Wide); the W of
+  the Pico modules follows the detected module (PLT-001). `<yymmdd>` is
+  the firmware's build date.
   DaynaPORT network devices: 36 bytes, byte 4 = 31, byte 2 = 1. Amiga
   network devices: firmware identification appended as above, byte 2 = 1.
   Iomega Zip 100: bytes 36-43 `08/20/96`, bytes 44-95 zero, bytes 96-121
