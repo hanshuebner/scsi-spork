@@ -285,7 +285,9 @@ Hence:
   core 0 within the mailbox (16 KiB on the RP2350, 8 KiB on the RP2040);
   the model is served one scope at a time (WEB-102) when the whole does
   not fit, and on the RP2040 a scope that does not fit in 8 KiB is served
-  in pieces by table.
+  in pieces by table. An upload uses the mailbox as the query's 512 bytes
+  and two halves behind it, so core 1 fills one half from the connection
+  while core 0 writes the other to the card (WEB-170).
 
 ## 9. Layout and connection
 
@@ -1124,13 +1126,17 @@ Hence:
     the bytes from `offset` as the body. The first request of an upload
     carries one piece (below), so a name that exists or a file that does
     not fit is answered before the rest of the file is sent.
-  - The firmware moves a request's body through the mailbox in pieces.
-    A piece and the request's query (at most 512 bytes) fit the mailbox
-    together (WEB-56): pieces are 7.5 KiB on the RP2040 and 15.5 KiB on
-    the RP2350. Core 1 reads a piece from the connection into the
-    mailbox and hands it to core 0, which writes it to the card between
-    SCSI commands (WEB-167) while the connection's receive window takes
-    in the next one. Core 0 keeps the `.part` file open from piece to
+  - The firmware moves a request's body through the mailbox in pieces,
+    a whole number of sectors each. The mailbox holds the request's query
+    (at most 512 bytes) and two pieces behind it (WEB-56): pieces are
+    3.5 KiB on the RP2040 and 7.5 KiB on the RP2350. Core 1 reads a piece
+    from the connection into one half and hands it to core 0, which
+    writes it to the card between SCSI commands (WEB-167), and meanwhile
+    reads the next piece into the other half, so the connection is
+    drained while the card is written. One piece is with core 0 at a
+    time; core 1 waits for it only when the next piece is complete
+    before core 0 is done. Core 1 holds the mailbox for at most 64 pieces
+    in a row and then lets other requests use it. Core 0 keeps the `.part` file open from piece to
     piece and from request to request of one upload, until the upload
     ends, is cancelled, another file operation runs or the card changes,
     and completes the card's write at the end of each request.
@@ -1156,8 +1162,13 @@ Hence:
     event request keep the two workers (WEB-16, WEB-73).
   - The log has a line per finished upload, `Uploaded <path>, <n> bytes
     in <ms> ms, <rate> KiB/s`, timed from its first piece to its last,
-    and at debug level a line per request with its bytes, time and
-    rate.
+    and at debug level a line per request with its bytes, time, rate
+    and the timing of its pieces. The status (`GET /api/status`) has the
+    figures of the last upload request under `upload`: `bytes`, `ms`,
+    `pieces`; the time from handing a piece to core 0 until core 0 starts
+    it (`pickup_us_avg`, `pickup_us_max`); core 0's time writing a piece
+    to the card (`write_us_avg`, `write_us_max`); and the time core 1
+    waited for a free half (`wait_ms`).
   - The file is written as `<name>.part`, reserved at its full size,
     contiguous where possible (CFG-101), and renamed to `<name>` when it
     is complete; a replaced file goes in that rename.
