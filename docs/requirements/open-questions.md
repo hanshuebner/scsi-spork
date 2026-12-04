@@ -494,10 +494,15 @@ Questions raised while implementing, with the source that resolved them.
   4 MB/s at 2 to 5 ms, above the 700 KiB/s aimed at; each further KiB of
   window costs 2 KiB of the region (two workers). Frames beyond the
   driver's four-frame queue wait in the chip (`rx_held`), so further
-  queue slots (about 1.5 KiB each) only shorten that wait. The window
-  stays at 8 KiB and the queue at four frames; the region keeps about
-  6 KiB free until the piece timing in the status (`upload`) shows the
-  limit.
+  queue slots (about 1.5 KiB each) only shorten that wait. Measured with
+  the double buffer: 691 KiB/s, the advertised window mostly 4 to 7 KiB
+  and about three segments in flight, so the window is the limit. Both
+  workers take the same window (a browser picks either connection, and
+  the listening sockets take connections in no order the server sets),
+  so the window grows to 11 KiB (+6 KiB of the region) and the driver's
+  transmit queue shrinks from four frames to three (-1.5 KiB): the
+  region keeps about 1.2 KiB free. The mDNS buffers (6.2 KiB) keep
+  their size, since mDNS packets of other hosts reach 1.5 KiB.
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while
   XIP is off code from flash cannot run. A selection during the erase

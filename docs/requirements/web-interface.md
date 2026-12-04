@@ -315,7 +315,9 @@ Hence:
   takes (WEB-170); a heartbeat without an answer within 1.5 s or
   a network error counts as a miss, and two misses in a row show
   `reconnecting…`, so the header shows it within 3 s of the link going
-  away. A failed request is retried at once; while the device stays unreachable the page
+  away. A failed request is retried at once; a view's load (status,
+  Board tab, SD card tab, file list) keeps retrying every 2 s and shows
+  `Not connected.` only while the header does; while the device stays unreachable the page
   retries every 2 s, alternating between the page's host name and the
   device address from the last status (`network.ip`), so a name that no
   longer resolves does not keep it away. While not connected the content
@@ -1149,13 +1151,23 @@ Hence:
     resumes from the received length. The answer keeps the connection
     open for the next request (WEB-16).
   - An upload's rate is bounded by the TCP receive window over the
-    round-trip time, so each WiFi HTTP worker has an 8 KiB receive
-    window and the WiFi chip runs without power saving. When the WiFi
+    round-trip time, so each WiFi HTTP worker has an 11 KiB receive
+    window, as large as the region of BCF-48 allows with 1 KiB kept
+    free, and the WiFi chip runs without power saving. The WiFi driver
+    queues three frames to send: the board sends acknowledgements and
+    answers of at most 1 KiB per connection. When the WiFi
     driver's receive queue is full, the driver leaves further frames in
     the chip until the network stack has taken one, so a window's worth
     of frames arriving back to back is received without loss. The WiFi
     status counts the frames left in the chip (`rx_held`) and the frames
     dropped (`rx_dropped`, only while the chip gives no transmit credit).
+  - A piece the card fails to take is written once more after the
+    card's write is closed and the `.part` file is mapped again; when it
+    fails again the request fails with `writing the SD card failed`. The
+    log names the failed step of each failed card write: the start
+    command's status, the block's transfer, the CRC status token or its
+    absence, or the card staying busy, and whether the write continued
+    an open one (PLT-059).
   - While an upload request is sending, the page sends no heartbeat (its
     progress counts as an answer, WEB-62) and, on the RP2040, does not
     poll the Status tab (WEB-76), so the upload's connection and the
