@@ -1136,6 +1136,20 @@ absent is left out of the snapshot.
 - **PLT-153** RAM placement: SCSI fast-path code and lookup tables shall
   run from SRAM, not flash. On RP2040 the 8-bit parity tables live in a
   separate SRAM bank to avoid bus contention.
+- **PLT-154** Main stack: the RAM the static data, the code in SRAM
+  (PLT-153) and the buffers leave for core 0's main stack shall hold the
+  deepest path the firmware takes on it plus at least 25 %, and on the
+  RP2350 at least 32 KiB. The deepest path is measured from the firmware
+  built with `-Zemit-stack-sizes` over its direct calls, counting work
+  that runs on a borrowed stack (the PHY's chunk buffers between
+  commands) against that stack. Code that runs at start-up, between
+  commands or on error paths runs from flash where SRAM is short: the
+  start-up, the slot check, card reloads, conversions, ROM drive
+  programming, the flash driver's erase and write wrappers, the web
+  interface, the console, configuration parsing, the SASI personalities,
+  the CD-ROM and tape adapters and log formatting. The selection, command,
+  data transfer and SD card paths stay in SRAM. Each figure is recorded
+  in OQ-PLT-17.
 
 ## 15. Performance
 
