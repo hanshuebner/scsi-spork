@@ -1053,7 +1053,10 @@ Hence:
   writes. In compatible mode the action is "Rename for ID…", which
   renames the file by the name rule of SCF-88 as WEB-171 does, with what
   the new name implies shown (WEB-162). The ID sub-tab assigns through
-  the picker (WEB-161, WEB-104a, WEB-104b).
+  the picker (WEB-161, WEB-104a, WEB-104b). In native mode a `.rom` file
+  has the action "Program into ROM drive", which shows the file's size
+  and the drive's current content and programs it after confirmation
+  (SCF-63, CFG-077).
 - WEB-167: Transfers and file operations run on core 0 between SCSI
   commands: the data moves through the mailbox (WEB-56) in pieces of at
   most 5 ms of card time (WEB-163), each piece while the bus is free and

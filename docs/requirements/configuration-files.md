@@ -828,7 +828,9 @@ writes it.
 - SCF-61: `type` sets the device type. A table with an image and without
   `type` gives a fixed disk, and the check reports a warning (WEB-126).
   `block-size` sets the block size, else 512, or 2048 for optical
-  devices.
+  devices. An entry of `images` is a path or an inline table with its
+  own block size, `{ path = "x.iso", block-size = 2048 }`; the images of
+  an `image-dir` take the device's `block-size` (OQ-CFG-10).
 - SCF-62: File and directory names carry no meaning in native mode: the
   firmware assigns no image by name (CFG-070 to CFG-075, the `HDn` to
   `ZPn` directories of CFG-090, CFG-096) and takes neither type nor block
@@ -838,8 +840,14 @@ writes it.
   offers to fold `[defaults]` into the devices (WEB-105).
 - SCF-63: In native mode, kiosk restore (CFG-105), `CLEAR_ROM` and the
   image creation commands (CFG-100) run as in compatible mode; a created
-  file is assigned to no ID. A `.rom` file is not programmed
-  (OQ-CFG-7), and `SCA_HD.hda` has no meaning (OQ-CFG-8). With no device
+  file is assigned to no ID. A `.rom` file is programmed into the ROM
+  drive by an explicit action: "Program into ROM drive" on the file in
+  the Images sub-tab (WEB-164) and the console command `:rom <path>`,
+  both confirmed; the name of a `.rom` file alone programs nothing
+  (OQ-CFG-7). The table `[device.sca]` configures the SCA drive of the
+  Ultra Wide SCA model: it takes the ID the SCA connector gives (CFG-122)
+  and holds the device keys of a device table; the compatible-to-native
+  conversion writes `SCA_HD.hda` there (OQ-CFG-8). With no device
   from the card, the RAW fallback of CFG-110 applies. The RAM disk
   (BCF-40) and the SD card passthrough (BCF-45) are board devices in both
   modes and keep their IDs (BCF-33).
@@ -851,8 +859,8 @@ writes it.
   same table. A LUN table holds an image source and the device keys; the
   keys that act on the target as a whole, `max-sync-speed` and the bus
   quirks (SCF-22), belong in `[device.<id>]` and are reported and ignored
-  in a LUN table. What a LUN table takes from `[device.<id>]` is open
-  question OQ-CFG-6.
+  in a LUN table. A LUN table takes every device key it does not set
+  from `[device.<id>]`, its image source excepted (OQ-CFG-6).
 - SCF-71: The target serves LUN 0 only (TGT-2). The firmware reads and
   checks the tables of LUNs 1 to 7 and keeps them in the file; it opens
   none of their images and presents nothing at those LUNs, so a host
@@ -863,6 +871,9 @@ writes it.
 
 ### 15.10 Conversion between the modes
 
+  Once the target serves LUNs, an image name whose LUN digit d is not 0
+  (CFG-074) gives LUN d of its ID in compatible mode, and each load logs
+  `<name>: LUN <d> (the name's LUN digit)` (OQ-CFG-9).
 - SCF-80: A conversion runs on an explicit request from the web interface
   (WEB-145) or the console (SCF-90), never by itself. Conditions:
   - the card configuration is `spork.toml`, or, for a conversion to
@@ -888,7 +899,9 @@ writes it.
     image source, `type` and `block-size` set to their effective values;
   - an image found by its name becomes `image` with its new path
     (SCF-83); a prefix cycle (CFG-096) becomes `images` in the cycle
-    order of CFG-092, starting with the image open now; a directory
+    order of CFG-092, starting with the image open now, each entry whose
+    name carries a block size other than the device's written as an
+    inline table with that `block-size` (SCF-61); a directory
     `HDn` to `ZPn` becomes `image-dir` with its new path;
   - `image`, `images`, `image-dir` and `RAW:` entries from the
     configuration stay, with their paths;
@@ -1022,3 +1035,6 @@ writes it.
     warnings, conflicts) and wait for `y` to run it; any other key
     cancels. The console prints each rename as it is done and the
     outcome.
+  - `:rom <path>` names the file, its size and the ROM drive's current
+    content, and waits for `y` to program the file into the ROM drive
+    (SCF-63, CFG-077).
