@@ -6,8 +6,19 @@ SASI hosts and controllers use the 50-pin single-ended bus of SCSI, so every
 board that does SCSI target emulation does SASI with firmware support alone.
 
 - SAS-1: SASI target mode: selection without arbitration and without ATN,
-  no message phases unless the host asserts ATN, 6-byte commands, status
-  byte, and non-extended (4-byte) sense with class/code error numbers.
+  6-byte commands, the status byte followed by the COMMAND COMPLETE
+  message (00h) in MESSAGE IN after every command, and non-extended
+  (4-byte) sense with class/code error numbers. MESSAGE OUT happens only
+  when the host asserts ATN. Sources: SASI Design Specification Rev F 5.1
+  ("All SASI bus devices shall implement the COMMAND COMPLETE message"),
+  Xebec S1420 manual 4.3.4 (two bytes at the end of every command, the
+  second a zero byte).
+- SAS-1a: SASI target mode and the controller personalities (SAS-2) are
+  selected only by configuration: a per-device personality or a system
+  preset such as `X68000-SASI` (SAS-6). The bus behaviour of a host (a
+  selection without ATN or without an initiator ID) never selects them;
+  such a host is a SCSI-1 host and gets the extended sense of X3.131-1986
+  7.1.2.
 - SAS-2: Controller personalities, each with its command set, sense codes and
   INQUIRY behavior (or its absence): Xebec S1410/S1420, OMTI 5000 series,
   DTC 510/520, Shugart SA1400, WD1002-SHD, Adaptec ACB-4000, Emulex MD21 and
@@ -33,8 +44,9 @@ the device number (bits 7–5) and the opcode (bits 4–0).
 
 - ACS-1: Through an ACSI-to-SCSI bridge (ICD Link, Link97 and compatibles),
   the firmware shall work as a SCSI target with the ICD extended-command
-  prefix (1Fh) and LUN-to-ID mapping (`MapLunsToIDs`). This works on every
-  board.
+  prefix (1Fh, the quirk `icd-prefix`, QRK-801, TGT-63) and LUN-to-ID
+  mapping (`MapLunsToIDs`). The `MegaSTE` preset selects both. This works
+  on every board.
 - ACS-2: Native ACSI on the scsi-spork board: an ACSI bus mode in which the firmware
   receives command bytes (A1 low for the first byte, IRQ after each byte),
   transfers data with DRQ/ACK handshakes, returns the status byte with IRQ,

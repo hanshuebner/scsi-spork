@@ -21,6 +21,11 @@ Conventions:
 - Configuration keys are written in `bluescsi.ini` syntax (their
   `spork.toml` names: SCF-30). `[SCSI]` keys apply to all targets;
   `[SCSIn]` keys (n = target ID) override them per target.
+- The requirements state standard behaviour. A behaviour that departs
+  from the standards is a quirk of `quirks.md` and names its QRK- entry.
+  In compatible card mode the quirks of `original-defaults` (QRK-1a) are
+  in effect; in native card mode a quirk acts only where configuration
+  selects it (SCF-54).
 
 ## 1. Targets, IDs and LUNs
 
@@ -30,14 +35,16 @@ Conventions:
 - TGT-2: Each target shall implement exactly one logical unit, LUN 0.
 - TGT-3: A target ID responds to selection only when an image or device is
   configured for it. Unconfigured IDs shall not respond.
-- TGT-4: When the selection data carries the IDs of more than one configured
-  target, the firmware shall respond for exactly one of them (the lowest
-  configured table slot that matches); the initiator ID is then determined
-  per TGT-16 relative to that target.
-- TGT-5: Each target shall keep its own state: sense data (per initiator,
-  TGT-77), stored diagnostic page (per initiator, TGT-106), pending
-  unit attention, reservation, synchronous period/offset, negotiated bus
-  width, started flag and live block size (from MODE SELECT).
+- TGT-4: When the selection data carries the IDs of two configured
+  targets, the firmware shall respond for exactly one of them (the lowest
+  configured table slot that matches); the other ID is the initiator ID
+  (TGT-16).
+- TGT-5: Each target shall keep its own state: per initiator (TGT-16) the
+  sense data (TGT-77), the stored diagnostic page (TGT-106), the pending
+  unit attention (TGT-86) and the synchronous period and offset and bus
+  width agreed with that initiator (TGT-42, TGT-46); for the target as a
+  whole the reservation, the started flag and the live block size (from
+  MODE SELECT).
 - TGT-6: When the Apple quirk mode is active and a target is configured on
   ID 7, the firmware shall log a warning that Macintosh hosts use ID 7.
   The target is still emulated.
@@ -70,17 +77,26 @@ Conventions:
 - TGT-11: Single-initiator selection without arbitration (SCSI-1/SASI hosts
   that assert SEL directly without having asserted BSY and their own ID)
   shall be accepted the same as a normal selection.
-- TGT-12: Selection shall be latched at the moment it is seen. If the
-  initiator releases SEL before the target has asserted BSY, the target
-  shall still complete the selection.
+- TGT-12: The selection data shall be latched at the moment SEL is seen.
+  The target shall assert BSY only when, within the selection abort time
+  (200 µs) before it, SEL was still asserted and the data bus still
+  carried its ID bit (SCSI-2 5.7.16, 6.1.3.1; X3.131-1986 5.1.3); it
+  checks this immediately before BSY. A selection aborted earlier is not
+  answered, and the target returns to waiting for selection.
+  With the quirk `late-selection` (QRK-201) the target completes a latched
+  selection even when the initiator has released SEL before BSY.
   Rationale: the Philips P2000C (Xebec S1410 adapter) releases SEL after
   about 600 ns without waiting for BSY; some early Mac Plus ROMs also need it.
 - TGT-13: Before asserting BSY the target shall wait the selection delay:
-  - `SelectionDelay` = 255 (auto, default): 1 ms when the host compatibility
-    mode last determined is SCSI-1 or unknown (including the first selection
+  - `SelectionDelay` = 255 (auto, default): none; with the quirk
+    `scsi1-selection-delay` (QRK-202) 1 ms when the host compatibility mode
+    last determined is SCSI-1 or unknown (including the first selection
     after power-on or bus reset), otherwise none;
   - any other value: that many milliseconds (0 = respond immediately);
   - with the Xebec quirk: always 1 ms, regardless of `SelectionDelay`.
+
+  The check of TGT-12 follows the delay, so a host that aborts the
+  selection during the delay gets no answer.
   Rationale: SCSI-1 samplers using a 5380 need at least 1 ms; the Mac Plus
   ROM aborts selection after less than 1 ms and needs 0.
 - TGT-14: After asserting BSY the target shall wait for the initiator to
@@ -94,17 +110,23 @@ Conventions:
 - TGT-16: The target shall decode the initiator ID from the selection data:
   the data bit other than the selected target's own ID (DB0-7 on narrow
   boards, DB0-15 on the Ultra Wide board) is the initiator ID (SCSI-2
-  6.1.3); when more than one other bit is set, the highest-numbered one. When only the target's bit is set (single-initiator selection,
+  6.1.3). When only the target's bit is set (single-initiator selection,
   TGT-11), the initiator is "unidentified"; an unidentified initiator is a
-  distinct initiator identity of its own for reservations (Section 11) and
-  sense data (Section 10).
+  distinct initiator identity of its own for reservations (Section 11),
+  sense data and unit attention (Section 10) and transfer agreements
+  (Section 7), and always transfers asynchronously and 8 bits wide.
+- TGT-16a: The target shall not respond to a selection whose data bus
+  carries more than two ID bits, nor, with `EnableParity` = Yes, to a
+  selection whose data bus fails the parity check (SCSI-2 6.1.3). The
+  check uses the bus as sampled for TGT-12.
 
 ## 4. Host compatibility mode
 
 - TGT-17: The compatibility mode is per selection and global (not per
   target). It is "unknown" after power-on and after bus reset.
-- TGT-18: A selection without ATN shall set SCSI-1 mode and shall discard
-  the pending unit attention of the selected target.
+- TGT-18: A selection without ATN shall set SCSI-1 mode. With the quirk
+  `no-unit-attention` (QRK-301) it also discards the pending unit
+  attention of the selected target for that initiator.
   Rationale: unit attention breaks many SCSI-1 and SASI hosts.
 - TGT-19: A selection with ATN shall set SCSI-2 mode when `EnableSCSI2` is
   Yes, and "SCSI-2 disabled" mode when `EnableSCSI2` is No.
@@ -141,11 +163,22 @@ Conventions:
 - TGT-27: Synchronous transfers shall be used only in DATA IN and DATA OUT
   phases, and only after a successful SDTR (Section 7). COMMAND, STATUS and
   MESSAGE phases are always asynchronous and 8 bits wide.
-- TGT-28: Synchronous signal timing targets per speed class (setup before
-  REQ / REQ assertion / REQ negation): Fast-20: 11.5 / 15 / 15 ns; Fast-10:
-  25 / 30 / 30 ns; SCSI-1 synchronous (5 MB/s): 25 / 80 / 80 ns. The period
-  between REQ edges shall equal the negotiated period. ACK counting in
-  synchronous DATA IN shall detect short ACK pulses by edge.
+- TGT-28: Synchronous signal timing minimums per speed class, which follows
+  the negotiated period (data setup before REQ asserted / REQ assertion /
+  REQ negation / data held after REQ asserted):
+  - period ≥ 200 ns (SCSI-2 Table 7: deskew 45 ns, cable skew 10 ns, hold
+    45 ns, assertion and negation 90 ns): 55 / 90 / 90 / 100 ns;
+  - Fast-10, 100 to 196 ns (fast deskew 20 ns, fast cable skew 5 ns, fast
+    hold 10 ns, fast assertion 30 ns): 25 / 30 / 30 / 35 ns;
+  - Fast-20, below 100 ns: 11.5 / 15 / 15 ns, data held through the REQ
+    assertion (Fast-20 is defined after X3.131-1994).
+
+  Data held is measured from the assertion of REQ to the next data change
+  (SCSI-2 6.1.5.2). The period between REQ edges shall equal the
+  negotiated period. When a class's minimums do not fit the period at the
+  system clock, the platform floor of TGT-38 is raised to the shortest
+  period that fits them. ACK counting in synchronous DATA IN shall detect
+  short ACK pulses by edge.
 - TGT-29: All bus waits shall abort when a bus reset is detected.
 - TGT-30: If a data-out (host to target) transfer makes no progress for 5 s,
   the target shall log the CDB, phase and expected byte count and perform the
@@ -160,12 +193,14 @@ Conventions:
 - TGT-32: On bus reset the target shall immediately release all bus signals
   and abandon the current command. It shall then:
   - reset host compatibility mode to unknown and clear the selected LUN;
-  - set synchronous period/offset of every target to async (or to the forced
-    values of TGT-62 when configured) and bus width of every target to 8 bit;
-  - for every target: set its pending unit attention to SCSI BUS RESET
-    (`6/29/02`) unless POWER ON RESET (`29/01`) is still pending, clear its
-    reservation, and clear its sense data for all initiators (hard reset,
-    SCSI-2 6.2.2.1; AS/400 fixed disks: TGT-155);
+  - set the synchronous period and offset of every target with every
+    initiator to async (or to the forced values of TGT-62 when configured)
+    and the bus width to 8 bit;
+  - for every target and every initiator: set the pending unit attention
+    to POWER ON, RESET, OR BUS DEVICE RESET OCCURRED (`6/29/00`; `29/02`
+    with the quirk `reset-ascq`, QRK-302, unless `29/01` is still
+    pending); clear its reservation, and clear its sense data for all
+    initiators (hard reset, SCSI-2 6.2.2.1; AS/400 fixed disks: TGT-155);
   - reset all transfer state of the device handlers (including the CD-ROM
     reinsert behavior defined in the block/optical document);
   - ignore the bus for at least 1 ms (2 ms nominal), then accept selections
@@ -213,10 +248,10 @@ Conventions:
   | RP2350 narrow, 250 MHz (TurboMax) | 13 | 25 | 50 |
   | Ultra Wide (wide engine) | nominal (14 at 155.25 MHz) | 25 | 50 |
 
-- TGT-39: The target shall reply to every SDTR, except when the request is an
-  identical repeat (same period and offset as currently agreed and as last
-  replied) received while the target is still waiting for the initiator to
-  accept its previous SDTR reply. This prevents negotiation loops.
+- TGT-39: The target shall reply to every SDTR with an SDTR, an identical
+  repeat of the previous request included (SCSI-2 6.6.21). The target
+  never initiates SDTR (TGT-41), so the initiator's requests bound the
+  exchange.
 - TGT-40: If the initiator answers the target's SDTR reply with MESSAGE
   REJECT, the target shall revert to asynchronous transfer. If it answers
   with MESSAGE PARITY ERROR, the target shall revert to asynchronous
@@ -225,8 +260,11 @@ Conventions:
   retransmissions answered with MESSAGE PARITY ERROR the target shall stay
   asynchronous and continue with the next phase.
 - TGT-41: The target never initiates SDTR.
-- TGT-42: Agreed sync parameters shall persist across commands until the next
-  SDTR, WDTR, BUS DEVICE RESET or bus reset.
+- TGT-42: Agreed sync parameters belong to the initiator that negotiated
+  them (SCSI-2 6.6.21: an agreement between two devices). They shall
+  persist across that initiator's commands until its next SDTR or WDTR,
+  BUS DEVICE RESET or bus reset. Every other initiator transfers with its
+  own agreement, asynchronously and 8 bits wide until it negotiates.
 
 ### WDTR
 
@@ -235,13 +273,20 @@ Conventions:
   exponents: 0 = 8 bit, 1 = 16 bit. The configured maximum is `MaxBusWidth`,
   clamped to the board maximum (1 on Ultra Wide, 0 on all other boards).
   Narrow boards therefore always answer width 0.
-- TGT-44: A WDTR shall reset that target's synchronous agreement to
-  asynchronous (the initiator renegotiates SDTR afterwards).
+- TGT-44: A WDTR shall reset the synchronous agreement with that
+  initiator to asynchronous (the initiator renegotiates SDTR afterwards).
+- TGT-44a: If the initiator answers the target's WDTR reply with MESSAGE
+  REJECT, the target shall transfer 8 bits wide with that initiator. If it
+  answers with MESSAGE PARITY ERROR, the target shall go to 8-bit
+  transfers and retransmit the WDTR reply; a retransmission the initiator
+  accepts reinstates the agreement. After two retransmissions answered
+  with MESSAGE PARITY ERROR the target stays 8 bits wide and continues
+  with the next phase (SCSI-2 6.6.23).
 - TGT-45: Wide (16-bit) transfers shall be used only in DATA IN and DATA OUT.
   A DATA OUT with an odd byte count in wide mode shall capture every byte,
   including the last one.
-- TGT-46: The negotiated width shall be reset to 8 bit on bus reset and on
-  BUS DEVICE RESET (SCSI-2 6.6.23).
+- TGT-46: The negotiated width shall be reset to 8 bit for every initiator
+  on bus reset and on BUS DEVICE RESET (SCSI-2 6.6.23).
 - TGT-47: The STANDARD INQUIRY byte 7 shall advertise WBus16 (`0x20`) when
   the configured maximum width is 1 (and `0x60` for width 2, which no board
   supports).
@@ -264,26 +309,34 @@ Conventions:
 
   | Code | Message | Action |
   |---|---|---|
-  | 00h | COMMAND COMPLETE (from initiator) | Go to bus free. |
-  | 05h | INITIATOR DETECTED ERROR | Ignore, continue. |
+  | 05h | INITIATOR DETECTED ERROR | See TGT-51a. |
   | 06h | ABORT | Clear the current command's transfer state, go to bus free. No status. |
-  | 07h | MESSAGE REJECT | If the target's last message was an SDTR reply, revert to async. Otherwise ignore. |
+  | 07h | MESSAGE REJECT | If the target's last message was an SDTR reply, revert to async (TGT-40); a WDTR reply, 8 bit (TGT-44a). Otherwise ignore. |
   | 08h | NO OPERATION | Ignore. |
-  | 09h | MESSAGE PARITY ERROR | Re-send the complete last MESSAGE IN message, including multi-byte SDTR/WDTR replies (SCSI-2 6.6.13); for an SDTR reply see TGT-40. |
+  | 09h | MESSAGE PARITY ERROR | Directly after a MESSAGE IN message: re-send that complete message, including multi-byte SDTR/WDTR replies (SCSI-2 6.6.13); for an SDTR reply see TGT-40, for a WDTR reply TGT-44a. In any other position: go to bus free without status (SCSI-2 6.6.13, catastrophic error). |
   | 0Ch | BUS DEVICE RESET | See TGT-52. |
   | 0Fh | INITIATE RECOVERY | Ignore. |
   | 10h | RELEASE RECOVERY | Go to bus free. |
   | 80h-FFh | IDENTIFY | See TGT-53. |
   | 01h | Extended message | SDTR and WDTR handled (Section 7); everything else rejected. |
   | 20h-2Fh | Two-byte messages | See TGT-55. |
-  | all others | (incl. 02h SAVE DATA POINTER, 03h RESTORE POINTERS, 04h DISCONNECT, 0Ah/0Bh, 0Dh ABORT TAG, 0Eh CLEAR QUEUE, 11h-1Fh, 30h-7Fh) | MESSAGE REJECT. |
+  | all others | (incl. 00h COMMAND COMPLETE, 02h SAVE DATA POINTER, 03h RESTORE POINTERS, 04h DISCONNECT, 0Ah/0Bh, 0Dh ABORT TAG, 0Eh CLEAR QUEUE, 11h-1Fh, 30h-7Fh) | MESSAGE REJECT. 00h, 0Ah and 0Bh go only from target to initiator (SCSI-2 Table 10). |
+
+- TGT-51a: INITIATOR DETECTED ERROR (05h) received before the STATUS
+  phase of a command shall end that command with CHECK CONDITION, sense
+  ABORTED COMMAND, INITIATOR DETECTED ERROR MESSAGE RECEIVED (`B/48/00`),
+  in place of GOOD; a command that ends with CHECK CONDITION anyway keeps
+  its own sense data. The target does not retry the transfer, since it
+  does not support RESTORE POINTERS (SCSI-2 6.6.10). Received after the
+  status byte, the message is ignored.
 
 - TGT-52: BUS DEVICE RESET shall: clear the current command's transfer state
   (same device-handler reset as on bus reset), set the target's pending unit
-  attention to BUS DEVICE RESET FUNCTION OCCURRED (`29/03`) unless `29/01` is
-  still pending, clear its sense data for all initiators, clear its
-  reservation regardless of which initiator holds it, set it to
-  asynchronous transfer and 8-bit width, and go to bus free (SCSI-2 6.6.3:
+  attention for every initiator to `29/00` (TGT-86; `29/03` with the quirk
+  `reset-ascq`, QRK-302, unless `29/01` is still pending), clear its sense
+  data for all initiators, clear its reservation regardless of which
+  initiator holds it, set it to asynchronous transfer and 8-bit width with
+  every initiator, and go to bus free (SCSI-2 6.6.3:
   a hard reset of the addressed target).
 - TGT-53: IDENTIFY: the LUN is taken from bits 2-0 and overrides any LUN in
   the CDB for the rest of this selection. If reserved bits 4-3 are non-zero,
@@ -293,7 +346,8 @@ Conventions:
 - TGT-54: The LUN is reset to "not specified" at each selection and on bus
   reset.
 - TGT-55: Two-byte messages 20h-2Fh: the target shall always read the second
-  byte. 23h IGNORE WIDE RESIDUE shall be accepted silently. All other
+  byte. 23h IGNORE WIDE RESIDUE goes only from target to initiator (SCSI-2
+  Table 10) and shall be answered with MESSAGE REJECT, as all other
   two-byte messages, including the queue tag messages 20h SIMPLE, 21h HEAD OF
   QUEUE and 22h ORDERED QUEUE TAG, shall be answered with MESSAGE REJECT and
   the command executed as untagged (SCSI-2 6.6.17). Exception: with the
@@ -316,7 +370,12 @@ Conventions:
 ### MESSAGE IN
 
 - TGT-59: After the status byte the target shall send COMMAND COMPLETE (00h)
-  and go to bus free, unless a linked command applies (TGT-70).
+  and go to bus free, unless a linked command applies (TGT-70). If ATN is
+  asserted when the initiator releases ACK for COMMAND COMPLETE (or for
+  LINKED COMMAND COMPLETE), the target shall enter MESSAGE OUT before bus
+  free (or before the next COMMAND phase); MESSAGE PARITY ERROR there
+  re-sends the message (TGT-51), and the target goes to bus free only
+  after the message was acknowledged with ATN false (SCSI-2 6.6.5).
 - TGT-60: If ATN is asserted when the target is about to send a MESSAGE IN
   byte, it shall service MESSAGE OUT first and send the MESSAGE IN byte
   afterwards.
@@ -342,10 +401,12 @@ Conventions:
 
 ### CDB reception
 
-- TGT-63: The target shall read the first 6 CDB bytes. If the first byte is
-  `1Fh` (Atari ST ICD extended command prefix), the target shall discard it,
-  read one more byte, and treat the remaining bytes as the CDB (opcode is the
-  second byte received). This is unconditional.
+- TGT-63: The target shall read the first 6 CDB bytes. Operation code
+  `1Fh` is a reserved group-0 code: CHECK CONDITION `5/20/00` (SCSI-2 7.1).
+  With the quirk `icd-prefix` (QRK-801) a first byte `1Fh` is the Atari ST
+  ICD extended command prefix: the target shall discard it, read one more
+  byte, and treat the remaining bytes as the CDB (opcode is the second byte
+  received).
 - TGT-64: The CDB length shall be determined from the opcode:
 
   | Opcodes | Length |
@@ -373,8 +434,8 @@ Conventions:
 ### LUN selection
 
 - TGT-67: If no IDENTIFY was received, the LUN shall be CDB byte 1 bits 7-5,
-  except for opcodes E0h and E4h (Xebec diagnostics), which always address
-  LUN 0.
+  except for opcodes E0h and E4h under the Xebec quirk (Xebec diagnostics,
+  QRK-103), which always address LUN 0.
 - TGT-68: `MapLunsToIDs` (default No): when enabled and the LUN is non-zero,
   the command shall be redirected to the configured target whose ID equals
   the LUN, with LUN 0. If no target has that ID, the command stays on the
@@ -409,11 +470,15 @@ Conventions:
   5. INQUIRY (12h).
   6. REQUEST SENSE (03h).
   7. REPORT LUNS (A0h).
-  8. Pending unit attention (Section 10): CHECK CONDITION, UNIT ATTENTION.
-  9. LUN ≠ 0 and opcode < D0h: CHECK CONDITION `5/25/00` (LOGICAL UNIT NOT
-     SUPPORTED). Opcodes D0h-FFh reach their handlers with any LUN.
+  8. LUN ≠ 0, for every operation code: CHECK CONDITION `5/25/00`
+     (LOGICAL UNIT NOT SUPPORTED, SCSI-2 7.5.3). The pending unit
+     attention of LUN 0 stays pending. `MapLunsToIDs` (TGT-68) has
+     redirected the command before this rule.
+  9. Pending unit attention of this initiator (Section 10): CHECK
+     CONDITION, UNIT ATTENTION.
   10. RESERVE(6) 16h / RELEASE(6) 17h (Section 11).
-  11. Target reserved by another initiator: RESERVATION CONFLICT.
+  11. Target reserved by another initiator: RESERVATION CONFLICT, except
+      for PREVENT ALLOW MEDIUM REMOVAL with Prevent = 0 (TGT-94).
   12. Device-type handlers (optical, tape, network, printer, MO).
   13. The common block-device handler (all device types fall through to it).
   14. RECEIVE DIAGNOSTIC RESULTS 1Ch, SEND DIAGNOSTIC 1Dh, WRITE BUFFER 3Bh,
@@ -458,9 +523,9 @@ Conventions:
   7.2.6). Otherwise the target shall return min(allocation length, sense data
   length) bytes, where the sense data length is 8 + additional length
   (SCSI-2 8.2.14); exceptions are the quirk formats below.
-- TGT-79: If the LUN is non-zero and the previous status from this device was
-  not CHECK CONDITION, the reported sense shall be `5/25/00` with
-  information 0.
+- TGT-79: REQUEST SENSE addressed to a LUN other than 0 shall report
+  `5/25/00` with information 0, and leave the sense data of LUN 0 for that
+  initiator unchanged (SCSI-2 7.5.3).
 - TGT-80: Fixed-format sense: byte 0 `70h`; byte 2 sense key; byte 7
   additional length 10; bytes 12/13 ASC/ASCQ; other bytes 0.
 - TGT-81: For MEDIUM ERROR, HARDWARE ERROR, MISCOMPARE and ABORTED COMMAND
@@ -479,18 +544,22 @@ Conventions:
 
 ### REQUEST SENSE, Xebec quirk
 
-- TGT-84: Exactly 4 bytes. Byte 0 error code:
+- TGT-84: Exactly 4 bytes, the Xebec S1420 Request Sense Status layout
+  (Xebec 104688C 4.5.3.4). Byte 0: bit 7 address valid, set when the
+  failing command carried a logical block address; bits 5-0 the error
+  code:
 
-  | Sense | Byte 0 |
+  | Sense | Error code |
   |---|---|
   | NO SENSE | 00h |
-  | MEDIUM ERROR, ASC 02h (no seek complete) | 15h |
+  | MEDIUM ERROR, ASC 02h (no seek complete) | 02h |
   | MEDIUM ERROR, `0C/02` (write error) | 03h |
   | MEDIUM ERROR, other | 11h |
-  | ILLEGAL REQUEST, `21/00` | 14h |
-  | ILLEGAL REQUEST, `27/00` | 03h |
-  | ILLEGAL REQUEST, other | 20h |
-  | NOT READY, `04/02` | 1Ah |
+  | ILLEGAL REQUEST, `21/00` | 21h (illegal disk address) |
+  | DATA PROTECT, `27/00` | 13h (write protect error) |
+  | ILLEGAL REQUEST, `20/00` | 20h (invalid command) |
+  | ILLEGAL REQUEST, other | 22h (illegal parameter) |
+  | NOT READY, `04/02` | 0Ah (controller not initialized) |
   | NOT READY, other | 04h |
   | anything else | 11h |
 
@@ -499,29 +568,41 @@ Conventions:
 ### REQUEST SENSE, OMTI quirk
 
 - TGT-85: Length: allocation length clamped to 4..12 for sequential devices,
-  always 4 for other device types. All bytes zero, then byte 0:
+  always 4 for other device types. All bytes zero, then byte 0 (OMTI 5000
+  reference 7.5.3, sense byte 1): bit 7 AV, set when bytes 1-3 carry the
+  logical block address of the failing command; bits 5-0 the code:
   NO SENSE → 00h; UNIT ATTENTION on a tape → 10h; ILLEGAL REQUEST `21/00` →
   10h on tape, 21h otherwise; ILLEGAL REQUEST `20/00` → 20h; other ILLEGAL
-  REQUEST → 00h; NOT READY → 04h; BLANK CHECK → 10h; anything else → 11h.
+  REQUEST → 21h (illegal parameters); DATA PROTECT → 17h (write
+  protected); NOT READY → 04h; BLANK CHECK → 10h; anything else → 11h.
   Byte 1: (CDB byte 1 bits 6-5) | (LBA bits 20-16); bytes 2-3: LBA bits 15-0.
   For tapes additionally: BLANK CHECK → byte 11 = 88h; UNIT ATTENTION →
   byte 5 = 81h; ILLEGAL REQUEST `21/00` → byte 4 = 81h.
 
 ### Unit attention
 
-- TGT-86: Pending unit attention values: at power-on POWER ON RESET `29/01`
-  for every target, except an MO device under the EWSD quirk, which starts
-  with `29/00` (TGT-126); after the SD card is re-mounted and targets
-  re-initialised: PARAMETERS CHANGED `2A/00`; after bus reset: `29/02`
-  (TGT-32); after BUS DEVICE RESET: `29/03` (TGT-52). Device handlers add
-  medium-change attentions (block/optical document).
-- TGT-87: A pending unit attention shall be reported (CHECK CONDITION, sense
-  key 6 with the pending ASC/ASCQ, the pending value then cleared) on the
-  next command other than INQUIRY and REQUEST SENSE, but only when
-  `EnableUnitAttention` = Yes (default No) or the EWSD quirk is active.
-  Otherwise it is silently kept and never reported.
-  Rationale: the Mac Plus resets the bus on unit attention at boot, which
-  creates a new unit attention, endlessly.
+- TGT-86: Each target keeps one pending unit attention per initiator
+  (TGT-16; SCSI-2 7.9: the condition persists for each initiator until
+  that initiator clears it). Values, set for every initiator: at power-on
+  and after bus reset (TGT-32) and BUS DEVICE RESET (TGT-52) POWER ON,
+  RESET, OR BUS DEVICE RESET OCCURRED `29/00`, the one code SCSI-2
+  defines (with the quirk `reset-ascq`, QRK-302: `29/01`, `29/02`,
+  `29/03`; AS/400 fixed disks: TGT-154, TGT-155); after the SD card is
+  re-mounted and targets re-initialised: PARAMETERS CHANGED `2A/00`.
+  Device handlers add medium-change attentions `28/00` (block/optical
+  document).
+- TGT-87: A pending unit attention shall be reported to its initiator
+  (CHECK CONDITION, sense key 6 with the pending ASC/ASCQ, the pending
+  value then cleared for that initiator) on that initiator's next command
+  other than INQUIRY, REQUEST SENSE and REPORT LUNS (SCSI-2 7.9). With
+  the quirk `no-unit-attention` (QRK-301, `EnableUnitAttention` = No) it
+  is kept and never reported, except under the EWSD quirk (TGT-88).
+  Rationale for the quirk: the Mac Plus resets the bus on unit attention at
+  boot, which creates a new unit attention, endlessly.
+- TGT-87a: A MODE SELECT that changes a parameter shared by all initiators
+  (the block size, the tape density and buffered mode, a device page)
+  shall set the pending unit attention MODE PARAMETERS CHANGED `2A/01`
+  for every other initiator (SCSI-2 7.9 b).
 - TGT-88: With the EWSD quirk, at most one unit attention shall be reported
   per target over the whole power cycle.
 - TGT-89: The unit attention is reported once; its sense data is available
@@ -538,13 +619,16 @@ Conventions:
   reservation (TGT-93), the target becomes reserved for the requesting
   initiator, or for the third-party ID when 3rdPty is set, remembering the
   requester. Otherwise RESERVATION CONFLICT.
-- TGT-93: RELEASE: allowed when not reserved; when 3rdPty is clear and the
-  requester holds the reservation; or when 3rdPty is set, the requester made
-  the reservation and the third-party ID matches. Otherwise RESERVATION
-  CONFLICT. A successful RELEASE clears the reservation.
+- TGT-93: RELEASE always ends with GOOD. It clears the reservation when
+  3rdPty is clear and the requester holds the reservation, or when 3rdPty
+  is set, the requester made the reservation and the third-party ID
+  matches; otherwise it changes nothing (SCSI-2 9.2.11, X3.131-1986 8.2.11:
+  releasing a reservation that is not valid or held by another initiator
+  is not an error).
 - TGT-94: While reserved, commands from other initiators (except INQUIRY,
-  REQUEST SENSE, RESERVE, RELEASE and those rejected earlier in dispatch)
-  shall get RESERVATION CONFLICT status without sense data.
+  REQUEST SENSE, RESERVE, RELEASE, PREVENT ALLOW MEDIUM REMOVAL with
+  Prevent = 0, and those rejected earlier in dispatch) shall get
+  RESERVATION CONFLICT status without sense data (SCSI-2 9.2.12.1).
 
 ## 12. Generic commands
 
@@ -561,11 +645,16 @@ Conventions:
   |---|---|
   | 0 | Peripheral device type (TGT-100) |
   | 1 | `TypeModifier` (default 0), OR `80h` (RMB) for removable types |
-  | 2 | ANSI version 2; 1 when `EnableSCSI2` = No |
+  | 2 | ANSI version: 2 in SCSI-2 mode, else 1 |
   | 3 | Response data format 2 in SCSI-2 mode, else 1 (CCS) |
   | 4 | Additional length (see below) |
   | 5-6 | 0 |
-  | 7 | `18h` (Sync, Linked) OR WBus bits (TGT-47) |
+  | 7 | SCSI-2 mode: `08h` (Linked), OR `10h` (Sync) when the ID offers synchronous transfer (`MaxSyncSpeed` ≥ 5, TGT-36), OR WBus bits (TGT-47); SCSI-1 mode: 0 |
+
+  In SCSI-1 mode the version, response data format and features follow
+  SCSI-2 8.2.5.1 note 62 d). With the quirk `inquiry-scsi2-features`
+  (QRK-203) SCSI-1 mode reports byte 2 = 2 (1 when `EnableSCSI2` = No)
+  and byte 7 as in SCSI-2 mode.
   | 8-15 | Vendor (8 chars) |
   | 16-31 | Product (16 chars) |
   | 32-35 | Revision (4 chars) |
@@ -621,8 +710,14 @@ Conventions:
 
 - TGT-105: SEND DIAGNOSTIC with SelfTest (byte 1 bit 2) set: GOOD, no data.
   With SelfTest clear: receive parameter list length (bytes 3-4) bytes of
-  page data and complete with GOOD; a length larger than the data buffer
-  (64 KiB) gives CHECK CONDITION `5/24/00`.
+  page data; a length larger than the data buffer (64 KiB) gives CHECK
+  CONDITION `5/24/00` before the data phase. The target validates the
+  page before it completes (SCSI-2 8.2.15, 9.3.1.1): a page code other
+  than 00h and 40h, a translate address page with a supplied or translate
+  format other than 0, 4 or 5, or a supplied address beyond the capacity
+  ends with CHECK CONDITION `5/26/00` (INVALID FIELD IN PARAMETER LIST)
+  and stores nothing; a valid page completes with GOOD. A parameter list
+  length of 0 completes with GOOD and stores nothing.
 - TGT-106: Each target shall store, per initiator, the page sent by that
   initiator's most recent SEND DIAGNOSTIC with SelfTest clear (page code
   and parameter bytes); other commands do not change it. RECEIVE
@@ -643,12 +738,9 @@ Conventions:
     conversion uses the configured sectors per track, heads per cylinder
     and current block size. RECEIVE response: 14 bytes: byte 0 40h, byte 1
     0, bytes 2-3 000Ah, byte 4 the supplied format, byte 5 the translate
-    format, bytes 6-13 the translated address. A supplied or translate
-    format other than 0, 4 or 5, or a supplied address beyond the capacity:
-    CHECK CONDITION `5/26/00`;
-  - any other stored page code: CHECK CONDITION `5/24/00`.
-  The response shall be truncated to the allocation length. For LUN ≠ 0
-  byte 0 shall be `7Fh`.
+    format, bytes 6-13 the translated address (the page was validated by
+    TGT-105).
+  The response shall be truncated to the allocation length.
 
 ### READ BUFFER (3Ch) / WRITE BUFFER (3Bh)
 
@@ -656,17 +748,22 @@ Conventions:
   its contents after an intervening command are unspecified.
   Allocation/parameter length is CDB bytes 6-8.
 - TGT-108: READ BUFFER mode 0 (combined header and data): 4-byte header
-  `00` + 3-byte capacity (buffer size - 4), followed by buffer contents,
-  min(allocation length, buffer size) bytes in total. Mode 2 (data) with
-  buffer ID (byte 2) 0: buffer contents starting at the buffer offset
-  (bytes 3-5), min(allocation length, buffer size − offset) bytes. Mode 3
-  (descriptor): `00` + 3-byte capacity, at most 4 bytes. Other modes, a
-  non-zero buffer ID, or an offset beyond the buffer: CHECK CONDITION
-  `5/24/00`.
-- TGT-109: WRITE BUFFER mode 0 with length ≤ buffer size, or mode 2 with
-  buffer ID 0 and offset (bytes 3-5) + length ≤ buffer size: receive the
-  data into the buffer at the offset (0 for mode 0), GOOD. Other: CHECK
+  `00` + 3-byte available length (buffer size), followed by the buffer
+  contents from offset 0, min(allocation length, 4 + buffer size) bytes in
+  total (SCSI-2 8.2.12.1). Mode 2 (data) with buffer ID (byte 2) 0: buffer
+  contents starting at the buffer offset (bytes 3-5), min(allocation
+  length, buffer size − offset) bytes. Mode 3 (descriptor): `00` + 3-byte
+  buffer capacity (the buffer size) for buffer ID 0, four zero bytes for
+  any other buffer ID (SCSI-2 8.2.12.4), at most 4 bytes. Other modes, a
+  non-zero buffer ID in mode 2, or an offset beyond the buffer: CHECK
   CONDITION `5/24/00`.
+- TGT-109: WRITE BUFFER mode 0 with length ≤ buffer size + 4: receive the
+  data; the first 4 bytes are the header and the rest is stored at buffer
+  offset 0 (SCSI-2 8.2.17.1: parameter list length minus four bytes are
+  stored); GOOD. Mode 2 with buffer ID 0 and offset (bytes 3-5) + length
+  ≤ buffer size: receive the data into the buffer at the offset, GOOD.
+  Other: CHECK CONDITION `5/24/00`. A mode-0 WRITE BUFFER followed by a
+  mode-0 READ BUFFER returns the written data after the 4-byte header.
 - TGT-110: The mode field of READ BUFFER and WRITE BUFFER is CDB byte 1
   bits 2-0 (SCSI-2 8.2.12, 8.2.17).
 
@@ -674,8 +771,10 @@ Conventions:
 
 - TGT-111: Handled for any device type unless an earlier handler claimed the
   opcode:
-  - C0h (OMTI-5204 Define Flexible Disk Format): GOOD, no data.
-  - C2h (OMTI-5204 Assign Disk Parameters): receive 10 bytes, discard, GOOD.
+  - With the quirk `omti-commands` (QRK-802, member of the OMTI quirk mode):
+    C0h (OMTI-5204 Define Flexible Disk Format): GOOD, no data; C2h
+    (OMTI-5204 Assign Disk Parameters): receive 10 bytes, discard, GOOD.
+    Without it both are unknown commands (TGT-73 rule 18).
   - Xebec quirk only: 0Ch (Initialize Drive Characteristics, Xebec S1410 /
     WD100x Set Parameters): receive 8 bytes, discard, GOOD. 0Fh (Write
     Sector Buffer): receive one block (current block size) into the data
@@ -696,12 +795,13 @@ Conventions:
 In `bluescsi.ini` the quirk mode is a single value for all targets, set by
 `[SCSI] Quirks` (numeric) or by a system preset; values are exclusive (not a
 bit mask). In `spork.toml` each requirement below is a named quirk that can
-be selected on its own and per device (SCF-20 to SCF-25).
+be selected on its own and per device (SCF-20 to SCF-25). `quirks.md`
+section 1 lists each mode with its quirks (QRK-101 to QRK-108).
 
 | Value | Name |
 |---|---|
 | 0 | None |
-| 1 | Apple (default) |
+| 1 | Apple |
 | 2 | OMTI |
 | 4 | Xebec |
 | 8 | VMS |
@@ -711,7 +811,8 @@ be selected on its own and per device (SCF-20 to SCF-25).
 | 128 | AS/400 |
 
 - TGT-113: With no `System` preset and no `Quirks` key the quirk mode shall be
-  Apple.
+  None in native card mode. In compatible card mode it is Apple, as part of
+  `original-defaults` (QRK-1a, SCF-24, SCF-54).
 
 ### Apple (1)
 
@@ -756,10 +857,10 @@ be selected on its own and per device (SCF-20 to SCF-25).
 ### EWSD (32)
 
 - TGT-125: 1 ms delay after entering STATUS phase before the status byte.
-- TGT-126: Unit attention reported even when `EnableUnitAttention` = No, at
-  most once per target per power cycle (TGT-87, TGT-88). MO devices start
-  with `29/00` (POWER ON, RESET, OR BUS DEVICE RESET OCCURRED, the SCSI-2
-  code), which EWSD expects from its MO drives.
+- TGT-126: Unit attention reported also under `no-unit-attention`, at most
+  once per target per power cycle (TGT-87, TGT-88). MO devices start with
+  `29/00` (POWER ON, RESET, OR BUS DEVICE RESET OCCURRED, the SCSI-2 code)
+  also under `reset-ascq`; EWSD expects it from its MO drives.
 - TGT-127: REQUEST SENSE returns 22 bytes with additional length `0Eh`
   (TGT-82). READ CAPACITY PMI behavior is in the block/optical document.
   Rationale: Siemens EWSD switching systems.
@@ -803,11 +904,18 @@ be selected on its own and per device (SCF-20 to SCF-25).
 - TGT-134: Block descriptor (unless DBD): density, number of blocks (3
   bytes, 0 = all, except PC-9801-55 quirk), reserved, block length (3 bytes,
   current live block size; 0 for a tape in variable-block mode).
-- TGT-135: Page control: PC = 1 (changeable values) returns every page,
-  including page 00h, with all bytes after the 2-byte page header zeroed,
-  except page 03h bytes 12-13 (data bytes per sector) = `FF FF` and the
-  tape page 10h byte 8 = `01` (REW, TAP-16). PC = 0, 2 and 3 all return
-  current values.
+- TGT-135: Page control (SCSI-2 8.2.10): PC = 0 returns the current
+  values. PC = 1 (changeable values) returns every page, including page
+  00h, with all bytes after the 2-byte page header zeroed, except page 03h
+  bytes 12-13 (data bytes per sector) = `FF FF` and the tape page 10h byte
+  8 = `01` (REW, TAP-16). PC = 2 returns the default values: the values
+  at power-on, before any MODE SELECT (the configured block size, the
+  default tape density and buffered mode). PC = 3 (saved values): the
+  target implements no saved pages, so CHECK CONDITION `5/39/00` (SAVING
+  PARAMETERS NOT SUPPORTED). Every page reports PS = 0. With the quirk
+  `mode-saved-current` (QRK-402) PC = 2 and PC = 3 return the current
+  values; page 03h with PS = 1 is the quirk `original-mode-pages`
+  (QRK-52).
 - TGT-136: Pages in this order for page code 3Fh, and individually by code
   (SCSI-1 mode means TGT-20):
 
@@ -827,7 +935,7 @@ be selected on its own and per device (SCF-20 to SCF-25).
   | 10h | tape | `10 0E 00 00 00 00 00 01 00 00 18 00 00 00 00 00` (device configuration, TAP-16) |
   | 2Ah | optical | CD capabilities page (block/optical document) |
   | 30h | Apple quirk | `30 16` + `APPLE COMPUTER, INC   ` (22 chars, space padded) |
-  | 00h | not PC-9801-55 | `00 02`, then `80h` if `EnableUnitAttention` = Yes else `90h` (bit 4 = unit attention off), then the peripheral device type |
+  | 00h | not PC-9801-55 | `00 02`, then `80h`, or `90h` (bit 4 = unit attention off) with the quirk `no-unit-attention` (QRK-301), then the peripheral device type |
 
   Page 38h (CCS caching, `38 0E` + 14 zero bytes) is returned only when
   requested individually, never in 3Fh. In SCSI-1 mode pages 07h, 08h, 0Ah
@@ -848,7 +956,10 @@ be selected on its own and per device (SCF-20 to SCF-25).
 - TGT-140: Header length 4 (6-byte) or 8 (10-byte); block descriptor length
   in byte 3 (6-byte) or bytes 6-7 (10-byte). A list shorter than the header,
   or a block descriptor length beyond the received data: CHECK CONDITION
-  `5/1A/00` (PARAMETER LIST LENGTH ERROR).
+  `5/1A/00` (PARAMETER LIST LENGTH ERROR). SP (CDB byte 1 bit 0) = 1:
+  the target implements no saved pages, so CHECK CONDITION `5/24/00`
+  before the data phase (SCSI-2 8.2.8); with the quirk
+  `lenient-mode-select` (QRK-401) SP is ignored.
 - TGT-141: Tape devices: the buffered mode bits 6-4 of the device-specific
   byte and (with a block descriptor) the density code shall be stored and
   reported back by MODE SENSE (tape document).
@@ -864,15 +975,23 @@ be selected on its own and per device (SCF-20 to SCF-25).
   page length must be 16h, else `5/26/00`; on a tape in variable-block
   mode, bytes 12-13 (bytes per sector) = 0 select nothing (TGT-134); other
   values outside 64..8192: `5/26/00`; otherwise set the live block size. Page 0Eh:
-  CD audio control (block/optical document), invalid → `5/26/00`. All other
-  pages are accepted and ignored.
+  CD audio control (block/optical document), invalid → `5/26/00`.
+  Every page is checked against the page MODE SENSE reports for the
+  same host mode (SCSI-2 8.2.8): a page the target does not report, a
+  page length other than the reported one, or a field that differs from
+  its current value outside the bits the changeable values (PC = 1)
+  report ends with CHECK CONDITION `5/26/00` and changes nothing. Bit 7
+  of the page code byte (PS) is reserved in MODE SELECT and not compared.
+  With the quirk `lenient-mode-select` (QRK-401) these three checks are
+  skipped: other pages are accepted and ignored.
   With PF = 0 (CDB byte 1 bit 4) the parameters after the block descriptors
   are vendor-specific (X3.131-1986 9.11, SCSI-2 8.2.8): complete pages are
   parsed as above, and trailing bytes that do not form a complete page
   (header or body beyond the received data) are accepted and ignored. With
   PF = 1 such bytes are `5/1A/00` as above.
-- TGT-144: Block size changes are not persisted across power cycles (the SP
-  bit has no effect). The live block size persists across bus reset.
+- TGT-144: Block size changes are not persisted across power cycles; the
+  target implements no saved pages (TGT-135, TGT-140). The live block size
+  persists across bus reset.
 
 ### Page framing and MODE SENSE data in MODE SELECT
 
@@ -907,9 +1026,9 @@ This section states what the protocol keys do in the target core.
   | `MaxSyncSpeed` | <5 async only; 5-9 Fast-5; 10-19 Fast-10; ≥20 Fast-20 (TGT-37) |
   | `MaxBusWidth` | TGT-43; a value above the board maximum is clamped with a log message |
   | `EnableParity` | Check parity on COMMAND and DATA OUT bytes (TGT-147); parity is always generated (odd) on bytes sent |
-  | `EnableUnitAttention` | TGT-87, mode page 00h |
+  | `EnableUnitAttention` | No selects the quirk `no-unit-attention` (QRK-301), Yes removes it; TGT-87, mode page 00h |
   | `EnableSCSI2` | TGT-19, INQUIRY version |
-  | `EnableSelLatch` | Accepted; selection is always latched (TGT-12) |
+  | `EnableSelLatch` | Yes selects the quirk `late-selection` (QRK-201, TGT-12) |
   | `MapLunsToIDs` | TGT-68 |
   | `PhaseChangeDelay` | µs, TGT-23 |
   | `DataPhaseDelay` | µs, TGT-24 |
@@ -1013,8 +1132,12 @@ types under the AS/400 preset behave as standard (except where noted).
   LBA bytes 2-5, block count bytes 7-8; 0 means through the end of the
   image. LBA + count beyond capacity: `5/21/00`. Read-only image, ROM drive
   or CD-ROM: `7/27/00` before the data phase. The target receives one block
-  and writes it to every block of the range. Write failure: `3/0C/02`. Flag
-  bits in byte 1 are ignored.
+  and writes it to every block of the range. Write failure: `3/0C/02`.
+  Byte 1 (SCSI-2 9.2.24): LBdata (bit 1) = 1 replaces the first four
+  bytes of each block written with its logical block address, big-endian;
+  PBdata (bit 2) = 1, PBdata and LBdata both 1, or RelAdr (bit 0) = 1:
+  CHECK CONDITION `5/24/00` before the data phase (physical block data and
+  relative addressing are not supported).
 - TGT-168: SKIP READ(10) E8h and SKIP WRITE(10) EAh, on AS/400 fixed disks
   only (10-byte CDB per TGT-64; on any other target these opcodes are
   unknown commands, TGT-73 rule 18): LBA bytes 2-5, mask

@@ -93,15 +93,15 @@ their `spork.toml` equivalents (SCF-30).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `System` | string | empty | System preset (§5). Unknown name: log `Unknown System preset name <x>, using default settings`. |
-| `Quirks` | int | 1 (Apple) | Host quirks profile (§13). The Apple default serves classic Macintosh hosts, the largest user group (CFG-130). |
-| `SelectionDelay` | int ms | 255 | Delay after selection before responding. 255 = automatic: 1 ms when the host has not shown SCSI-2 behavior, otherwise 0. 0 = none. Any other value = that many ms. The XEBEC quirk always uses 1 ms. |
+| `Quirks` | int | 1 (Apple) | Host quirks profile (§13). The Apple default is part of `original-defaults` (QRK-1a) and serves classic Macintosh hosts (CFG-130). |
+| `SelectionDelay` | int ms | 255 | Delay after selection before responding. 255 = automatic: none; with the quirk `scsi1-selection-delay` (QRK-202, in `original-defaults`) 1 ms when the host has not shown SCSI-2 behavior. 0 = none. Any other value = that many ms. The XEBEC quirk always uses 1 ms (TGT-13). |
 | `MaxSyncSpeed` | int MB/s | 20 | Highest synchronous rate offered. <5: asynchronous only; <10: Fast-5 cap; <20: Fast-10 cap; ≥20: Fast-20. |
 | `PhyMode` | int | 0 | Accepted and logged, so files that set it load without error. Has no effect. |
 | `InitPreDelay` | int ms | 0 | Delay after SD mount and reclock, before SCSI initialization. |
 | `InitPostDelay` | int ms | 0 | Delay after SCSI initialization. |
-| `EnableUnitAttention` | bool | No | Report UNIT ATTENTION after reset and medium change (TGT-). |
+| `EnableUnitAttention` | bool | No | Yes reports UNIT ATTENTION after reset and medium change (TGT-87); No selects the quirk `no-unit-attention` (QRK-301), a member of `original-defaults`. |
 | `EnableSCSI2` | bool | Yes | Enable SCSI-2 features: sync/wide negotiation and SCSI-2 INQUIRY (TGT-). |
-| `EnableSelLatch` | bool | No | Latch a selection seen during a busy period (Mac Plus style hosts). |
+| `EnableSelLatch` | bool | No | Yes selects the quirk `late-selection` (QRK-201, TGT-12): complete a selection the host aborted before BSY (Mac Plus style hosts). `original-defaults` holds the quirk, so No does not remove it in compatible mode. |
 | `MapLunsToIDs` | bool | No | Map LUN n of the selected ID to SCSI ID n (Atari Mega STE style). |
 | `EnableParity` | bool | Yes | Check parity on data received from the host. |
 | `UseFATAllocSize` | bool | No | Report capacity from the contiguous FAT allocation instead of the file length (DSK-25). |
@@ -218,9 +218,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 |---|---|
 | (empty) | none |
 | `Mac` | Quirks = Apple |
-| `MacPlus` | Quirks = Apple; EnableSelLatch = Yes; EnableSCSI2 = No; SelectionDelay = 0. Debug is forced off, logging `Debug can not be enabled on the MacPlus preset.` |
+| `MacPlus` | Quirks = Apple; EnableSelLatch = Yes; EnableUnitAttention = No; EnableSCSI2 = No; SelectionDelay = 0. Debug is forced off, logging `Debug can not be enabled on the MacPlus preset.` |
 | `MPC3000` | InitPreDelay = 700 (Quirks stay Apple) |
-| `MegaSTE` | Quirks = None; MapLunsToIDs = Yes; EnableParity = No |
+| `MegaSTE` | Quirks = None; MapLunsToIDs = Yes; EnableParity = No; quirk `icd-prefix` (QRK-801) |
 | `X68000` or `X68000-SCSI` | SelectionDelay = 0; Quirks = X68000; EnableSCSI2 = No; MaxSyncSpeed = 5 |
 | `X68000-SASI` | as X68000, plus EnableParity = No |
 | `NeXT` | Quirks = None; SectorsPerTrack = 139; HeadsPerCylinder = 4 |
@@ -548,14 +548,16 @@ WiFi network (BCF-32). When the WiFi hardware starts is NET-3.
 - **CFG-130** `Quirks` shall select one host compatibility profile for all
   devices. In `spork.toml`, profiles are sets of individual quirks that can
   be combined, trimmed and set per device (SCF-20 to SCF-25). The profile's behavior is specified in TGT-, DSK-, TAP-. The
-  default is Apple (1), because classic Macintosh hosts are the most common
-  hosts and need the Apple INQUIRY identities and mode page 30h; other
-  hosts select their profile with `Quirks` or `System`.
+  default is Apple (1) in compatible card mode, as a member of
+  `original-defaults` (QRK-1a), because classic Macintosh hosts need the
+  Apple INQUIRY identities and mode page 30h; in native card mode it is
+  None (TGT-113). Other hosts select their profile with `Quirks` or
+  `System`.
 
 | Value | Name |
 |---|---|
 | 0 | None |
-| 1 | Apple (default) |
+| 1 | Apple (default in compatible mode) |
 | 2 | OMTI |
 | 4 | XEBEC |
 | 8 | VMS |

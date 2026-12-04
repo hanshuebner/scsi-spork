@@ -211,11 +211,11 @@ by one (SCF-21).
   - Original defaults: yes.
 - QRK-402: **mode-saved-current** (`quirks = ["mode-saved-current"]`).
   - Changes: MODE SENSE with PC = 2 (default values) and PC = 3 (saved
-    values) returns the current values, and page 03h reports PS = 1
-    (TGT-135, TGT-136).
+    values) returns the current values (TGT-135, DSK-90). Page 03h with
+    PS = 1 is the quirk `original-mode-pages` (QRK-52).
   - Standard: SCSI-2 8.2.10 (PC = 2 returns the default values; PC = 3
     without saved pages ends in CHECK CONDITION, SAVING PARAMETERS NOT
-    SUPPORTED), 8.3.3 (PS = 1 only for a savable page).
+    SUPPORTED).
   - Needed by: no host known; it keeps the MODE SENSE data of
     `bluescsi.ini` cards.
   - Original defaults: yes.
@@ -300,8 +300,8 @@ manual and is a device personality, not a quirk.
 
 ## 8. SASI and ACSI
 
-- QRK-801: **icd-prefix** (`quirks = ["icd-prefix"]`; on with
-  `MapLunsToIDs = Yes` and the preset `mega-ste`).
+- QRK-801: **icd-prefix** (`quirks = ["icd-prefix"]`; preset
+  `mega-ste`).
   - Changes: a first CDB byte `1Fh` is the Atari ICD extended-command
     prefix: it is discarded and the CDB follows (TGT-63, ACS-1).
   - Standard: SCSI-2 7.1, X3.131-1986 7.1 (1Fh is a reserved operation
