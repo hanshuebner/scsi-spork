@@ -447,6 +447,7 @@ pub fn start(
 /// One step of a running conversion while the bus is free (SCF-85):
 /// `Some(true)` when it ended with the configuration to apply,
 /// `Some(false)` for another step, `None` without a run.
+#[inline(never)]
 pub fn step(shared: &'static SharedCard) -> Option<bool> {
     let st = state();
     let runner = st.runner.as_mut().filter(|r| !r.finished())?;

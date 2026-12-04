@@ -161,11 +161,27 @@ fn run(line: &[u8]) -> bool {
     // A conversion's plan switches to the idle region as its stack
     // itself (SCF-90).
     if line.trim_ascii().starts_with(b"convert") {
-        return embassy_futures::block_on(command(line));
+        return convert_line(line);
     }
     on_idle_stack(Some("Console command"), || {
         embassy_futures::block_on(command(line))
     })
+}
+
+/// `:convert` on the main stack, in a frame of its own: the main stack
+/// holds the conversion's frames and no other command's.
+#[inline(never)]
+fn convert_line(line: &[u8]) -> bool {
+    match board::parse_command(line) {
+        Ok(Command::Convert { target, confirmed }) => {
+            crate::textlog::log_info!("Console: :{}", spork_log::Text(line));
+            convert(&mut Reply::new(), target, confirmed);
+            false
+        }
+        _ => on_idle_stack(Some("Console command"), || {
+            embassy_futures::block_on(command(line))
+        }),
+    }
 }
 
 async fn command(line: &[u8]) -> bool {

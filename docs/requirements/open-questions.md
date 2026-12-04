@@ -618,6 +618,36 @@ Questions raised while implementing, with the source that resolved them.
   checksum: programming writes it last (PLT-122), and the fixed region
   keeps firmware updates out of the data.
 
+- OQ-PLT-17 (platform PLT-154, PLT-153, OQ-CFG-13): the main stack's
+  room and its deepest path. Measured 2026-12-04 from the firmware built
+  with `-Zemit-stack-sizes`, over direct calls; work on the PHY's chunk
+  buffers (`on_idle_stack`, the conversion plan) counts against that
+  stack. RP2350: the static data with 140,696 bytes of code in SRAM
+  (`.ram_text`; `.data` 14,236, `.bss` 337,424, `.uninit` 1,024) leaves
+  the main stack 39,100 bytes. Its deepest path is the start-up's
+  completion of a conversion journal left on the card, 28,344 bytes
+  (`boot::run_load` 10,504, `convert::complete_at_load` 5,632, the
+  journal's rename 6,816, the card's directory walk about 1,800, the
+  start-up 2,024); a completion requested from the page takes 27,904
+  (`web::files::serve` 4,192, `web::files::convert` 4,696), the slot
+  check's reload 25,752, `:convert` from the console 24,560. 125 % of
+  28,344 is 35,430 bytes, below the 39,100; interrupts add at most a few
+  hundred bytes per nesting level. The start-up, the bus loop and each
+  web request keep frames of their own: the main task's frame is
+  24 bytes, the bus loop's 256. The RP2040 build (all code in flash)
+  leaves the main stack 76,508 bytes. TODO on the board: the
+  `Stack: … never used` lines of the log after start-up, a web
+  conversion retry and a slot reload, for both chips.
+  Open: opening a CD-ROM image (`cdroms::disc`, the cue sheet and folder
+  readers of `spork_fs::cd`) measures about 75 KB of stack over direct
+  calls: `cdroms::disc` takes 38,376 bytes of frame, the folder reader
+  15,616. On the RP2350 it runs on the 32 KiB of chunk buffers, where
+  the stack limit faults; on the RP2040 it runs on the main stack, whose
+  76,508 bytes it exceeds with the slot check's frames (about 125 KB).
+  Recommended: keep the disc's description and the cue parser's state in
+  the work area (as SCF-91 does for the conversion plan), so that opening
+  a CD needs a few KiB of stack; measure again after.
+
 ## Product decisions
 
 Decided 2026-12-01: each recommendation below is adopted. Questions whose

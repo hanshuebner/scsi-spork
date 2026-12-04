@@ -468,8 +468,8 @@ pub const PROBE_BYTES: usize = crate::RAMDISK_BYTES / 8;
 /// disk `image` serves its ID. The SD measurement borrows the first
 /// [`PROBE_BYTES`] of `image` first.
 /// Without `ramdisk` the buffer is handed back for the other uses of the
-/// region (BCF-48, WEB-25).
-#[inline(never)]
+/// region (BCF-48, WEB-25). Polled through `OutOfLine`, which keeps its
+/// frame apart from the caller's.
 pub async fn start(
     sd: SdPeripherals,
     image: &'static mut [u8],

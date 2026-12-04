@@ -111,7 +111,8 @@ pub fn card_changed() {
 }
 
 /// Runs a request; `mb[..qlen]` holds its query, `mb[qlen..qlen + len]`
-/// its body.
+/// its body. Each request runs in a function of its own (kept out of
+/// line), so the stack holds only the frame of the one that runs.
 pub fn serve(
     shared: &'static SharedCard,
     api: Api,
@@ -170,6 +171,7 @@ fn busy() -> Option<&'static str> {
 
 /// The conversion dialog's requests (WEB-145, WEB-146): the plan and its
 /// pages, the run, and the completion of a journal that stayed.
+#[inline(never)]
 fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> Done {
     if api == Api::ConvertRetry {
         return match crate::convert::try_again(shared) {
@@ -282,6 +284,7 @@ fn name_at(names: &[u8], i: u16) -> (bool, &[u8]) {
 
 /// `GET /api/files?dir=…&from=…&hidden=1` (WEB-164, WEB-165): folders
 /// first, each group sorted without regard to case, 128 per page.
+#[inline(never)]
 fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let dir = path_of(q, b"dir").unwrap_or_else(|| Path::from_slice(b"/").unwrap_or_default());
     let from = query::number(q, b"from").unwrap_or(0) as usize;
@@ -395,6 +398,7 @@ fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
 
 /// `GET /api/files/download?path=…&offset=…`: a piece of the file into
 /// the mailbox; `a` the file size, `len` the bytes (WEB-171).
+#[inline(never)]
 fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let Some(path) = path_of(q, b"path") else {
         return fail(mb, format_args!("path= names the file"));
@@ -422,6 +426,7 @@ fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
 
 /// `POST /api/rom?path=…` (WEB-166, SCF-63): starts programming the
 /// file into the ROM drive (PLT-122); the status shows the progress.
+#[inline(never)]
 fn rom(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let Some(path) = path_of(q, b"path") else {
         return fail(mb, format_args!("path= names the file"));
@@ -474,6 +479,7 @@ fn guarded(path: &[u8], mb: &mut [u8]) -> Option<Done> {
     })
 }
 
+#[inline(never)]
 fn upload_state(q: &[u8], mb: &mut [u8]) -> Done {
     let path = path_of(q, b"path").unwrap_or_default();
     match uploads().iter().flatten().find(|u| u.0 == path) {
@@ -485,6 +491,7 @@ fn upload_state(q: &[u8], mb: &mut [u8]) -> Done {
 /// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]` (WEB-170):
 /// the piece goes into `<name>.part`, reserved at its full size when the
 /// upload starts and renamed to `<name>` when complete.
+#[inline(never)]
 fn upload(
     vol: Volume,
     mut dev: SdHandle,
@@ -606,6 +613,7 @@ async fn dev_flush(
         .map_err(spork_fs::Error::Device)
 }
 
+#[inline(never)]
 fn cancel(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let path = path_of(q, b"path").unwrap_or_default();
     for slot in uploads().iter_mut() {
@@ -623,6 +631,7 @@ fn cancel(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
 
 /// `POST /api/files/rename?path=…&to=<name>` (WEB-171): references in
 /// the card configuration follow in one journaled run.
+#[inline(never)]
 fn rename(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let Some(old) = path_of(q, b"path") else {
         return fail(mb, format_args!("path= names the file"));
@@ -710,6 +719,7 @@ const DELETE_SLICE: embassy_time::Duration = embassy_time::Duration::from_millis
 /// request; the page repeats the request until `done`. The card
 /// configuration's references to what goes are removed first, through a
 /// journal of no renames.
+#[inline(never)]
 fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let Some(path) = path_of(q, b"path") else {
         return fail(mb, format_args!("path= names the file"));
@@ -814,6 +824,7 @@ fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
 }
 
 /// `POST /api/files/mkdir?path=…` (WEB-171).
+#[inline(never)]
 fn mkdir(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let Some(path) = path_of(q, b"path") else {
         return fail(mb, format_args!("path= names the folder"));

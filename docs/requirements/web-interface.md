@@ -263,7 +263,7 @@ mailbox from core 1:
 | HTTP workers (WEB-16) | four now, eight asked | two |
 | Event requests held (WEB-73) | half the workers | one |
 | Core-0/core-1 mailbox | 16 KiB | 8 KiB, inside the region of BCF-48 |
-| Main stack headroom | about 16 KiB | to be measured (OQ-WEB-13) |
+| Main stack | 39,100 bytes, deepest path 28,344 (PLT-154, OQ-PLT-17) | 76,508 bytes (OQ-WEB-13, OQ-PLT-17) |
 
 Hence:
 

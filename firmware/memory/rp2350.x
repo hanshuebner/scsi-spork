@@ -69,6 +69,28 @@ SECTIONS {
     .flash_text : ALIGN(4)
     {
         *(.text._R*4boot*)
+        /* The start-up in `main` (`startup`, polled through `OutOfLine`). */
+        *(.text._R*5spork7startup*)
+        *(.text._R*9OutOfLine*7startup*)
+        /* The bus loop's cold steps, polled through `OutOfLine`: the card
+         * slot check once a second, the reload and the ROM drive's
+         * programming step. */
+        *(.text._R*9OutOfLine*4boot*)
+        *(.text._R*9OutOfLine*8romdrive4step*)
+        /* Set-up of the PIO programs at start-up, the CSD's capacity at
+         * card start, and the PHY's reports of a failed transfer. */
+        *(.text._R*5spork3phy9configure*)
+        *(.text._R*5spork4sdio9configure*)
+        *(.text._R*10embassy_rp3pio*12load_program*)
+        *(.text._R*8spork_sd3reg11csd_sectors*)
+        *(.text._R*5spork3phy12dump_engines*)
+        *(.text._R*5spork3phy*11log_failure*)
+        /* SASI sense in the OMTI format (SAS-2, SAS-3). */
+        *(.text._R*9scsi_core5sense*7to_omti*)
+        /* Text handling of formatting, configuration and panics. */
+        *(.text._R*4core4char7methods*16escape_debug_ext*)
+        *(.text._R*4core3str*12trim_matches*)
+        *(.text._R*4core3str19slice_error_fail_rt*)
         *(.text._R*12spork_config*)
         *(.rodata.*12spork_config*)
         /* Strings of the configuration messages (`spork_config::flash!`). */
@@ -111,10 +133,15 @@ SECTIONS {
         *(.text._R*3bcf*)
         *(.text._R*5spork8cardfile*)
         /* Card conversions and ROM drive programming, a step at a time
-         * between commands; the flash writes they call stay in RAM. */
+         * between commands. */
         *(.text._R*5spork7convert*)
         *(.text._R*5spork8romdrive5start*)
         *(.text._R*5spork8romdrive4step*)
+        /* The flash driver's erase and write: they check the range, pad
+         * the data and stop core 1, with XIP on; the routine that runs
+         * while XIP is off stays in RAM (.data.ram_func). */
+        *(.text._R*10embassy_rp5flash*14blocking_erase*)
+        *(.text._R*10embassy_rp5flash*14blocking_write*)
         /* Used by the configuration and console code only. */
         *(.text._R*4core5slice5ascii*10trim_ascii*)
         *(.text._R*8heapless6string*)

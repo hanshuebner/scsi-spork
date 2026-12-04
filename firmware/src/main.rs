@@ -209,6 +209,59 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "rp2350")]
     fast_ram_init();
     stack::guard();
+    let running = OutOfLine::new(startup()).await;
+    OutOfLine::new(serve_bus(running)).await
+}
+
+/// Polls the future it wraps from a function of its own, which the
+/// compiler keeps out of the caller. The wrapped future's code then sits
+/// in a section named after it, which `memory/rp2350.x` places in flash
+/// or in RAM, and its frame is on the stack only while it is polled.
+/// For futures awaited to their end: the wrapped future is not dropped,
+/// so the caller carries no drop code for its states.
+pub(crate) struct OutOfLine<F>(core::mem::ManuallyDrop<F>);
+
+impl<F> OutOfLine<F> {
+    pub(crate) fn new(f: F) -> Self {
+        Self(core::mem::ManuallyDrop::new(f))
+    }
+}
+
+impl<F: core::future::Future> core::future::Future for OutOfLine<F> {
+    type Output = F::Output;
+
+    #[inline(never)]
+    fn poll(
+        self: core::pin::Pin<&mut Self>,
+        cx: &mut core::task::Context<'_>,
+    ) -> core::task::Poll<F::Output> {
+        // SAFETY: the wrapped future is pinned with `self` and never moved
+        // out of it.
+        unsafe { self.map_unchecked_mut(|s| &mut *s.0) }.poll(cx)
+    }
+}
+
+/// What the bus loop runs with, in a static: the main task's frame then
+/// holds no copy of it on its way from [`startup`] to [`serve_bus`].
+/// PIO 0's shared part, the radio's parts and the region's spare buffer
+/// stay owned for the firmware's lifetime.
+static RUNNING: static_cell::StaticCell<Running> = static_cell::StaticCell::new();
+
+struct Running {
+    phy: V2TargetPhy<'static>,
+    card: boot::Card,
+    targets: boot::Targets,
+    buttons: buttons::Buttons,
+    _common: pio::Common<'static, PIO0>,
+    _radio: Option<wifi::Parts>,
+    _spare: Option<&'static mut [u8]>,
+}
+
+/// Start-up: the chip, the board configuration, the PHY, the card and
+/// its targets, the web interface. Polled through [`OutOfLine`], so it
+/// runs from the flash on the RP2350 (`memory/rp2350.x`) and its frame
+/// exists only while it runs.
+async fn startup() -> &'static mut Running {
     let p = embassy_rp::init(clock_config());
     #[cfg(feature = "diag-bootsel")]
     diag::arm();
@@ -279,7 +332,7 @@ async fn main(_spawner: Spawner) {
         2 => (ResetSense::Off, Some(p.PIN_17)),
         _ => (ResetSense::Shared, Some(p.PIN_17)),
     };
-    let mut buttons = buttons::Buttons::new(button1, p.PIN_16);
+    let buttons = buttons::Buttons::new(button1, p.PIN_16);
 
     let pio::Pio {
         mut common,
@@ -331,7 +384,7 @@ async fn main(_spawner: Spawner) {
 
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
-    let (mut card, mut targets, _spare) = boot::start(
+    let (card, targets, _spare) = OutOfLine::new(boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
             pwm: p.PWM_SLICE5,
@@ -347,7 +400,7 @@ async fn main(_spawner: Spawner) {
         },
         image,
         holder == region::Use::RamDisk,
-    )
+    ))
     .await;
     // The RAM region goes to the use decided above (BCF-48, WEB-25).
     #[cfg(feature = "rp2040")]
@@ -384,7 +437,29 @@ async fn main(_spawner: Spawner) {
     web::start(p.CORE1, p.USB, p.WATCHDOG);
     #[cfg(feature = "rp2040")]
     web::start();
+    RUNNING.init(Running {
+        phy,
+        card,
+        targets,
+        buttons,
+        _common: common,
+        _radio: radio,
+        _spare,
+    })
+}
 
+/// The bus loop: work between commands, selections and the commands
+/// themselves. Polled through [`OutOfLine`], so the start-up's frame is
+/// gone while it runs; on the RP2350 it runs from RAM with the rest of
+/// the SCSI path.
+async fn serve_bus(running: &'static mut Running) -> ! {
+    let Running {
+        phy,
+        card,
+        targets,
+        buttons,
+        ..
+    } = running;
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
     let mut reset = true;
@@ -422,7 +497,7 @@ async fn main(_spawner: Spawner) {
             if let Some((button, press)) = buttons.poll(targets.buttons_on) {
                 let t = Instant::now();
                 media::eject_button(targets.targets, &targets.buttons, button, press);
-                web::publish(&card, &targets);
+                web::publish(card, targets);
                 away.done(Step::Background, t);
                 break 'work true;
             }
@@ -430,8 +505,8 @@ async fn main(_spawner: Spawner) {
             // is free, also while commands keep arriving (PLT-058).
             if Instant::now() >= next_check {
                 let t = Instant::now();
-                card.poll(&mut targets).await;
-                web::publish(&card, &targets);
+                OutOfLine::new(card.poll(targets)).await;
+                web::publish(card, targets);
                 next_check = Instant::now()
                     + if card.present() {
                         SLOT_CHECK
@@ -445,8 +520,7 @@ async fn main(_spawner: Spawner) {
             // the console are served while the bus is free (WEB-3, BCF-80);
             // a reload sets the targets up again.
             let t = Instant::now();
-            let served =
-                web::service::pending().then(|| (web::serve(&mut card, &mut targets), true));
+            let served = web::service::pending().then(|| (web::serve(card, targets), true));
             let served = served
                 .or_else(|| bcf::cmd::serve_line(phy.bus_wanted()).map(|reload| (reload, false)));
             if let Some((reload, _web_job)) = served {
@@ -460,13 +534,13 @@ async fn main(_spawner: Spawner) {
                 );
                 if reload {
                     let t = Instant::now();
-                    card.reload(&mut targets).await;
+                    OutOfLine::new(card.reload(targets)).await;
                     away.done(Step::Reload, t);
                 }
                 if reload && _web_job {
-                    web::reloaded(&card, &targets);
+                    web::reloaded(card, targets);
                 } else if !_web_job {
-                    web::publish(&card, &targets);
+                    web::publish(card, targets);
                 }
                 break 'work true;
             }
@@ -508,10 +582,10 @@ async fn main(_spawner: Spawner) {
                 let t = Instant::now();
                 if let Some(apply) = convert::step(card.shared()) {
                     if apply {
-                        card.reload(&mut targets).await;
+                        OutOfLine::new(card.reload(targets)).await;
                     }
                     web::service::card_part_changed();
-                    web::publish(&card, &targets);
+                    web::publish(card, targets);
                     away.done(Step::Background, t);
                     break 'work true;
                 }
@@ -524,13 +598,13 @@ async fn main(_spawner: Spawner) {
                     // The drive leaves the bus before its flash changes.
                     targets.drop_rom();
                 }
-                if let Some(s) = romdrive::step(card.shared()).await {
+                if let Some(s) = OutOfLine::new(romdrive::step(card.shared())).await {
                     if s.reload {
-                        card.reload(&mut targets).await;
+                        OutOfLine::new(card.reload(targets)).await;
                         bcf::cmd::rom_ended();
                     }
                     if s.publish {
-                        web::publish(&card, &targets);
+                        web::publish(card, targets);
                     }
                     away.done(Step::Background, t);
                     break 'work true;
@@ -540,7 +614,7 @@ async fn main(_spawner: Spawner) {
             // time.
             if !phy.bus_wanted() {
                 let t = Instant::now();
-                if web::service::background(&card) {
+                if web::service::background(card) {
                     away.done(Step::Background, t);
                     break 'work true;
                 }
@@ -615,7 +689,7 @@ async fn main(_spawner: Spawner) {
             continue;
         };
         spork_log::select(Some(sel.target));
-        let result = target.run(&mut phy, sel).await;
+        let result = target.run(phy, sel).await;
         away.connection_ended();
         spork_log::select(None);
         target.unit_mut().after_command(sel.target);
