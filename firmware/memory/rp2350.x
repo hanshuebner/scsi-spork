@@ -110,6 +110,11 @@ SECTIONS {
         *(.text._R*5spork3bcf*)
         *(.text._R*3bcf*)
         *(.text._R*5spork8cardfile*)
+        /* Card conversions and ROM drive programming, a step at a time
+         * between commands; the flash writes they call stay in RAM. */
+        *(.text._R*5spork7convert*)
+        *(.text._R*5spork8romdrive5start*)
+        *(.text._R*5spork8romdrive4step*)
         /* Used by the configuration and console code only. */
         *(.text._R*4core5slice5ascii*10trim_ascii*)
         *(.text._R*8heapless6string*)
