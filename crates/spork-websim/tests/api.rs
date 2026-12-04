@@ -1267,3 +1267,67 @@ fn web_168_171_rename_delete_and_folders() {
     let a = post(p, "/api/rom?path=MacOS9.img", "");
     assert!(a.json().get("error").s().contains("no ROM drive"));
 }
+
+#[test]
+fn web_171_deletion_removes_references_and_folders_at_any_depth() {
+    let s = sim("native", |_| {});
+    let p = s.addr.port();
+    // A list entry other than the current one and a LUN's image: the
+    // configuration loses them, the files go.
+    let a = post(p, "/api/files/delete?path=%2Fdiscs%2Fb.bin", "");
+    assert_eq!(a.status, 200, "{}", a.body);
+    assert_eq!(a.json().get("refs").n(), 1.0, "{}", a.body);
+    let text = get(p, "/api/config?file=spork.toml")
+        .get("text")
+        .s()
+        .to_string();
+    assert!(text.contains("images = [\"discs/a.iso\"]\n"), "{text}");
+    let a = post(p, "/api/files/delete?path=discs%2Fextra.iso", "");
+    assert_eq!(a.json().get("refs").n(), 1.0, "{}", a.body);
+    let text = get(p, "/api/config?file=spork.toml")
+        .get("text")
+        .s()
+        .to_string();
+    assert!(text.contains("[device.2.lun.1]\n"), "{text}");
+    assert!(!text.contains("extra.iso"), "{text}");
+    assert!(
+        !names(&get(p, "/api/files?dir=/&hidden=1")).contains(&"spork-convert.toml".to_string())
+    );
+    // A folder three levels deep with more entries than one request
+    // removes; the requests repeat until it is gone.
+    for d in ["old", "old/a", "old/a/b", "old/c"] {
+        let a = post(
+            p,
+            &format!("/api/files/mkdir?path={}", d.replace('/', "%2F")),
+            "",
+        );
+        assert_eq!(a.status, 200, "{d}: {}", a.body);
+    }
+    for i in 0..30 {
+        let dir = ["old", "old/a", "old/a/b", "old/c"][i % 4];
+        let path = format!("{dir}/f{i}.img").replace('/', "%2F");
+        let a = request(
+            p,
+            "POST",
+            &format!("/api/files/upload?path={path}&offset=0&size=2"),
+            b"ab",
+        );
+        assert_eq!(a.status, 200, "{}", a.body);
+    }
+    let (mut files, mut bytes, mut requests) = (0.0, 0.0, 0);
+    loop {
+        requests += 1;
+        assert!(requests < 10);
+        let a = post(p, "/api/files/delete?path=%2Fold", "");
+        assert_eq!(a.status, 200, "{}", a.body);
+        let j = a.json();
+        files += j.get("deleted").n();
+        bytes += j.get("bytes").n();
+        if j.get("done").b() {
+            break;
+        }
+    }
+    assert_eq!((files, bytes), (30.0, 60.0));
+    assert!(requests > 1);
+    assert!(!names(&get(p, "/api/files?dir=/")).contains(&"old".to_string()));
+}

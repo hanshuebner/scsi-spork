@@ -6,7 +6,9 @@ mod common;
 
 use common::check::{Geo, check};
 use common::{Card, block_on, pattern};
-use spork_fs::{Created, DirEntry, Error, File, FsType, NAME_BUF_LEN, Volume};
+use spork_fs::{
+    Created, DirEntry, Error, File, FsType, NAME_BUF_LEN, RemoveTree, TreeStep, Volume,
+};
 
 const FIXTURES: [&str; 5] = [
     "fat12-raw",
@@ -771,8 +773,52 @@ fn scenario(name: &str) -> Card {
         ))
         .unwrap();
     }
+    // A folder tree removed one entry per step (WEB-171).
+    make_tree(&mut card, "/Tree", cb);
+    remove_tree(&mut card, "/Tree");
     check(&mut card);
     card
+}
+
+/// Makes a folder with files and folders in it three levels deep:
+/// 13 files of one cluster and 4 folders below `path`.
+fn make_tree(card: &mut Card, path: &str, cb: u64) {
+    let (dir, name) = path.rsplit_once('/').unwrap();
+    let vol = mount(card);
+    let dir = if dir.is_empty() { "/" } else { dir };
+    block_on(vol.make_dir(card, dir.as_bytes(), name.as_bytes())).unwrap();
+    for i in 0..5 {
+        create(card, path, &format!("top file {i}.img"), cb).unwrap();
+    }
+    for sub in ["Sub A", "Sub B"] {
+        let vol = mount(card);
+        block_on(vol.make_dir(card, path.as_bytes(), sub.as_bytes())).unwrap();
+        let p = format!("{path}/{sub}");
+        for i in 0..3 {
+            create(card, &p, &format!("file {i}.img"), cb).unwrap();
+        }
+    }
+    let vol = mount(card);
+    let deep = format!("{path}/Sub A");
+    block_on(vol.make_dir(card, deep.as_bytes(), b"Deeper")).unwrap();
+    let deep = format!("{deep}/Deeper");
+    block_on(vol.make_dir(card, deep.as_bytes(), b"Deepest")).unwrap();
+    create(card, &format!("{deep}/Deepest"), "last.img", cb).unwrap();
+    create(card, &deep, "x.img", cb).unwrap();
+}
+
+/// Removes the folder at `path` step by step; the steps taken.
+fn remove_tree(card: &mut Card, path: &str) -> (RemoveTree<96>, usize) {
+    let vol = mount(card);
+    let mut t = RemoveTree::<96>::new(path.as_bytes()).unwrap();
+    let mut steps = 0;
+    loop {
+        steps += 1;
+        assert!(steps < 1000, "{path}: no end");
+        if block_on(t.step(&vol, card)).unwrap() == TreeStep::Done {
+            return (t, steps);
+        }
+    }
 }
 
 /// Checks the changed cards with the macOS file system checkers:
@@ -1059,4 +1105,64 @@ fn web_171_folders_are_made_and_removed() {
         assert_eq!(after.files, before.files, "{name}");
         assert!(before.free - after.free <= 1, "{name}");
     }
+}
+
+#[test]
+fn web_171_folders_are_removed_with_their_content_at_any_depth() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let cb = cluster_bytes(&mut card);
+        make_tree(&mut card, "/Tree", cb);
+        let made = check(&mut card);
+        assert_eq!(made.files, before.files + 13, "{name}");
+        let (t, steps) = remove_tree(&mut card, "/Tree");
+        assert_eq!((t.files, t.bytes, t.folders), (13, 13 * cb, 5), "{name}");
+        // One step per file, two per folder (into it, then out).
+        assert_eq!(steps, 13 + 2 * 5 - 1, "{name}");
+        assert!(t.done(), "{name}");
+        assert_eq!(lookup(&mut card, "/Tree"), Err(Error::NotFound), "{name}");
+        let after = check(&mut card);
+        assert_eq!(after.files, before.files, "{name}");
+        assert!(before.free - after.free <= 1, "{name}");
+    }
+}
+
+#[test]
+fn web_171_tree_removal_resumes_and_keeps_bounds() {
+    let mut card = Card::fixture("fat32-mbr");
+    let cb = cluster_bytes(&mut card);
+    make_tree(&mut card, "/Tree", cb);
+    // A removal broken off after some steps: a new one from the same
+    // path finishes it, as a repeated request does.
+    let vol = mount(&mut card);
+    let mut t = RemoveTree::<96>::new(b"/Tree/").unwrap();
+    for _ in 0..9 {
+        block_on(t.step(&vol, &mut card)).unwrap();
+    }
+    check(&mut card);
+    let (rest, _) = remove_tree(&mut card, "/Tree");
+    assert_eq!(t.files + rest.files, 13);
+    assert_eq!(lookup(&mut card, "/Tree"), Err(Error::NotFound));
+    check(&mut card);
+    // The root is never a tree to remove; a path longer than the buffer
+    // stops before anything is removed below it.
+    assert!(RemoveTree::<96>::new(b"/").is_none());
+    make_tree(&mut card, "/Tree", cb);
+    let vol = mount(&mut card);
+    let mut short = RemoveTree::<12>::new(b"/Tree").unwrap();
+    let mut r = Ok(TreeStep::Working);
+    for _ in 0..20 {
+        r = block_on(short.step(&vol, &mut card));
+        if r.is_err() {
+            break;
+        }
+    }
+    assert_eq!(r, Err(Error::NameTooLong));
+    check(&mut card);
+    // A file is no folder.
+    create(&mut card, "/", "plain.img", cb).unwrap();
+    let vol = mount(&mut card);
+    let mut f = RemoveTree::<96>::new(b"/plain.img").unwrap();
+    assert_eq!(block_on(f.step(&vol, &mut card)), Err(Error::NotADirectory));
 }

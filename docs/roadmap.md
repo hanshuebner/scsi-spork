@@ -330,14 +330,17 @@ lands.
      idle transfer RAM (SCF-91, OQ-CFG-13): the plan lives on the card
      as `spork-convert.new` and `spork-convert.cfg`, the run reads the
      journal per step, and the page reads the plan in pages.
+   - Deletion removes the card configuration's references to what goes
+     through a journal of no renames, and folders go at any depth, one
+     entry per step in spork-fs (`RemoveTree`), 5 ms per request with the
+     page repeating it (WEB-171). "Add LUN" writes the empty LUN table
+     (WEB-104c, SCF-70), the mapping column marks the working copy's
+     uses "after save" (WEB-165), and the picker offers "Assign by its
+     name" in compatible mode (WEB-104a).
    - Open: the ROM drive (CFG-077) is not built, so
-     `:rom` and "Program into ROM drive" name the file only; deleting a
-     file the card configuration names asks to change the configuration
-     first; folders are deleted with the files in them, one level deep;
-     transfer rates per link for OQ-WEB-21; all of it waits for tests on
-     the board; in the page, "Add LUN" writes the table with its first
-     setting, the mapping column has no "after save" marks, and the ID
-     picker has no "Assign by its name".
+     `:rom` and "Program into ROM drive" name the file only; transfer
+     rates per link for OQ-WEB-21; all of it waits for tests on the
+     board.
    - Later: firmware update, trace and initiator job control (WEB-172,
      WEB-173).
    - WiFi on the RP2040, step 1: the web interface over WiFi on the

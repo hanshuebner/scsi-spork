@@ -184,6 +184,24 @@ fn scf_70_71_lun_tables_are_kept_checked_and_logged_once_per_lun() {
 }
 
 #[test]
+fn scf_70_an_empty_lun_table_configures_its_lun() {
+    let (s, d) = parse(
+        "[device.2]\ntype = \"cdrom\"\n\n[device.2.lun.2]\n\n[ device.2.lun.5 ]\n# none yet\n\
+         [device.2.lun.1]\nvendor = \"X\"\n[device.9.lun.1]\n",
+    );
+    assert_eq!(s.devices[2].luns, 0b10_0110);
+    assert_eq!(s.devices[2].images[0], None);
+    assert_eq!(
+        texts(&d),
+        [
+            "line 9: SCSI ID 2 LUN 1 configured, not served: only LUN 0 is supported",
+            "line 4: SCSI ID 2 LUN 2 configured, not served: only LUN 0 is supported",
+            "line 6: SCSI ID 2 LUN 5 configured, not served: only LUN 0 is supported",
+        ]
+    );
+}
+
+#[test]
 fn scf_63_the_sca_table_is_read_on_a_board_without_sca() {
     let (s, d) = parse("[device.sca]\nimage = \"SCA_HD.hda\"\nvendr = \"X\"\n");
     assert!(s.devices.iter().all(|d| d.images[0].is_none()));

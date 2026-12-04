@@ -880,23 +880,30 @@ pub struct ArrayIter<'a> {
     pos: usize,
 }
 
-impl<'a> Iterator for ArrayIter<'a> {
-    type Item = (Value<'a>, usize);
-
-    fn next(&mut self) -> Option<Self::Item> {
+impl<'a> ArrayIter<'a> {
+    /// The next element with its start and end in the text.
+    pub fn next_span(&mut self) -> Option<(Value<'a>, usize, usize)> {
         let p = gap(self.text, self.pos);
         if p >= self.text.len() || self.text[p] == b']' {
             self.pos = p;
             return None;
         }
-        let (v, q) = read_value(self.text, p);
-        let q = gap(self.text, q);
+        let (v, end) = read_value(self.text, p);
+        let q = gap(self.text, end);
         self.pos = if at(self.text, q) == b',' { q + 1 } else { q };
         if q == p {
             self.pos = self.text.len();
             return None;
         }
-        Some((v, p))
+        Some((v, p, end))
+    }
+}
+
+impl<'a> Iterator for ArrayIter<'a> {
+    type Item = (Value<'a>, usize);
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_span().map(|(v, p, _)| (v, p))
     }
 }
 
@@ -909,6 +916,9 @@ pub struct Entry<'a> {
     pub pos: usize,
     /// The entry is in a table of an array of tables (`[[name]]`).
     pub array_table: bool,
+    /// Start and end of the value in the text; the canonical text keeps
+    /// the positions of the text it came from.
+    pub value_span: (usize, usize),
 }
 
 impl<'a> Document<'a> {
@@ -1175,6 +1185,7 @@ impl<'a> Iterator for Entries<'a> {
                 value,
                 pos: p,
                 array_table: self.array_table,
+                value_span: (q, end),
             });
         }
     }

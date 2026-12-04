@@ -966,9 +966,58 @@ test("web_162_web_171_rename_delete_and_folders", () => {
   assert.match(r, /id="fHint">the name implies Hard disk, ID 3</);
   assert.match(text(r), /The card configuration names it; its references follow the new name/);
   assert.doesNotMatch(page.fileDialogHtml({kind: "rename", p: "HD3.img", e: {n: "HD3.img", uses: []}}, {mode: "native"}), /fHint|names it/);
-  assert.strictEqual(page.deleteQuestion("a.iso", entries[6], null), "Delete a.iso?\n\nIt is used: ID 2 · list, 1 of 2; ID 3 LUN 1 · not served.");
+  assert.strictEqual(page.deleteQuestion("a.iso", entries[6], null), "Delete a.iso?\n\nIt is used: ID 2 · list, 1 of 2; ID 3 LUN 1 · not served.\n\nIts references in the card configuration are removed with it.");
   assert.strictEqual(page.deleteQuestion("Archive", {d: true, uses: []}, {files: 3, bytes: 3145728}), "Delete the folder Archive?\n\nIt holds 3 files, 3 MiB.");
   assert.match(text(page.fileDialogHtml({kind: "mkdir"}, {dir: "discs"})), /New folder in \/discs ?Name ?Make folder Cancel/);
+});
+
+test("web_165_after_save_marks", () => {
+  assert.deepStrictEqual([...page.tomlPaths('["a.iso", { path = \'b\\c.bin\', block-size = 2352 }, "x\\"y.iso"]')], ["a.iso", "b\\c.bin", 'x"y.iso']);
+  const saved = [["device.2", "images", '["discs/a.iso", "discs/b.iso"]', 3], ["device.3", "image", '"/HD3.img"', 5],
+    ["device.4.lun.1", "image", '"discs/b.iso"', 8], ["device.5", "image-dir", '"games"', 9]];
+  const work = [["device.2", "images", '["discs/c.iso", "discs/a.iso", "discs/b.iso"]', 3], ["device.6", "image", '"hd3.img"', 5],
+    ["device.5", "image-dir", '"games"', 9]];
+  const u = (set, p) => [...page.configUses(set, p).values()];
+  assert.deepStrictEqual(u(saved, "discs/b.iso"), ["ID 2 · list, 2 of 2", "ID 4 LUN 1 · not served"]);
+  assert.deepStrictEqual(u(saved, "HD3.img"), ["ID 3 · image"]);
+  assert.deepStrictEqual(u(saved, "games"), ["ID 5 · image directory"]);
+  const pend = (p) => ({saved: page.configUses(saved, p), work: page.configUses(work, p)});
+  // A role that changes shows in its new words; a removed use is struck
+  // through; an added one is marked.
+  const b = page.usesHtml(["ID 2 · list, 2 of 2 · open", "ID 4 LUN 1 · not served"], pend("discs/b.iso"));
+  assert.strictEqual(words(b), "<s>ID 4 LUN 1 · not served</s> removed on save ID 2 · list, 3 of 3 after save".replace(/<\/?s>/g, ""));
+  assert.match(b, /<s>ID 4 LUN 1 · not served<\/s> <span class="pill">removed on save<\/span>/);
+  const h = page.usesHtml(["ID 3 · image"], pend("HD3.img"));
+  assert.match(h, /<s>ID 3 · image<\/s>.*ID 6 · image <span class="pill">after save<\/span>/);
+  assert.strictEqual(page.usesHtml(["ID 5 · image directory"], pend("games")), '<span class="ln">ID 5 · image directory</span>');
+  assert.strictEqual(page.usesHtml([], null), '<span class="dim">–</span>');
+  // The folder list shows the marks the page computes.
+  const row = page.fileRow({n: "c.iso", s: 1, uses: []}, "discs", {mode: "native", pend});
+  assert.match(text(row), /ID 2 · list, 1 of 3 after save/);
+});
+
+test("web_104a_assign_by_its_name_in_the_picker", () => {
+  const dev = {id: 3, type: "fixed", block_size: 512, mode: "compatible"};
+  assert.strictEqual(page.assignName({p: "MacOS9.img"}, dev), "HD3-MacOS9.img");
+  assert.strictEqual(page.assignName({p: "disks/HD1_512.hda", id: 1, t: "fixed", bs: 512}, dev), "disks/HD3.hda");
+  // Already assigned to this ID, at a LUN, in native mode, in an image
+  // directory and for folders it is not offered.
+  assert.strictEqual(page.assignName({p: "HD3.img", id: 3, t: "fixed"}, dev), null);
+  assert.strictEqual(page.assignName({p: "a.img"}, dev, {lun: 1}), null);
+  assert.strictEqual(page.assignName({p: "a.img"}, Object.assign({}, dev, {mode: "native"})), null);
+  assert.strictEqual(page.assignName({p: "games/a.img"}, dev, {imageDirs: ["/games"]}), null);
+  assert.strictEqual(page.assignName({p: "disks", d: true}, dev), null);
+  const cd = {id: 10, type: "cdrom", block_size: 2048, mode: "compatible"};
+  const h = page.pickerHtml([{p: "cd/a.iso", s: 1, d: false}], cd, false, {});
+  assert.match(h, /data-pname="cd\/a\.iso" data-to="cd\/CDA-a\.iso"/);
+  assert.match(text(h), /assign by its name→ CDA-a\.iso/);
+  assert.doesNotMatch(page.pickerHtml([{p: "cd/a.iso", s: 1, d: false}], cd, false, {}, null, {lun: 2}), /data-pname/);
+});
+
+test("web_104c_add_lun_shows_the_lun_at_once", () => {
+  const d = {id: 3, luns: [2]};
+  assert.strictEqual(page.nextLun(d, [1]), 3);
+  assert.match(text(page.lunRow(d, 1, [1])), /LUN 0 ?LUN 1 · not served ?LUN 2 · not served ?Add LUN/);
 });
 
 test("web_163_blank_image_in_the_folder_shown", () => {

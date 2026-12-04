@@ -5,7 +5,9 @@
 //! table with a higher ID, else after the last device table, other new
 //! tables to the end. Removing a key removes its line with the comment
 //! lines directly above it, and the table header when no key or comment
-//! is left in the table. Every other line stays as it is. The board
+//! is left in the table, except a LUN table's. An added empty table goes
+//! where a new table goes, a LUN table after the tables of its ID with a
+//! lower LUN. Every other line stays as it is. The board
 //! configuration (BCF-12, BCF-81) and the web interface's forms edit
 //! this way.
 //!
@@ -297,6 +299,9 @@ fn device_id(name: &[u8]) -> Option<u32> {
 /// directly above its header), else after the last device table; the
 /// text's length for the end.
 fn new_table_at(text: &[u8], table: &str) -> usize {
+    if let Some((id, lun)) = lun_table(table.as_bytes()) {
+        return lun_table_at(text, id, lun);
+    }
     let Some(id) = device_id(table.as_bytes()) else {
         return text.len();
     };
@@ -319,6 +324,99 @@ fn new_table_at(text: &[u8], table: &str) -> usize {
         Some(at) if !in_device => at,
         _ => text.len(),
     }
+}
+
+/// The ID and LUN of a `device.<id>.lun.<n>` table name, LUN 1 to 7.
+fn lun_table(name: &[u8]) -> Option<(u32, u32)> {
+    let rest = name.strip_prefix(b"device.")?;
+    let dot = rest.iter().position(|&b| b == b'.')?;
+    let mut id_table = [0u8; 12];
+    let head = b"device.".len() + dot;
+    id_table.get_mut(..head)?.copy_from_slice(&name[..head]);
+    let id = device_id(&id_table[..head])?;
+    let n = rest[dot..].strip_prefix(b".lun.")?;
+    match n {
+        [d @ b'1'..=b'7'] => Some((id, u32::from(d - b'0'))),
+        _ => None,
+    }
+}
+
+/// Where a new `[device.<id>.lun.<lun>]` goes: after the last of the
+/// tables `[device.<id>]` and `[device.<id>.lun.<n>]` with a lower LUN,
+/// else where a new `[device.<id>]` would go.
+fn lun_table_at(text: &[u8], id: u32, lun: u32) -> usize {
+    let mut after: Option<usize> = None;
+    let mut in_before = false;
+    for l in lines(text) {
+        let Some(name) = header(text, l) else {
+            let p = trim_start(text, l.start, l.end);
+            if text.get(p) == Some(&b'[') && in_before {
+                in_before = false;
+                after = Some(comments_above(text, l.start));
+            }
+            continue;
+        };
+        if in_before {
+            after = Some(comments_above(text, l.start));
+        }
+        in_before =
+            device_id(name) == Some(id) || lun_table(name).is_some_and(|(i, n)| i == id && n < lun);
+    }
+    if in_before {
+        return text.len();
+    }
+    after.unwrap_or_else(|| {
+        let mut t = [0u8; 12];
+        let mut w = SliceOut {
+            buf: &mut t,
+            len: 0,
+        };
+        let _ = core::fmt::Write::write_fmt(&mut w, format_args!("device.{id}"));
+        let n = w.len;
+        new_table_at(text, core::str::from_utf8(&t[..n]).unwrap_or(""))
+    })
+}
+
+/// A writer into a fixed buffer.
+struct SliceOut<'b> {
+    buf: &'b mut [u8],
+    len: usize,
+}
+
+impl core::fmt::Write for SliceOut<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let end = self.len + s.len();
+        self.buf
+            .get_mut(self.len..end)
+            .ok_or(core::fmt::Error)?
+            .copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+/// Adds the empty table `[table]` where a new table goes (WEB-115); the
+/// text stays as it is when the table exists.
+pub fn add_table(buf: &mut [u8], len: usize, table: &str) -> Result<usize, TooLong> {
+    if table_lines(&buf[..len], table.as_bytes()).is_some() {
+        return Ok(len);
+    }
+    let at = new_table_at(&buf[..len], table);
+    if at < len {
+        let sep: &[u8] = if at > 0 && buf[at - 1] != b'\n' {
+            b"\n"
+        } else {
+            b""
+        };
+        return splice(buf, len, at, at, &[sep, b"[", table.as_bytes(), b"]\n\n"]);
+    }
+    let sep: &[u8] = match len {
+        0 => b"",
+        _ if buf[len - 1] != b'\n' => b"\n\n",
+        _ if len >= 2 && buf[len - 2] == b'\n' => b"",
+        _ => b"\n",
+    };
+    splice(buf, len, len, len, &[sep, b"[", table.as_bytes(), b"]\n"])
 }
 
 /// The start of the comment lines directly above the line at `start`
@@ -376,7 +474,8 @@ fn table_lines(text: &[u8], table: &[u8]) -> Option<(Line, bool)> {
 
 /// Removes every line of `table.key` from `buf[..len]` with the comment
 /// lines directly above each, and the header of `[table]` when no key
-/// or comment is left in it; the new length.
+/// or comment is left in it, except for a LUN table (SCF-70), which
+/// stays until it is removed as a table; the new length.
 pub fn unset(buf: &mut [u8], len: usize, table: &str, key: &str) -> usize {
     let f = find(&buf[..len], table, key);
     if f.lines[0].is_none() {
@@ -387,7 +486,9 @@ pub fn unset(buf: &mut [u8], len: usize, table: &str, key: &str) -> usize {
         let start = comments_above(&buf[..len], l.start);
         len = splice(buf, len, start, l.next, &[]).expect("shrinks");
     }
-    if let Some((h, false)) = table_lines(&buf[..len], table.as_bytes()) {
+    if let Some((h, false)) = table_lines(&buf[..len], table.as_bytes())
+        && lun_table(table.as_bytes()).is_none()
+    {
         len = splice(buf, len, h.start, h.next, &[]).expect("shrinks");
     }
     len
@@ -580,6 +681,57 @@ mod tests {
             "[system]\ndebug = true\n\n# three\n[device.3]\ntype = \"fixed\"\n\n"
         );
         assert_eq!(edit(t, |b, n| remove_table(b, n, "device.9")), t);
+    }
+
+    #[test]
+    fn web_115_add_lun_table_after_its_id() {
+        let add = |t: &str, table: &str| edit(t, |b, n| add_table(b, n, table).unwrap());
+        let t = "[device.3]\nimage = \"a.img\"\n\n[device.4]\ntype = \"cdrom\"\n";
+        assert_eq!(
+            add(t, "device.3.lun.2"),
+            "[device.3]\nimage = \"a.img\"\n\n[device.3.lun.2]\n\n[device.4]\ntype = \"cdrom\"\n"
+        );
+        // After the lower LUNs of the ID, before the higher ones.
+        let t = "[device.3]\n\n[device.3.lun.1]\nimage = \"b\"\n\n[device.3.lun.4]\n";
+        assert_eq!(
+            add(t, "device.3.lun.2"),
+            "[device.3]\n\n[device.3.lun.1]\nimage = \"b\"\n\n[device.3.lun.2]\n\n[device.3.lun.4]\n"
+        );
+        // At the end after the last table of the ID; an existing table
+        // stays as it is.
+        assert_eq!(
+            add("[device.5]\nimage = \"c\"\n", "device.5.lun.1"),
+            "[device.5]\nimage = \"c\"\n\n[device.5.lun.1]\n"
+        );
+        assert_eq!(add(t, "device.3.lun.4"), t);
+        // Without a table of the ID, where [device.<id>] would go.
+        assert_eq!(
+            add("[system]\n\n[device.6]\n", "device.2.lun.1"),
+            "[system]\n\n[device.2.lun.1]\n\n[device.6]\n"
+        );
+        // A key set in the empty table goes below its header.
+        assert_eq!(
+            set_s(
+                "[device.3.lun.1]\n\n[device.4]\n",
+                "device.3.lun.1",
+                "image",
+                "\"x\""
+            ),
+            "[device.3.lun.1]\nimage = \"x\"\n\n[device.4]\n"
+        );
+    }
+
+    #[test]
+    fn web_115_unset_keeps_empty_lun_table() {
+        let t = "[device.3.lun.1]\nimage = \"x\"\n[device.4]\nimage = \"y\"\n";
+        assert_eq!(
+            edit(t, |b, n| unset(b, n, "device.3.lun.1", "image")),
+            "[device.3.lun.1]\n[device.4]\nimage = \"y\"\n"
+        );
+        assert_eq!(
+            edit(t, |b, n| unset(b, n, "device.4", "image")),
+            "[device.3.lun.1]\nimage = \"x\"\n"
+        );
     }
 
     #[test]

@@ -115,6 +115,9 @@ pub fn apply_ops(ops: &[u8], buf: &mut [u8], len: usize) -> Result<usize, OpErro
             }
             b"unset" if !key.is_empty() => toml_edit::unset(buf, len, table, key),
             b"drop" if !table.is_empty() => toml_edit::remove_table(buf, len, table),
+            b"add" if !table.is_empty() && key.is_empty() => {
+                toml_edit::add_table(buf, len, table).map_err(|_| OpError::TooLong)?
+            }
             _ => return Err(OpError::Unknown),
         };
     }
@@ -1189,7 +1192,13 @@ mod tests {
             "[system]\n"
         );
         assert_eq!(ops("\n# only text\n"), "# only text\n");
+        // WEB-104c: "Add LUN" adds the empty table.
+        assert_eq!(
+            ops("add device.3.lun.1\n\n[device.3]\ntype = \"mo\"\n"),
+            "[device.3]\ntype = \"mo\"\n\n[device.3.lun.1]\n"
+        );
         let mut buf = [0u8; 8];
+        assert_eq!(apply_ops(b"add x y", &mut buf, 0), Err(OpError::Unknown));
         assert_eq!(apply_ops(b"frob x y", &mut buf, 0), Err(OpError::Unknown));
     }
 

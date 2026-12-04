@@ -598,8 +598,12 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             };
             // A rename or deletion can change what names assign
             // (WEB-162, WEB-171); a conversion's end applies itself.
-            let reload = done.error.is_empty()
-                && matches!(api, super::files::Api::Rename | super::files::Api::Delete);
+            // A deletion reloads when it removed references or ended.
+            let reload = match api {
+                Api::Rename => done.error.is_empty(),
+                Api::Delete => done.a & 1 != 0,
+                _ => false,
+            };
             if reload {
                 local().after_reload = Some(done);
                 return true;

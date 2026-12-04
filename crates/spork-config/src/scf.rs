@@ -974,6 +974,28 @@ impl<'a> Settings<'a> {
             }
         }
 
+        // SCF-70: a LUN table without keys configures its LUN too.
+        for (pos, id, lun) in lun_headers(doc.text()) {
+            if u32::from(id) >= u32::from(board.ids) {
+                continue;
+            }
+            let d = &mut devices[usize::from(id)];
+            if d.luns & 1 << lun != 0 {
+                continue;
+            }
+            d.luns |= 1 << lun;
+            if reported_luns[usize::from(id)] & 1 << lun == 0 {
+                reported_luns[usize::from(id)] |= 1 << lun;
+                cx.pos = pos;
+                let d = Diagnostic::LunNotServed {
+                    line: cx.line(),
+                    id,
+                    lun: u32::from(lun),
+                };
+                cx.report(d);
+            }
+        }
+
         // SCF-61: in native mode an image without `type` is a fixed disk.
         if native {
             let mut warned = 0u16;
@@ -996,6 +1018,38 @@ impl<'a> Settings<'a> {
 
         Settings { system: s, devices }
     }
+}
+
+/// The `[device.<id>.lun.<n>]` headers of a text, LUN 1 to 7, with their
+/// positions.
+fn lun_headers(text: &[u8]) -> impl Iterator<Item = (usize, u8, u8)> + '_ {
+    let mut pos = 0;
+    text.split(|&b| b == b'\n').filter_map(move |line| {
+        let at = pos;
+        pos += line.len() + 1;
+        let t = line.trim_ascii();
+        let inner = t.strip_prefix(b"[")?;
+        if inner.first() == Some(&b'[') {
+            return None;
+        }
+        let inner = inner.split(|&b| b == b']').next()?;
+        let mut segs = inner.split(|&b| b == b'.').map(<[u8]>::trim_ascii);
+        let digits = |s: &[u8]| !s.is_empty() && s.len() <= 3 && s.iter().all(u8::is_ascii_digit);
+        match (
+            segs.next(),
+            segs.next(),
+            segs.next(),
+            segs.next(),
+            segs.next(),
+        ) {
+            (Some(b"device"), Some(id), Some(b"lun"), Some(n), None) if digits(id) && digits(n) => {
+                let id = crate::ini::parse_int(id)?;
+                let n = crate::ini::parse_int(n)?;
+                ((0..16).contains(&id) && (1..8).contains(&n)).then_some((at, id as u8, n as u8))
+            }
+            _ => None,
+        }
+    })
 }
 
 fn id_scope(id: u8) -> Scope {

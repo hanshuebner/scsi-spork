@@ -155,6 +155,9 @@ pub fn completion_line(c: Completion) -> Option<String> {
 }
 
 /// Every value of `key` in a query string, decoded.
+/// Entries one deletion request removes (WEB-171).
+pub const DELETE_STEPS: usize = 16;
+
 fn all(q: &str, key: &str) -> Vec<String> {
     q.split('&')
         .filter_map(|kv| kv.split_once('='))
@@ -772,9 +775,12 @@ impl Sim {
         ))
     }
 
-    /// `POST /api/files/delete?path=…` (WEB-171): a folder with what is in
-    /// it; refused for files a target has open, the configuration files,
-    /// and files the card configuration names.
+    /// `POST /api/files/delete?path=…` (WEB-171): a file, or a folder with
+    /// everything in it, [`DELETE_STEPS`] entries per request; the page
+    /// repeats the request until `done`. The card configuration's
+    /// references to what goes are removed first, through a journal of no
+    /// renames; refused for files a target has open and the configuration
+    /// files.
     pub fn file_delete(&mut self, q: &str) -> Done {
         if let Err(e) = self.files_busy() {
             return Done::failed(&e);
@@ -789,47 +795,87 @@ impl Sim {
         if let Some(why) = self.guarded(p.as_bytes()) {
             return Done::failed(&why);
         }
-        let named = self.with_settings(|s, _| {
-            s.devices.iter().enumerate().find_map(|(id, d)| {
-                let hit = d.images.iter().flatten().any(|i| {
-                    card_files::trim(i).eq_ignore_ascii_case(card_files::trim(p.as_bytes()))
-                }) || d.img_dir.is_some_and(|i| {
-                    card_files::trim(i).eq_ignore_ascii_case(card_files::trim(p.as_bytes()))
-                });
-                hit.then_some(id)
-            })
-        });
-        if let Some(id) = named {
-            return Done::failed(&format!(
-                "the card configuration names it at ID {id}; choose another image there first"
-            ));
-        }
-        let v = self.volume_mut().expect("checked");
-        let Some(e) = v.lookup(&p).cloned() else {
+        if self.volume().expect("checked").lookup(&p).is_none() {
             return Done::failed("no such file or folder");
-        };
-        let (mut files, mut bytes) = (0u64, 0u64);
-        if e.dir {
-            let prefix = format!("{}/", card::norm(&p).to_ascii_lowercase());
-            v.entries.retain(|x| {
-                let inside = x.path.to_ascii_lowercase().starts_with(&prefix);
-                if inside && !x.dir {
-                    files += 1;
-                    bytes += x.size;
-                }
-                !inside
-            });
-            v.entries
-                .retain(|x| !x.path.eq_ignore_ascii_case(card::norm(&p)));
-        } else {
-            files = 1;
-            bytes = e.size;
-            v.remove(&p);
         }
-        self.log(&format!("Deleted {p}"));
+        let mode = self.mode;
+        let v = self.volume_mut().expect("checked");
+        let mut refs = 0;
+        if let Some(text) = card::Volume::read(v, "spork.toml").map(<[u8]>::to_vec) {
+            let mut buf = text.clone();
+            buf.resize(text.len() + 64, 0);
+            let mut scratch = vec![0u8; buf.len()];
+            let Some((len, count)) =
+                card_files::unreference_config(&mut buf, text.len(), &mut scratch, p.as_bytes())
+            else {
+                return Done::failed(
+                    "the card configuration's references to it cannot be removed; edit them first",
+                );
+            };
+            refs = count;
+            if count > 0 {
+                let config = &buf[..len];
+                let mut journal = String::new();
+                let _ = mode_convert::write_journal(
+                    &mut journal,
+                    mode,
+                    Some(spork_config::board_flash::crc32(&text)),
+                    spork_config::board_flash::crc32(config),
+                    &[],
+                );
+                let _ = Files::write(v, mode_convert::JOURNAL_NEW, journal.as_bytes());
+                let _ = Files::write(v, mode_convert::PLAN_CONFIG, config);
+                let mut r = Runner::new(0);
+                while !r.finished() {
+                    r.step(v, &mut scratch);
+                }
+                if r.step != mode_convert::Step::Done {
+                    return Done::failed(
+                        "the card configuration could not be changed; nothing was deleted",
+                    );
+                }
+            }
+        }
+        // Deepest entries first, as the firmware's removal leaves them.
+        let prefix = format!("{}/", card::norm(&p).to_ascii_lowercase());
+        let mut inside: Vec<(usize, String)> = v
+            .entries
+            .iter()
+            .filter(|x| x.path.to_ascii_lowercase().starts_with(&prefix))
+            .map(|x| (x.path.matches('/').count(), x.path.clone()))
+            .collect();
+        inside.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let (mut files, mut bytes) = (0u64, 0u64);
+        for (_, x) in inside.iter().take(DELETE_STEPS) {
+            if let Some(i) = v.entries.iter().position(|e| &e.path == x) {
+                let e = v.entries.remove(i);
+                if !e.dir {
+                    files += 1;
+                    bytes += e.size;
+                }
+            }
+        }
+        let done = inside.len() <= DELETE_STEPS;
+        if done {
+            let i = v
+                .entries
+                .iter()
+                .position(|x| x.path.eq_ignore_ascii_case(card::norm(&p)))
+                .expect("looked up");
+            let e = v.entries.remove(i);
+            if !e.dir {
+                files += 1;
+                bytes += e.size;
+            }
+            self.log(&format!("Deleted {p}"));
+        }
         self.files_changed();
-        self.reload();
-        Done::ok(format!("{{\"deleted\":{files},\"bytes\":{bytes}}}"))
+        if done || refs > 0 {
+            self.reload();
+        }
+        Done::ok(format!(
+            "{{\"deleted\":{files},\"bytes\":{bytes},\"done\":{done},\"refs\":{refs}}}"
+        ))
     }
 
     /// `POST /api/files/mkdir?path=…` (WEB-171).

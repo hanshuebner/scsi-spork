@@ -324,6 +324,40 @@ test("web_164_web_170_web_171_images_sub_tab", ["--scenario", "disks"], async (b
   assert.match((await api(base, "/api/files/delete?path=HD0_512.hda", {method: "POST"})).error, /ID 0 has it open/);
 });
 
+test("web_104c_web_165_web_171_luns_marks_and_deletion", ["--scenario", "native"], async (base) => {
+  const c = await cardModel(base);
+  // Add LUN writes the empty table; the model lists the LUN.
+  const added = await api(base, "/api/config/check", {method: "POST", body: "add device.2.lun.3\n\n" + c.text});
+  assert.deepStrictEqual([...added.model.devices.find((d) => d.id === 2).luns], [1, 3]);
+  const text = page.applySplice(c.text, added.splice);
+  assert.match(text, /\[device\.2\.lun\.1\]\nimage = "discs\/extra\.iso"\n\n\[device\.2\.lun\.3\]\n/);
+  // A use the working copy adds shows "after save" in the mapping column.
+  const ops = page.useOps(c.model, 6, 0, "discs/extra.iso", "image", false);
+  const w = await api(base, "/api/config/check", {method: "POST", body: ops.join("\n") + "\n\n" + c.text});
+  const list = await api(base, "/api/files?dir=discs&from=0");
+  const pend = (p) => ({saved: page.configUses(c.model.set, p), work: page.configUses(w.model.set, p)});
+  const h = words(page.filesHtml(Object.assign({}, list, {dir: "discs"}), {mode: "native", pend}));
+  assert.match(h, /extra\.iso read-only \S+ MiB ID 2 LUN 1 · not served ID 6 · image after save/);
+  // Deleting a folder with the images of ID 2 in it: the references go
+  // in the first request, the requests repeat until the folder is gone.
+  for (let i = 0; i < 20; i++) {
+    const j = await api(base, `/api/files/upload?path=discs/more/f${i}.img&offset=0&size=1`, {method: "POST", body: "x"});
+    assert.ok(!j.error, j.error);
+  }
+  let n = 0, files = 0, refs = 0, j;
+  do {
+    j = await api(base, "/api/files/delete?path=discs", {method: "POST"});
+    assert.ok(!j.error, j.error);
+    files += j.deleted; refs += j.refs; n++;
+  } while (!j.done);
+  assert.ok(n > 1);
+  assert.deepStrictEqual([files, refs], [23, 3]);
+  const t = (await api(base, "/api/config?file=spork.toml")).text;
+  assert.doesNotMatch(t, /discs/);
+  assert.match(t, /\[device\.2\]\ntype = "cdrom"\n\n\[device\.2\.lun\.1\]\n/);
+  assert.ok(!(await api(base, "/api/files?dir=&from=0")).entries.some((e) => e.n === "discs"));
+});
+
 (async () => {
   let failed = 0;
   for (const [name, args, f] of tests) {

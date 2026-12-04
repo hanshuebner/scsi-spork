@@ -689,8 +689,14 @@ fn rename(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     }
 }
 
+/// Card time one deletion request removes entries for (WEB-167, WEB-171).
+const DELETE_SLICE: embassy_time::Duration = embassy_time::Duration::from_millis(5);
+
 /// `POST /api/files/delete?path=…` (WEB-171): a file, or a folder with
-/// the files in it.
+/// everything in it, entries removed for at most [`DELETE_SLICE`] per
+/// request; the page repeats the request until `done`. The card
+/// configuration's references to what goes are removed first, through a
+/// journal of no renames.
 fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let Some(path) = path_of(q, b"path") else {
         return fail(mb, format_args!("path= names the file"));
@@ -700,69 +706,97 @@ fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     }
     let region = work_area();
     let half = region.len() / 2;
-    let (text, doc) = region.split_at_mut(half);
-    let named = with_settings(vol, dev, text, doc, |s, _, _| {
-        s.devices.iter().enumerate().find_map(|(id, d)| {
-            let same = |p: &[u8]| card_files::trim(p).eq_ignore_ascii_case(card_files::trim(&path));
-            (d.images.iter().flatten().any(|p| same(p)) || d.img_dir.is_some_and(same))
-                .then_some(id)
-        })
-    });
-    if let Some(id) = named {
-        return fail(
-            mb,
-            format_args!(
-                "the card configuration names it at ID {id}; choose another image there first"
-            ),
-        );
+    let (text, scratch) = region.split_at_mut(half);
+    let mut fs = CardFs::new(dev, vol);
+    let mut refs = 0u16;
+    if let Ok(Some(n)) = fs.read(mode_convert::CONFIG, text)
+        && n < text.len()
+    {
+        let old_crc = spork_config::board_flash::crc32(&text[..n]);
+        let Some((l, count)) = card_files::unreference_config(text, n, scratch, &path) else {
+            return fail(
+                mb,
+                format_args!(
+                    "the card configuration's references to it cannot be removed; edit them first"
+                ),
+            );
+        };
+        refs = count;
+        if count > 0 {
+            let mut journal = heapless::String::<256>::new();
+            let _ = mode_convert::write_journal(
+                &mut journal,
+                crate::convert::mode(),
+                Some(old_crc),
+                spork_config::board_flash::crc32(&text[..l]),
+                &[],
+            );
+            if fs
+                .write(mode_convert::JOURNAL_NEW, journal.as_bytes())
+                .is_err()
+                || fs.write(mode_convert::PLAN_CONFIG, &text[..l]).is_err()
+            {
+                return fail(mb, format_args!("writing the journal failed"));
+            }
+            let mut r = mode_convert::Runner::new(0);
+            while !r.finished() {
+                r.step(&mut fs, scratch);
+            }
+            if r.step != mode_convert::Step::Done {
+                return fail(
+                    mb,
+                    format_args!(
+                        "the card configuration could not be changed; nothing was deleted"
+                    ),
+                );
+            }
+            log_info!(
+                "Removed {} references to {} from spork.toml",
+                count,
+                mode_convert::Shown(&path)
+            );
+        }
     }
-    let mut dev = dev;
+    let mut dev = fs.into_inner();
+    let start = embassy_time::Instant::now();
     let r = block_on(async {
         let e = vol.lookup(&mut dev, &path).await.ok()??;
         if !e.attributes.is_dir() {
             vol.remove_entry(&mut dev, &e).await.ok()?;
             dev_flush(&mut dev).await.ok()?;
-            return Some((1u32, e.size));
+            return Some((1u32, e.size, true));
         }
-        // The files in the folder, then the folder.
-        let (mut files, mut bytes) = (0u32, 0u64);
-        let mut name = [0u8; spork_fs::NAME_BUF_LEN];
-        loop {
-            let d = vol.open_dir(&mut dev, &path).await.ok()?;
-            let mut it = d.iter();
-            let mut next = None;
-            while let Ok(Some(x)) = it.next(&vol, &mut dev, &mut name).await {
-                let n = &name[..x.name_len];
-                if n != b"." && n != b".." {
-                    next = Some(x);
-                    break;
-                }
-            }
-            let Some(x) = next else { break };
-            if x.attributes.is_dir() {
-                return None;
-            }
-            files += 1;
-            bytes += x.size;
-            vol.remove_entry(&mut dev, &x).await.ok()?;
+        let mut t = spork_fs::RemoveTree::<PATH_MAX>::new(&path)?;
+        while !t.done() && start.elapsed() < DELETE_SLICE {
+            t.step(&vol, &mut dev).await.ok()?;
         }
-        vol.remove_dir(&mut dev, &path).await.ok()?;
         dev_flush(&mut dev).await.ok()?;
-        Some((files, bytes))
+        Some((t.files, t.bytes, t.done()))
     });
     super::images::files_changed();
+    let reload = u64::from(refs > 0);
     match r {
-        Some((files, bytes)) => {
-            log_info!("Deleted {}", mode_convert::Shown(&path));
-            ok(
-                mb,
-                format_args!("{{\"deleted\":{files},\"bytes\":{bytes}}}"),
-            )
+        Some((files, bytes, done)) => {
+            if done {
+                log_info!("Deleted {}", mode_convert::Shown(&path));
+            }
+            Done {
+                a: reload | u64::from(done),
+                ..ok(
+                    mb,
+                    format_args!(
+                        "{{\"deleted\":{files},\"bytes\":{bytes},\"done\":{done},\"refs\":{refs}}}"
+                    ),
+                )
+            }
         }
-        None => fail(
-            mb,
-            format_args!("not deleted: a folder in it, or a card error; delete its folders first"),
-        ),
+        None => Done {
+            a: reload,
+            ..fail(
+                mb,
+                format_args!("not deleted: a card error, or a path longer than {PATH_MAX} bytes"),
+            )
+        },
     }
 }
 

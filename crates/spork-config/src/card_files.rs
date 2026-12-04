@@ -10,6 +10,7 @@ use crate::discovery::{Path, Slot, Source};
 use crate::form::json_bytes;
 use crate::mode_convert::{self, Weight};
 use crate::settings::Settings;
+use crate::toml::{Document, Value};
 
 /// Files the Images sub-tab downloads and never renames, replaces or
 /// deletes (WEB-169), in the SD root.
@@ -221,6 +222,156 @@ pub fn rename_config(text: &[u8], old: &[u8], new: &[u8], out: &mut [u8]) -> Opt
     mode_convert::replace_paths(text, &old, &new, out)
 }
 
+/// One reference [`unreference_config`] removes.
+enum Unref {
+    /// The key `key` of `[table]`, with the value's span when it covers
+    /// more than one line.
+    Key {
+        table: heapless::String<24>,
+        key: &'static str,
+        multi: Option<(usize, usize)>,
+    },
+    /// The text of one list entry with its separator.
+    Span(usize, usize),
+}
+
+/// The end of the value that starts at `p` in the raw `text`: past the
+/// closing quote of a string, else `parsed_end`, the end the parsed copy
+/// gives (decoded strings are shorter there, other values are not).
+fn raw_end(text: &[u8], p: usize, parsed_end: usize) -> usize {
+    match text.get(p) {
+        Some(b'"') => {
+            let mut i = p + 1;
+            while i < text.len() && text[i] != b'"' && text[i] != b'\n' {
+                i += if text[i] == b'\\' { 2 } else { 1 };
+            }
+            (i + 1).min(text.len())
+        }
+        Some(b'\'') => text[p + 1..]
+            .iter()
+            .position(|&b| b == b'\'')
+            .map_or(parsed_end, |i| p + i + 2),
+        _ => parsed_end,
+    }
+}
+
+/// The first reference to `path`, or to what lies below it, in the
+/// device and LUN tables of the parsed `doc` of `text`.
+fn next_reference(doc: &Document<'_>, text: &[u8], path: &[u8]) -> Option<Unref> {
+    let digits = |s: &[u8]| !s.is_empty() && s.iter().all(u8::is_ascii_digit);
+    let hit = |v: &Value<'_>| match v {
+        Value::Str(p) => within(p, path),
+        Value::Table(t) => matches!(t.get("path"), Some(Value::Str(p)) if within(p, path)),
+        _ => false,
+    };
+    for e in doc.entries() {
+        let segs = e.path.segments();
+        let (table_len, key) = match segs {
+            [b"device", id, key] if digits(id) => (2, *key),
+            [b"device", id, b"lun", n, key] if digits(id) && digits(n) => (4, *key),
+            _ => continue,
+        };
+        let key: &'static str = match key {
+            b"image" => "image",
+            b"image-dir" => "image-dir",
+            b"images" => "images",
+            _ => continue,
+        };
+        let mut table = heapless::String::<24>::new();
+        for (i, s) in segs[..table_len].iter().enumerate() {
+            if i > 0 {
+                table.push('.').ok()?;
+            }
+            table.push_str(core::str::from_utf8(s).ok()?).ok()?;
+        }
+        let (vs, ve) = e.value_span;
+        let multi = text
+            .get(vs..ve)
+            .is_some_and(|v| v.contains(&b'\n'))
+            .then_some((vs, ve));
+        let Value::Array(a) = e.value else {
+            if hit(&e.value) {
+                return Some(Unref::Key { table, key, multi });
+            }
+            continue;
+        };
+        let mut it = a.iter();
+        let mut prev_end: Option<usize> = None;
+        // The matching entry: the end of the one before it, its start.
+        let mut found: Option<(Option<usize>, usize)> = None;
+        let mut n = 0;
+        while let Some((v, start, parsed_end)) = it.next_span() {
+            if let Some((_, s)) = found {
+                // The entry and its separator up to the next entry.
+                return Some(Unref::Span(s, start));
+            }
+            let end = raw_end(text, start, parsed_end);
+            n += 1;
+            if hit(&v) {
+                found = Some((prev_end, start));
+            }
+            prev_end = Some(end);
+        }
+        match (found, prev_end) {
+            (Some(_), _) if n == 1 => return Some(Unref::Key { table, key, multi }),
+            // The last entry, with the separator before it.
+            (Some((Some(before), _)), Some(end)) => return Some(Unref::Span(before, end)),
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Removes the references to `path`, and to what lies below it, from
+/// the card configuration `buf[..len]` in place (WEB-171): `image` and
+/// `image-dir` lose their key, `images` the entry, and a list left empty
+/// its key, in `[device.<id>]` and `[device.<id>.lun.<n>]`. `scratch`,
+/// at least `len` bytes, takes the parsed copy of each pass. The new
+/// length and the number of references removed; `None` when a reference
+/// cannot be removed in place, which leaves `buf` partly edited.
+pub fn unreference_config(
+    buf: &mut [u8],
+    len: usize,
+    scratch: &mut [u8],
+    path: &[u8],
+) -> Option<(usize, u16)> {
+    let mut len = len;
+    let mut count = 0u16;
+    if trim(path).is_empty() {
+        return Some((len, 0));
+    }
+    loop {
+        let copy = scratch.get_mut(..len)?;
+        copy.copy_from_slice(&buf[..len]);
+        let doc = Document::parse(copy, |_| {});
+        let Some(edit) = next_reference(&doc, &buf[..len], path) else {
+            return Some((len, count));
+        };
+        let new_len = match edit {
+            Unref::Key { table, key, multi } => {
+                let mut l = len;
+                // A value over several lines becomes `[]` on its first
+                // line, which the key's removal takes.
+                if let Some((s, e)) = multi {
+                    buf.copy_within(e..l, s + 2);
+                    buf[s..s + 2].copy_from_slice(b"[]");
+                    l = l - (e - s) + 2;
+                }
+                crate::toml_edit::unset(buf, l, &table, key)
+            }
+            Unref::Span(s, e) => {
+                buf.copy_within(e..len, s);
+                len - (e - s)
+            }
+        };
+        if new_len >= len {
+            return None;
+        }
+        len = new_len;
+        count += 1;
+    }
+}
+
 /// Bytes a page of the plan keeps free for its end.
 const PAGE_TAIL: usize = 48;
 
@@ -410,4 +561,65 @@ pub fn joined(dir: &[u8], name: &[u8]) -> Path {
     }
     let _ = p.extend_from_slice(&name[..name.len().min(crate::discovery::PATH_MAX - p.len())]);
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unref(text: &str, path: &str) -> (String, u16) {
+        let mut buf = text.as_bytes().to_vec();
+        buf.resize(text.len() + 64, 0);
+        let mut scratch = vec![0u8; buf.len()];
+        let (n, c) = unreference_config(&mut buf, text.len(), &mut scratch, path.as_bytes())
+            .expect("removed");
+        (String::from_utf8(buf[..n].to_vec()).unwrap(), c)
+    }
+
+    #[test]
+    fn web_171_references_of_a_deleted_file_are_removed() {
+        let t = "[system]\ndebug = true\n\n\
+                 [device.1]\nimage = \"/HD1.img\" # main\ntype = \"fixed\"\n\n\
+                 [device.2]\nimages = [\"a.iso\", \"HD1.IMG\", { path = \"c.iso\", block-size = 2048 }]\n\n\
+                 [device.3]\nimages = [\"x.iso\", \"hd1.img\"]\n\n\
+                 [device.3.lun.1]\nimage = \"HD1.img\"\n";
+        let (out, n) = unref(t, "/HD1.img");
+        assert_eq!(n, 4);
+        assert_eq!(
+            out,
+            "[system]\ndebug = true\n\n\
+             [device.1]\ntype = \"fixed\"\n\n\
+             [device.2]\nimages = [\"a.iso\", { path = \"c.iso\", block-size = 2048 }]\n\n\
+             [device.3]\nimages = [\"x.iso\"]\n\n\
+             [device.3.lun.1]\n"
+        );
+        // Nothing to remove: the text stays.
+        assert_eq!(unref(&out, "other.img"), (out.clone(), 0));
+    }
+
+    #[test]
+    fn web_171_references_into_a_deleted_folder_are_removed() {
+        let t = "[device.4]\nimage-dir = \"/Games/\"\nimage = \"Games/a.iso\"\n\n\
+                 [device.5]\nimages = [\n  \"Games/x.img\",\n  { path = 'Games/b\"c.iso' },\n]\n\n\
+                 [device.6]\nimages = [\"Gamesx/y.img\", \"games/z/deep.img\", \"keep.img\"]\n\
+                 image-dir = \"Gamesx\"\n";
+        let (out, n) = unref(t, "/Games");
+        assert_eq!(n, 5);
+        assert_eq!(
+            out,
+            "\n\n[device.6]\nimages = [\"Gamesx/y.img\", \"keep.img\"]\nimage-dir = \"Gamesx\"\n"
+        );
+    }
+
+    #[test]
+    fn web_171_escaped_list_entries_are_removed_whole() {
+        let t = "[device.2]\nimages = [\"a\\u0041.img\", \"b.img\", \"c\\\\d.img\"]\n";
+        let (out, n) = unref(t, "aA.img");
+        assert_eq!(
+            (out.as_str(), n),
+            ("[device.2]\nimages = [\"b.img\", \"c\\\\d.img\"]\n", 1)
+        );
+        let (out, _) = unref(&out, "c\\d.img");
+        assert_eq!(out, "[device.2]\nimages = [\"b.img\"]\n");
+    }
 }

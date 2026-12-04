@@ -13,6 +13,8 @@
 //!   [`Volume::set_valid_size`], [`Volume::remove`]: new files with long
 //!   names, preallocated contiguously where possible, and removal
 //!   (CFG-071, CFG-101, CFG-105). Directories grow by a cluster when full.
+//! - [`RemoveTree`]: a folder removed with everything in it, one entry
+//!   per step, holding only the path of the folder it works in (WEB-171).
 //! - [`Volume::set_size`]: files grow behind their last cluster and are
 //!   cut (tape images, TAP-35).
 //! - [`CardFs`], [`FileStore`], [`RawStore`]: the adapters to image
@@ -50,6 +52,7 @@ mod io;
 mod partition;
 mod resize;
 mod tape;
+mod tree;
 mod volume;
 
 pub use adapters::{CardFs, CardHooks, FileStore, RawStore};
@@ -62,4 +65,5 @@ pub use file::{Extent, File};
 pub use free::FreeCounter;
 pub use partition::{Partition, Scheme};
 pub use tape::{CardTape, TAPE_PATH_MAX, TapeFileStore};
+pub use tree::{RemoveTree, TreeStep};
 pub use volume::{FsType, Volume};

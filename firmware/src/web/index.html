@@ -108,6 +108,7 @@ td { overflow-wrap: anywhere; }
 .lead { margin: 0 0 10px; color: var(--muted); }
 .sub2 { display: block; color: var(--muted); font-size: 12.5px; }
 .ln { display: block; padding-left: 1.2em; text-indent: -1.2em; }
+.ln .pill { text-indent: 0; }
 .pill { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
 .badge.card { border-color: var(--ok); color: var(--ok); }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
@@ -1999,7 +2000,18 @@ function fitsDevice(img, type) {
   if (img.t) return img.t === type || (type === "fixed" && img.t === "removable");
   return IMAGE_EXT[type] ? IMAGE_EXT[type].test(img.p) : !/\.(iso|cue|tap)$/i.test(img.p);
 }
-function pickerHtml(list, dev, all, used, state) {
+// "Assign by its name" (WEB-104a): in compatible mode at LUN 0, for a
+// file outside image directories whose name does not assign it to the
+// ID; the name it gets, or null.
+function assignName(i, dev, opt) {
+  const o = opt || {};
+  if (dev.mode === "native" || o.lun || i.d) return null;
+  if ((o.imageDirs || []).some((d) => normPath(dirOf(i.p)) === normPath(d))) return null;
+  if (i.id === dev.id && (!i.t || i.t === dev.type) && (!i.bs || i.bs === dev.block_size)) return null;
+  const name = i.p.split("/").pop(), to = compatName(dev.id, dev.type, dev.block_size, name);
+  return to === name ? null : joinPath(dirOf(i.p), to);
+}
+function pickerHtml(list, dev, all, used, state, opt) {
   const rows = list.filter((i) => all || fitsDevice(i, dev.type)).map((i, n) => {
     const other = used[i.p.toLowerCase()];
     const notes = [];
@@ -2007,8 +2019,10 @@ function pickerHtml(list, dev, all, used, state) {
     if (i.id != null && i.id !== dev.id) notes.push(`its name implies ID ${i.id}`);
     if (i.t && i.t !== dev.type) notes.push(`its name implies ${DEVICE_WORDS[i.t] || i.t}`);
     if (i.bs && i.bs !== dev.block_size) notes.push(`its name implies ${i.bs}-byte blocks`);
+    const to = assignName(i, dev, opt);
     const acts = i.d ? `<button class="link" data-pdir="${esc(i.p)}">use as image directory</button>`
-      : `<button class="link" data-pone="${esc(i.p)}">use</button> <button class="link" data-padd="${esc(i.p)}">add to list</button>`;
+      : `<button class="link" data-pone="${esc(i.p)}">use</button> <button class="link" data-padd="${esc(i.p)}">add to list</button>` +
+        (to ? ` <button class="link" data-pname="${esc(i.p)}" data-to="${esc(to)}" title="Renames ${esc(i.p)} to ${esc(to)}">assign by its name</button><span class="sub2 dim">→ ${esc(to.split("/").pop())}</span>` : "");
     return `<tr><td>${filePath(i.p)}${i.d ? "/" : ""}${i.ro ? ' <span class="pill">read-only</span>' : ""}${notes.length ? `<span class="sub2 warn">${esc(notes.join("; "))}</span>` : ""}</td>
       <td>${i.d ? "directory" : bytes(i.s)}</td><td>${acts}</td></tr>`;
   });
@@ -2071,7 +2085,8 @@ async function openPicker(id, lun) {
   for (const p of shown({}, sys.dirs || "").split(",").map((x) => x.trim()).filter(Boolean)) dirs.add(p);
   for (const [t, k, v] of card.model.set || []) if (k === "image-dir") dirs.add(plain(v));
   for (const [t, k, v] of card.model.set || []) if (t === "system" && k === "dirs") shown({}, v).split(",").map((x) => x.trim()).filter(Boolean).forEach((p) => dirs.add(p));
-  picker = {dev, all: false, list: [], t: lun ? `device.${id}.lun.${lun}` : "device." + id};
+  const imageDirs = (card.model.set || []).filter(([t, k]) => k === "image-dir").map(([t, k, v]) => plain(v));
+  picker = {dev, all: false, list: [], t: lun ? `device.${id}.lun.${lun}` : "device." + id, opt: {lun: lun || 0, imageDirs}};
   $("imgPicker").innerHTML = '<p class="note">Reading the card…</p>';
   let from = 0;
   try {
@@ -2092,7 +2107,7 @@ function renderPicker() {
   $("imgPicker").hidden = cardTextView || String(picker.dev.id) !== cardSub();
   const keep = $("nName") && [$("nName").value, $("nSize").value, $("nUnit").value];
   $("imgPicker").innerHTML = pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model),
-    Object.assign({}, picker.state, {create: (status && status.create) || (picker.state && picker.state.create)}));
+    Object.assign({}, picker.state, {create: (status && status.create) || (picker.state && picker.state.create)}), picker.opt);
   if (keep && $("nName")) { [$("nName").value, $("nSize").value, $("nUnit").value] = keep; $("nHint").textContent = cardMode(card) === "native" ? "" : nameHints(keep[0]); }
 }
 // Free space and creation progress while the picker is open.
@@ -2118,6 +2133,18 @@ async function createBlank(dir, st, then) {
   if (j.error) { msg.innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
   then();
 }
+// Renames a picked file so its name assigns it to the picker's ID
+// (WEB-104a), as a rename of WEB-171.
+async function assignByName(p, to) {
+  const id = picker.dev.id, name = to.split("/").pop();
+  if (!confirm(`Rename ${p} to ${to}? The name then assigns it to ID ${id}.`)) return;
+  const named = [...configUses(cardSaved ? cardSaved.model.set : [], p).keys()].length > 0;
+  if (named && (cardDirty() || ramCount())) { alert("The card configuration names this file: save or discard the SD card tab's changes first."); return; }
+  const j = await filePost("/api/files/rename", `path=${qp(p)}&to=${qp(name)}`);
+  if (j.error) { alert(j.error); return; }
+  picker = null; renderPicker();
+  if (!cardDirty()) loadConfig();
+}
 function pickerEvents() {
   $("imgPicker").addEventListener("click", (e) => {
     const d = e.target.dataset, t = picker && picker.t;
@@ -2125,6 +2152,7 @@ function pickerEvents() {
     if (e.target.id === "nCreate") createBlank("", picker.state, pickerState);
     if (e.target.id === "bCancel") api("/api/images/cancel", {method: "POST"}).then(pickerState).catch(fail);
     if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image-dir`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
+    if (d.pname) assignByName(d.pname, d.to);
     if (d.pdir) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image`); cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
     if (d.padd) {
       const m = scopeModel(card.model, t, [], "");
@@ -2295,6 +2323,55 @@ function transferText(t, now) {
   return `${name}: ${bytes(t.received)} of ${bytes(t.size)} (${pct} %) <progress max="100" value="${pct}"></progress>` +
     (rate > 0 ? ` ${bytes(Math.round(rate))}/s` : "") + (left != null ? ` · ${leftText(left)} left` : "");
 }
+// The paths of a TOML value: a string, or the strings of an array (an
+// inline table's only string is its path, SCF-61).
+function tomlPaths(v) {
+  const out = [];
+  for (const m of String(v || "").matchAll(/"((?:[^"\\]|\\.)*)"|'([^']*)'/g)) {
+    if (m[2] != null) out.push(m[2]);
+    else { try { out.push(JSON.parse(`"${m[1]}"`)); } catch (e) { out.push(m[1]); } }
+  }
+  return out;
+}
+const normPath = (p) => String(p || "").replace(/^\/+|\/+$/g, "").toLowerCase();
+// The uses of path `p` that the configuration keys of `set` give, as the
+// mapping column words them (WEB-165): a Map from ID, LUN and role to
+// the words.
+function configUses(set, p) {
+  const want = normPath(p), out = new Map(), tables = {};
+  for (const [t, k, v] of set || []) {
+    const m = /^device\.(\d+)(?:\.lun\.(\d+))?$/.exec(t);
+    if (!m || !["image", "images", "image-dir"].includes(k)) continue;
+    (tables[t] = tables[t] || {id: +m[1], lun: +(m[2] || 0)})[k] = v;
+  }
+  for (const d of Object.values(tables)) {
+    const same = (x) => normPath(x) === want;
+    if (d.lun) {
+      if ([d.image, d["image-dir"]].some((v) => v != null && tomlPaths(v).some(same))) out.set(`${d.id}/${d.lun}`, `ID ${d.id} LUN ${d.lun} · not served`);
+      continue;
+    }
+    if (d["image-dir"] != null && tomlPaths(d["image-dir"]).some(same)) { out.set(`${d.id}/0`, `ID ${d.id} · image directory`); continue; }
+    const list = d.images != null ? tomlPaths(d.images) : d.image != null ? tomlPaths(d.image) : [];
+    const i = list.findIndex(same);
+    if (i >= 0) out.set(`${d.id}/0`, list.length === 1 ? `ID ${d.id} · image` : `ID ${d.id} · list, ${i + 1} of ${list.length}`);
+  }
+  return out;
+}
+// The mapping column of a file (WEB-165): the uses the firmware reports
+// for the saved configuration, and with `pend` ({saved, work} from
+// configUses) those the working copy adds marked "after save", those it
+// removes struck through, and a changed role in its new words.
+function usesHtml(uses, pend) {
+  const gone = new Set(), moved = new Set(), out = [];
+  if (pend) for (const [k, t] of pend.saved) (pend.work.has(k) ? (pend.work.get(k) !== t ? moved : null) : gone)?.add(t);
+  for (const u of uses) {
+    const base = u.replace(/ · open$/, "");
+    if (moved.has(base)) continue;
+    out.push(gone.has(base) ? `<s>${esc(u)}</s> <span class="pill">removed on save</span>` : esc(u));
+  }
+  if (pend) for (const [k, t] of pend.work) if (pend.saved.get(k) !== t) out.push(`${esc(t)} <span class="pill">after save</span>`);
+  return out.length ? lines(out) : '<span class="dim">–</span>';
+}
 // One row of the folder list (WEB-164 to WEB-171).
 function fileRow(e, dir, o) {
   const p = joinPath(dir, e.n), dp = ` data-p="${esc(p)}"`;
@@ -2310,7 +2387,7 @@ function fileRow(e, dir, o) {
   else if (e.d) acts = [b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : ""];
   else acts = [dl, b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : b("renameid", "Rename for ID…"),
     native && /\.rom$/i.test(e.n) ? b("rom", "Program into ROM drive") : ""];
-  const uses = (e.uses || []).length ? lines(e.uses.map(esc)) : '<span class="dim">–</span>';
+  const uses = usesHtml(e.uses || [], o.pend ? o.pend(p) : null);
   return `<tr><td data-l="Name">${name}${pills}</td><td data-l="Size">${e.d ? '<span class="dim">folder</span>' : bytes(e.s)}</td>` +
     `<td data-l="Used by">${uses}</td><td data-l=""><span class="acts">${acts.filter(Boolean).join("")}</span></td></tr>`;
 }
@@ -2387,6 +2464,7 @@ function useOps(model, id, lun, p, how, dir) {
 function deleteQuestion(p, e, stats) {
   const out = [`Delete ${e.d ? "the folder " : ""}${p}?`];
   if (e.uses && e.uses.length) out.push("It is used: " + e.uses.join("; ") + ".");
+  if ((e.uses || []).some((u) => !/by its name/.test(u))) out.push("Its references in the card configuration are removed with it.");
   if (stats) out.push(stats.files ? `It holds ${plural(stats.files, "file")}, ${bytes(stats.bytes)}.` : "It is empty.");
   return out.join("\n\n");
 }
@@ -2455,6 +2533,7 @@ async function loadConfig() {
     c.text = text; c.rev = j.rev; c.max = j.max_bytes; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
     c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
     card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true; cSecrets = {}; cEditing = {};
+    for (const k of Object.keys(cLunsAdded)) delete cLunsAdded[k];
     renderCard();
   } catch (e) { fail(); }
 }
@@ -2777,23 +2856,24 @@ function cardEvents() {
     if (hasCard()) loadConfig();
   };
 }
-// LUNs added in the page per ID, shown until their table has a key (WEB-104c).
+// "Add LUN" writes the empty LUN table into the working copy (WEB-104c);
+// the LUN shows from the click on, before the check returns the model.
 let cardLun = 0;
 const cLunsAdded = {};
 function addLun(id) {
   const d = card && card.model.devices.find((x) => x.id === id);
-  if (!d) return;
+  if (!d || card.readonly) return;
   const n = nextLun(d, cLunsAdded[id]);
   if (n == null) return;
   (cLunsAdded[id] = cLunsAdded[id] || []).push(n);
+  cardEdit(`add device.${id}.lun.${n}`);
   location.hash = `#card/${id}/lun/${n}`;
 }
 function dropLun(v) {
   const [id, n] = v.split("/").map(Number);
-  const d = card && card.model.devices.find((x) => x.id === id);
   if (!confirm(`Remove LUN ${n} of ID ${id} with its settings?`)) return;
   if (cLunsAdded[id]) cLunsAdded[id] = cLunsAdded[id].filter((x) => x !== n);
-  if (d && (d.luns || []).includes(n)) cardEdit(`drop device.${id}.lun.${n}`);
+  cardEdit(`drop device.${id}.lun.${n}`);
   location.hash = `#card/${id}`;
 }
 
@@ -2901,7 +2981,9 @@ function renderFiles() {
   const el = $("cFiles");
   if (el.hidden) return;
   const dlg = $("fDlg");
-  el.innerHTML = filesHtml(files, {mode: cardMode(card), base, msg: files.msg});
+  // Uses the working copy changes, marked until Save (WEB-165).
+  const pend = cardDirty() ? (p) => ({saved: configUses(cardSaved.model.set, p), work: configUses(card.model.set, p)}) : null;
+  el.innerHTML = filesHtml(files, {mode: cardMode(card), base, msg: files.msg, pend});
   if (dlg) $("fDlg").replaceWith(dlg);
   renderXfers();
 }
@@ -2954,9 +3036,13 @@ async function fileAction(a, p) {
     openDialog({kind: a, p, e, id: m && m[2] ? ID_CHARS.indexOf(m[2].toUpperCase()) : 0, type: m ? PREFIX_TYPE[m[1].toUpperCase()] : typeFor(e.n, false)});
   }
   if (a === "delete") {
+    if (namedByConfig(e, p) && (cardDirty() || ramCount())) {
+      fileDone({error: `The card configuration names ${e.d ? "files in this folder" : "this file"}: save or discard the SD card tab's changes first.`});
+      return;
+    }
     const stats = e.d ? await folderStats(p) : null;
     if (!confirm(deleteQuestion(p, e, stats))) return;
-    fileDone(await filePost("/api/files/delete", "path=" + qp(p)), `Deleted ${p}.`);
+    fileDone(await deleteSteps(p, (n) => fileMsg(`<p class="dim">Deleting ${esc(p)}: ${plural(n, "file")} so far…</p>`)), `Deleted ${p}.`);
   }
   if (a === "again") { files.again = p.replace(/\.part$/i, ""); $("fAgain").click(); }
   if (a === "rom") {
@@ -2965,9 +3051,30 @@ async function fileAction(a, p) {
     fileMsg(j.error ? `<p class="bad">${esc(j.error)}</p>` : `<p class="ok">${esc(p)} is programmed into the ROM drive.</p>`);
   }
 }
+// The card configuration names the file or folder, or a file in the
+// folder `p` (WEB-171).
+function namedByConfig(e, p) {
+  if ((e.uses || []).some((u) => !/by its name/.test(u))) return true;
+  const under = normPath(p) + "/";
+  return !!e.d && !!cardSaved && (cardSaved.model.set || []).some(([t, k, v]) => /^device\./.test(t) &&
+    ["image", "images", "image-dir"].includes(k) && tomlPaths(v).some((x) => normPath(x).startsWith(under)));
+}
+// A deletion in steps (WEB-171): the request repeats until the firmware
+// reports the file or folder gone; `progress` gets the files removed.
+async function deleteSteps(p, progress) {
+  let files = 0, bytes = 0;
+  for (let n = 0; n < 100000; n++) {
+    const j = await filePost("/api/files/delete", "path=" + qp(p));
+    if (j.error) return files ? {error: `${j.error} (${plural(files, "file")} were deleted)`} : j;
+    files += j.deleted || 0; bytes += j.bytes || 0;
+    if (j.done !== false) return {files, bytes};
+    if (progress) progress(files);
+  }
+  return {error: "the deletion did not end"};
+}
 async function renameFile(p, e, to) {
   if (!to) return;
-  if ((e.uses || []).some((u) => !/by its name/.test(u)) && (cardDirty() || ramCount())) {
+  if (namedByConfig(e, p) && (cardDirty() || ramCount())) {
     fileDone({error: "The card configuration names this file: save or discard the SD card tab's changes first."});
     return;
   }
@@ -3150,7 +3257,8 @@ if (typeof module === "object" && module.exports) {
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
-    sortEntries, transferText, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml};
+    sortEntries, transferText, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
+    tomlPaths, configUses, usesHtml, assignName};
 } else {
   paletteChoice();
   start();
