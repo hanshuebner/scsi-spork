@@ -471,13 +471,24 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - Reopens after SD reinsertion shall append.
   - The log shall not be written in RAW mode (CFG-111) or when no card is
     present.
-- **PLT-073** Log flushing in target mode:
-  - New log data shall be written to `log.txt` only during the STATUS
-    phase, so SD latency doesn't stall data transfers. At most once per
-    second with debug off; on every STATUS phase with debug on.
-  - With debug on, the firmware shall also flush every 2 s while no SCSI
-    command arrives.
+- **PLT-073** Writing the log to `log.txt` in target mode:
+  - Pending log lines shall be written while the bus is free, in the
+    steps of PLT-073a. Writing starts once lines have been pending for
+    1 s, or once no command has arrived for 2 s, with debug on and off
+    alike, and goes on step by step until the file holds every line.
+  - The size in the directory entry shall be updated when the file
+    needs another cluster and after 2 s without a command.
+  - At start-up, before the targets answer, and before a board
+    configuration reset restarts the board, all pending lines shall be
+    written at once.
   - In initiator mode it shall flush at most once per second.
+- **PLT-073a** Logging shall add no time to any phase of a command. One
+  step of writing the log either writes one 512-byte sector of log text,
+  records the file size in the directory entry, or links the next
+  cluster to the file (its FAT or allocation bitmap sectors and the
+  directory entry). After each step the firmware looks for a selection
+  and answers it before the next step, so a selection response waits for
+  at most one step.
 - **PLT-074** Debug can be turned on by:
   - `Debug = Yes`;
   - the DEBUG switch on Ultra;
@@ -1124,6 +1135,11 @@ absent is left out of the snapshot.
   the card's start-up, takes no PIO state machine, DMA channel or
   interrupt priority of the SCSI path, and core 0 never waits for it;
   the web interface and the USB network link may come up later.
+
+- **PLT-163** Every time measurement shall use a monotonic microsecond
+  count of at least 64 bits. Timeouts and elapsed times stay correct for
+  any uptime. Uptime values in the log, the console and the web
+  interface count from boot without wrapping.
 
 ## 16. Test mode
 

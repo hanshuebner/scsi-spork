@@ -471,11 +471,14 @@ Questions raised while implementing, with the source that resolved them.
   reaches a board without the web interface through `spork-board-import.toml`
   on the SD card (BCF-63..66) and the console `:` commands.
 
-- OQ-PLT-9 (platform PLT-073): log flushing happens once
-  the bus is free after a command, not during the STATUS phase: the target
-  engine sends STATUS and MESSAGE IN back to back, and an SD write between
-  them would stretch the command. Resolved: flush after the command, which
-  keeps SD latency out of data transfers as PLT-073 intends.
+- OQ-PLT-9 (platform PLT-073): when the log is written to the card.
+  The target engine sends STATUS and MESSAGE IN back to back, so an SD
+  write inside the STATUS phase stretches the command, and selections
+  are answered in software, so a long write after a command delays the
+  answer to the next selection; a slow card append takes up to about
+  1 s, beyond the initiator's 250 ms selection timeout. Resolved: the
+  log is written while the bus is free, one sector per step, with a look
+  for a selection after each step (PLT-073, PLT-073a).
 - OQ-PLT-10 (PLT-073): with debug off, the log is also flushed after 2 s
   without a command, so the start-up log reaches the card when no host
   command ever arrives. Resolved: flush when idle in both modes.
