@@ -1,5 +1,5 @@
 //! Fixed VHD images (DSK-35 to DSK-39): footer validation and the mapping
-//! of the disk data.
+//! of the disk data. A `.vhd` file without a footer is raw data (DSK-36a).
 
 use spork_config::DeviceType;
 
@@ -15,8 +15,6 @@ pub const MAX_SIZE: u64 = 4 << 40;
 pub enum VhdError {
     /// The file is shorter than the footer.
     TooShort,
-    /// No `conectix` cookie.
-    Cookie,
     /// Format version other than 1.0.
     Version(u32),
     Checksum,
@@ -70,13 +68,14 @@ fn be32(b: &[u8], at: usize) -> u32 {
 }
 
 /// Validates the footer read from the last 512 bytes of a file of
-/// `file_size` bytes (DSK-36, DSK-37).
-pub fn parse_footer(footer: &[u8; FOOTER_LEN], file_size: u64) -> Result<Vhd, VhdError> {
+/// `file_size` bytes (DSK-36, DSK-37): `None` when they carry no
+/// `conectix` cookie, so the file is a raw image (DSK-36a).
+pub fn parse_footer(footer: &[u8; FOOTER_LEN], file_size: u64) -> Result<Option<Vhd>, VhdError> {
     if file_size < FOOTER_LEN as u64 {
         return Err(VhdError::TooShort);
     }
     if &footer[0..8] != b"conectix" {
-        return Err(VhdError::Cookie);
+        return Ok(None);
     }
     let version = be32(footer, 12);
     if version != 0x0001_0000 {
@@ -108,12 +107,12 @@ pub fn parse_footer(footer: &[u8; FOOTER_LEN], file_size: u64) -> Result<Vhd, Vh
         serial[2 * i] = b"0123456789abcdef"[usize::from(b >> 4)];
         serial[2 * i + 1] = b"0123456789abcdef"[usize::from(b & 0x0F)];
     }
-    Ok(Vhd {
+    Ok(Some(Vhd {
         size,
         heads: footer[58],
         sectors_per_track: footer[59],
         serial,
-    })
+    }))
 }
 
 #[cfg(test)]
@@ -139,7 +138,9 @@ mod tests {
 
     #[test]
     fn dsk_36_dsk_37_dsk_38_dsk_39_valid_fixed_vhd() {
-        let v = parse_footer(&footer(1 << 20, 2), (1 << 20) + 512).unwrap();
+        let v = parse_footer(&footer(1 << 20, 2), (1 << 20) + 512)
+            .unwrap()
+            .unwrap();
         assert_eq!(v.blocks(), 2048);
         assert_eq!(v.geometry(), Some((4, 17)));
         assert_eq!(&v.serial, b"deadbeef01234567");
@@ -167,9 +168,15 @@ mod tests {
         let mut bad = footer(size, 2);
         bad[100] ^= 1;
         assert_eq!(parse_footer(&bad, file), Err(VhdError::Checksum));
-        let mut bad = footer(size, 2);
-        bad[0] = b'C';
-        assert_eq!(parse_footer(&bad, file), Err(VhdError::Cookie));
+    }
+
+    #[test]
+    fn dsk_36a_no_cookie_is_raw_data() {
+        let mut raw = footer(1 << 20, 2);
+        raw[0] = b'C';
+        assert_eq!(parse_footer(&raw, 1 << 20), Ok(None));
+        assert_eq!(parse_footer(&[0; FOOTER_LEN], 1 << 20), Ok(None));
+        assert_eq!(parse_footer(&[0; FOOTER_LEN], 511), Err(VhdError::TooShort));
     }
 
     #[test]

@@ -77,14 +77,18 @@ block devices.
   `.bin`) shall map LBA n to byte offset n × block size.
 - DSK-35: A file with the `.vhd` extension shall be accepted only on a fixed
   disk with 512-byte blocks; otherwise it shall be rejected (not mounted).
-- DSK-36: A VHD shall be validated from its 512-byte footer at the end of the
-  file: cookie `conectix` at 0, format version 00010000 at offset 12
-  (big-endian), checksum at offset 64 equal to the one's complement of the
-  byte sum of the footer with the checksum field zeroed, disk type (offset 60)
-  2 (fixed). Disk types 3 (dynamic) and 4 (differencing), any other type, a
-  current size (offset 48, 64-bit) of 0 or above 4 TiB, a file shorter than
-  512 bytes, or any other check failure shall reject the image with a logged
-  reason.
+- DSK-36: A VHD's footer is the last 512 bytes of the file when they start
+  with the cookie `conectix`. The footer shall be validated: format version
+  00010000 at offset 12 (big-endian), checksum at offset 64 equal to the
+  one's complement of the byte sum of the footer with the checksum field
+  zeroed, disk type (offset 60) 2 (fixed). Disk types 3 (dynamic) and 4
+  (differencing), any other type, a current size (offset 48, 64-bit) of 0 or
+  above 4 TiB, a file shorter than 512 bytes, or any other check failure
+  shall reject the image with a logged reason.
+- DSK-36a: A `.vhd` file of at least 512 bytes whose last 512 bytes do not
+  start with `conectix` shall be served as a raw image of the whole file
+  (DSK-34), logging `---- No VHD footer, served as a raw image`. Disk images
+  in circulation carry the `.vhd` name on raw data.
 - DSK-37: A valid VHD shall expose the current size from the footer as the
   disk data starting at file offset 0: the capacity is current size / 512,
   and the footer itself is never addressable by READ, WRITE or READ

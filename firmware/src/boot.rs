@@ -856,6 +856,8 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
             }
         }
     }
+    // An image whose target did not come up is not open (WEB-104, WEB-165).
+    crate::web::keep_images(targets.ids.iter().fold(0, |m, &id| m | 1 << id));
     targets.assign_buttons(plan.eject, plan.disable_i2c);
 }
 
@@ -1514,13 +1516,18 @@ pub async fn open_disk(
         vhd::parse_footer(&footer, size)
     };
     match checked {
-        Ok(v) => {
+        Ok(Some(v)) => {
             log_info!(
                 "---- Fixed VHD, {} blocks of 512 bytes, serial {}",
                 v.blocks(),
                 Text(&v.serial)
             );
             Some((Image::File(store.with_size(v.size)), Some(v)))
+        }
+        // Raw data under the `.vhd` name (DSK-36a).
+        Ok(None) => {
+            log_info!("---- No VHD footer, served as a raw image");
+            Some((Image::File(store), None))
         }
         Err(e) => {
             log_warn!("---- VHD rejected: {:?}", e);
