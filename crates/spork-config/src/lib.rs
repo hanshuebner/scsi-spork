@@ -14,6 +14,7 @@ pub mod form;
 pub mod identity;
 pub mod image_name;
 pub mod ini;
+pub mod mode_convert;
 pub mod quirks;
 pub mod scf;
 pub mod schema;
