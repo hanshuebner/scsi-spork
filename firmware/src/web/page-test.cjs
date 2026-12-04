@@ -680,14 +680,14 @@ test("web_107b_eject_buttons_as_checkboxes", () => {
 test("web_104_presets_of_the_device_type", () => {
   const schema = data("schema.json");
   const fixed = page.presetOpt(schema, "fixed", {v: '"tz30"'});
-  assert.deepStrictEqual([...fixed.lists.device], ["st32430n"]);
+  assert.deepStrictEqual([...fixed.lists.device], ["st32430n", "sasi", "xebec-s1410", "xebec-s1420", "omti-5000", "dtc-510", "sa1400", "wd1002-shd", "acb-4000"]);
   assert.strictEqual(fixed.marks.tz30, "not for a hard disk");
   const f = Object.assign({}, schema.fields.find((x) => x.t === "device" && x.k === "device"), {t: "device.0"});
   const h = page.fieldHtml(f, {v: '"tz30"', e: '"tz30"', src: "device"}, Object.assign({prefix: "c0", ids: 8}, fixed));
   assert.match(h, /<option selected value="tz30">tz30 \(not for a hard disk\)<\/option><option value="st32430n">/);
   assert.doesNotMatch(h, /tzk10/);
   assert.deepStrictEqual([...page.presetOpt(schema, "tape", null).lists.device], ["tdc3820", "tz30", "tzk10", "tlz04", "tz85", "tz86", "tz87"]);
-  assert.strictEqual(page.presetOpt(schema, null, null).lists.device.length, 8);
+  assert.strictEqual(page.presetOpt(schema, null, null).lists.device.length, 16);
 });
 
 test("web_150_web_153_id_never_blank", () => {
