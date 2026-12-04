@@ -577,6 +577,7 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
     let mb = unsafe { super::mailbox() };
     let done = match job {
         Job::Reload => {
+            super::files::forget_part();
             log_info!("Web interface: reloading the configuration");
             return true;
         }
@@ -615,16 +616,16 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             on_idle_stack(None, || block_on(crate::bcf::files::reset("web interface")))
         }
         Job::WifiFromCard => on_idle_stack(None, || super::form::wifi_from_card(mb)),
-        Job::Api { api, qlen, len } => {
+        Job::Api { api, qlen } => {
             use super::files::Api;
             let shared = card.shared();
             // A conversion's plan switches to the idle region as its
             // stack itself.
             let done = if matches!(api, Api::ConvertPlan | Api::ConvertRun | Api::ConvertRetry) {
-                super::files::serve(shared, api, mb, qlen, len)
+                super::files::serve(shared, api, mb, qlen)
             } else {
                 on_idle_stack(Some("Web files"), || {
-                    super::files::serve(shared, api, mb, qlen, len)
+                    super::files::serve(shared, api, mb, qlen)
                 })
             };
             // A rename or deletion can change what names assign
@@ -640,6 +641,17 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
                 return true;
             }
             done
+        }
+        Job::Upload {
+            qlen,
+            len,
+            at,
+            last,
+        } => {
+            let shared = card.shared();
+            on_idle_stack(None, || {
+                super::files::upload_piece(shared, mb, qlen, len, at, last)
+            })
         }
         Job::Board => on_idle_stack(Some("Web board form"), || super::form::get(mb)),
         Job::BoardCheck { len } => {
@@ -818,7 +830,8 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
         | Job::Board
         | Job::BoardCheck { .. }
         | Job::BoardSave { .. }
-        | Job::Api { .. } => failed("not a card job"),
+        | Job::Api { .. }
+        | Job::Upload { .. } => failed("not a card job"),
     }
 }
 

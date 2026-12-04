@@ -44,11 +44,14 @@
 //! API responses allow every origin, so a page loaded under a name can
 //! reach the device by its address when the name stops resolving.
 //!
-//! One request per connection (`Connection: close`). Each worker holds one
-//! listening socket. A connection that sends no complete header within
-//! 3 s or makes no progress for 10 s is closed (WEB-16), so the
-//! connections a browser opens ahead of time and leaves idle free their
-//! worker.
+//! One request per connection (`Connection: close`), except that the
+//! answer to an upload keeps its connection for the next request for 1 s
+//! (WEB-16, WEB-170). Each worker holds one listening socket. A
+//! connection that sends no complete header within 3 s or makes no
+//! progress for 10 s is closed (WEB-16), so the connections a browser
+//! opens ahead of time and leaves idle free their worker. The worker
+//! closes a connection with its FIN and waits for the browser's, so it
+//! ends without a reset.
 
 use core::fmt::Write as _;
 use core::sync::atomic::Ordering;
@@ -60,6 +63,7 @@ use embassy_time::{Duration, Instant, Timer, with_timeout};
 use heapless::String;
 use spork_web::events::{self, Known, Waiters};
 use spork_web::head::{HeadReader, Step};
+use spork_web::upload::{self, Pieces};
 #[cfg(feature = "rp2350")]
 use static_cell::ConstStaticCell;
 
@@ -90,8 +94,14 @@ const HEADER_MAX: usize = 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
 /// Longest wait for one read or write during a transfer.
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
-/// Longest wait for the peer to acknowledge the close.
+/// Longest wait for the peer to acknowledge the close and close its side.
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a connection kept after an upload's answer waits for the
+/// next request (WEB-16, WEB-170).
+const KEEP_IDLE: Duration = Duration::from_secs(1);
+/// The end of a kept connection that sends no further request; not a
+/// failure.
+const IDLE_END: &str = "idle";
 
 /// The application, gzipped by `build.rs`, in the flash (`.flash_rodata`,
 /// `memory/rp2350.x`).
@@ -209,17 +219,45 @@ async fn head_with(
     extra: &str,
     len: usize,
 ) -> Result<()> {
-    let mut h = String::<280>::new();
+    head_conn(sock, status, ctype, extra, len, false).await
+}
+
+/// The response header; with `keep` the connection stays open for the
+/// next request (WEB-16).
+async fn head_conn(
+    sock: &mut TcpSocket<'_>,
+    status: &str,
+    ctype: &str,
+    extra: &str,
+    len: usize,
+    keep: bool,
+) -> Result<()> {
+    let mut h = String::<300>::new();
     let _ = write!(
         h,
         "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n{extra}\
-         Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n"
+         Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: {}\r\n\r\n",
+        if keep {
+            "keep-alive\r\nKeep-Alive: timeout=1"
+        } else {
+            "close"
+        }
     );
     write_all(sock, h.as_bytes()).await
 }
 
 async fn respond(sock: &mut TcpSocket<'_>, status: &str, ctype: &str, body: &[u8]) -> Result<()> {
-    head(sock, status, ctype, body.len()).await?;
+    respond_conn(sock, status, ctype, body, false).await
+}
+
+async fn respond_conn(
+    sock: &mut TcpSocket<'_>,
+    status: &str,
+    ctype: &str,
+    body: &[u8],
+    keep: bool,
+) -> Result<()> {
+    head_conn(sock, status, ctype, "", body.len(), keep).await?;
     write_all(sock, body).await
 }
 
@@ -386,14 +424,24 @@ async fn read_body(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> 
 /// Answers with the JSON a job left in the mailbox; a failed job with
 /// `status` and its JSON with `"error"` added, or `{"error":…}` alone.
 async fn answer_job(sock: &mut TcpSocket<'_>, done: Done, status: &str) -> Result<()> {
+    answer_job_conn(sock, done, status, false).await
+}
+
+/// [`answer_job`]; with `keep` the connection stays open (WEB-16).
+async fn answer_job_conn(
+    sock: &mut TcpSocket<'_>,
+    done: Done,
+    status: &str,
+    keep: bool,
+) -> Result<()> {
     let (error, len) = (done.error, done.len);
     // SAFETY: the job is done and the caller holds the lock.
     let mb = unsafe { mailbox() };
     if error == super::FORMATTED {
-        return respond(sock, status, "application/json", &mb[..len]).await;
+        return respond_conn(sock, status, "application/json", &mb[..len], keep).await;
     }
     if error.is_empty() {
-        return respond(sock, "200 OK", "application/json", &mb[..len]).await;
+        return respond_conn(sock, "200 OK", "application/json", &mb[..len], keep).await;
     }
     let mut w = SliceWriter {
         buf: &mut mb[..],
@@ -407,7 +455,105 @@ async fn answer_job(sock: &mut TcpSocket<'_>, done: Done, status: &str) -> Resul
     let _ = w.write_str(error);
     let _ = w.write_str("\"}");
     let n = w.len;
-    respond(sock, status, "application/json", &mb[..n]).await
+    respond_conn(sock, status, "application/json", &mb[..n], keep).await
+}
+
+/// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]`
+/// (WEB-170): the body goes to core 0 in pieces through the mailbox,
+/// each behind the query, and the answer follows the last piece. The
+/// lock is taken per piece, so other requests use the mailbox in
+/// between. `true` when the whole body was read and the connection can
+/// serve the next request.
+async fn upload_route(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> Result<bool> {
+    let q = req.query.as_bytes();
+    if q.len() > upload::QUERY_MAX {
+        json_error(
+            sock,
+            "414 URI Too Long",
+            "the query is limited to 512 bytes",
+        )
+        .await?;
+        return Ok(false);
+    }
+    let Some(offset) = query_value(req.query, "offset").and_then(|v| v.parse::<u64>().ok()) else {
+        json_error(
+            sock,
+            "400 Bad Request",
+            "path=, offset= and size= describe the piece",
+        )
+        .await?;
+        return Ok(false);
+    };
+    let started = Instant::now();
+    let total = req.content_length;
+    let mut have = &have[..have.len().min(total)];
+    let mut pieces = Pieces::new(offset, total as u64, MAILBOX_BYTES);
+    while let Some(p) = pieces.next() {
+        let _lock = MAILBOX_LOCK.lock().await;
+        // SAFETY: the lock is held and no job is in flight.
+        let mb = unsafe { mailbox() };
+        let body = &mut mb[upload::QUERY_MAX..upload::QUERY_MAX + p.len];
+        let mut got = have.len().min(p.len);
+        body[..got].copy_from_slice(&have[..got]);
+        have = &have[got..];
+        while got < p.len {
+            let cut = match read(sock, &mut body[got..], IO_TIMEOUT).await {
+                Ok(0) => "body cut short",
+                Ok(n) => {
+                    got += n;
+                    continue;
+                }
+                Err(e) => e,
+            };
+            // The pieces written so far stay; an empty last piece
+            // completes the card's write.
+            mb[..q.len()].copy_from_slice(q);
+            run_job(Job::Upload {
+                qlen: q.len(),
+                len: 0,
+                at: p.at,
+                last: true,
+            })
+            .await;
+            return Err(cut);
+        }
+        mb[..q.len()].copy_from_slice(q);
+        let done = run_job(Job::Upload {
+            qlen: q.len(),
+            len: p.len,
+            at: p.at,
+            last: p.last,
+        })
+        .await;
+        if p.last || !done.error.is_empty() || done.b == 0 {
+            // The rest of the body is read before the answer, so the
+            // browser takes it; the answer stays in the mailbox's front.
+            // SAFETY: the job is done and the lock is held.
+            let mb = unsafe { mailbox() };
+            let mut rest = pieces.left() as usize - have.len();
+            while rest > 0 {
+                let scratch = &mut mb[2 * upload::QUERY_MAX..];
+                let want = rest.min(scratch.len());
+                let n = read(sock, &mut scratch[..want], IO_TIMEOUT).await?;
+                if n == 0 {
+                    return Err("body cut short");
+                }
+                rest -= n;
+            }
+            answer_job_conn(sock, done, "409 Conflict", true).await?;
+            let ms = started.elapsed().as_millis();
+            say_debug!(
+                "Upload request at {}: {} bytes in {} ms, {} KiB/s, received {}",
+                offset,
+                total,
+                ms,
+                upload::kib_per_s(total as u64, ms),
+                done.a
+            );
+            return Ok(true);
+        }
+    }
+    Ok(true)
 }
 
 /// The request of the conversion dialog or the Images sub-tab a route
@@ -421,7 +567,6 @@ fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
         ("GET", "/api/files") => Api::List,
         ("GET", "/api/files/download") => Api::Download,
         ("GET", "/api/files/upload") => Api::UploadState,
-        ("POST", "/api/files/upload") => Api::Upload,
         ("POST", "/api/files/cancel") => Api::Cancel,
         ("POST", "/api/files/rename") => Api::Rename,
         ("POST", "/api/files/delete") => Api::Delete,
@@ -469,7 +614,7 @@ async fn files_route(
             }
             got += n;
         }
-        let done = run_job(Job::Api { api, qlen, len }).await;
+        let done = run_job(Job::Api { api, qlen }).await;
         let status = match api {
             super::files::Api::List => "404 Not Found",
             _ => "409 Conflict",
@@ -498,7 +643,7 @@ async fn files_route(
         let _ = write!(w, "offset={offset}&");
         let qlen = w.len + q.len();
         mb[qlen - q.len()..qlen].copy_from_slice(q);
-        let done = run_job(Job::Api { api, qlen, len: 0 }).await;
+        let done = run_job(Job::Api { api, qlen }).await;
         if !done.error.is_empty() {
             return answer_job(sock, done, "404 Not Found").await;
         }
@@ -659,18 +804,31 @@ async fn wait_for_change(sock: &mut TcpSocket<'_>, known: Known, waiters: &Waite
 
 /// Serves one request; returns a short description for the log. With a
 /// `password` (the WiFi link, WEB-32) every request needs it.
+/// Serves one request; the short description for the log and whether
+/// the connection stays open for the next request. `kept` is set on a
+/// connection kept after an upload's answer (WEB-16), which ends without
+/// a failure when no further request comes ([`IDLE_END`]).
 async fn serve(
     sock: &mut TcpSocket<'_>,
     header: &mut [u8],
     id: &Identity,
     password: Option<&[u8]>,
-) -> Result<String<64>> {
+    kept: bool,
+) -> Result<(String<64>, bool)> {
     let mut reader = HeadReader::default();
     let mut have = 0;
+    let limit = if kept { KEEP_IDLE } else { HEADER_TIMEOUT };
     let head_end = loop {
-        let n = read(sock, &mut header[have..], HEADER_TIMEOUT).await?;
+        let n = match read(sock, &mut header[have..], limit).await {
+            Err(_) if kept && have == 0 => return Err(IDLE_END),
+            r => r?,
+        };
         if n == 0 {
-            return Err("closed before request");
+            return Err(if kept && have == 0 {
+                IDLE_END
+            } else {
+                "closed before request"
+            });
         }
         match reader.step(header, have + n) {
             Step::More { have: h } => have = h,
@@ -707,9 +865,14 @@ async fn serve(
 
     let mut what = String::<64>::new();
     let _ = write!(what, "{} {}", req.method, req.path);
+    if (req.method, req.path) == ("POST", "/api/files/upload") {
+        let keep = upload_route(sock, &req, body_have).await?;
+        let _ = write!(what, " {} bytes", req.content_length);
+        return Ok((what, keep));
+    }
     if let Some(api) = api_of(req.method, req.path) {
         files_route(sock, &req, api, head_text, body_have).await?;
-        return Ok(what);
+        return Ok((what, false));
     }
 
     match (req.method, req.path) {
@@ -767,7 +930,7 @@ async fn serve(
                 list.write_json(&mut w, max);
                 let n = w.len;
                 respond(sock, "200 OK", "application/json", &mb[..n]).await?;
-                return Ok(what);
+                return Ok((what, false));
             }
             if !crate::wifi::READY.load(Ordering::Relaxed) {
                 let why = if crate::region::now() == crate::region::Use::Usb {
@@ -777,7 +940,7 @@ async fn serve(
                     "WiFi is not available"
                 };
                 json_error(sock, "409 Conflict", why).await?;
-                return Ok(what);
+                return Ok((what, false));
             }
             crate::wifi::START.signal(());
             crate::wifi::SCANNED.reset();
@@ -787,7 +950,7 @@ async fn serve(
                 .is_err()
             {
                 json_error(sock, "504 Gateway Timeout", "the WiFi chip did not answer").await?;
-                return Ok(what);
+                return Ok((what, false));
             }
             let _lock = MAILBOX_LOCK.lock().await;
             // SAFETY: the lock is held and no job is in flight.
@@ -867,7 +1030,7 @@ async fn serve(
             if !done.error.is_empty() {
                 return json_error(sock, "404 Not Found", done.error)
                     .await
-                    .map(|_| what);
+                    .map(|_| (what, false));
             }
             // SAFETY: the job is done and the lock is held.
             let mb = unsafe { mailbox() };
@@ -887,7 +1050,7 @@ async fn serve(
             if !done.error.is_empty() {
                 return json_error(sock, "503 Service Unavailable", done.error)
                     .await
-                    .map(|_| what);
+                    .map(|_| (what, false));
             }
             // SAFETY: the job is done and the lock is held.
             let mb = unsafe { mailbox() };
@@ -1008,7 +1171,7 @@ async fn serve(
             .await?;
         }
     }
-    Ok(what)
+    Ok((what, false))
 }
 
 #[cfg(feature = "rp2350")]
@@ -1039,15 +1202,45 @@ pub async fn worker<const RX: usize>(
             continue;
         }
         crate::core1_mark(0x300 + tag);
-        let result = serve(&mut sock, header, id, password).await;
-        let n = HTTP_REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
-        match result {
-            Ok(what) => say_debug!("HTTP #{} {}", n, what.as_str()),
-            Err(why) => say!("HTTP #{} failed: {}", n, why),
+        let mut kept = false;
+        loop {
+            let result = serve(&mut sock, header, id, password, kept).await;
+            if result == Err(IDLE_END) {
+                break;
+            }
+            let n = HTTP_REQUESTS.fetch_add(1, Ordering::Relaxed) + 1;
+            match result {
+                Ok((what, keep)) => {
+                    say_debug!("HTTP #{} {}", n, what.as_str());
+                    if !keep {
+                        break;
+                    }
+                }
+                Err(why) => {
+                    say!("HTTP #{} failed: {}", n, why);
+                    break;
+                }
+            }
+            kept = true;
         }
+        // The FIN goes out after the answer; once the browser has
+        // acknowledged it and sent its own, the connection is closed
+        // without a reset. A browser that does not close gets one.
         sock.close();
-        let _ = with_timeout(CLOSE_TIMEOUT, sock.flush()).await;
-        sock.abort();
-        let _ = with_timeout(CLOSE_TIMEOUT, sock.flush()).await;
+        let closed = with_timeout(CLOSE_TIMEOUT, async {
+            let _ = sock.flush().await;
+            loop {
+                match sock.read(&mut header[..]).await {
+                    Ok(0) => return true,
+                    Ok(_) => {}
+                    Err(_) => return false,
+                }
+            }
+        })
+        .await;
+        if closed != Ok(true) {
+            sock.abort();
+            let _ = with_timeout(CLOSE_TIMEOUT, sock.flush()).await;
+        }
     }
 }

@@ -12,4 +12,5 @@ pub mod json;
 pub mod net;
 pub mod query;
 pub mod status;
+pub mod upload;
 pub mod wifi;

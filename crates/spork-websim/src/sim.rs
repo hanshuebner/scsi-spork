@@ -75,6 +75,8 @@ pub struct Reply {
     /// Further header lines, each ending in CRLF.
     pub extra: String,
     pub body: Vec<u8>,
+    /// The connection stays open for the next request (WEB-16, WEB-170).
+    pub keep: bool,
 }
 
 impl Reply {
@@ -84,6 +86,7 @@ impl Reply {
             ctype: "application/json",
             extra: String::new(),
             body: body.into(),
+            keep: false,
         }
     }
 
@@ -103,6 +106,7 @@ impl Reply {
             ctype,
             extra: String::new(),
             body: body.into(),
+            keep: false,
         }
     }
 }
@@ -435,9 +439,9 @@ pub struct Sim {
     pub slots: Vec<Option<discovery::Slot>>,
     /// A card conversion and its outcome (SCF-85, WEB-145).
     pub conv: crate::files::Conversion,
-    /// Bytes received of each unfinished upload, until a restart or a
-    /// card change (WEB-170, OQ-WEB-20).
-    pub uploads: std::collections::BTreeMap<String, (u64, u64)>,
+    /// Bytes received, size and start of each unfinished upload, until
+    /// a restart or a card change (WEB-170, OQ-WEB-20).
+    pub uploads: std::collections::BTreeMap<String, (u64, u64, std::time::Instant)>,
     /// The ROM drive in the board's flash (DSK-44).
     pub rom: crate::rom::RomSim,
 }

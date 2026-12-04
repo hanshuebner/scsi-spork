@@ -91,7 +91,8 @@ not count against the workers.
 
 - Every route of `firmware/src/web/http.rs` with its status lines,
   headers (CORS, `Cache-Control`, `Connection: close`), error answers and
-  body limits; the long poll of `/api/events` with the generation, log
+  body limits; uploads streamed through the mailbox in pieces with the
+  connection kept after the answer (WEB-170); the long poll of `/api/events` with the generation, log
   end, boot identifier and the busy rule (WEB-71, WEB-73).
 - The card configuration as the firmware loads it: `spork.toml`, else
   `bluescsi.ini` converted, else defaults; image discovery of

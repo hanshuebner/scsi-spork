@@ -414,6 +414,51 @@ test("web_104c_web_165_web_171_luns_marks_and_deletion", ["--scenario", "native"
   assert.ok(!(await api(base, "/api/files?dir=&from=0")).entries.some((e) => e.n === "discs"));
 });
 
+// Sends the header of an upload request of `len` bytes and only the
+// bytes of `sent`, then closes the connection.
+function cutRequest(base, p, len, sent) {
+  const net = require("net");
+  const u = new URL(base);
+  return new Promise((resolve) => {
+    const c = net.connect(+u.port, u.hostname, () => {
+      c.write(`POST ${p} HTTP/1.1\r\nHost: sim\r\nContent-Length: ${len}\r\n\r\n`);
+      c.write(sent, () => { c.destroy(); resolve(); });
+    });
+  });
+}
+
+test("web_170_web_56_upload_streams_the_page_requests_through_the_rp2040_mailbox", ["--chip", "rp2040", "--scenario", "disks"], async (base) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const size = 2 * page.UPLOAD_REQUEST + 4321, pieceLen = 8192 - 512;
+  const data = Buffer.alloc(size);
+  for (let i = 0; i < size; i++) data[i] = (i * 7) % 251;
+  const q = (o) => `/api/files/upload?path=big.img&offset=${o}&size=${size}`;
+  const send = (o) => api(base, q(o), {method: "POST", body: data.subarray(o, o + page.uploadLen(o, size, pieceLen))});
+  // The first request carries one piece, so a name that exists is refused
+  // before the file is sent.
+  assert.strictEqual(page.uploadLen(0, size, pieceLen), pieceLen);
+  assert.strictEqual((await send(0)).received, pieceLen);
+  // A request cut short keeps the pieces written before the cut.
+  const len = page.uploadLen(pieceLen, size, pieceLen);
+  assert.strictEqual(len, page.UPLOAD_REQUEST);
+  await cutRequest(base, q(pieceLen), len, data.subarray(pieceLen, pieceLen + 100000));
+  const kept = pieceLen + Math.floor(100000 / pieceLen) * pieceLen;
+  let st;
+  for (let i = 0; i < 50 && (st = await api(base, "/api/files/upload?path=big.img")).received !== kept; i++) await sleep(100);
+  assert.deepStrictEqual(st, {received: kept, size});
+  // The page resumes from the received length, in requests of 1 MiB.
+  let off = st.received, j, requests = 0;
+  do {
+    j = await send(off);
+    assert.ok(!j.error, j.error);
+    off = j.received; requests++;
+  } while (!j.done);
+  assert.strictEqual(requests, Math.ceil((size - kept) / page.UPLOAD_REQUEST));
+  const r = await fetch(base + "/api/files/download?path=big.img");
+  assert.ok(Buffer.from(await r.arrayBuffer()).equals(data));
+  assert.match((await api(base, "/api/log?from=0")).text, new RegExp(`Uploaded /big\\.img, ${size} bytes in \\d+ ms, \\d+ KiB/s`));
+});
+
 (async () => {
   let failed = 0;
   for (const [name, args, f] of tests) {

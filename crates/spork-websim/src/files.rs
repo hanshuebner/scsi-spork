@@ -603,26 +603,29 @@ impl Sim {
             String::from_utf8_lossy(&card_files::joined(path.as_bytes(), b"")[..]).into_owned();
         let key = key.trim_end_matches('/').to_string();
         match self.uploads.get(&key) {
-            Some((n, size)) => Done::ok(format!("{{\"received\":{n},\"size\":{size}}}")),
+            Some((n, size, _)) => Done::ok(format!("{{\"received\":{n},\"size\":{size}}}")),
             None => Done::ok("{\"received\":0}".into()),
         }
     }
 
-    /// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]` with a
-    /// piece of the file as the body: written into `<name>.part`,
-    /// reserved at its full size, renamed to `<name>` when complete
-    /// (WEB-170).
-    pub fn upload(&mut self, q: &str, body: &[u8]) -> Done {
+    /// A piece of `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]`
+    /// for file position `at`: written into `<name>.part`, reserved at its
+    /// full size, renamed to `<name>` when complete (WEB-170). `true` with
+    /// the answer when the piece was written.
+    pub fn upload(&mut self, q: &str, at: u64, body: &[u8]) -> (Done, bool) {
         if let Err(e) = self.file_ops_busy() {
-            return Done::failed(&e);
+            return (Done::failed(&e), false);
         }
-        let (Some(path), Some(offset), Some(size)) = (
+        let (Some(path), Some(size)) = (
             text_of(q, "path"),
-            query(q, "offset").and_then(|o| o.parse::<u64>().ok()),
             query(q, "size").and_then(|o| o.parse::<u64>().ok()),
         ) else {
-            return Done::failed("path=, offset= and size= describe the piece");
+            return (
+                Done::failed("path=, offset= and size= describe the piece"),
+                false,
+            );
         };
+        let offset = at;
         let full = card_files::joined(path.as_bytes(), b"");
         let key = String::from_utf8_lossy(&full)
             .trim_end_matches('/')
@@ -631,42 +634,52 @@ impl Sim {
         let part = format!("{key}.part");
         if offset == 0 {
             if let Some(why) = card_files::name_problem(name.as_bytes()) {
-                return Done::failed(why);
+                return (Done::failed(why), false);
             }
             let v = self.volume().expect("checked");
             let exfat = v.kind == "exFAT";
             if size > card_files::max_file(exfat) {
-                return Done::failed("FAT32 holds files up to 4 GiB - 1 byte");
+                return (
+                    Done::failed("FAT32 holds files up to 4 GiB - 1 byte"),
+                    false,
+                );
             }
             if v.lookup(&key).is_some() {
                 if query(q, "replace") != Some("1") {
-                    return Done::failed("exists");
+                    return (Done::failed("exists"), false);
                 }
                 if let Some(why) = self.guarded(key.as_bytes()) {
-                    return Done::failed(&why);
+                    return (Done::failed(&why), false);
                 }
             }
             if size > v.free() {
-                return Done::failed("the SD card has not enough free space");
+                return (Done::failed("the SD card has not enough free space"), false);
             }
             let v = self.volume_mut().expect("checked");
             v.write(&part, &vec![0u8; size.min(64 << 20) as usize]);
             if size > 64 << 20 {
                 v.image(&part, size, false);
             }
-            self.uploads.insert(key.clone(), (0, size));
+            self.uploads
+                .insert(key.clone(), (0, size, std::time::Instant::now()));
         }
-        let Some(&(received, total)) = self.uploads.get(&key) else {
-            return Done::failed("no upload of this file in this power-up; start again");
+        let Some(&(received, total, started)) = self.uploads.get(&key) else {
+            return (
+                Done::failed("no upload of this file in this power-up; start again"),
+                false,
+            );
         };
         if offset != received || total != size {
-            return Done::ok(format!(
-                "{{\"received\":{received},\"size\":{total},\"done\":false}}"
-            ));
+            return (
+                Done::ok(format!(
+                    "{{\"received\":{received},\"size\":{total},\"done\":false}}"
+                )),
+                false,
+            );
         }
         let end = received + body.len() as u64;
         if end > total {
-            return Done::failed("the piece goes past the file's size");
+            return (Done::failed("the piece goes past the file's size"), false);
         }
         if let Some(e) = self.volume_mut().and_then(|v| {
             let i = v
@@ -684,14 +697,21 @@ impl Sim {
             let v = self.volume_mut().expect("checked");
             v.remove(&key);
             v.rename(&part, &key);
-            self.log(&format!("Uploaded {key}, {total} bytes"));
+            let ms = started.elapsed().as_millis() as u64;
+            self.log(&format!(
+                "Uploaded {key}, {total} bytes in {ms} ms, {} KiB/s",
+                spork_web::upload::kib_per_s(total, ms)
+            ));
             self.files_changed();
         } else {
-            self.uploads.insert(key, (end, total));
+            self.uploads.insert(key, (end, total, started));
         }
-        Done::ok(format!(
-            "{{\"received\":{end},\"size\":{total},\"done\":{done}}}"
-        ))
+        (
+            Done::ok(format!(
+                "{{\"received\":{end},\"size\":{total},\"done\":{done}}}"
+            )),
+            true,
+        )
     }
 
     /// `POST /api/files/cancel?path=…`: the upload's `.part` file goes

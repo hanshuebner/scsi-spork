@@ -1,6 +1,7 @@
 //! The HTTP server: the routes of `firmware/src/web/http.rs` with the
 //! same headers, status lines and error answers, one request per
-//! connection, and the control routes under `/sim`.
+//! connection except after an upload's answer, which keeps it for the
+//! next request (WEB-16, WEB-170), and the control routes under `/sim`.
 //!
 //! Like the firmware it has a fixed number of workers (WEB-16): a
 //! connection holds one from its accept until it closes, and one that
@@ -26,6 +27,9 @@ use crate::{Link, Options, card};
 
 const HEADER_MAX: usize = 1024;
 const HEADER_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a connection kept after an upload's answer waits for the
+/// next request (WEB-16, WEB-170).
+const KEEP_IDLE: Duration = Duration::from_secs(1);
 const IO_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long a WiFi scan takes (WEB-155).
 const SCAN_TIME: Duration = Duration::from_millis(2000);
@@ -131,8 +135,8 @@ struct Request {
     have: Vec<u8>,
 }
 
-fn read_head(stream: &mut TcpStream) -> io::Result<Option<Request>> {
-    stream.set_read_timeout(Some(HEADER_TIMEOUT))?;
+fn read_head(stream: &mut TcpStream, limit: Duration) -> io::Result<Option<Request>> {
+    stream.set_read_timeout(Some(limit))?;
     let start = Instant::now();
     let mut buf = vec![0u8; HEADER_MAX];
     let mut reader = HeadReader::default();
@@ -160,7 +164,7 @@ fn read_head(stream: &mut TcpStream) -> io::Result<Option<Request>> {
                 return Ok(None);
             }
         }
-        if start.elapsed() > HEADER_TIMEOUT {
+        if start.elapsed() > limit {
             return Ok(None);
         }
     };
@@ -214,11 +218,16 @@ fn read_body(stream: &mut TcpStream, req: &Request) -> io::Result<Vec<u8>> {
 fn write_reply(stream: &mut TcpStream, r: &Reply) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\n{}\
-         Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+         Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: {}\r\n\r\n",
         r.status,
         r.ctype,
         r.body.len(),
-        r.extra
+        r.extra,
+        if r.keep {
+            "keep-alive\r\nKeep-Alive: timeout=1"
+        } else {
+            "close"
+        }
     );
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
     stream.write_all(head.as_bytes())?;
@@ -250,17 +259,28 @@ fn connection(shared: &Shared, mut stream: TcpStream) {
         drop(slot);
         slot = Slot(None);
     }
-    let Ok(Some(req)) = read_head(&mut stream) else {
-        return;
-    };
+    let mut limit = HEADER_TIMEOUT;
+    // The answer to an upload keeps the connection for the next request
+    // (WEB-16, WEB-170).
+    while let Ok(Some(req)) = read_head(&mut stream, limit) {
+        if !request(shared, &mut stream, req, full) {
+            break;
+        }
+        limit = KEEP_IDLE;
+    }
+    drop(slot);
+}
+
+/// Serves one request of a connection; `true` when the connection stays
+/// open for the next one.
+fn request(shared: &Shared, stream: &mut TcpStream, req: Request, full: bool) -> bool {
     if req.path == "/sim" || req.path.starts_with("/sim/") {
-        drop(slot);
-        let reply = control(shared, &mut stream, &req);
-        let _ = write_reply(&mut stream, &reply);
-        return;
+        let reply = control(shared, stream, &req);
+        let _ = write_reply(stream, &reply);
+        return false;
     }
     if full {
-        return;
+        return false;
     }
     let (down, slow, drop_it, password) = {
         let mut s = shared.lock();
@@ -274,32 +294,74 @@ fn connection(shared: &Shared, mut stream: TcpStream) {
         )
     };
     if down || drop_it {
-        return;
+        return false;
     }
     if let Some(pw) = password {
         // Over WiFi the server listens only with a web password, and
         // every request needs it (WEB-32).
         if pw.is_empty() {
-            return;
+            return false;
         }
         if !spork_web::auth::authorized(&req.head, &pw) {
             let mut r = Reply::text("401 Unauthorized", "text/plain", Vec::new());
             r.extra = spork_web::auth::CHALLENGE.into();
-            let _ = write_reply(&mut stream, &r);
-            return;
+            let _ = write_reply(stream, &r);
+            return false;
         }
     }
     if slow > 0 {
         thread::sleep(Duration::from_millis(slow));
     }
-    let reply = route(shared, &mut stream, &req);
+    let reply = route(shared, stream, &req);
     shared.lock().http_requests += 1;
     if let Some(r) = reply
         && !shared.lock().link_down()
     {
-        let _ = write_reply(&mut stream, &r);
+        return write_reply(stream, &r).is_ok() && r.keep;
     }
-    drop(slot);
+    false
+}
+
+/// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]` as the
+/// firmware streams it (WEB-170): the body goes to the board in pieces
+/// that fit the mailbox behind the query, and the answer follows the
+/// last piece; a refused piece ends the request after the rest of the
+/// body has been read. The answer keeps the connection (WEB-16).
+fn upload(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply> {
+    let q = req.query.as_str();
+    if q.len() > spork_web::upload::QUERY_MAX {
+        return Some(Reply::error(
+            "414 URI Too Long",
+            "the query is limited to 512 bytes",
+        ));
+    }
+    let Some(offset) = num::<u64>(q, "offset") else {
+        return Some(Reply::error(
+            "400 Bad Request",
+            "path=, offset= and size= describe the piece",
+        ));
+    };
+    let mailbox = shared.lock().mailbox();
+    let total = req.content_length;
+    let mut have = &req.have[..req.have.len().min(total)];
+    let mut pieces = spork_web::upload::Pieces::new(offset, total as u64, mailbox);
+    stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
+    while let Some(p) = pieces.next() {
+        let mut piece = vec![0u8; p.len];
+        let got = have.len().min(p.len);
+        piece[..got].copy_from_slice(&have[..got]);
+        have = &have[got..];
+        stream.read_exact(&mut piece[got..]).ok()?;
+        let (done, taken) = shared.job(|s| s.upload(q, p.at, &piece));
+        if p.last || !done.error.is_empty() || !taken {
+            let rest = pieces.left() as usize - have.len();
+            io::copy(&mut (&mut *stream).take(rest as u64), &mut io::sink()).ok()?;
+            let mut r = done.answer("409 Conflict");
+            r.keep = true;
+            return Some(r);
+        }
+    }
+    None
 }
 
 fn num<T: core::str::FromStr>(q: &str, key: &str) -> Option<T> {
@@ -488,10 +550,7 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         ("GET", "/api/files") => shared.job(|s| s.files_list(q)).answer("404 Not Found"),
         ("GET", "/api/files/download") => shared.job(|s| s.download(q, &req.head)),
         ("GET", "/api/files/upload") => shared.job(|s| s.upload_state(q)).answer("409 Conflict"),
-        ("POST", "/api/files/upload") => {
-            let b = body!();
-            shared.job(|s| s.upload(q, &b)).answer("409 Conflict")
-        }
+        ("POST", "/api/files/upload") => return upload(shared, stream, req),
         ("POST", "/api/files/cancel") => shared.job(|s| s.upload_cancel(q)).answer("409 Conflict"),
         ("POST", "/api/files/rename") => shared.job(|s| s.file_rename(q)).answer("409 Conflict"),
         ("POST", "/api/files/delete") => shared.job(|s| s.file_delete(q)).answer("409 Conflict"),

@@ -1155,6 +1155,9 @@ let restarting = false;
 function heartbeat() {
   setInterval(async () => {
     if (navigator.onLine === false) { fail(); return; }
+    // WEB-62, WEB-170: while an upload request sends, its progress is the
+    // heartbeat; 2 s without progress count as a miss.
+    if (uploading) { if (Date.now() - lastAnswer >= 2000) fail(); return; }
     // WEB-62: any answer within the last second counts as the heartbeat.
     if (connected && Date.now() - lastAnswer < 1000) return;
     try { const j = await api("/api/ping", null, 1500); online(j.boot); } catch (e) { fail(); }
@@ -1266,6 +1269,9 @@ async function events() {
 // WEB-65: log.txt every 5 s while shown.
 function timers() {
   setInterval(() => {
+    // On the RP2040 an upload's connection and the event request hold
+    // the two workers (WEB-16, WEB-170).
+    if (uploading && !isRp2350()) return;
     if (tab === "status" && connected && !busy && document.visibilityState === "visible") loadStatus().catch(fail);
   }, 2000);
   setInterval(() => {
@@ -3140,18 +3146,58 @@ async function filesState() {
   if (writing || (files.state && files.state.counting)) { files.wasWriting = files.wasWriting || writing; setTimeout(filesState, 1000); }
   else if (files.wasWriting) { files.wasWriting = false; loadFiles(); }
 }
-// Uploads (WEB-170): queued, one at a time (two on the RP2350), in pieces
-// that fit the mailbox with the request's query (at most 512 bytes): 7.5 KiB
-// on the RP2040, 15.5 KiB on the RP2350; an upload the board still holds
-// resumes where it ended.
-const piece = () => (status && /2350/.test(status.chip || "") ? 16384 : 8192) - 512;
+// Uploads (WEB-170): queued, one at a time (two on the RP2350), in
+// requests of up to 1 MiB. The firmware moves a request's body through
+// the mailbox in pieces behind the query (at most 512 bytes): 7.5 KiB on
+// the RP2040, 15.5 KiB on the RP2350. The first request of an upload
+// carries one piece, so a refusal comes before the file is sent; an
+// upload the board still holds resumes where it ended.
+const isRp2350 = () => !!(status && /2350/.test(status.chip || ""));
+const piece = () => (isRp2350() ? 16384 : 8192) - 512;
+const UPLOAD_REQUEST = 1 << 20;
+// Bytes of the next request of an upload at `off`.
+const uploadLen = (off, size, pieceLen) => Math.min(off === 0 ? pieceLen : UPLOAD_REQUEST, size - off);
+// Upload requests in flight; while one sends, its progress counts as the
+// device's answer (WEB-62).
+let uploading = 0;
+// POSTs a part of a file to `path`; `progress(bytes)` as the device takes
+// it. A request that moves no byte for 10 s ends (WEB-16); `t.xhr` lets
+// Cancel end it.
+function sendPart(path, body, progress, t) {
+  if (typeof XMLHttpRequest === "undefined") return api(path, {method: "POST", body}, 15000);
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    let stall = null;
+    const arm = () => { clearTimeout(stall); stall = setTimeout(() => x.abort(), 10000); };
+    const end = () => { clearTimeout(stall); t.xhr = null; };
+    x.open("POST", base + path);
+    x.upload.onprogress = (e) => {
+      arm();
+      lastAnswer = Date.now(); misses = 0;
+      if (!connected) online();
+      progress(e.loaded);
+    };
+    x.onload = () => {
+      end();
+      lastAnswer = Date.now();
+      let j;
+      try { j = JSON.parse(x.responseText); } catch (e) { j = {error: "HTTP " + x.status}; }
+      if (x.status >= 400 && !j.error) j.error = "HTTP " + x.status;
+      resolve(j);
+    };
+    x.onerror = x.onabort = () => { end(); reject(new Error("upload request ended")); };
+    t.xhr = x;
+    arm();
+    x.send(body);
+  });
+}
 function queueUploads(list, path) {
   for (const f of list) transfers.push({file: f, path: path || joinPath(files.dir, f.name), size: f.size, received: 0, state: "queued"});
   pumpUploads();
   renderXfers();
 }
 function pumpUploads() {
-  const most = status && /2350/.test(status.chip || "") ? 2 : 1;
+  const most = isRp2350() ? 2 : 1;
   while (transfers.filter((t) => t.state === "sending").length < most) {
     const t = transfers.find((x) => x.state === "queued");
     if (!t) break;
@@ -3169,21 +3215,30 @@ async function upload(t) {
       let shown = 0;
       for (;;) {
         if (t.cancel) { await filePost("/api/files/cancel", "path=" + qp(t.path)); t.state = "cancelled"; return; }
-        const body = t.file.slice(off, Math.min(off + piece(), t.size));
-        const j = await api(`/api/files/upload?path=${qp(t.path)}&offset=${off}&size=${t.size}${replace}`, {method: "POST", body}, 15000);
+        const n = uploadLen(off, t.size, piece()), from = off;
+        const body = t.file.slice(off, off + n);
+        let j;
+        uploading++;
+        try {
+          j = await sendPart(`/api/files/upload?path=${qp(t.path)}&offset=${off}&size=${t.size}${replace}`, body, (sent) => {
+            t.received = from + Math.min(sent, n);
+            if (Date.now() - shown > 250) { shown = Date.now(); renderXfers(); }
+          }, t);
+        } finally { uploading--; }
         if (j.error === "exists" && off === 0 && !replace) {
           if (!confirm(`${t.path} exists. Replace it?`)) { t.state = "cancelled"; return; }
           replace = "&replace=1";
           continue;
         }
         if (j.error) { t.state = "failed"; t.error = j.error; return; }
-        off = j.received; t.received = off;
+        off = j.received; t.received = off; tries = 0;
         if (j.done || off >= t.size) { t.state = "done"; return; }
         if (Date.now() - shown > 250) { shown = Date.now(); renderXfers(); }
       }
     } catch (e) {
-      // A lost connection: the board keeps what it received; resume from there.
-      if (++tries > 5 || t.cancel) { t.state = "failed"; t.error = "Not connected; upload the file again to resume."; return; }
+      if (t.cancel) { await filePost("/api/files/cancel", "path=" + qp(t.path)).catch(() => null); t.state = "cancelled"; return; }
+      // A lost connection: the board keeps the pieces it wrote; resume from there.
+      if (++tries > 5) { t.state = "failed"; t.error = "Not connected; upload the file again to resume."; return; }
       await sleep(1500);
     }
   }
@@ -3196,7 +3251,7 @@ function filesEvents() {
     if (t.tagName === "A" && d.open !== undefined && !confirm(`ID ${d.open} has this file open: a copy made while the host writes to it may be inconsistent. Download it anyway?`)) e.preventDefault();
     if (d.fa) fileAction(d.fa, d.p);
     if (d.fd) dialogAction(d.fd);
-    if (d.fx !== undefined) { const x = transfers[+d.fx]; if (x) { if (x.state === "queued") x.state = "cancelled"; else x.cancel = true; renderXfers(); } }
+    if (d.fx !== undefined) { const x = transfers[+d.fx]; if (x) { if (x.state === "queued") x.state = "cancelled"; else { x.cancel = true; if (x.xhr) x.xhr.abort(); } renderXfers(); } }
     if (t.id === "nCreate") createBlank(files.dir, files.state, filesState);
     if (t.id === "bCancel") api("/api/images/cancel", {method: "POST"}).then(filesState).catch(fail);
   });
@@ -3288,7 +3343,7 @@ if (typeof module === "object" && module.exports) {
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
-    sortEntries, transferText, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
+    sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
     tomlPaths, configUses, usesHtml, assignName};
 } else {
   paletteChoice();

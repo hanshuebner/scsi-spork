@@ -262,12 +262,18 @@ pub enum Job {
     /// Restarts the device (WEB-134).
     Restart,
     /// A request of the conversion dialog or the Images sub-tab: its
-    /// query in the first `qlen` mailbox bytes, its body in the `len`
-    /// bytes behind it (WEB-145, WEB-164 to WEB-171).
-    Api {
-        api: files::Api,
+    /// query in the first `qlen` mailbox bytes (WEB-145, WEB-164 to
+    /// WEB-171).
+    Api { api: files::Api, qlen: usize },
+    /// A piece of an upload request (WEB-170): the query in the first
+    /// `qlen` mailbox bytes, the piece's `len` bytes for file position
+    /// `at` from mailbox byte `spork_web::upload::QUERY_MAX` on; the
+    /// request's `last` piece completes the card's write.
+    Upload {
         qlen: usize,
         len: usize,
+        at: u64,
+        last: bool,
     },
 }
 

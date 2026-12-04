@@ -199,13 +199,29 @@ fn try_request(port: u16, method: &str, path: &str, body: &[u8], extra: &str) ->
     );
     s.write_all(head.as_bytes()).unwrap();
     s.write_all(body).unwrap();
-    let mut out = Vec::new();
-    let _ = s.read_to_end(&mut out);
-    if out.is_empty() {
-        return None;
+    let a = read_answer(&mut s)?;
+    // A connection the server keeps (WEB-16) has nothing more to send.
+    if !a.head.contains("Connection: keep-alive") {
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest);
+        assert!(rest.is_empty(), "{path}: bytes after the answer");
     }
-    let text = String::from_utf8(out).expect("UTF-8 answer");
-    let (head, body) = text.split_once("\r\n\r\n").expect("header end");
+    Some(a)
+}
+
+/// One answer read by its `Content-Length`; `None` when the connection
+/// ends first.
+fn read_answer(s: &mut TcpStream) -> Option<Answer> {
+    let mut head = Vec::new();
+    let mut b = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        match s.read(&mut b) {
+            Ok(1) => head.push(b[0]),
+            _ => return None,
+        }
+    }
+    let head = String::from_utf8(head).expect("UTF-8 header");
+    let head = head.trim_end().to_string();
     let status = head[9..12].parse().unwrap();
     let len: usize = head
         .lines()
@@ -213,12 +229,24 @@ fn try_request(port: u16, method: &str, path: &str, body: &[u8], extra: &str) ->
         .expect("Content-Length")
         .parse()
         .unwrap();
-    assert_eq!(len, body.len(), "Content-Length of {path}");
+    let mut body = vec![0u8; len];
+    s.read_exact(&mut body).expect("the body of Content-Length");
     Some(Answer {
         status,
-        head: head.into(),
-        body: body.into(),
+        head,
+        body: String::from_utf8(body).expect("UTF-8 answer"),
     })
+}
+
+/// Sends a request on an open connection and reads its answer.
+fn send_on(s: &mut TcpStream, method: &str, path: &str, body: &[u8]) -> Answer {
+    let head = format!(
+        "{method} {path} HTTP/1.1\r\nHost: sim\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    s.write_all(head.as_bytes()).unwrap();
+    s.write_all(body).unwrap();
+    read_answer(s).unwrap_or_else(|| panic!("{method} {path}: no answer"))
 }
 
 fn request(port: u16, method: &str, path: &str, body: &[u8]) -> Answer {
@@ -1192,6 +1220,96 @@ fn web_170_upload_resumes_and_lands_under_its_name() {
     );
     assert_eq!(post(p, "/api/files/cancel?path=%2Fx.img", "").status, 200);
     assert!(!names(&get(p, "/api/files?dir=/")).contains(&"x.img.part".to_string()));
+}
+
+/// File content that shows where each byte came from.
+fn file_bytes(n: usize) -> Vec<u8> {
+    (0..n).map(|i| b'a' + (i * 7 % 26) as u8).collect()
+}
+
+#[test]
+fn web_170_upload_streams_a_body_larger_than_the_mailbox_over_a_kept_connection() {
+    let s = sim("native", |o| o.chip = Chip::Rp2040);
+    let p = s.addr.port();
+    let data = file_bytes(40_000);
+    let q = |o: usize| format!("/api/files/upload?path=%2Fbig.img&offset={o}&size=40000");
+    let mut c = TcpStream::connect(("127.0.0.1", p)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    // The first request carries one piece, so a refusal comes at once.
+    let a = send_on(&mut c, "POST", &q(0), &data[..7680]);
+    assert_eq!(a.json().get("received").n(), 7680.0, "{}", a.body);
+    assert!(a.head.contains("Connection: keep-alive"), "{}", a.head);
+    // The rest, more than four mailboxes, on the same connection.
+    let a = send_on(&mut c, "POST", &q(7680), &data[7680..]);
+    assert!(a.json().get("done").b(), "{}", a.body);
+    assert_eq!(a.json().get("received").n(), 40000.0);
+    // Any request may follow on the kept connection; its answer closes it.
+    let a = send_on(&mut c, "GET", "/api/files/download?path=%2Fbig.img", b"");
+    assert_eq!(a.body.as_bytes(), &data[..]);
+    assert!(a.head.contains("Connection: close"));
+    let log = get(p, "/api/log?from=0");
+    assert!(
+        log.get("text")
+            .s()
+            .contains("Uploaded /big.img, 40000 bytes in "),
+        "{}",
+        log.get("text").s()
+    );
+}
+
+/// Sends the header of an upload request of `len` bytes and only `sent`
+/// of them, then closes the connection.
+fn cut_upload(port: u16, path: &str, len: usize, sent: &[u8]) {
+    let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+    let head = format!("POST {path} HTTP/1.1\r\nHost: sim\r\nContent-Length: {len}\r\n\r\n");
+    c.write_all(head.as_bytes()).unwrap();
+    c.write_all(sent).unwrap();
+    c.shutdown(std::net::Shutdown::Both).unwrap();
+}
+
+#[test]
+fn web_170_a_cut_request_keeps_the_pieces_written_and_resumes() {
+    for (chip, piece) in [(Chip::Rp2040, 7680.0), (Chip::Rp2350, 15872.0)] {
+        let s = sim("native", |o| o.chip = chip);
+        let p = s.addr.port();
+        let data = file_bytes(50_000);
+        let q = |o: usize| format!("/api/files/upload?path=%2Fcut.img&offset={o}&size=50000");
+        cut_upload(p, &q(0), 50_000, &data[..2 * piece as usize + 1000]);
+        // The pieces whole before the cut are written; the page asks how
+        // far it got and resumes from there.
+        let mut st = J::Null;
+        wait_for("the cut request to end", || {
+            st = get(p, "/api/files/upload?path=%2Fcut.img");
+            st.get("received").n() == 2.0 * piece
+        });
+        assert_eq!(st.get("size").n(), 50000.0);
+        // A request from another offset writes nothing and answers with
+        // the received length, after its body has been read.
+        let a = request(p, "POST", &q(piece as usize), &data[..20_000]);
+        assert_eq!(
+            (
+                a.status,
+                a.json().get("received").n(),
+                a.json().get("done").b()
+            ),
+            (200, 2.0 * piece, false),
+            "{}",
+            a.body
+        );
+        let from = 2 * piece as usize;
+        let a = request(p, "POST", &q(from), &data[from..]);
+        assert!(a.json().get("done").b(), "{}", a.body);
+        let a = request(p, "GET", "/api/files/download?path=%2Fcut.img", b"");
+        assert_eq!(a.body.as_bytes(), &data[..]);
+        // A refused upload is answered after its whole body was read.
+        let a = request(
+            p,
+            "POST",
+            "/api/files/upload?path=%2Fcut.img&offset=0&size=50000",
+            &data,
+        );
+        assert_eq!((a.status, a.json().get("error").s()), (409, "exists"));
+    }
 }
 
 #[test]

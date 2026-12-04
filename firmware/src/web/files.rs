@@ -12,7 +12,7 @@ use spork_config::mode_convert::{self, Files as _};
 use spork_config::settings::Settings;
 use spork_config::toml::Document;
 use spork_fs::{CardFs, File, FsType, Volume};
-use spork_web::query;
+use spork_web::{query, upload};
 
 use super::{Done, FORMATTED};
 use crate::bcf::SliceWriter;
@@ -28,7 +28,6 @@ pub enum Api {
     List,
     Download,
     UploadState,
-    Upload,
     Cancel,
     Rename,
     Delete,
@@ -93,35 +92,61 @@ fn work_area() -> &'static mut [u8] {
     }
 }
 
-/// Unfinished uploads of this power-up: path, bytes received, size
-/// (WEB-170, OQ-WEB-20).
-static mut UPLOADS: [Option<(Path, u64, u64)>; 4] = [const { None }; 4];
+/// An unfinished upload of this power-up (WEB-170, OQ-WEB-20).
+struct Upload {
+    path: Path,
+    received: u64,
+    size: u64,
+    /// When its first piece arrived, in ms since start-up.
+    started: u64,
+}
 
-fn uploads() -> &'static mut [Option<(Path, u64, u64)>; 4] {
+static mut UPLOADS: [Option<Upload>; 4] = [const { None }; 4];
+
+fn uploads() -> &'static mut [Option<Upload>; 4] {
     let p = &raw mut UPLOADS;
     // SAFETY: the main task alone uses it, one job at a time.
     unsafe { &mut *p }
 }
 
+/// The `.part` file of the upload being written, open from piece to
+/// piece (WEB-170): its mapping and the volume it is on.
+struct PartFile {
+    path: Path,
+    vol: Volume,
+    file: File<{ crate::storage::EXTENTS }>,
+}
+
+static mut PART: Option<PartFile> = None;
+
+fn part_file() -> &'static mut Option<PartFile> {
+    let p = &raw mut PART;
+    // SAFETY: the main task alone uses it, one job at a time.
+    unsafe { &mut *p }
+}
+
+/// Closes the open `.part` file; the next piece maps it again.
+pub fn forget_part() {
+    *part_file() = None;
+}
+
 /// Forgets the uploads after a card change (WEB-170).
 pub fn card_changed() {
+    forget_part();
     for u in uploads().iter_mut() {
         *u = None;
     }
 }
 
-/// Runs a request; `mb[..qlen]` holds its query, `mb[qlen..qlen + len]`
-/// its body. Each request runs in a function of its own (kept out of
+/// Runs a request; `mb[..qlen]` holds its query. Each request runs in a function of its own (kept out of
 /// line), so the stack holds only the frame of the one that runs.
-pub fn serve(
-    shared: &'static SharedCard,
-    api: Api,
-    mb: &mut [u8],
-    qlen: usize,
-    len: usize,
-) -> Done {
+pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return fail(mb, format_args!("no SD card"));
+    }
+    // Another file operation can rename or remove the `.part` file.
+    if !matches!(api, Api::List | Api::Download | Api::UploadState) {
+        forget_part();
     }
     let mut dev = SdHandle(shared);
     let Ok(vol) = block_on(Volume::mount(&mut dev)) else {
@@ -142,7 +167,6 @@ pub fn serve(
             }
             match api {
                 Api::UploadState => upload_state(q, mb),
-                Api::Upload => upload(vol, dev, q, mb, qlen, len),
                 Api::Cancel => cancel(vol, dev, q, mb),
                 Api::Rename => rename(vol, dev, q, mb),
                 Api::Delete => delete(vol, dev, q, mb),
@@ -361,7 +385,7 @@ fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
                 && uploads()
                     .iter()
                     .flatten()
-                    .any(|u| u.0.as_slice() == &path[..path.len() - 5]);
+                    .any(|u| u.path.as_slice() == &path[..path.len() - 5]);
             let _ = write!(
                 w,
                 ",\"d\":{},\"s\":{size},\"ro\":{},\"h\":{},\"prot\":{},\"part\":{part},\"resume\":{resume},\"open\":",
@@ -482,127 +506,200 @@ fn guarded(path: &[u8], mb: &mut [u8]) -> Option<Done> {
 #[inline(never)]
 fn upload_state(q: &[u8], mb: &mut [u8]) -> Done {
     let path = path_of(q, b"path").unwrap_or_default();
-    match uploads().iter().flatten().find(|u| u.0 == path) {
-        Some((_, n, size)) => ok(mb, format_args!("{{\"received\":{n},\"size\":{size}}}")),
+    match uploads().iter().flatten().find(|u| u.path == path) {
+        Some(u) => ok(
+            mb,
+            format_args!("{{\"received\":{},\"size\":{}}}", u.received, u.size),
+        ),
         None => ok(mb, format_args!("{{\"received\":0}}")),
     }
 }
 
-/// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]` (WEB-170):
-/// the piece goes into `<name>.part`, reserved at its full size when the
-/// upload starts and renamed to `<name>` when complete.
-#[inline(never)]
-fn upload(
-    vol: Volume,
-    mut dev: SdHandle,
-    q: &[u8],
+/// A piece of `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]`
+/// (WEB-170): `mb[..qlen]` holds the request's query, the piece's `len`
+/// bytes for file position `at` follow at [`upload::QUERY_MAX`]. The
+/// piece goes into `<name>.part`, reserved at its full size when the
+/// upload starts and renamed to `<name>` when complete; the file stays
+/// open for the next piece, and the card's write is completed after the
+/// request's `last` piece. [`Done::a`] is the received length,
+/// [`Done::b`] 1 when the piece was written.
+pub fn upload_piece(
+    shared: &'static SharedCard,
     mb: &mut [u8],
     qlen: usize,
     len: usize,
+    at: u64,
+    last: bool,
 ) -> Done {
-    let (Some(path), Some(offset), Some(size)) = (
-        path_of(q, b"path"),
-        query::number(q, b"offset"),
-        query::number(q, b"size"),
-    ) else {
+    if !matches!(&*shared.borrow(), CardState::Ready(_)) {
+        forget_part();
+        return fail(mb, format_args!("no SD card"));
+    }
+    if let Some(why) = busy() {
+        forget_part();
+        return fail(mb, format_args!("{why}"));
+    }
+    let mut q = [0u8; upload::QUERY_MAX];
+    let qn = qlen.min(q.len());
+    q[..qn].copy_from_slice(&mb[..qn]);
+    let q = &q[..qn];
+    let (Some(path), Some(size)) = (path_of(q, b"path"), query::number(q, b"size")) else {
         return fail(
             mb,
             format_args!("path=, offset= and size= describe the piece"),
         );
     };
-    let mut part = path.clone();
-    if part.extend_from_slice(b".part").is_err() {
-        return fail(mb, format_args!("the name is too long"));
+    let mut dev = SdHandle(shared);
+    if at == 0 {
+        forget_part();
+        if let Some(d) = upload_start(&mut dev, &path, size, q, mb) {
+            return d;
+        }
     }
-    let (dir, name) = split_path(&path);
-    let (_, part_name) = split_path(&part);
-    if offset == 0 {
-        if let Some(why) = card_files::name_problem(name) {
-            return fail(mb, format_args!("{why}"));
-        }
-        if size > card_files::max_file(vol.fs_type() == FsType::ExFat) {
-            return fail(mb, format_args!("FAT32 holds files up to 4 GiB - 1 byte"));
-        }
-        if block_on(vol.lookup(&mut dev, &path))
-            .ok()
-            .flatten()
-            .is_some()
-        {
-            if query::raw(q, b"replace").next() != Some(b"1") {
-                return fail(mb, format_args!("exists"));
-            }
-            if let Some(d) = guarded(&path, mb) {
-                return d;
-            }
-        }
-        let _ = block_on(vol.remove(&mut dev, &part));
-        let made = block_on(async {
-            let mut e = vol.create_file(&mut dev, dir, part_name, size).await?.entry;
-            vol.set_valid_size(&mut dev, &mut e, size).await?;
-            dev_flush(&mut dev).await
-        });
-        if made.is_err() {
-            return fail(
-                mb,
-                format_args!("the file cannot be made: no space, or a bad name"),
-            );
-        }
-        let ups = uploads();
-        let slot = ups
-            .iter()
-            .position(|u| u.as_ref().is_some_and(|u| u.0 == path))
-            .or_else(|| ups.iter().position(Option::is_none))
-            .unwrap_or(0);
-        ups[slot] = Some((path.clone(), 0, size));
-    }
-    let Some(u) = uploads().iter_mut().flatten().find(|u| u.0 == path) else {
+    let Some(u) = uploads().iter_mut().flatten().find(|u| u.path == path) else {
         return fail(
             mb,
             format_args!("no upload of this file in this power-up; start again"),
         );
     };
-    let (received, total) = (u.1, u.2);
-    if offset != received || total != size {
-        return ok(
-            mb,
-            format_args!("{{\"received\":{received},\"size\":{total},\"done\":false}}"),
-        );
+    let (received, total) = (u.received, u.size);
+    if at != received || total != size {
+        return Done {
+            a: received,
+            ..ok(
+                mb,
+                format_args!("{{\"received\":{received},\"size\":{total},\"done\":false}}"),
+            )
+        };
     }
     let end = received + len as u64;
     if end > total {
         return fail(mb, format_args!("the piece goes past the file's size"));
     }
-    let written = block_on(async {
-        let e = vol.lookup(&mut dev, &part).await.ok()??;
-        let file: File<{ crate::storage::EXTENTS }> = File::open(&vol, &mut dev, &e).await.ok()?;
-        file.write(&mut dev, received, &mb[qlen..qlen + len])
-            .await
-            .ok()?;
-        dev_flush(&mut dev).await.ok()
-    });
-    if written.is_none() {
-        return fail(mb, format_args!("writing the SD card failed"));
-    }
-    u.1 = end;
     let done = end == total;
+    let body = &mb[upload::QUERY_MAX..upload::QUERY_MAX + len];
+    let written = block_on(async {
+        let open = part_file();
+        if open.as_ref().is_none_or(|p| p.path != path) {
+            let vol = Volume::mount(&mut dev).await.ok()?;
+            let mut part = path.clone();
+            part.extend_from_slice(b".part").ok()?;
+            let e = vol.lookup(&mut dev, &part).await.ok()??;
+            let file = File::open(&vol, &mut dev, &e).await.ok()?;
+            *open = Some(PartFile {
+                path: path.clone(),
+                vol,
+                file,
+            });
+        }
+        let p = open.as_ref()?;
+        p.file.write(&mut dev, received, body).await.ok()?;
+        if last || done {
+            dev_flush(&mut dev).await.ok()?;
+        }
+        Some(p.vol)
+    });
+    let Some(vol) = written else {
+        forget_part();
+        return fail(mb, format_args!("writing the SD card failed"));
+    };
+    u.received = end;
     if done {
+        let ms = crate::usb::now_ms().saturating_sub(u.started);
+        forget_part();
         for slot in uploads().iter_mut() {
-            if slot.as_ref().is_some_and(|u| u.0 == path) {
+            if slot.as_ref().is_some_and(|u| u.path == path) {
                 *slot = None;
             }
         }
+        let mut part = path.clone();
+        let _ = part.extend_from_slice(b".part");
         let mut fs = CardFs::new(dev, vol);
         let _ = fs.remove(&path);
         if fs.rename(&part, &path).is_err() {
             return fail(mb, format_args!("renaming the finished upload failed"));
         }
-        log_info!("Uploaded {}, {} bytes", mode_convert::Shown(&path), total);
+        log_info!(
+            "Uploaded {}, {} bytes in {} ms, {} KiB/s",
+            mode_convert::Shown(&path),
+            total,
+            ms,
+            upload::kib_per_s(total, ms)
+        );
         super::images::files_changed();
     }
-    ok(
-        mb,
-        format_args!("{{\"received\":{end},\"size\":{total},\"done\":{done}}}"),
-    )
+    Done {
+        a: end,
+        b: 1,
+        ..ok(
+            mb,
+            format_args!("{{\"received\":{end},\"size\":{total},\"done\":{done}}}"),
+        )
+    }
+}
+
+/// Starts an upload at its first piece: checks the name, the size and an
+/// existing file, and reserves `<name>.part` at the full size. `Some`
+/// with the answer when it cannot start.
+#[inline(never)]
+fn upload_start(
+    dev: &mut SdHandle,
+    path: &Path,
+    size: u64,
+    q: &[u8],
+    mb: &mut [u8],
+) -> Option<Done> {
+    let Ok(vol) = block_on(Volume::mount(dev)) else {
+        return Some(fail(mb, format_args!("the SD card has no file system")));
+    };
+    let mut part = path.clone();
+    if part.extend_from_slice(b".part").is_err() {
+        return Some(fail(mb, format_args!("the name is too long")));
+    }
+    let (dir, name) = split_path(path);
+    let (_, part_name) = split_path(&part);
+    if let Some(why) = card_files::name_problem(name) {
+        return Some(fail(mb, format_args!("{why}")));
+    }
+    if size > card_files::max_file(vol.fs_type() == FsType::ExFat) {
+        return Some(fail(
+            mb,
+            format_args!("FAT32 holds files up to 4 GiB - 1 byte"),
+        ));
+    }
+    if block_on(vol.lookup(dev, path)).ok().flatten().is_some() {
+        if query::raw(q, b"replace").next() != Some(b"1") {
+            return Some(fail(mb, format_args!("exists")));
+        }
+        if let Some(d) = guarded(path, mb) {
+            return Some(d);
+        }
+    }
+    let _ = block_on(vol.remove(dev, &part));
+    let made = block_on(async {
+        let mut e = vol.create_file(dev, dir, part_name, size).await?.entry;
+        vol.set_valid_size(dev, &mut e, size).await?;
+        dev_flush(dev).await
+    });
+    if made.is_err() {
+        return Some(fail(
+            mb,
+            format_args!("the file cannot be made: no space, or a bad name"),
+        ));
+    }
+    let ups = uploads();
+    let slot = ups
+        .iter()
+        .position(|u| u.as_ref().is_some_and(|u| u.path == *path))
+        .or_else(|| ups.iter().position(Option::is_none))
+        .unwrap_or(0);
+    ups[slot] = Some(Upload {
+        path: path.clone(),
+        received: 0,
+        size,
+        started: crate::usb::now_ms(),
+    });
+    None
 }
 
 async fn dev_flush(
@@ -617,7 +714,7 @@ async fn dev_flush(
 fn cancel(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let path = path_of(q, b"path").unwrap_or_default();
     for slot in uploads().iter_mut() {
-        if slot.as_ref().is_some_and(|u| u.0 == path) {
+        if slot.as_ref().is_some_and(|u| u.path == path) {
             *slot = None;
         }
     }
