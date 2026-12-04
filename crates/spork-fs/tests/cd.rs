@@ -166,3 +166,38 @@ fn cdr_3_folder_without_a_valid_cue_sheet_is_rejected() {
         Some(CdError::Cue(CueRejected::Sheet(_)))
     ));
 }
+
+#[test]
+fn cdr_2_plt_154_one_work_area_opens_disc_after_disc() {
+    use spork_fs::{CdWork, open_cd_in};
+    let card = Shared::new(Card::fixture("fat32-mbr"));
+    let data = pattern(10 * 2352, 5);
+    put(&card, "/", "CD3_castles.bin", &data);
+    let cue = "FILE \"castles.bin\" BINARY\r\n  TRACK 01 MODE1/2352\r\n    INDEX 01 00:00:00\r\n  TRACK 02 AUDIO\r\n    INDEX 01 00:00:05\r\n";
+    put(&card, "/", "CD3_castles.cue", cue.as_bytes());
+    put(&card, "/", "CD4.iso", &pattern(4 * 2048, 6));
+    let vol = mount(&card);
+    let mut work = Box::new(core::mem::MaybeUninit::<CdWork<Shared, 8, 99>>::uninit());
+    // SAFETY: the box is valid for writes and aligned; `init_at` makes it
+    // a valid `CdWork`.
+    let work = unsafe {
+        CdWork::init_at(work.as_mut_ptr());
+        work.assume_init_mut()
+    };
+    for (path, kind, tracks) in [
+        ("/CD3_castles.bin", CdKind::Pair, Some(2)),
+        ("/CD4.iso", CdKind::Plain, None),
+        ("/CD3_castles.bin", CdKind::Pair, Some(2)),
+    ] {
+        let opened = block_on(open_cd_in(work, &vol, card.clone(), path.as_bytes()));
+        assert_eq!(opened.ok(), Some((kind, None)), "{path}");
+        let disc = work.disc.as_ref().unwrap();
+        assert_eq!(disc.files.count(), 1, "{path}");
+        let t = match &disc.layout {
+            Layout::Plain => None,
+            Layout::Cue(s) => Some(s.tracks().len()),
+        };
+        assert_eq!(t, tracks, "{path}");
+    }
+    assert_eq!(read_file(&mut work.disc.as_mut().unwrap().files, 0), data);
+}

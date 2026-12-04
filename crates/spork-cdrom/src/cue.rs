@@ -198,8 +198,9 @@ pub enum CueErrorKind {
     TooLarge,
 }
 
-/// The tracks of a cue-sheet CD.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// The tracks of a cue-sheet CD. `Copy`, so that one is copied from
+/// place to place without a temporary on the stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CueSheet {
     tracks: [Track; MAX_TRACKS],
     count: usize,
@@ -288,23 +289,53 @@ impl Default for CueParser {
 
 impl CueParser {
     pub fn new() -> Self {
-        Self {
-            sheet: CueSheet {
-                tracks: [EMPTY_TRACK; MAX_TRACKS],
-                count: 0,
-                files: 0,
-                lead_out: 0,
-                unsupported: false,
-            },
-            times: [Times::default(); MAX_TRACKS],
-            line: [0; LINE_MAX],
-            len: 0,
-            overflow: false,
-            line_no: 0,
-            file: None,
-            next_start: 0,
-            error: None,
+        let mut p = core::mem::MaybeUninit::<Self>::uninit();
+        // SAFETY: `p` is valid for writes and aligned; `init_at` writes
+        // every field.
+        unsafe {
+            Self::init_at(p.as_mut_ptr());
+            p.assume_init()
         }
+    }
+
+    /// Makes the parser at `p` new in place: a parser in a work area
+    /// starts without a copy on the stack (SCF-91).
+    ///
+    /// # Safety
+    ///
+    /// `p` is valid for writes and aligned for `CueParser`.
+    pub unsafe fn init_at(p: *mut Self) {
+        use core::ptr::addr_of_mut;
+        // SAFETY: the caller's guarantee; each field is written once, the
+        // arrays element by element.
+        unsafe {
+            let tracks = addr_of_mut!((*p).sheet.tracks).cast::<Track>();
+            let times = addr_of_mut!((*p).times).cast::<Times>();
+            for i in 0..MAX_TRACKS {
+                tracks.add(i).write(EMPTY_TRACK);
+                times.add(i).write(Times::default());
+            }
+            addr_of_mut!((*p).sheet.count).write(0);
+            addr_of_mut!((*p).sheet.files).write(0);
+            addr_of_mut!((*p).sheet.lead_out).write(0);
+            addr_of_mut!((*p).sheet.unsupported).write(false);
+            addr_of_mut!((*p).line)
+                .cast::<u8>()
+                .write_bytes(0, LINE_MAX);
+            addr_of_mut!((*p).len).write(0);
+            addr_of_mut!((*p).overflow).write(false);
+            addr_of_mut!((*p).line_no).write(0);
+            addr_of_mut!((*p).file).write(None);
+            addr_of_mut!((*p).next_start).write(0);
+            addr_of_mut!((*p).error).write(None);
+        }
+    }
+
+    /// Starts a new sheet in place.
+    pub fn reset(&mut self) {
+        // SAFETY: `self` is valid for writes and aligned; the parser holds
+        // nothing to drop.
+        unsafe { Self::init_at(self) }
     }
 
     /// Parses the next chunk of the sheet. `file` receives the name of
@@ -336,6 +367,16 @@ impl CueParser {
         mut self,
         file: &mut impl FnMut(&[u8], FileType) -> Option<u64>,
     ) -> Result<CueSheet, CueError> {
+        self.complete(file)?;
+        Ok(self.sheet)
+    }
+
+    /// [`finish`](Self::finish) in place: the completed sheet is
+    /// [`sheet`](Self::sheet).
+    pub fn complete(
+        &mut self,
+        file: &mut impl FnMut(&[u8], FileType) -> Option<u64>,
+    ) -> Result<(), CueError> {
         if let Some(e) = self.error {
             return Err(e);
         }
@@ -346,7 +387,12 @@ impl CueParser {
             return Err(self.fail(CueErrorKind::NoTrack));
         }
         self.sheet.lead_out = self.next_start;
-        Ok(self.sheet)
+        Ok(())
+    }
+
+    /// The sheet parsed so far; complete after [`complete`](Self::complete).
+    pub fn sheet(&self) -> &CueSheet {
+        &self.sheet
     }
 
     fn fail(&mut self, kind: CueErrorKind) -> CueError {

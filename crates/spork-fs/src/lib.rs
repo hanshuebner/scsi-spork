@@ -57,7 +57,7 @@ mod volume;
 
 pub use adapters::{CardFs, CardHooks, FileStore, RawStore};
 pub use block::{BlockDevice, SECTOR_SIZE};
-pub use cd::{CardCd, CdError, CdKind, CueRejected, OpenedCd, open_cd};
+pub use cd::{CardCd, CdError, CdKind, CdWork, CueRejected, OpenedCd, open_cd, open_cd_in};
 pub use create::Created;
 pub use dir::{Attributes, Dir, DirEntry, DirIter, NAME_BUF_LEN};
 pub use error::Error;

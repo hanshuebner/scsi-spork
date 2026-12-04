@@ -25,7 +25,7 @@ jobs:
           fi
           . "$HOME/.cargo/env" 2>/dev/null || true
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt,llvm-tools
           rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf
 
       - name: Format
@@ -58,6 +58,13 @@ jobs:
         run: |
           cargo fw-rp2040 --locked
           cargo fw-rp2350 --locked
+
+      # The deepest stack paths of both builds against their budgets
+      # (PLT-154).
+      - name: Stack depth
+        run: |
+          python3 tools/stack-depth.py --check rp2040 target/thumbv6m-none-eabi/release/spork
+          python3 tools/stack-depth.py --check rp2350 target/thumbv8m.main-none-eabihf/release/spork
 
       # UF2 files to drag onto the board in BOOTSEL mode, named after the
       # version and the commit the first log line reports.

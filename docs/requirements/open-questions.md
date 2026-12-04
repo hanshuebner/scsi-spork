@@ -619,34 +619,35 @@ Questions raised while implementing, with the source that resolved them.
   keeps firmware updates out of the data.
 
 - OQ-PLT-17 (platform PLT-154, PLT-153, OQ-CFG-13): the main stack's
-  room and its deepest path. Measured 2026-12-04 from the firmware built
-  with `-Zemit-stack-sizes`, over direct calls; work on the PHY's chunk
-  buffers (`on_idle_stack`, the conversion plan) counts against that
-  stack. RP2350: the static data with 140,696 bytes of code in SRAM
-  (`.ram_text`; `.data` 14,236, `.bss` 337,424, `.uninit` 1,024) leaves
-  the main stack 39,100 bytes. Its deepest path is the start-up's
-  completion of a conversion journal left on the card, 28,344 bytes
-  (`boot::run_load` 10,504, `convert::complete_at_load` 5,632, the
-  journal's rename 6,816, the card's directory walk about 1,800, the
-  start-up 2,024); a completion requested from the page takes 27,904
-  (`web::files::serve` 4,192, `web::files::convert` 4,696), the slot
-  check's reload 25,752, `:convert` from the console 24,560. 125 % of
-  28,344 is 35,430 bytes, below the 39,100; interrupts add at most a few
-  hundred bytes per nesting level. The start-up, the bus loop and each
-  web request keep frames of their own: the main task's frame is
-  24 bytes, the bus loop's 256. The RP2040 build (all code in flash)
-  leaves the main stack 76,508 bytes. TODO on the board: the
-  `Stack: … never used` lines of the log after start-up, a web
-  conversion retry and a slot reload, for both chips.
-  Open: opening a CD-ROM image (`cdroms::disc`, the cue sheet and folder
-  readers of `spork_fs::cd`) measures about 75 KB of stack over direct
-  calls: `cdroms::disc` takes 38,376 bytes of frame, the folder reader
-  15,616. On the RP2350 it runs on the 32 KiB of chunk buffers, where
-  the stack limit faults; on the RP2040 it runs on the main stack, whose
-  76,508 bytes it exceeds with the slot check's frames (about 125 KB).
-  Recommended: keep the disc's description and the cue parser's state in
-  the work area (as SCF-91 does for the conversion plan), so that opening
-  a CD needs a few KiB of stack; measure again after.
+  room and its deepest path. Measured 2026-12-04 with
+  `tools/stack-depth.py` over direct calls (its prologue frames equal the
+  `.stack_sizes` of `-Zemit-stack-sizes` builds of both chips for every
+  function). The start-up of 3a21c76 on the RP2040 overflowed the main
+  stack with any card: settings and discovery took 79,144 bytes
+  (main task 14,960, `boot::run_load` 14,472, `boot::plan` 23,248 with
+  the settings and the discovery's result in its frame, `boot::discover`
+  10,792, the directory scan 8,560 and 4,072, the SD read about 1,500)
+  against 77,216 bytes of room, and the excess overwrote the top of
+  `.bss` (the RTT buffer, core 1's USB executor and class state, the time
+  driver); at 2f0d64a the same path took 74,080 of 84,416. Opening a CD
+  image took about 75 KB more (`cdroms::disc` 38,376 bytes of frame).
+  Resolved by building the large values in place (PLT-154): the settings
+  and the discovery's result in 10 KiB after the configuration texts,
+  the plan in the caller's place, the cue sheet parser and the disc in a
+  work area of the idle region (the RP2040's whole region, the RP2350's
+  transfer buffer), from which the disc moves into the drive by a swap.
+  Now: RP2040 main stack 80,328 bytes, deepest path 48,504 (the main
+  task down to `:convert` on the console; the start-up 46,840, opening a
+  CD 15,304 with `cdroms::disc` 6,216). RP2350 main stack 42,896 bytes,
+  deepest path 28,240; settings and discovery 26,280 on their 34,816
+  bytes; opening a CD 14,608 on the 32 KiB of chunk buffers. Open, no
+  25 % on the RP2350's chunk buffers: opening a tape 32,744 bytes
+  (`tapes::load` 23,536 with the tape's insertion future of 15,800),
+  the next tape 30,064, `:convert` from the console 28,184, the card
+  listing of the page 27,584; CI checks these against the whole
+  32,768. Recommended: the tape's medium built in place as the CD's is.
+  TODO on the board: the `Stack: … never used` lines of the log after
+  start-up, a web conversion retry and a slot reload, for both chips.
 
 ## Product decisions
 

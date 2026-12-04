@@ -160,6 +160,23 @@ pub struct Discovery {
 }
 
 impl Discovery {
+    /// Makes the discovery at `p` empty in place, so that one kept in a
+    /// work area is built there without a copy on the stack (SCF-91).
+    ///
+    /// # Safety
+    ///
+    /// `p` is valid for writes and aligned for `Discovery`.
+    pub unsafe fn init_at(p: *mut Discovery) {
+        // SAFETY: the caller's guarantee; each field is written once.
+        unsafe {
+            for i in 0..16 {
+                core::ptr::addr_of_mut!((*p).slots[i]).write(None);
+            }
+            core::ptr::addr_of_mut!((*p).reserved).write(None);
+            core::ptr::addr_of_mut!((*p).any).write(false);
+        }
+    }
+
     fn taken(&self, id: u8) -> bool {
         self.slots[usize::from(id)].is_some() || self.reserved == Some(id)
     }

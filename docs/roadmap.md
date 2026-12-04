@@ -40,8 +40,9 @@ lands.
      12.3–12.6 MB/s with 256 KiB requests (PLT-160: 10.8 MB/s) and writes
      10.7 MB/s; DATA OUT streams through three buffers with the decoder in
      the pinned XIP cache. The start-up and the work between commands run
-     from flash, which leaves the main stack 39,100 bytes for a deepest
-     path of 28,344 (PLT-154, OQ-PLT-17).
+     from flash, which leaves the main stack 42,896 bytes for a deepest
+     path of 28,240; CI checks the deepest paths of both builds
+     (PLT-154, OQ-PLT-17).
    - RP2040 (Pico on the v2 board, 125 MHz, code from flash): ACK keeps
      its input synchronizer, so DATA OUT samples up to 24 ns after the
      ACK edge. On the 2940UW, 20 rounds of 64 KiB write/read compare equal

@@ -669,29 +669,55 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     /// previous one with its files closed. Playback stops; the tray keeps
     /// its state.
     pub async fn replace_disc(&mut self, disc: Option<Disc<F>>) -> Option<Disc<F>> {
+        let mut disc = disc;
+        self.swap_disc(&mut disc).await;
+        disc
+    }
+
+    /// [`replace_disc`](Self::replace_disc) in place: mounts the disc in
+    /// `disc` and leaves the previous one there with its files closed.
+    /// A disc built in a work area moves into the drive without a copy on
+    /// the stack (SCF-91).
+    pub async fn swap_disc(&mut self, disc: &mut Option<Disc<F>>) {
         self.audio.stop();
-        let new = disc.map(|d| Medium::new(d, self.block_size));
-        let old = core::mem::replace(&mut self.medium, new)?;
-        let Medium {
-            mut reader, layout, ..
-        } = old;
-        reader.close().await;
-        Some(Disc {
-            files: reader.files,
-            layout,
-        })
+        if let Some(m) = self.medium.as_mut() {
+            m.reader.close().await;
+        }
+        match (self.medium.as_mut(), disc.as_mut()) {
+            (Some(m), Some(d)) => {
+                core::mem::swap(&mut m.reader.files, &mut d.files);
+                core::mem::swap(&mut m.layout, &mut d.layout);
+                m.set_block_size(self.block_size);
+            }
+            (Some(_), None) => {
+                *disc = self.medium.take().map(|m| Disc {
+                    files: m.reader.files,
+                    layout: m.layout,
+                });
+            }
+            (None, _) => {
+                self.medium = disc.take().map(|d| Medium::new(d, self.block_size));
+            }
+        }
     }
 
     /// Mounts a newly selected disc (CDR-64): the drive reports
     /// the tray open once, then closes it whatever `ReinsertAfterEject`
     /// says, with media event 02 queued. Clears `StartEjected` (CDR-65).
     pub async fn switch_disc(&mut self, disc: Disc<F>) -> Option<Disc<F>> {
-        let old = self.replace_disc(Some(disc)).await;
+        let mut disc = Some(disc);
+        self.swap_selected_disc(&mut disc).await;
+        disc
+    }
+
+    /// [`switch_disc`](Self::switch_disc) in place, as
+    /// [`swap_disc`](Self::swap_disc) is to `replace_disc`.
+    pub async fn swap_selected_disc(&mut self, disc: &mut Option<Disc<F>>) {
+        self.swap_disc(disc).await;
         self.held_open = false;
         self.ejected = true;
         self.force_reinsert = true;
         self.media_event = Some(NEW_MEDIA);
-        old
     }
 
     pub fn is_ejected(&self) -> bool {

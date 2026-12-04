@@ -118,6 +118,19 @@ fn idle() -> *mut u8 {
     (&raw mut IDLE).cast::<u8>()
 }
 
+/// A place for a `T` at the first aligned byte of `buf`, and the bytes
+/// after it; `None` when `buf` is too short. For work areas in the idle
+/// region, which keep large values out of the stack frames (SCF-91).
+pub fn carve<T>(buf: &mut [u8]) -> Option<(*mut T, &mut [u8])> {
+    let at = buf.as_ptr().align_offset(core::mem::align_of::<T>());
+    let end = at.checked_add(core::mem::size_of::<T>())?;
+    if end > buf.len() {
+        return None;
+    }
+    let (head, rest) = buf.split_at_mut(end);
+    Some((head[at..].as_mut_ptr().cast::<T>(), rest))
+}
+
 /// The PHY's chunk buffers at the start of the idle region.
 ///
 /// # Safety

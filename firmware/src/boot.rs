@@ -29,7 +29,7 @@ use crate::phy;
 use crate::ram_image::{RamImage, TimerDelay};
 use crate::sd_card;
 use crate::sdio::{SdPins, Sdio};
-use crate::storage::{CardState, EXTENTS, Image, SdHandle, SharedBuffer, SharedCard};
+use crate::storage::{CardState, EXTENTS, Image, SdHandle, SharedBuffer, SharedCard, carve};
 use crate::textlog::{self, log_info, log_warn};
 use crate::unit::{MediaSlots, Unit};
 
@@ -636,7 +636,7 @@ fn slot_crc(slot: &Slot) -> u32 {
 }
 
 /// The configuration of the logical unit of an image.
-#[allow(clippy::large_enum_variant, reason = "a few, on the stack once")]
+#[derive(Clone, Copy)]
 enum UnitConfig {
     Disk(DiskConfig),
     Tape(TapeConfig),
@@ -715,27 +715,35 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     let scratch = unsafe { SharedBuffer::scratch() };
     CONFIG_MESSAGES.store(0, core::sync::atomic::Ordering::Relaxed);
     let (text, rest) = scratch.split_at_mut(CONFIG_BYTES);
-    let (ini, stack) = rest.split_at_mut(INI_BYTES);
+    let (ini, rest) = rest.split_at_mut(INI_BYTES);
+    let (work, stack) = rest.split_at_mut(PLAN_WORK_BYTES);
     let config = match vol {
         Some(vol) => read_config(&vol, handle, text, ini).await,
         None => Config::Defaults,
     };
+    // The plan is written in place, so no frame on the way holds it.
+    let mut decided = core::mem::MaybeUninit::<Plan>::uninit();
     #[cfg(feature = "rp2350")]
-    let plan = {
+    {
         crate::stack::fill(stack);
-        let plan = crate::stack::on_stack(stack, || plan(text, ini, config, vol, handle, ready));
+        crate::stack::on_stack(stack, || {
+            let area = PlanArea { text, ini, work };
+            plan(area, config, vol, handle, ready, &mut decided)
+        });
         textlog::log_debug!(
             "Settings and discovery: {} of {} stack bytes never used",
             crate::stack::untouched(stack),
             stack.len()
         );
-        plan
-    };
+    }
     #[cfg(feature = "rp2040")]
-    let plan = {
+    {
         let _ = stack;
-        plan(text, ini, config, vol, handle, ready)
-    };
+        let area = PlanArea { text, ini, work };
+        plan(area, config, vol, handle, ready, &mut decided);
+    }
+    // SAFETY: `plan` wrote it.
+    let plan = unsafe { decided.assume_init_mut() };
     targets.scsi2 = plan.scsi2;
     targets.bus = plan.bus;
     targets.core = plan.core;
@@ -774,13 +782,14 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     });
     // The page shows the images of this load only (WEB-104).
     crate::web::keep_images(plan.images.iter().fold(0, |m, i| m | 1 << i.0));
-    for (id, slot, config, target) in plan.images {
-        let image = slot_crc(&slot);
+    for (id, slot, config, target) in plan.images.iter() {
+        let (id, config, target) = (*id, *config, *target);
+        let image = slot_crc(slot);
         if kept & 1 << id != 0 {
             let changed = targets.images[usize::from(id) & 7] != image
                 && match config {
-                    UnitConfig::Cd(_) => targets.change_disc(id, &slot),
-                    _ => match open(vol.as_ref(), handle, &slot).await {
+                    UnitConfig::Cd(_) => targets.change_disc(id, slot),
+                    _ => match open(vol.as_ref(), handle, slot).await {
                         Some(img) => {
                             targets.change_medium(id, img);
                             true
@@ -792,15 +801,15 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                 // The removable medium changes; the target stays.
                 log_info!("SCSI ID {}: medium changed to {}", id, Text(&slot.path));
                 targets.images[usize::from(id) & 7] = image;
-                crate::web::note_image(id, &slot);
-                crate::media::remember(id, &slot);
+                crate::web::note_image(id, slot);
+                crate::media::remember(id, slot);
             } else {
                 log_info!("SCSI ID {}: unchanged", id);
             }
             continue;
         }
         targets.images[usize::from(id) & 7] = image;
-        crate::web::note_image(id, &slot);
+        crate::web::note_image(id, slot);
         log_info!(
             "SCSI ID {}: {}, {:?}, {}-byte blocks",
             id,
@@ -808,13 +817,13 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
             slot.device_type,
             slot.block_size
         );
-        crate::media::remember(id, &slot);
+        crate::media::remember(id, slot);
         match config {
             UnitConfig::Disk(config) => {
                 if config.prefetch_bytes == 0 {
                     log_info!("---- Read prefetch disabled");
                 }
-                if let Some(img) = open(vol.as_ref(), handle, &slot).await {
+                if let Some(img) = open(vol.as_ref(), handle, slot).await {
                     targets.push_disk(target, config, img);
                 }
             }
@@ -829,10 +838,10 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                 let Some(vol) = vol else { continue };
                 let opened = targets.media.fill(|out| match config {
                     UnitConfig::Tape(config) => on_idle_stack(Some("Opening a tape"), || {
-                        crate::tapes::open(&vol, handle, &slot, config, out)
+                        crate::tapes::open(&vol, handle, slot, config, out)
                     }),
                     UnitConfig::Cd(config) => on_idle_stack(Some("Opening a CD"), || {
-                        crate::cdroms::open(&vol, handle, &slot, config, out)
+                        crate::cdroms::open(&vol, handle, slot, config, out)
                     }),
                     UnitConfig::Disk(_) => false,
                 });
@@ -873,19 +882,30 @@ pub fn on_idle_stack<R>(what: Option<&str>, f: impl FnOnce() -> R) -> R {
     }
 }
 
+/// The parts of the idle region [`plan`] works in: `spork.toml` in
+/// `text`, `bluescsi.ini` in `ini`, and `work` ([`PLAN_WORK_BYTES`]) for
+/// the settings and the discovery's result.
+struct PlanArea<'a> {
+    text: &'a mut [u8],
+    ini: &'a [u8],
+    work: &'a mut [u8],
+}
+
 /// Parses the settings, runs discovery on `vol` and decides the
-/// configuration of each target. `text` holds `spork.toml`; a
-/// `bluescsi.ini` in `ini` is converted into `text` first (SCF-2, SCF-30).
-/// Kept out of line, so its frame exists only while it runs.
+/// configuration of each target into `out`. A `bluescsi.ini` is converted
+/// into the text first (SCF-2, SCF-30). The settings and the discovery's
+/// result are built in the area's work part, apart from the frame. Kept
+/// out of line, so its frame exists only while it runs.
 #[inline(never)]
 fn plan(
-    text: &mut [u8],
-    ini: &[u8],
+    area: PlanArea<'_>,
     config: Config,
     vol: Option<Volume>,
     handle: SdHandle,
     card_ready: bool,
-) -> Plan {
+    out: &mut core::mem::MaybeUninit<Plan>,
+) {
+    let PlanArea { text, ini, work } = area;
     let len = match config {
         Config::Toml(len) => len,
         Config::Ini(len) => {
@@ -911,7 +931,17 @@ fn plan(
     let doc = Document::parse(&mut text[..len], |e| {
         report(converted, None, &mut reports, &Diagnostic::Syntax(e))
     });
-    let settings = settings(&doc, converted, crate::BOARD);
+    let (settings_at, work) =
+        carve::<Settings<'_>>(work).expect("PLAN_WORK_BYTES holds the settings");
+    let (found_at, _) = carve::<Discovery>(work).expect("PLAN_WORK_BYTES holds a discovery");
+    // SAFETY: both places are aligned, inside the work area, apart from the
+    // text and from each other, and initialized here; nothing else uses the
+    // work area while `plan` runs.
+    let (settings, found) = unsafe {
+        settings_at.write(settings(&doc, converted, crate::BOARD));
+        Discovery::init_at(found_at);
+        (&*settings_at, &mut *found_at)
+    };
     crate::convert::note_load(
         settings.system.card_mode,
         match config {
@@ -977,7 +1007,7 @@ fn plan(
             })
             .fold(0u16, |m, id| m | 1 << id)
     };
-    let mut plan = Plan {
+    let plan = out.write(Plan {
         scsi2: system.enable_scsi2,
         bus: BusQuirks::of(system),
         core,
@@ -993,7 +1023,7 @@ fn plan(
         rom_program: None,
         eject: core::array::from_fn(|id| settings.devices[id].eject_button),
         disable_i2c: system.disable_i2c,
-    };
+    });
     let board = crate::bcf::board();
     if let Some(ram) = board.ramdisk(crate::HW) {
         let device = &settings.devices[usize::from(ram.id)];
@@ -1010,28 +1040,25 @@ fn plan(
             identity(device, t, device.profile(), crate::PLATFORM, b"RAMDISK"),
             crate::firmware_id(),
         );
-        plan.ram = Some((ram, config, target_config(ram.id, &settings)));
+        plan.ram = Some((ram, config, target_config(ram.id, settings)));
     }
     let passthrough = board.passthrough(crate::HW);
     let ram_id = plan.ram.as_ref().map(|r| r.0.id);
-    let found = match vol {
+    match vol {
         Some(vol) => {
             let opts = discovery::Options {
                 initiator: false,
                 ramdisk: ram_id,
                 passthrough: passthrough.enabled.then_some(passthrough.id),
             };
-            let (found, no_images) = discover(vol, handle, &settings, hw, opts);
-            if no_images {
-                log_not_presented(&settings, config);
+            if discover(found, vol, handle, settings, hw, opts) {
+                log_not_presented(settings, config);
                 plan.no_images = true;
             }
-            found
         }
         // A card without a usable file system is presented whole with
         // passthrough on (BCF-47, PLT-055).
         None if card_ready => {
-            let mut found = Discovery::default();
             if !passthrough.enabled {
                 log_info!(
                     "SD card without filesystem, SD card passthrough is off (board configuration: passthrough.enabled)"
@@ -1042,10 +1069,9 @@ fn plan(
                 log_info!("SD card without filesystem, presenting the whole card (passthrough)");
                 found.slots[usize::from(passthrough.id)] = Some(discovery::raw_fallback());
             }
-            found
         }
-        None => Discovery::default(),
-    };
+        None => {}
+    }
     // IDs the card's images take, for the ROM drive (DSK-45).
     let taken = found
         .slots
@@ -1066,7 +1092,7 @@ fn plan(
     for (id, slot) in found.slots.iter().enumerate() {
         if let Some(slot) = slot
             && matches!(slot.source, Source::List(_))
-            && !lists.record(&settings, id as u8)
+            && !lists.record(settings, id as u8)
         {
             log_warn!(
                 "SCSI ID {}: the image list is longer than the {} bytes kept, eject keeps the image",
@@ -1077,11 +1103,11 @@ fn plan(
     }
     for (id, slot) in found
         .slots
-        .into_iter()
+        .iter_mut()
         .enumerate()
         .take(usize::from(crate::BOARD.ids))
     {
-        let Some(slot) = slot else { continue };
+        let Some(slot) = slot.take() else { continue };
         let id = id as u8;
         if slot.rom {
             if slot.path.as_slice() == b"ROM:" {
@@ -1107,7 +1133,7 @@ fn plan(
             crate::PLATFORM,
             name,
         );
-        let target = target_config(id, &settings);
+        let target = target_config(id, settings);
         if slot.device_type == DeviceType::Tape {
             let mut config = TapeConfig::from_settings(
                 id,
@@ -1162,9 +1188,8 @@ fn plan(
     crate::romdrive::note_table(rom_table);
     if plan.rom_program.is_none() {
         let card = vol.is_some() || card_ready;
-        plan.rom = rom_plan(&settings, taken, ram_id, rom_table, card);
+        plan.rom = rom_plan(settings, taken, ram_id, rom_table, card);
     }
-    plan
 }
 
 /// Where and how the programmed ROM drive is served (CFG-060 step 3,
@@ -1241,6 +1266,13 @@ fn rom_plan(
 const CONFIG_BYTES: usize = 16 * 1024;
 /// Bytes of `bluescsi.ini` read (CFG-006).
 const INI_BYTES: usize = 4096;
+/// Bytes after the configuration texts that hold the settings and the
+/// discovery's result while [`plan`] runs, apart from its frame.
+const PLAN_WORK_BYTES: usize = 10 * 1024;
+const _: () = assert!(
+    core::mem::size_of::<Settings<'_>>() + core::mem::size_of::<Discovery>() + 16
+        <= PLAN_WORK_BYTES
+);
 
 /// Where the settings come from (SCF-2).
 #[derive(Clone, Copy)]
@@ -1350,23 +1382,24 @@ pub fn settings<'a>(doc: &Document<'a>, converted: bool, board: Board) -> Settin
     })
 }
 
-/// Runs image discovery on the card (CFG-060); `true` with it when the
-/// card is not presented for lack of images (CFG-110).
+/// Runs image discovery on the card into `found` (CFG-060); `true` when
+/// the card is not presented for lack of images (CFG-110).
 #[inline(never)]
 pub fn discover(
+    found: &mut Discovery,
     vol: Volume,
     card: SdHandle,
     settings: &Settings<'_>,
     hw: Hardware,
     opts: discovery::Options,
-) -> (Discovery, bool) {
+) -> bool {
     let mut fs = CardFs::new(card, vol).with_hooks(crate::romdrive::ClearHooks);
     let mut no_images = false;
-    let found = discovery::discover(&mut fs, settings, hw, opts, |e| {
+    discovery::discover_in(found, &mut fs, settings, hw, opts, |e| {
         no_images |= e == Event::NoImages;
         log_event(&e)
     });
-    (found, no_images)
+    no_images
 }
 
 /// The card is not presented (CFG-110): what discovery looked for.

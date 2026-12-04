@@ -5,7 +5,7 @@
 
 use heapless::Vec;
 use spork_cdrom::cue::{CueError, CueErrorKind, CueParser, names_image};
-use spork_cdrom::{CdFiles, Disc};
+use spork_cdrom::{CdFiles, Disc, Layout};
 use spork_config::discovery::{PATH_MAX, Path, join, name_cmp, split_path};
 use spork_config::image_name::extension;
 use spork_disk::StoreError;
@@ -152,60 +152,136 @@ pub enum CdError<E> {
     NoCue,
 }
 
+/// Bytes of a cue sheet read per piece.
+const PIECE: usize = 512;
+
+/// What opening a disc works in: the cue sheet parser, a piece of the
+/// sheet, and the disc it builds. Several KiB, so the firmware keeps it in
+/// a work area (SCF-91) and the frames of [`open_cd_in`] stay small.
+pub struct CdWork<D: BlockDevice, const N: usize, const FILES: usize> {
+    parser: CueParser,
+    piece: [u8; PIECE],
+    /// The disc [`open_cd_in`] opened last.
+    pub disc: Option<Disc<CardCd<D, N, FILES>>>,
+}
+
+impl<D: BlockDevice, const N: usize, const FILES: usize> CdWork<D, N, FILES> {
+    /// Makes the work area at `p` ready, without a disc.
+    ///
+    /// # Safety
+    ///
+    /// `p` is valid for writes and aligned for `CdWork`.
+    pub unsafe fn init_at(p: *mut Self) {
+        use core::ptr::addr_of_mut;
+        // SAFETY: the caller's guarantee; each field is written once.
+        unsafe {
+            CueParser::init_at(addr_of_mut!((*p).parser));
+            addr_of_mut!((*p).piece).cast::<u8>().write_bytes(0, PIECE);
+            addr_of_mut!((*p).disc).write(None);
+        }
+    }
+
+    /// The disc of the single image `entry` (CDR-1).
+    fn single(&mut self, vol: &Volume, dev: D, entry: &DirEntry) {
+        let disc = start(&mut self.disc, vol, dev);
+        let _ = disc.files.files.push(FileRef::of(entry));
+    }
+}
+
+/// Starts the disc in `slot` in place: no files, no cue sheet.
+fn start<'a, D: BlockDevice, const N: usize, const FILES: usize>(
+    slot: &'a mut Option<Disc<CardCd<D, N, FILES>>>,
+    vol: &Volume,
+    dev: D,
+) -> &'a mut Disc<CardCd<D, N, FILES>> {
+    slot.insert(Disc {
+        files: CardCd {
+            dev,
+            vol: *vol,
+            files: Vec::new(),
+        },
+        layout: Layout::Plain,
+    })
+}
+
 fn is_cue(name: &[u8]) -> bool {
     extension(name).is_some_and(|x| x.eq_ignore_ascii_case(b"cue"))
 }
 
-/// The disc at `path` (CDR-1 to CDR-6): a folder is the CD of its first
-/// valid cue sheet by name; a `.cue` file is the CD it describes; a
-/// `.bin` with a valid `<base>.cue` beside it is the CD of that sheet;
-/// any other file, and a `.bin` whose cue sheet is rejected, is a single
-/// data track. Cue sheet files are found in the directory of the sheet.
+/// [`open_cd_in`] with a work area of its own; the disc comes back by
+/// value.
 pub async fn open_cd<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
     vol: &Volume,
     dev: D,
     path: &[u8],
 ) -> Result<OpenedCd<D, N, FILES>, CdError<D::Error>> {
+    let mut work = core::mem::MaybeUninit::<CdWork<D, N, FILES>>::uninit();
+    // SAFETY: `work` is valid for writes and aligned; `init_at` makes it
+    // a valid `CdWork`.
+    let work = unsafe {
+        CdWork::init_at(work.as_mut_ptr());
+        work.assume_init_mut()
+    };
+    let (kind, rejected) = open_cd_in(work, vol, dev, path).await?;
+    let disc = work.disc.take().expect("opened");
+    Ok(OpenedCd {
+        disc,
+        kind,
+        rejected,
+    })
+}
+
+/// The disc at `path` (CDR-1 to CDR-6), built in `work.disc`: a folder is
+/// the CD of its first valid cue sheet by name; a `.cue` file is the CD it
+/// describes; a `.bin` with a valid `<base>.cue` beside it is the CD of
+/// that sheet; any other file, and a `.bin` whose cue sheet is rejected,
+/// is a single data track. Cue sheet files are found in the directory of
+/// the sheet. Returns how the disc was found and the last cue sheet passed
+/// over on the way.
+pub async fn open_cd_in<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
+    work: &mut CdWork<D, N, FILES>,
+    vol: &Volume,
+    dev: D,
+    path: &[u8],
+) -> Result<(CdKind, Option<CueRejected>), CdError<D::Error>> {
+    work.disc = None;
     let entry = vol
         .lookup(&mut dev.clone(), path)
         .await
         .map_err(CdError::Fs)?;
     let Some(entry) = entry else {
-        return folder(vol, dev, b"/").await;
+        return folder(work, vol, dev, b"/").await;
     };
     if entry.attributes.is_dir() {
-        return folder(vol, dev, path).await;
+        return folder(work, vol, dev, path).await;
     }
     let (dir, name) = split_path(path);
     if is_cue(name) {
-        return match sheet(vol, dev, dir, path, None).await {
-            Ok(disc) => Ok(OpenedCd {
-                disc,
-                kind: CdKind::Sheet,
-                rejected: None,
-            }),
+        return match sheet(work, vol, dev, dir, path, None).await {
+            Ok(()) => Ok((CdKind::Sheet, None)),
             Err(r) => Err(CdError::Cue(r)),
         };
     }
-    let plain = |dev: D, rejected| OpenedCd {
-        disc: Disc::plain(CardCd::single(vol, dev, &entry)),
-        kind: CdKind::Plain,
-        rejected,
-    };
     let is_bin = extension(name).is_some_and(|x| x.eq_ignore_ascii_case(b"bin"));
     if !is_bin {
-        return Ok(plain(dev, None));
+        work.single(vol, dev, &entry);
+        return Ok((CdKind::Plain, None));
     }
     let mut cue = Path::new();
     let base = &path[..path.len() - 3];
     if cue.extend_from_slice(base).is_err() || cue.extend_from_slice(b"cue").is_err() {
-        return Ok(plain(dev, None));
+        work.single(vol, dev, &entry);
+        return Ok((CdKind::Plain, None));
     }
     match vol.lookup(&mut dev.clone(), &cue).await {
         Ok(Some(e)) if !e.attributes.is_dir() => {}
-        _ => return Ok(plain(dev, None)),
+        _ => {
+            work.single(vol, dev, &entry);
+            return Ok((CdKind::Plain, None));
+        }
     }
     match sheet(
+        work,
         vol,
         dev.clone(),
         dir,
@@ -214,22 +290,22 @@ pub async fn open_cd<D: BlockDevice + Clone, const N: usize, const FILES: usize>
     )
     .await
     {
-        Ok(disc) => Ok(OpenedCd {
-            disc,
-            kind: CdKind::Pair,
-            rejected: None,
-        }),
-        Err(r) => Ok(plain(dev, Some(r))),
+        Ok(()) => Ok((CdKind::Pair, None)),
+        Err(r) => {
+            work.single(vol, dev, &entry);
+            Ok((CdKind::Plain, Some(r)))
+        }
     }
 }
 
 /// The CD of the first valid cue sheet in folder `path`, by
 /// case-insensitive name (CDR-3).
 async fn folder<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
+    work: &mut CdWork<D, N, FILES>,
     vol: &Volume,
     dev: D,
     path: &[u8],
-) -> Result<OpenedCd<D, N, FILES>, CdError<D::Error>> {
+) -> Result<(CdKind, Option<CueRejected>), CdError<D::Error>> {
     let dir = vol
         .open_dir(&mut dev.clone(), path)
         .await
@@ -261,17 +337,12 @@ async fn folder<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
             best = Vec::from_slice(n).ok();
         }
         let Some(cue) = best else {
+            work.disc = None;
             return Err(rejected.map_or(CdError::NoCue, CdError::Cue));
         };
         if let Some(sheet_path) = join(path, &cue) {
-            match sheet(vol, dev.clone(), path, &sheet_path, None).await {
-                Ok(disc) => {
-                    return Ok(OpenedCd {
-                        disc,
-                        kind: CdKind::Folder,
-                        rejected,
-                    });
-                }
+            match sheet(work, vol, dev.clone(), path, &sheet_path, None).await {
+                Ok(()) => return Ok((CdKind::Folder, rejected)),
                 Err(r) => rejected = Some(r),
             }
         }
@@ -279,26 +350,32 @@ async fn folder<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
     }
 }
 
-/// Bytes of a cue sheet read per piece.
-const PIECE: usize = 512;
-
-/// Parses the cue sheet at `cue` with its data files in `dir` (CDR-4,
-/// CDR-5, CDR-7). With `image`, the first `FILE` statement stands for that
-/// `.bin` and has to name it (CDR-6).
+/// Parses the cue sheet at `cue` with its data files in `dir` into
+/// `work.disc` (CDR-4, CDR-5, CDR-7). With `image`, the first `FILE`
+/// statement stands for that `.bin` and has to name it (CDR-6).
 async fn sheet<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
+    work: &mut CdWork<D, N, FILES>,
     vol: &Volume,
     dev: D,
     dir: &[u8],
     cue: &[u8],
     image: Option<(&[u8], FileRef)>,
-) -> Result<Disc<CardCd<D, N, FILES>>, CueRejected> {
+) -> Result<(), CueRejected> {
     let file: File<N> = match vol.open_file(&mut dev.clone(), cue).await {
         Ok(f) => f,
         Err(_) => return Err(CueRejected::Read),
     };
-    let mut files: Vec<FileRef, FILES> = Vec::new();
     let mut misnamed = false;
     let mut lookup_dev = dev.clone();
+    let mut read_dev = dev.clone();
+    work.parser.reset();
+    let CdWork {
+        parser,
+        piece,
+        disc,
+    } = work;
+    let disc = start(disc, vol, dev);
+    let files = &mut disc.files.files;
     let mut reference = |name: &[u8], _| -> Option<u64> {
         let found = match image {
             Some((image, f)) if files.is_empty() => {
@@ -325,13 +402,10 @@ async fn sheet<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
         files.push(found).ok()?;
         Some(found.size)
     };
-    let mut parser = CueParser::new();
-    let mut piece = [0u8; PIECE];
     let mut at = 0u64;
-    let mut read_dev = dev.clone();
     let parsed = loop {
         if at >= file.size() {
-            break parser.finish(&mut reference);
+            break parser.complete(&mut reference);
         }
         let n = (file.size() - at).min(PIECE as u64) as usize;
         if file.read(&mut read_dev, at, &mut piece[..n]).await.is_err() {
@@ -343,14 +417,10 @@ async fn sheet<D: BlockDevice + Clone, const N: usize, const FILES: usize>(
         }
     };
     match parsed {
-        Ok(sheet) => Ok(Disc::cue(
-            CardCd {
-                dev,
-                vol: *vol,
-                files,
-            },
-            sheet,
-        )),
+        Ok(()) => {
+            disc.layout = Layout::Cue(*parser.sheet());
+            Ok(())
+        }
         Err(CueError {
             kind: CueErrorKind::MissingFile,
             ..

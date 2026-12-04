@@ -3,7 +3,9 @@
 //! [`Unit`] into the CD-ROM personality, and the log lines of its events.
 //! The module runs from the flash with the personality
 //! (`memory/rp2350.x`); the calls are kept out of line so their code stays
-//! here.
+//! here. A disc is opened in a work area of the idle buffers (SCF-91,
+//! PLT-154): the cue sheet parser and the disc it builds stay there until
+//! the disc moves into the drive in place, so no frame holds them.
 //!
 //! [`Unit`]: crate::unit::Unit
 
@@ -12,15 +14,15 @@ use scsi_core::inquiry::StandardInquiry;
 use scsi_core::{Asc, Sense};
 use scsi_target::mode::{ModeParameters, ModeSelect};
 use scsi_target::{Context, HostMode, LogicalUnit, SENSE_DATA_MAX};
-use spork_cdrom::{CdConfig, CdRom, Disc, Layout};
+use spork_cdrom::{CdConfig, CdRom, Layout};
 use spork_config::discovery::Slot;
-use spork_fs::{CdError, CdKind, CueRejected, Volume, open_cd};
+use spork_fs::{CdError, CdKind, CdWork, CueRejected, Volume, open_cd_in};
 use spork_log::Text;
 
 use crate::ram_image::TimerDelay;
-use crate::storage::{EXTENTS, SdHandle, SharedBuffer};
+use crate::storage::{EXTENTS, SdHandle, SharedBuffer, carve};
 use crate::textlog::{log_info, log_warn};
-use crate::unit::{CD_FILES, CdFiles, CdUnit, Held};
+use crate::unit::{CD_FILES, CdUnit, Held};
 
 /// Logs why a cue sheet was passed over.
 fn log_rejected(path: &[u8], r: CueRejected) {
@@ -39,32 +41,66 @@ fn log_rejected(path: &[u8], r: CueRejected) {
     }
 }
 
-/// The disc at `path` (CDR-1 to CDR-7), logged; `None` when there is
-/// none. Runs to completion in place.
+type Work = CdWork<SdHandle, EXTENTS, CD_FILES>;
+
+#[cfg(feature = "rp2040")]
+const _: () = assert!(core::mem::size_of::<Work>() + 8 <= crate::storage::SCRATCH);
+#[cfg(feature = "rp2350")]
+const _: () = assert!(core::mem::size_of::<Work>() + 8 <= crate::storage::TRANSFER);
+
+/// The work area of opening a disc, made ready: on the RP2040 the idle
+/// region with the main stack, on the RP2350 the transfer buffer with the
+/// PHY's chunk buffers as the stack ([`crate::boot::on_idle_stack`]).
+///
+/// # Safety
+///
+/// Between commands: no disk runs a command and no bus phase runs while
+/// the work area is in use, and the caller keeps no earlier reference.
+unsafe fn work() -> &'static mut Work {
+    #[cfg(feature = "rp2040")]
+    // SAFETY: the caller's guarantee.
+    let area = unsafe { SharedBuffer::scratch() };
+    #[cfg(feature = "rp2350")]
+    // SAFETY: the caller's guarantee.
+    let area = unsafe { SharedBuffer::transfer_scratch() };
+    let (p, _) = carve::<Work>(area).expect("the work area holds a CdWork");
+    // SAFETY: `p` is aligned and inside the work area, which nothing else
+    // uses meanwhile.
+    unsafe {
+        Work::init_at(p);
+        &mut *p
+    }
+}
+
+/// Opens the disc at `path` (CDR-1 to CDR-7) into `work.disc` and logs
+/// it; `false` when there is none. Runs to completion in place.
 #[inline(never)]
-fn disc(vol: &Volume, card: SdHandle, path: &[u8]) -> Option<Disc<CdFiles>> {
-    let opened = match block_on(open_cd::<_, EXTENTS, CD_FILES>(vol, card, path)) {
+fn disc(work: &mut Work, vol: &Volume, card: SdHandle, path: &[u8]) -> bool {
+    let (kind, rejected) = match block_on(open_cd_in(work, vol, card, path)) {
         Ok(o) => o,
         Err(CdError::Cue(r)) => {
             log_rejected(path, r);
-            return None;
+            return false;
         }
         Err(CdError::NoCue) => {
             log_warn!("---- Folder {} holds no cue sheet", Text(path));
-            return None;
+            return false;
         }
         Err(CdError::Fs(e)) => {
             log_warn!("---- Could not open {}: {:?}", Text(path), e);
-            return None;
+            return false;
         }
     };
-    if let Some(r) = opened.rejected {
+    if let Some(r) = rejected {
         log_rejected(path, r);
     }
-    match (&opened.disc.layout, opened.kind) {
+    let Some(disc) = work.disc.as_ref() else {
+        return false;
+    };
+    match (&disc.layout, kind) {
         (Layout::Plain, _) => log_info!(
             "---- CD image of {} bytes, one data track",
-            spork_cdrom::CdFiles::size(&opened.disc.files, 0)
+            spork_cdrom::CdFiles::size(&disc.files, 0)
         ),
         (Layout::Cue(sheet), kind) => {
             log_info!(
@@ -85,17 +121,25 @@ fn disc(vol: &Volume, card: SdHandle, path: &[u8]) -> Option<Disc<CdFiles>> {
             }
         }
     }
-    Some(opened.disc)
+    true
 }
 
 /// Opens the disc of `slot` and puts a new CD-ROM unit with it into `out`.
+/// Runs between commands.
+#[inline(never)]
 pub fn open(vol: &Volume, card: SdHandle, slot: &Slot, config: CdConfig, out: &mut Held) -> bool {
-    let Some(disc) = disc(vol, card, &slot.path) else {
+    // SAFETY: called while the card loads, between commands.
+    let work = unsafe { work() };
+    if !disc(work, vol, card, &slot.path) {
         return false;
-    };
+    }
     // SAFETY: the targets run one command at a time in this task.
     let buf = unsafe { SharedBuffer::new() };
-    *out = Held::Cd(CdRom::with_buffer(config, Some(disc), TimerDelay, buf));
+    *out = Held::Cd(CdRom::with_buffer(config, None, TimerDelay, buf));
+    let Held::Cd(cd) = out else {
+        return false;
+    };
+    block_on(cd.swap_disc(&mut work.disc));
     true
 }
 
@@ -108,16 +152,17 @@ pub fn mount(cd: &mut CdUnit, id: u8, slot: &Slot, selected: bool) -> bool {
     let Some((vol, card)) = crate::media::card() else {
         return false;
     };
-    // The disc and the futures that move it stay on the idle stack.
     crate::boot::on_idle_stack(Some("Opening a CD"), || {
-        let Some(disc) = disc(&vol, card, &slot.path) else {
+        // SAFETY: called between commands.
+        let work = unsafe { work() };
+        if !disc(work, &vol, card, &slot.path) {
             return false;
-        };
+        }
         log_info!("SCSI ID {}: disc {}", id, Text(&slot.path));
         if selected {
-            block_on(cd.switch_disc(disc));
+            block_on(cd.swap_selected_disc(&mut work.disc));
         } else {
-            block_on(cd.replace_disc(Some(disc)));
+            block_on(cd.swap_disc(&mut work.disc));
         }
         true
     })
