@@ -207,18 +207,25 @@ Questions raised while implementing, with the source that resolved them.
   leading `_` that hides a file from discovery.
 - OQ-CFG-12 (configuration-files SCF-83, CDR-2): resolved: a `.bin` named by a cue sheet keeps its name,
   and so does the cue sheet; cue sheets are user files (SCF-83).
-- OQ-CFG-13 (configuration-files SCF-81, SCF-85, BCF-48): open: the plan and
-  the run of a conversion need about 100 KiB of working memory (the plan
-  with its renames and notes, the configuration on the card, its parsed
-  copy, the new configuration and the journal). The firmware has it only
-  in the RAM region of BCF-48 while neither the RAM disk nor WiFi holds
-  it, so a Pico 2 without RAM disk converts, and a Pico 2 W with WiFi, a
-  board with the RAM disk and every RP2040 build answer that the region
-  is held. To decide: a smaller plan (renames read back from the journal,
-  notes as counts), a conversion that borrows the region for its run, or
-  conversions done by the page in the browser with the firmware running
-  only the journaled renames. The completion of a journal (SCF-86) needs
-  no extra memory and runs on every board.
+- OQ-CFG-13 (configuration-files SCF-81, SCF-85, SCF-91, BCF-48):
+  resolved by SCF-91. The first conversion code kept the whole plan in
+  RAM (24,608 bytes of plan with paths of 128 bytes in fixed slots, the
+  configuration on the card, its parsed copy, the new configuration, its
+  parsed copy and the journal, 16 KiB each but the journal) and ran on
+  the 64 KiB region of BCF-48. Measured from the firmware built with
+  `-Zemit-stack-sizes` (2026-12-04): the RP2040 main stack has 86,020
+  bytes (static data 176,124 bytes); the main task's frames down to a
+  web job take 36,632 of them (main task 12,592, `web::service::serve`
+  9,112, `web::files::serve` 14,928), which leaves a job about 49 KiB.
+  The RP2350 plan needed 52 KiB of stack (`plan_into` 36,456 bytes of
+  frame with its fixed-size lists, plus the settings), against the
+  32 KiB of the PHY's chunk buffers a job runs on. Settings take 9,000
+  bytes of stack while they are read and 5 to 8 KiB as a value;
+  discovery through the card takes about 7 KiB. SCF-91 sets the budget
+  from these figures: the plan's lists become byte arenas in the work
+  area, the configuration passes through one 16 KiB buffer and the card
+  (`spork-convert.cfg`), the plan lives on the card as
+  `spork-convert.new`, and the run reads the journal per step.
 - OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10

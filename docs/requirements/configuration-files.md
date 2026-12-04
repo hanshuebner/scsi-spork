@@ -766,7 +766,7 @@ writes it.
   `spork.toml`, a `spork.toml` without the key and a card read from
   `bluescsi.ini` alone (SCF-2) are in compatible mode. An unknown value is
   reported (SCF-10) and the card is read in compatible mode.
-- SCF-52: The mode changes through a conversion (SCF-80 to SCF-90), which
+- SCF-52: The mode changes through a conversion (SCF-80 to SCF-91), which
   writes the key together with the renames and the explicit configuration
   the new mode needs. A `card-mode` changed by hand (text view, card
   reader) takes effect at the next load like any key; the web check
@@ -886,13 +886,19 @@ writes it.
   - no conversion journal is on the card (SCF-86);
   - the SD card tab has no unsaved changes (the page asks to save or
     discard them first).
-- SCF-81: Plan. The firmware first computes a plan and changes nothing on
-  the card: each rename (old and new path), the new `spork.toml`, each
-  ID's device before and after, warnings and conflicts. A conflict blocks
-  the conversion and says what to change on the card; a warning does not
-  block. The plan is computed again when the run starts; when it differs
-  from the plan shown, the run stops before any change and the new plan
-  is shown.
+- SCF-81: Plan. The firmware first computes a plan, which changes no
+  configuration and no image: each rename (old and new path), the new
+  `spork.toml`, each ID's device before and after, warnings and
+  conflicts. A conflict blocks the conversion and says what to change on
+  the card; a warning does not block. The plan goes onto the card as two
+  files: `spork-convert.new`, the journal the run installs (SCF-85) with
+  the plan as the dialog and the console show it, and
+  `spork-convert.cfg`, the new configuration. The dialog and the console
+  read the plan from there in pieces (WEB-145, SCF-90). The next plan
+  replaces both files, and the next (re)initialization removes them when
+  no run installed them (SCF-86). The plan is computed again when the
+  run starts; when it differs from the plan shown, the run stops before
+  any change and the new plan is shown.
 - SCF-82: Compatible to native, configuration. The new `spork.toml`
   holds the effective mapping explicitly, written through the
   format-preserving editor (SCF-41), so comments and untouched lines
@@ -962,12 +968,17 @@ writes it.
   name longer than the file system allows is a conflict.
 - SCF-85: Run. Each step runs while the bus is free, within the bound of
   PLT-161:
-  1. The plan is written as the journal `spork-convert.toml`: written as
-     `spork-convert.new` and renamed, as WEB-130 does for `spork.toml`.
-     It holds the target mode, the renames in order and the CRC-32 of
-     the `spork.toml` it replaces (none for a card without one).
-  2. The new configuration is written to `spork.new`.
-  3. The renames, one per step, in plan order.
+  1. The plan is computed again (SCF-81), which writes
+     `spork-convert.new` and `spork-convert.cfg`; then
+     `spork-convert.new` is renamed to `spork-convert.toml`, the journal.
+     It holds the target mode, the renames in order, the CRC-32 of the
+     `spork.toml` it replaces (none for a card without one) and of the
+     new one, and the plan as shown: the fingerprint, the devices before
+     and after, the warnings and conflicts and the quirks.
+  2. A `spork.new` on the card is removed, and `spork-convert.cfg` is
+     renamed to `spork.new`.
+  3. The renames, one per step, in plan order, each read from the
+     journal on the card.
   4. `spork.new` becomes `spork.toml` (WEB-130).
   5. The journal is removed.
   6. The configuration is applied (WEB-132).
@@ -977,13 +988,18 @@ writes it.
   the same data, and the status shows the new path.
 - SCF-86: Power loss and card removal. At the next (re)initialization,
   before kiosk restore and image configuration, a journal on the card is
-  completed: a rename whose old name exists and whose new name does not
-  is done; one whose new name exists and whose old name does not counts
-  as done; then steps 4 and 5 of SCF-85. The log says `Completing card
+  completed: an interrupted rename of step 1 or 2 of SCF-85 (both names
+  on the same data) keeps the new name; a rename whose old name exists
+  and whose new name does not is done; one whose new name exists and
+  whose old name does not counts as done; then steps 4 and 5 of SCF-85.
+  When neither `spork.new` nor `spork.toml` holds the new configuration
+  (its CRC-32 differs from the journal's), the renames done are undone
+  instead and the journal is removed. The log says `Completing card
   conversion to <mode>: <n> of <m> renames were done`. A
-  `spork-convert.new` without `spork-convert.toml` is removed together
-  with `spork.new`, since no rename had started. While a journal is on
-  the card, the `spork.new` rule of WEB-130 waits for it.
+  `spork-convert.new` or `spork-convert.cfg` without
+  `spork-convert.toml` is a plan that did not run and is removed, and so
+  is a `spork-convert.cfg` beside a completed journal. While a journal
+  is on the card, the `spork.new` rule of WEB-130 waits for it.
 - SCF-87: Errors. When a rename fails (both names exist, neither exists,
   a write error) or `spork.new` cannot be installed, the firmware undoes
   the renames done, in reverse order, removes `spork.new` and the
@@ -1040,3 +1056,21 @@ writes it.
   - `:rom <path>` names the file, its size and the ROM drive's current
     content, and waits for `y` to program the file into the ROM drive
     (SCF-63, CFG-077).
+- SCF-91: Working memory. A conversion runs on every board, whatever
+  holds the region of BCF-48, within a fixed budget:
+  - the plan, each step of the run, the completion and each page of the
+    plan use a work area of 32 KiB of the RAM that the PHY's chunk
+    buffers and the disks' transfer buffer leave idle while the bus is
+    free, and a stack of at most 32 KiB: on the RP2350 the chunk
+    buffers, on the RP2040 the main stack;
+  - the work area holds the configuration text (16 KiB, SCF-5) and the
+    plan (16 KiB): at most 64 renames in 6 KiB of paths, 32 warnings and
+    conflicts, the devices before and after, and the edits of the new
+    configuration; a plan beyond that is a conflict;
+  - the plan reads the configuration from the card and writes the new
+    one to `spork-convert.cfg` between its passes, so one text buffer
+    holds in turn the configuration, its parsed copy, the new
+    configuration and the parsed copy that discovery runs on (SCF-88);
+  - between the steps of a run the firmware keeps the step, the counts
+    of renames, the target mode and the plan's fingerprint in RAM; the
+    plan, the new configuration and the journal stay on the card.

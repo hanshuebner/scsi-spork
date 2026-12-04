@@ -852,6 +852,10 @@ Hence:
   ID's device after the conversion, the warnings and the conflicts, each
   conflict with what to change on the card. With unsaved changes on the
   SD card tab it first offers to save or discard them (SCF-80).
+  The firmware serves the plan from `spork-convert.new` in pages that
+  fit the mailbox (WEB-56): the renames, devices, notes and quirks in
+  order, each page naming where the next starts; the page asks for the
+  pages after the first with the plan's fingerprint and merges them.
   - To native mode, the dialog says: "Firmware that reads bluescsi.ini
     does not find the renamed images by their names. bluescsi.ini stays
     on the card unchanged." when that file is on the card, and lists the
