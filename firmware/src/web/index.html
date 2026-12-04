@@ -2162,6 +2162,12 @@ function convertQuery(cv) {
   for (const p of cv.keep || []) q += "&keep=" + encodeURIComponent(p);
   return q;
 }
+// Adds a later page of the plan to the pages before it (WEB-145).
+function mergePlanPage(plan, page) {
+  for (const k of ["renames", "devices", "notes", "quirks"]) plan[k] = (plan[k] || []).concat(page[k] || []);
+  plan.next = page.next;
+  return plan;
+}
 const noteText = (n) => String(n.text || "").replace(/^(warning|conflict): /, "");
 const deviceAfter = (a) => a ? `${esc(DEVICE_WORDS[a.type] || a.type)}${a.path ? ", " + filePath(a.path.replace(/^\//, "")) : ""}${a.bs ? `, ${num(a.bs)}-byte blocks` : ""}` : '<span class="dim">no device</span>';
 // The quirks of a plan by the IDs they apply to; to native mode entry 0
@@ -2808,6 +2814,13 @@ async function planConvert() {
   let j;
   try { j = await api("/api/convert/plan?" + convertQuery(conv), null, 15000); }
   catch (e) { fail(); conv.error = "Not connected."; conv.phase = "plan"; renderConv(); return; }
+  // The firmware serves the plan in pages that fit its mailbox.
+  while (!j.error && j.next != null && conv) {
+    let k;
+    try { k = await api(`/api/convert/plan?${convertQuery(conv)}&from=${j.next}&fingerprint=${j.fingerprint}`, null, 15000); }
+    catch (e) { fail(); k = {error: "Not connected."}; }
+    if (k.error) j = k; else mergePlanPage(j, k);
+  }
   if (!conv) return;
   conv.phase = "plan";
   if (j.error) { conv.error = j.error; conv.plan = null; } else conv.plan = j;
@@ -3136,7 +3149,7 @@ if (typeof module === "object" && module.exports) {
     plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
-    cardModeGroup, convertQuery, convertDialogHtml, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
+    cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml};
 } else {
   paletteChoice();

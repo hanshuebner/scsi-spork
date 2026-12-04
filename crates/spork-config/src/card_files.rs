@@ -8,18 +8,19 @@ use core::fmt::{self, Write};
 
 use crate::discovery::{Path, Slot, Source};
 use crate::form::json_bytes;
-use crate::mode_convert::{self, NoteKind, Plan, Weight};
-use crate::settings::{CardMode, Settings};
+use crate::mode_convert::{self, Weight};
+use crate::settings::Settings;
 
 /// Files the Images sub-tab downloads and never renames, replaces or
 /// deletes (WEB-169), in the SD root.
-pub const PROTECTED: [&[u8]; 7] = [
+pub const PROTECTED: [&[u8]; 8] = [
     b"spork.toml",
     b"spork.new",
     b"bluescsi.ini",
     b"bluescsi_timings.ini",
     b"spork-convert.toml",
     b"spork-convert.new",
+    b"spork-convert.cfg",
     b"log.txt",
 ];
 
@@ -210,161 +211,192 @@ pub fn lun_images<'t>(text: &'t [u8], out: &mut heapless::Vec<(u8, u8, &'t [u8])
     }
 }
 
-/// A rename the card configuration follows (WEB-171): one journaled run
-/// with one rename, in the mode the card is in, with each quoted
-/// reference to `old` in `text` replaced. The new text goes to `out`.
-pub fn rename_plan(
-    mode: CardMode,
-    text: &[u8],
-    old: &[u8],
-    new: &[u8],
-    out: &mut [u8],
-) -> Option<Plan> {
-    let mut plan = Plan {
-        target: mode,
-        renames: heapless::Vec::new(),
-        notes: heapless::Vec::new(),
-        before: Default::default(),
-        after: Default::default(),
-        quirks: [crate::quirks::QuirkSet::EMPTY; 16],
-        len: 0,
-    };
+/// A rename the card configuration follows (WEB-171): the configuration
+/// with each quoted reference to `old` replaced by `new`, into `out`;
+/// its length, `None` when it does not fit. The caller runs it as a
+/// journaled run of one rename.
+pub fn rename_config(text: &[u8], old: &[u8], new: &[u8], out: &mut [u8]) -> Option<usize> {
     let old = mode_convert::rooted(old);
     let new = mode_convert::rooted(new);
-    plan.renames
-        .push(mode_convert::Rename {
-            old: old.clone(),
-            new: new.clone(),
-        })
-        .ok()?;
-    plan.len = mode_convert::replace_paths(text, &old, &new, out)?;
-    Some(plan)
+    mode_convert::replace_paths(text, &old, &new, out)
 }
 
-/// Writes the plan as the conversion dialog shows it (WEB-145):
-/// `{"to","blocked","fingerprint","renames":[[old,new],…],
-/// "devices":[{"id","before","after"}],"notes":[{"w","kind","id","path",
-/// "other","text"}],"quirks":[[id,[names]],…],"config":"…"}`.
-///
-/// `text` is the new configuration; it goes into `"config"` with
-/// `with_config`, else `"config"` is `null` (a mailbox too small for it).
-pub fn plan_json(
-    out: &mut dyn Write,
-    plan: &Plan,
-    config: &[u8],
-    with_config: bool,
-) -> fmt::Result {
+/// Bytes a page of the plan keeps free for its end.
+const PAGE_TAIL: usize = 48;
+
+/// A writer into a page that fails when the page is full.
+struct PageOut<'b> {
+    buf: &'b mut [u8],
+    len: usize,
+    cap: usize,
+}
+
+impl Write for PageOut<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let end = self.len + s.len();
+        if end > self.cap {
+            return Err(fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+fn device_json(out: &mut dyn Write, d: Option<mode_convert::Device<'_>>) -> fmt::Result {
+    match d {
+        Some(d) => {
+            out.write_str("{\"path\":")?;
+            json_bytes(out, d.path)?;
+            write!(
+                out,
+                ",\"type\":\"{}\",\"bs\":{}}}",
+                d.device_type.map_or("fixed", mode_convert::type_name),
+                d.block_size
+            )
+        }
+        None => out.write_str("null"),
+    }
+}
+
+fn note_json(out: &mut dyn Write, n: &mode_convert::Note<'_>) -> fmt::Result {
     write!(
         out,
-        "{{\"to\":\"{}\",\"blocked\":{},\"fingerprint\":{},\"renames\":[",
-        plan.target.toml_name(),
-        plan.blocked(),
-        plan.fingerprint(config)
+        "{{\"w\":\"{}\",\"kind\":\"{}\",\"id\":",
+        match n.weight {
+            Weight::Warning => "warning",
+            Weight::Conflict => "conflict",
+        },
+        mode_convert::kind_name(n.kind)
     )?;
-    for (i, r) in plan.renames.iter().enumerate() {
-        out.write_str(if i == 0 { "[" } else { ",[" })?;
-        json_bytes(out, &r.old)?;
-        out.write_char(',')?;
-        json_bytes(out, &r.new)?;
-        out.write_char(']')?;
+    match n.id {
+        Some(id) => write!(out, "{id}")?,
+        None => out.write_str("null")?,
     }
-    out.write_str("],\"devices\":[")?;
-    let mut first = true;
-    for id in 0..16 {
-        let (b, a) = (&plan.before[id], &plan.after[id]);
-        if b.is_none() && a.is_none() {
-            continue;
-        }
-        if !first {
-            out.write_char(',')?;
-        }
-        first = false;
-        write!(out, "{{\"id\":{id}")?;
-        for (key, d) in [("before", b), ("after", a)] {
-            write!(out, ",\"{key}\":")?;
-            match d {
-                Some(d) => {
-                    out.write_str("{\"path\":")?;
-                    json_bytes(out, &d.path)?;
-                    write!(
-                        out,
-                        ",\"type\":\"{}\",\"bs\":{}}}",
-                        d.device_type.map_or("fixed", mode_convert::type_name),
-                        d.block_size
-                    )?;
-                }
-                None => out.write_str("null")?,
-            }
-        }
-        out.write_char('}')?;
-    }
-    out.write_str("],\"notes\":[")?;
-    for (i, n) in plan.notes.iter().enumerate() {
-        if i > 0 {
-            out.write_char(',')?;
-        }
-        write!(
-            out,
-            "{{\"w\":\"{}\",\"kind\":\"{}\",\"id\":",
-            match n.weight {
-                Weight::Warning => "warning",
-                Weight::Conflict => "conflict",
-            },
-            kind_name(n.kind)
-        )?;
-        match n.id {
-            Some(id) => write!(out, "{id}")?,
-            None => out.write_str("null")?,
-        }
-        out.write_str(",\"path\":")?;
-        json_bytes(out, &n.path)?;
-        out.write_str(",\"other\":")?;
-        json_bytes(out, &n.other)?;
-        out.write_str(",\"text\":")?;
-        let mut t = heapless::String::<512>::new();
-        let _ = mode_convert::describe(&mut t, n);
-        json_bytes(out, t.as_bytes())?;
-        out.write_char('}')?;
-    }
-    out.write_str("],\"quirks\":[")?;
-    let mut first = true;
-    for (id, q) in plan.quirks.iter().enumerate() {
-        if q.is_empty() || (plan.target == CardMode::Native && id > 0) {
-            continue;
-        }
-        if !first {
-            out.write_char(',')?;
-        }
-        first = false;
-        write!(out, "[{id},")?;
-        let names = mode_convert::quirk_array(*q, crate::quirks::QuirkSet::EMPTY);
-        out.write_str(&names)?;
-        out.write_char(']')?;
-    }
-    out.write_str("],\"config\":")?;
-    if with_config {
-        json_bytes(out, &config[..plan.len.min(config.len())])?;
-    } else {
-        out.write_str("null")?;
-    }
+    out.write_str(",\"path\":")?;
+    json_bytes(out, n.path)?;
+    out.write_str(",\"other\":")?;
+    json_bytes(out, n.other)?;
+    out.write_str(",\"text\":")?;
+    let mut t = heapless::String::<512>::new();
+    let _ = mode_convert::describe(&mut t, n);
+    json_bytes(out, t.as_bytes())?;
     out.write_char('}')
 }
 
-fn kind_name(k: NoteKind) -> &'static str {
-    match k {
-        NoteKind::Skipped => "skipped",
-        NoteKind::NamedByCue => "cue",
-        NoteKind::Configured => "configured",
-        NoteKind::KeptInConfig => "kept-in-config",
-        NoteKind::Hidden => "hidden",
-        NoteKind::KeptName => "kept-name",
-        NoteKind::DirectoryNameTaken => "directory-name-taken",
-        NoteKind::NameTooLong => "name-too-long",
-        NoteKind::BadCharacter => "bad-character",
-        NoteKind::NotReproduced => "not-reproduced",
-        NoteKind::TooManyRenames => "too-many-renames",
-        NoteKind::TextTooLong => "text-too-long",
+/// Where a page of the plan is.
+struct Pager {
+    index: usize,
+    from: usize,
+    next: Option<usize>,
+    first: bool,
+}
+
+impl Pager {
+    /// Writes one item: skipped before `from`, rolled back and ending
+    /// the page when it does not fit.
+    fn item(&mut self, w: &mut PageOut<'_>, f: impl FnOnce(&mut PageOut<'_>) -> fmt::Result) {
+        let i = self.index;
+        self.index += 1;
+        if i < self.from || self.next.is_some() {
+            return;
+        }
+        let mark = w.len;
+        if (!self.first && w.write_char(',').is_err()) || f(w).is_err() {
+            w.len = mark;
+            self.next = Some(i);
+            return;
+        }
+        self.first = false;
     }
+
+    /// Ends one array and starts the next on the reserved tail.
+    fn section(&mut self, w: &mut PageOut<'_>, name: &str) -> fmt::Result {
+        let cap = w.cap;
+        w.cap = w.buf.len();
+        let r = write!(w, "],\"{name}\":[");
+        w.cap = cap;
+        self.first = true;
+        r
+    }
+}
+
+/// Writes a page of the plan as the conversion dialog shows it
+/// (WEB-145), read from the plan's journal (SCF-81), into `buf`:
+/// `{"to","blocked","fingerprint","total","renames":[[old,new],…],
+/// "devices":[{"id","before","after"}],"notes":[{"w","kind","id","path",
+/// "other","text"}],"quirks":[[id,[names]],…],"next","ini"}`.
+///
+/// The renames, devices, notes and quirks count as one sequence of
+/// items; the page holds the items from `from` on that fit, and `next`
+/// is the first item of the next page, `null` after the last. The
+/// length, `None` when not even the first item fits.
+pub fn plan_page(
+    buf: &mut [u8],
+    journal: &mode_convert::Journal<'_>,
+    from: usize,
+    ini: bool,
+) -> Option<usize> {
+    let cap = buf.len().checked_sub(PAGE_TAIL)?;
+    let mut w = PageOut { buf, len: 0, cap };
+    write!(
+        w,
+        "{{\"to\":\"{}\",\"blocked\":{},\"fingerprint\":{},\"total\":{},\"renames\":[",
+        journal.mode().unwrap_or_default().toml_name(),
+        journal.blocked(),
+        journal.fingerprint().unwrap_or(0),
+        journal.count()
+    )
+    .ok()?;
+    let mut p = Pager {
+        index: 0,
+        from,
+        next: None,
+        first: true,
+    };
+    for r in journal.renames() {
+        p.item(&mut w, |w| {
+            w.write_char('[')?;
+            json_bytes(w, r.old)?;
+            w.write_char(',')?;
+            json_bytes(w, r.new)?;
+            w.write_char(']')
+        });
+    }
+    p.section(&mut w, "devices").ok()?;
+    for (id, b, a) in journal.devices() {
+        p.item(&mut w, |w| {
+            write!(w, "{{\"id\":{id},\"before\":")?;
+            device_json(w, b)?;
+            w.write_str(",\"after\":")?;
+            device_json(w, a)?;
+            w.write_char('}')
+        });
+    }
+    p.section(&mut w, "notes").ok()?;
+    for n in journal.notes() {
+        p.item(&mut w, |w| note_json(w, &n));
+    }
+    p.section(&mut w, "quirks").ok()?;
+    for (id, q) in journal.quirks() {
+        p.item(&mut w, |w| {
+            write!(w, "[{id},")?;
+            w.write_str(&mode_convert::quirk_array(
+                q,
+                crate::quirks::QuirkSet::EMPTY,
+            ))?;
+            w.write_char(']')
+        });
+    }
+    if p.next == Some(from) {
+        return None;
+    }
+    w.cap = w.buf.len();
+    match p.next {
+        Some(n) => write!(w, "],\"next\":{n},\"ini\":{ini}}}").ok()?,
+        None => write!(w, "],\"next\":null,\"ini\":{ini}}}").ok()?,
+    }
+    Some(w.len)
 }
 
 /// A path for the JSON of a listing.

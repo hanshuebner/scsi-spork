@@ -229,12 +229,28 @@ pub fn discover<F: Fs>(
     settings: &Settings<'_>,
     hw: Hardware,
     opts: Options,
-    mut event: impl FnMut(Event<'_>),
+    event: impl FnMut(Event<'_>),
 ) -> Discovery {
-    let mut found = Discovery {
-        reserved: opts.ramdisk,
-        ..Discovery::default()
-    };
+    let mut found = Discovery::default();
+    discover_in(&mut found, fs, settings, hw, opts, event);
+    found
+}
+
+/// [`discover`] into `found`, which it empties first: the result is
+/// built where the caller keeps it (SCF-91).
+pub fn discover_in<F: Fs>(
+    found: &mut Discovery,
+    fs: &mut F,
+    settings: &Settings<'_>,
+    hw: Hardware,
+    opts: Options,
+    mut event: impl FnMut(Event<'_>),
+) {
+    for s in found.slots.iter_mut() {
+        *s = None;
+    }
+    found.reserved = opts.ramdisk;
+    found.any = false;
 
     // Native mode assigns by the device tables alone (SCF-60, SCF-62).
     let native = settings.system.card_mode.is_native();
@@ -264,19 +280,11 @@ pub fn discover<F: Fs>(
     if native {
         // CLEAR_ROM and the create commands of the root still run; what
         // they create is assigned to no ID (SCF-63).
-        scan(
-            fs,
-            settings,
-            hw,
-            b"/",
-            Pass::Commands,
-            &mut found,
-            &mut event,
-        );
+        scan(fs, settings, hw, b"/", Pass::Commands, found, &mut event);
     } else {
         for pass in [Pass::Named, Pass::Unnamed] {
             for dir in dirs.iter().flatten() {
-                scan(fs, settings, hw, dir, pass, &mut found, &mut event);
+                scan(fs, settings, hw, dir, pass, found, &mut event);
             }
         }
     }
@@ -292,7 +300,6 @@ pub fn discover<F: Fs>(
             _ => event(Event::NoImages),
         }
     }
-    found
 }
 
 /// The whole card as a fixed disk with 512-byte blocks (CFG-110,

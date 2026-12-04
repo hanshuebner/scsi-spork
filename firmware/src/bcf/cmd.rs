@@ -126,7 +126,6 @@ impl fmt::Write for Reply {
 
 /// Writes a line to the console from work that runs after its command
 /// answered: the renames of a conversion (SCF-90).
-#[cfg(feature = "rp2350")]
 pub(crate) fn say(args: fmt::Arguments<'_>) {
     let _ = Reply::new().write_fmt(args);
 }
@@ -306,7 +305,6 @@ async fn command(line: &[u8]) -> bool {
 }
 
 /// `:convert`: the plan, and with `confirmed` the run (SCF-90).
-#[cfg(feature = "rp2350")]
 fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed: bool) {
     let Some(shared) = super::card_handle() else {
         let _ = out.write_str("no SD card\r\n");
@@ -326,8 +324,8 @@ fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed:
         keep_names: &[],
     };
     if confirmed {
-        match crate::convert::start(shared, &req, true) {
-            Ok(()) => {
+        match crate::convert::start(shared, &req, None, true) {
+            Ok(_) => {
                 let _ = out.write_str("converting...\r\n");
             }
             Err(e) => {
@@ -336,24 +334,15 @@ fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed:
         }
         return;
     }
-    match crate::convert::plan(shared, &req) {
-        Ok(plan) => {
-            let _ = spork_config::mode_convert::write_plan(out, plan);
-            let _ = out.write_str(if plan.blocked() {
-                "conflicts block the conversion; any key continues\r\n"
-            } else {
-                "press y to convert, any other key cancels\r\n"
-            });
-        }
-        Err(e) => {
-            let _ = write!(out, "{e}\r\n");
-        }
-    }
-}
-
-#[cfg(feature = "rp2040")]
-fn convert(out: &mut Reply, _: spork_config::settings::CardMode, _: bool) {
-    let _ = write!(out, "{}\r\n", crate::convert::UNAVAILABLE);
+    let shown = crate::convert::plan(shared, &req, |plan, _| {
+        let _ = spork_config::mode_convert::write_plan(&mut *out, plan);
+        plan.blocked()
+    });
+    let _ = match shown {
+        Ok(true) => out.write_str("conflicts block the conversion; any key continues\r\n"),
+        Ok(false) => out.write_str("press y to convert, any other key cancels\r\n"),
+        Err(e) => write!(out, "{e}\r\n"),
+    };
 }
 
 /// `:rom <path>`: the file, its size and the ROM drive's content (SCF-63,

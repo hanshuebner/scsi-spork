@@ -165,7 +165,8 @@ fn busy() -> Option<&'static str> {
     None
 }
 
-#[cfg(feature = "rp2350")]
+/// The conversion dialog's requests (WEB-145, WEB-146): the plan and its
+/// pages, the run, and the completion of a journal that stayed.
 fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> Done {
     if api == Api::ConvertRetry {
         return match crate::convert::try_again(shared) {
@@ -195,61 +196,45 @@ fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> Do
         keep_protocol: query::raw(q, b"keep-protocol").next() == Some(b"1"),
         keep_names: &keep,
     };
+    // The fingerprint of the plan the page shows (SCF-81).
+    let shown = query::number(q, b"fingerprint").and_then(|f| u32::try_from(f).ok());
     if api == Api::ConvertRun {
-        let shown = query::number(q, b"fingerprint");
-        // The fingerprint of the page's plan is the one the console's
-        // plan keeps (SCF-81).
-        if let Some((p, c)) = crate::convert::last()
-            && shown != Some(u64::from(p.fingerprint(c)))
-        {
-            return fail(
-                mb,
-                format_args!("the card changed: the plan differs from the one shown"),
-            );
-        }
-        return match crate::convert::start(shared, &req, false) {
-            Ok(()) => ok(mb, format_args!("{{\"running\":true}}")),
+        let Some(shown) = shown else {
+            return fail(mb, format_args!("fingerprint= names the plan shown"));
+        };
+        return match crate::convert::start(shared, &req, Some(shown), false) {
+            Ok(n) => ok(mb, format_args!("{{\"running\":true,\"total\":{n}}}")),
             Err(e) => fail(mb, format_args!("{e}")),
         };
     }
-    let plan = match crate::convert::plan(shared, &req) {
-        Ok(p) => p,
-        Err(e) => return fail(mb, format_args!("{e}")),
-    };
-    let (plan, config) = crate::convert::last().unwrap_or((plan, &[]));
+    // A later page comes from the plan on the card.
+    if let Some(from) = query::number(q, b"from") {
+        return match crate::convert::page(shared, shown, from as usize, mb) {
+            Ok(n) => Done {
+                len: n,
+                ..Done::default()
+            },
+            Err(e) => fail(mb, format_args!("{e}")),
+        };
+    }
     let ini = {
         let mut dev = SdHandle(shared);
-        block_on(async {
-            let vol = Volume::mount(&mut dev).await.ok()?;
-            vol.lookup(&mut dev, b"bluescsi.ini").await.ok().flatten()
-        })
-        .is_some()
+        block_on(Volume::mount(&mut dev))
+            .ok()
+            .is_some_and(|vol| crate::convert::ini_on_card(vol, dev))
     };
-    for with_config in [true, false] {
-        let mut w = SliceWriter { buf: mb, len: 0 };
-        if card_files::plan_json(&mut w, plan, config, with_config).is_ok() {
-            w.len -= 1;
-            if write!(w, ",\"ini\":{ini}}}").is_ok() {
-                let n = w.len;
-                return Done {
-                    len: n,
-                    ..Done::default()
-                };
-            }
-        }
+    let page = crate::convert::plan(shared, &req, |_, journal| {
+        let j = mode_convert::Journal::new(journal)?;
+        card_files::plan_page(mb, &j, 0, ini)
+    });
+    match page {
+        Ok(Some(n)) => Done {
+            len: n,
+            ..Done::default()
+        },
+        Ok(None) => fail(mb, format_args!("the plan does not fit the answer")),
+        Err(e) => fail(mb, format_args!("{e}")),
     }
-    fail(mb, format_args!("the plan does not fit the answer"))
-}
-
-#[cfg(feature = "rp2040")]
-fn convert(_: &'static SharedCard, api: Api, _: &[u8], mb: &mut [u8]) -> Done {
-    if api == Api::ConvertRetry {
-        return fail(
-            mb,
-            format_args!("restart the board to complete the journal"),
-        );
-    }
-    fail(mb, format_args!("{}", crate::convert::UNAVAILABLE))
 }
 
 /// The card configuration's settings and the images open now, for the
@@ -654,24 +639,31 @@ fn rename(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let half = region.len() / 2;
     let (text, out) = region.split_at_mut(half);
     let n = fs.read(mode_convert::CONFIG, text).ok().flatten();
-    let plan = n
-        .and_then(|n| card_files::rename_plan(crate::convert::mode(), &text[..n], &old, &new, out));
-    let follows = n
-        .zip(plan.as_ref())
-        .is_some_and(|(n, p)| text[..n] != out[..p.len]);
-    if let (true, Some(p), Some(n)) = (follows, plan, n) {
-        let config = &out[..p.len];
+    let len = n.and_then(|n| card_files::rename_config(&text[..n], &old, &new, out));
+    let follows = n.zip(len).is_some_and(|(n, l)| text[..n] != out[..l]);
+    if let (true, Some(l), Some(n)) = (follows, len, n) {
+        // One journaled rename (SCF-85): the journal and the new
+        // configuration as a plan, then the run.
+        let config = &out[..l];
+        let (o, w) = (mode_convert::rooted(&old), mode_convert::rooted(&new));
         let mut journal = heapless::String::<1024>::new();
         let _ = mode_convert::write_journal(
             &mut journal,
-            p.target,
+            crate::convert::mode(),
             Some(spork_config::board_flash::crc32(&text[..n])),
             spork_config::board_flash::crc32(config),
-            &p.renames,
+            &[mode_convert::Rename { old: &o, new: &w }],
         );
+        if fs
+            .write(mode_convert::JOURNAL_NEW, journal.as_bytes())
+            .is_err()
+            || fs.write(mode_convert::PLAN_CONFIG, config).is_err()
+        {
+            return fail(mb, format_args!("writing the journal failed"));
+        }
         let mut r = mode_convert::Runner::new(1);
         while !r.finished() {
-            r.step(&mut fs, journal.as_bytes(), config);
+            r.step(&mut fs, text);
         }
         if r.step != mode_convert::Step::Done {
             return fail(mb, format_args!("the rename failed and was undone"));

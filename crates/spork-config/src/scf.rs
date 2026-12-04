@@ -604,6 +604,17 @@ impl<'a> Settings<'a> {
         Self::from_toml_dyn(doc, board, Some((bcf, hw)), &mut diag)
     }
 
+    /// [`Settings::from_toml_with`] when `bcf` is given, else
+    /// [`Settings::from_toml`].
+    pub fn from_toml_for(
+        doc: &Document<'a>,
+        board: Board,
+        bcf: Option<(&'a BoardConfig, Hw)>,
+        mut diag: impl FnMut(Diagnostic<'a>),
+    ) -> Self {
+        Self::from_toml_dyn(doc, board, bcf, &mut diag)
+    }
+
     fn from_toml_dyn(
         doc: &Document<'a>,
         board: Board,

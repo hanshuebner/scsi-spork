@@ -226,6 +226,18 @@ Questions raised while implementing, with the source that resolved them.
   area, the configuration passes through one 16 KiB buffer and the card
   (`spork-convert.cfg`), the plan lives on the card as
   `spork-convert.new`, and the run reads the journal per step.
+  Measured the same way after the change (2026-12-04): the plan's
+  deepest path takes 19,632 bytes of stack on the RP2350, of the
+  32 KiB of chunk buffers it runs on, and 21,088 bytes on the RP2040,
+  where the web request's path to it takes 63.3 KB of the 85,796-byte
+  main stack (start-up takes more); the settings' frame (7.2 KB),
+  discovery into the work area (3.3 KB) and the SD card's directory
+  read (4.5 KB) are its largest parts. The work area holds the text
+  buffer, the plan and a discovery's result in 32 KiB. Static data
+  grows by 416 bytes on the RP2040 (the run's state between steps).
+  The firmware logs the stack the plan left unused (`Conversion plan:
+  … never used`); TODO on the board: those figures for both
+  directions, from the page and the console.
 - OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10

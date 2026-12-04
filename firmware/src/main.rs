@@ -360,12 +360,6 @@ async fn main(_spawner: Spawner) {
         }
         s => s,
     };
-    // A region nothing holds is the working memory of card conversions
-    // (SCF-85).
-    #[cfg(feature = "rp2350")]
-    if let Some(buffer) = _spare {
-        convert::set_region(buffer);
-    }
     #[cfg(feature = "diag-bootsel")]
     diag::stage(50);
     region::decided();
@@ -490,7 +484,6 @@ async fn main(_spawner: Spawner) {
             }
             // SCF-85: a card conversion, one file operation at a time;
             // at its end the configuration applies.
-            #[cfg(feature = "rp2350")]
             if !phy.bus_wanted() {
                 let t = Instant::now();
                 if let Some(apply) = convert::step(card.shared()) {

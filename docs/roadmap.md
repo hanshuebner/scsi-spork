@@ -326,9 +326,11 @@ lands.
      firmware and the simulator. The page has the Card mode group and
      the conversion dialog, ID sub-tabs per mode, the LUN row and the
      Images sub-tab, tested in `page-test.cjs` and against the simulator.
-   - Open: conversions need the RAM region of BCF-48 (OQ-CFG-13), so the
-     Pico 2 W with WiFi, boards with the RAM disk and the RP2040 builds
-     answer that it is held; the ROM drive (CFG-077) is not built, so
+   - Conversions run on every board in a fixed 32 KiB work area of the
+     idle transfer RAM (SCF-91, OQ-CFG-13): the plan lives on the card
+     as `spork-convert.new` and `spork-convert.cfg`, the run reads the
+     journal per step, and the page reads the plan in pages.
+   - Open: the ROM drive (CFG-077) is not built, so
      `:rom` and "Program into ROM drive" name the file only; deleting a
      file the card configuration names asks to change the configuration
      first; folders are deleted with the files in them, one level deep;

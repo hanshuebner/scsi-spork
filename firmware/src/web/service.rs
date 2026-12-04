@@ -118,7 +118,6 @@ pub fn note_image(id: u8, slot: &Slot) {
 
 /// The card part of the snapshot is read again at the next publish: a
 /// conversion moved on (WEB-145).
-#[cfg(feature = "rp2350")]
 pub fn card_part_changed() {
     local().card_events = None;
 }
@@ -354,20 +353,12 @@ async fn card_part(shared: &'static SharedCard, out: &mut String<768>) {
         toml,
         ini
     );
-    #[cfg(feature = "rp2350")]
     let mut outcome = String::<160>::new();
-    #[cfg(feature = "rp2350")]
     crate::convert::outcome(&mut outcome);
-    #[cfg(feature = "rp2350")]
     let c = status::Conversion {
         running: crate::convert::progress(),
         outcome: outcome.as_bytes(),
         journal: crate::convert::journal_stuck(),
-    };
-    #[cfg(feature = "rp2040")]
-    let c = status::Conversion {
-        journal: crate::convert::journal_stuck(),
-        ..status::Conversion::default()
     };
     status::conversion(out, crate::convert::mode().toml_name(), &c);
     let _ = out.push('}');

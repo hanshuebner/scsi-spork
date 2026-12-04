@@ -1,21 +1,30 @@
-//! Conversion between the card modes (SCF-80 to SCF-90): the plan with
+//! Conversion between the card modes (SCF-80 to SCF-91): the plan with
 //! its renames, the new `spork.toml`, warnings and conflicts; the journal
 //! `spork-convert.toml`; the run in bounded steps with undo; and the
 //! completion of a journal after a power loss.
 //!
-//! The plan reads the card through the discovery [`Fs`] and changes
-//! nothing; the run and the completion act through [`Files`]. Both are
-//! traits, so the firmware runs them on the SD card and the tests on an
-//! in-memory card.
+//! Everything runs in a fixed budget (SCF-91): the plan keeps its lists
+//! in byte arenas ([`Plan`], about 15 KiB) and passes the configuration
+//! through one text buffer of [`TEXT_BYTES`], reading it from the card
+//! and writing the new one to [`PLAN_CONFIG`] between its passes. It
+//! ends with the plan on the card: [`JOURNAL_NEW`] holds the journal
+//! with the plan as shown, [`PLAN_CONFIG`] the new configuration. The run
+//! installs both and reads each rename from the journal on the card, so
+//! between its steps it keeps only a [`Runner`].
+//!
+//! The plan reads the card through the discovery [`Fs`] and writes
+//! through [`Files`]; both are traits, so the firmware runs them on the
+//! SD card and the tests on an in-memory card.
 
 use core::fmt::{self, Write};
 
 use heapless::{String, Vec};
 
-use crate::board_flash::crc32;
+use crate::board::{BoardConfig, Hw};
+use crate::board_flash::{crc32, crc32_update};
 use crate::discovery::{
-    self, EntryInfo, Event, Fs, Hardware, Name, NotFound, Options, PATH_MAX, Path, Source,
-    name_cmp, split_path,
+    self, EntryInfo, Event, Fs, Hardware, Name, NotFound, Options, PATH_MAX, Path,
+    Source as SlotSource, name_cmp, split_path,
 };
 use crate::identity::{self, Platform};
 use crate::image_name::{self, CreateCommand, DeviceType, NameKind};
@@ -25,24 +34,42 @@ use crate::settings::{Board, CardMode, Settings};
 use crate::toml::{Document, Value};
 use crate::toml_edit::{self, TooLong};
 
-/// Most renames in one plan.
-pub const MAX_RENAMES: usize = 40;
+/// Most renames in one plan (SCF-91).
+pub const MAX_RENAMES: usize = 64;
+/// Bytes of the renames' paths in one plan (SCF-91).
+pub const RENAME_BYTES: usize = 4 * 1024;
 /// Most warnings and conflicts in one plan.
 pub const MAX_NOTES: usize = 32;
+const NOTE_BYTES: usize = 1536;
+const DEVICE_BYTES: usize = 2048;
+const MAX_EDITS: usize = 128;
+const EDIT_BYTES: usize = 2048;
+/// Bytes of a configuration text (SCF-5): the plan's text buffer.
+pub const TEXT_BYTES: usize = 16 * 1024;
+/// Most bytes of a journal; with a configuration of [`TEXT_BYTES`] it
+/// leaves the completion's CRC checks room in [`WORK_BYTES`].
+pub const JOURNAL_BYTES: usize = 15 * 1024;
+/// The work area of a conversion (SCF-91): the text buffer, the plan and
+/// a discovery's result, or the journal and a configuration while the
+/// completion checks them.
+pub const WORK_BYTES: usize = 32 * 1024;
 /// The journal (SCF-85).
 pub const JOURNAL: &[u8] = b"/spork-convert.toml";
-/// The journal while it is written.
+/// The plan's journal, which the run installs as [`JOURNAL`] (SCF-81).
 pub const JOURNAL_NEW: &[u8] = b"/spork-convert.new";
+/// The plan's new configuration, which the run installs as
+/// [`CONFIG_NEW`] (SCF-81).
+pub const PLAN_CONFIG: &[u8] = b"/spork-convert.cfg";
 /// The card configuration.
 pub const CONFIG: &[u8] = b"/spork.toml";
 /// The new card configuration while it is written (WEB-130).
 pub const CONFIG_NEW: &[u8] = b"/spork.new";
 
 /// One rename: full paths from the SD root, in the same directory.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Rename {
-    pub old: Path,
-    pub new: Path,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Rename<'a> {
+    pub old: &'a [u8],
+    pub new: &'a [u8],
 }
 
 /// How much a note weighs (SCF-81).
@@ -83,35 +110,74 @@ pub enum NoteKind {
     /// Discovery on the renamed card does not give the device at `id`
     /// (SCF-88); `other` is what it gives instead, empty for nothing.
     NotReproduced,
-    /// More renames than one run holds ([`MAX_RENAMES`]).
+    /// More renames than one plan holds (SCF-91).
     TooManyRenames,
     /// The new configuration does not fit its buffer.
     TextTooLong,
+    /// The plan does not fit the conversion's working memory (SCF-91).
+    PlanTooLarge,
+    /// The card reported an error while the plan read or wrote it.
+    CardError,
+}
+
+/// The names of the note kinds in the journal and the web interface.
+pub const NOTE_KINDS: [(NoteKind, &str); 14] = [
+    (NoteKind::Skipped, "skipped"),
+    (NoteKind::NamedByCue, "cue"),
+    (NoteKind::Configured, "configured"),
+    (NoteKind::KeptInConfig, "kept-in-config"),
+    (NoteKind::Hidden, "hidden"),
+    (NoteKind::KeptName, "kept-name"),
+    (NoteKind::DirectoryNameTaken, "directory-name-taken"),
+    (NoteKind::NameTooLong, "name-too-long"),
+    (NoteKind::BadCharacter, "bad-character"),
+    (NoteKind::NotReproduced, "not-reproduced"),
+    (NoteKind::TooManyRenames, "too-many-renames"),
+    (NoteKind::TextTooLong, "text-too-long"),
+    (NoteKind::PlanTooLarge, "plan-too-large"),
+    (NoteKind::CardError, "card-error"),
+];
+
+/// The name of a note kind.
+pub fn kind_name(k: NoteKind) -> &'static str {
+    NOTE_KINDS
+        .iter()
+        .find(|(n, _)| *n == k)
+        .map_or("", |(_, s)| s)
+}
+
+fn kind_of(name: &[u8]) -> Option<NoteKind> {
+    NOTE_KINDS
+        .iter()
+        .find(|(_, s)| s.as_bytes() == name)
+        .map(|(k, _)| *k)
 }
 
 /// A warning or conflict of the plan.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Note {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Note<'a> {
     pub weight: Weight,
     pub kind: NoteKind,
     pub id: Option<u8>,
-    pub path: Path,
-    pub other: Path,
+    pub path: &'a [u8],
+    pub other: &'a [u8],
 }
 
 /// A device before or after the conversion.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Device {
-    pub path: Path,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Device<'a> {
+    pub path: &'a [u8],
     pub device_type: Option<DeviceType>,
     pub block_size: u32,
 }
 
-/// What the plan needs besides the card and the configuration.
-#[derive(Clone, Copy, Debug)]
+/// What the plan needs besides the card.
+#[derive(Clone, Copy)]
 pub struct Input<'a> {
     pub target: CardMode,
     pub board: Board,
+    /// The board configuration the settings follow (BCF-30 to BCF-32).
+    pub bcf: Option<(&'a BoardConfig, Hw)>,
     pub hw: Hardware,
     pub opts: Options,
     pub platform: Platform<'a>,
@@ -123,32 +189,189 @@ pub struct Input<'a> {
     pub keep_names: &'a [&'a [u8]],
 }
 
-/// A conversion plan (SCF-81). The new configuration is in the caller's
-/// buffer, `len` bytes.
-#[derive(Clone, Debug)]
+/// Where the plan's configuration comes from (SCF-80).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// `spork.toml` on the card; a card without one has an empty text.
+    Card,
+    /// The first `n` bytes of the text buffer: `bluescsi.ini` converted
+    /// in RAM (SCF-30).
+    Text(usize),
+}
+
+// ---------------------------------------------------------------------
+// Byte arenas.
+
+/// Records of bytes in a fixed arena: `ends[i]` is where record `i`
+/// ends.
+struct Records<const N: usize, const M: usize> {
+    data: [u8; N],
+    ends: Vec<u16, M>,
+}
+
+impl<const N: usize, const M: usize> Records<N, M> {
+    /// # Safety
+    ///
+    /// `p` is valid for writes and aligned; its bytes are initialized.
+    unsafe fn init_at(p: *mut Self) {
+        // SAFETY: the caller's guarantee; `data` takes any bytes.
+        unsafe { core::ptr::addr_of_mut!((*p).ends).write(Vec::new()) }
+    }
+
+    fn used(&self) -> usize {
+        self.ends.last().map_or(0, |&e| usize::from(e))
+    }
+
+    fn len(&self) -> usize {
+        self.ends.len()
+    }
+
+    fn clear(&mut self) {
+        self.ends.clear();
+    }
+
+    fn get(&self, i: usize) -> Option<&[u8]> {
+        let end = usize::from(*self.ends.get(i)?);
+        let start = if i == 0 {
+            0
+        } else {
+            usize::from(self.ends[i - 1])
+        };
+        Some(&self.data[start..end])
+    }
+
+    fn iter(&self) -> impl DoubleEndedIterator<Item = &[u8]> + '_ {
+        (0..self.len()).filter_map(move |i| self.get(i))
+    }
+
+    /// Appends the concatenation of `parts`; `false` when it does not
+    /// fit.
+    fn push(&mut self, parts: &[&[u8]]) -> bool {
+        let n: usize = parts.iter().map(|p| p.len()).sum();
+        let at = self.used();
+        if at + n > N || self.ends.is_full() {
+            return false;
+        }
+        let mut p = at;
+        for part in parts {
+            self.data[p..p + part.len()].copy_from_slice(part);
+            p += part.len();
+        }
+        let _ = self.ends.push(p as u16);
+        true
+    }
+
+    fn remove(&mut self, i: usize) {
+        if i >= self.len() {
+            return;
+        }
+        let start = if i == 0 {
+            0
+        } else {
+            usize::from(self.ends[i - 1])
+        };
+        let end = usize::from(self.ends[i]);
+        let used = self.used();
+        self.data.copy_within(end..used, start);
+        let gap = (end - start) as u16;
+        self.ends.remove(i);
+        for e in self.ends[i..].iter_mut() {
+            *e -= gap;
+        }
+    }
+}
+
+fn rename_rec(r: &[u8]) -> Rename<'_> {
+    let n = usize::from(r[0]);
+    Rename {
+        old: &r[1..1 + n],
+        new: &r[1 + n..],
+    }
+}
+
+fn note_rec(r: &[u8]) -> Note<'_> {
+    let n = usize::from(r[3]);
+    Note {
+        weight: if r[0] == 1 {
+            Weight::Conflict
+        } else {
+            Weight::Warning
+        },
+        kind: NOTE_KINDS[usize::from(r[1])].0,
+        id: (r[2] != 0xff).then_some(r[2]),
+        path: &r[4..4 + n],
+        other: &r[4 + n..],
+    }
+}
+
+/// A device record: ID, 0 before or 1 after, type (0xff none), block
+/// size, path.
+fn device_rec(r: &[u8]) -> (u8, u8, Device<'_>) {
+    (
+        r[0],
+        r[1],
+        Device {
+            device_type: DeviceType::from_key(i64::from(r[2])).filter(|_| r[2] != 0xff),
+            block_size: u32::from_le_bytes([r[3], r[4], r[5], r[6]]),
+            path: &r[7..],
+        },
+    )
+}
+
+/// An edit of the new configuration: table (ID, or [`SYSTEM`]), set or
+/// unset, key, value.
+const SYSTEM: u8 = 0x80;
+
+/// A conversion plan (SCF-81), in a fixed size (SCF-91).
 pub struct Plan {
     pub target: CardMode,
-    pub renames: Vec<Rename, MAX_RENAMES>,
-    pub notes: Vec<Note, MAX_NOTES>,
-    pub before: [Option<Device>; 16],
-    pub after: [Option<Device>; 16],
+    renames: Records<RENAME_BYTES, MAX_RENAMES>,
+    notes: Records<NOTE_BYTES, MAX_NOTES>,
+    devices: Records<DEVICE_BYTES, 32>,
+    edits: Records<EDIT_BYTES, MAX_EDITS>,
     /// To native mode: the quirks written into `[system] quirks`. To
     /// compatible mode: per ID the quirks that come into effect, or with
     /// `keep_protocol` the ones written as removals (SCF-82, SCF-88).
     pub quirks: [QuirkSet; 16],
+    /// The system quirk set of the configuration the plan converts.
+    sys_quirks: QuirkSet,
+    /// The length of the new configuration.
     pub len: usize,
+    /// The CRC-32 of the configuration on the card, `None` without
+    /// `spork.toml`, and of the new one (SCF-85).
+    pub old_crc: Option<u32>,
+    pub new_crc: u32,
+    /// The renames and the new text (SCF-81).
+    pub fingerprint: u32,
 }
 
 impl Plan {
-    fn new(target: CardMode) -> Self {
+    /// An empty plan, on the heap of a host or in a static.
+    pub fn new(target: CardMode) -> Self {
         Plan {
             target,
-            renames: Vec::new(),
-            notes: Vec::new(),
-            before: Default::default(),
-            after: Default::default(),
+            renames: Records {
+                data: [0; RENAME_BYTES],
+                ends: Vec::new(),
+            },
+            notes: Records {
+                data: [0; NOTE_BYTES],
+                ends: Vec::new(),
+            },
+            devices: Records {
+                data: [0; DEVICE_BYTES],
+                ends: Vec::new(),
+            },
+            edits: Records {
+                data: [0; EDIT_BYTES],
+                ends: Vec::new(),
+            },
             quirks: [QuirkSet::EMPTY; 16],
+            sys_quirks: QuirkSet::EMPTY,
             len: 0,
+            old_crc: None,
+            new_crc: 0,
+            fingerprint: 0,
         }
     }
 
@@ -157,17 +380,23 @@ impl Plan {
     ///
     /// # Safety
     ///
-    /// `p` is valid for writes and aligned for `Plan`.
+    /// `p` is valid for writes and aligned for `Plan`, and its bytes are
+    /// initialized (any values).
     pub unsafe fn init_at(p: *mut Plan) {
-        // SAFETY: the caller's guarantee; each field is written once.
+        // SAFETY: the caller's guarantee; each field is written once and
+        // the arenas' bytes take any values.
         unsafe {
             core::ptr::addr_of_mut!((*p).target).write(CardMode::Compatible);
-            core::ptr::addr_of_mut!((*p).renames).write(Vec::new());
-            core::ptr::addr_of_mut!((*p).notes).write(Vec::new());
-            core::ptr::addr_of_mut!((*p).before).write(Default::default());
-            core::ptr::addr_of_mut!((*p).after).write(Default::default());
+            Records::init_at(core::ptr::addr_of_mut!((*p).renames));
+            Records::init_at(core::ptr::addr_of_mut!((*p).notes));
+            Records::init_at(core::ptr::addr_of_mut!((*p).devices));
+            Records::init_at(core::ptr::addr_of_mut!((*p).edits));
             core::ptr::addr_of_mut!((*p).quirks).write([QuirkSet::EMPTY; 16]);
+            core::ptr::addr_of_mut!((*p).sys_quirks).write(QuirkSet::EMPTY);
             core::ptr::addr_of_mut!((*p).len).write(0);
+            core::ptr::addr_of_mut!((*p).old_crc).write(None);
+            core::ptr::addr_of_mut!((*p).new_crc).write(0);
+            core::ptr::addr_of_mut!((*p).fingerprint).write(0);
         }
     }
 
@@ -176,53 +405,128 @@ impl Plan {
         self.target = target;
         self.renames.clear();
         self.notes.clear();
-        for d in self.before.iter_mut().chain(self.after.iter_mut()) {
-            *d = None;
-        }
+        self.devices.clear();
+        self.edits.clear();
         self.quirks = [QuirkSet::EMPTY; 16];
+        self.sys_quirks = QuirkSet::EMPTY;
         self.len = 0;
+        self.old_crc = None;
+        self.new_crc = 0;
+        self.fingerprint = 0;
     }
 
     /// The plan has a conflict and cannot run.
     pub fn blocked(&self) -> bool {
-        self.notes.iter().any(|n| n.weight == Weight::Conflict)
+        self.notes().any(|n| n.weight == Weight::Conflict)
+    }
+
+    /// The renames in order.
+    pub fn renames(&self) -> impl DoubleEndedIterator<Item = Rename<'_>> + '_ {
+        self.renames.iter().map(rename_rec)
+    }
+
+    pub fn rename_count(&self) -> usize {
+        self.renames.len()
+    }
+
+    pub fn rename(&self, i: usize) -> Option<Rename<'_>> {
+        self.renames.get(i).map(rename_rec)
+    }
+
+    /// The warnings and conflicts in order.
+    pub fn notes(&self) -> impl Iterator<Item = Note<'_>> + '_ {
+        self.notes.iter().map(note_rec)
+    }
+
+    fn device(&self, id: usize, which: u8) -> Option<Device<'_>> {
+        self.devices
+            .iter()
+            .map(device_rec)
+            .find(|(i, w, _)| usize::from(*i) == id && *w == which)
+            .map(|(_, _, d)| d)
+    }
+
+    /// The device at `id` before the conversion.
+    pub fn before(&self, id: usize) -> Option<Device<'_>> {
+        self.device(id, 0)
+    }
+
+    /// The device at `id` after the conversion.
+    pub fn after(&self, id: usize) -> Option<Device<'_>> {
+        self.device(id, 1)
+    }
+
+    fn set_device(&mut self, id: u8, which: u8, d: Device<'_>) {
+        let at = self
+            .devices
+            .iter()
+            .map(device_rec)
+            .position(|(i, w, _)| i == id && w == which);
+        if let Some(i) = at {
+            self.devices.remove(i);
+        }
+        let t = d.device_type.map_or(0xff, |t| t as u8);
+        let ok = self.devices.push(&[
+            &[id, which, t],
+            &d.block_size.to_le_bytes(),
+            &d.path[..d.path.len().min(PATH_MAX)],
+        ]);
+        if !ok {
+            self.conflict(NoteKind::PlanTooLarge, Some(id), b"");
+        }
     }
 
     /// A fingerprint of the plan: the renames and the new text, so a
     /// plan computed again at the start of the run can be compared with
     /// the one shown (SCF-81).
-    pub fn fingerprint(&self, text: &[u8]) -> u32 {
+    pub fn fingerprint_of(&self, text: &[u8]) -> u32 {
         let mut crc = !0u32;
-        for r in &self.renames {
-            crc = crate::board_flash::crc32_update(crc, &r.old);
-            crc = crate::board_flash::crc32_update(crc, b"\0");
-            crc = crate::board_flash::crc32_update(crc, &r.new);
-            crc = crate::board_flash::crc32_update(crc, b"\0");
+        for r in self.renames() {
+            crc = crc32_update(crc, r.old);
+            crc = crc32_update(crc, b"\0");
+            crc = crc32_update(crc, r.new);
+            crc = crc32_update(crc, b"\0");
         }
-        crate::board_flash::crc32_update(crc, &text[..self.len.min(text.len())]) ^ !0
+        crc32_update(crc, &text[..self.len.min(text.len())]) ^ !0
     }
 
     fn note(&mut self, weight: Weight, kind: NoteKind, id: Option<u8>, path: &[u8], other: &[u8]) {
+        let path = &path[..path.len().min(PATH_MAX)];
+        let other = &other[..other.len().min(PATH_MAX)];
         let n = Note {
             weight,
             kind,
             id,
-            path: Path::from_slice(&path[..path.len().min(PATH_MAX)]).unwrap_or_default(),
-            other: Path::from_slice(&other[..other.len().min(PATH_MAX)]).unwrap_or_default(),
+            path,
+            other,
         };
-        if self.notes.contains(&n) {
+        if self.notes().any(|m| m == n) {
             return;
         }
-        if self.notes.push(n).is_err() && weight == Weight::Conflict {
-            // A conflict always shows: it replaces the last warning.
-            if let Some(i) = self.notes.iter().rposition(|m| m.weight == Weight::Warning) {
-                self.notes[i] = Note {
-                    weight,
-                    kind,
-                    id,
-                    path: Path::new(),
-                    other: Path::new(),
-                };
+        let k = NOTE_KINDS.iter().position(|(x, _)| *x == kind).unwrap_or(0) as u8;
+        let head = [
+            u8::from(weight == Weight::Conflict),
+            k,
+            id.unwrap_or(0xff),
+            path.len() as u8,
+        ];
+        if self.notes.push(&[&head, path, other]) || weight != Weight::Conflict {
+            return;
+        }
+        // A conflict always shows: it replaces the last warning, without
+        // its paths when they do not fit either.
+        let last = self
+            .notes()
+            .enumerate()
+            .filter(|(_, m)| m.weight == Weight::Warning)
+            .last()
+            .map(|(i, _)| i);
+        if let Some(i) = last {
+            self.notes.remove(i);
+            if !self.notes.push(&[&head, path, other]) {
+                let mut short = head;
+                short[3] = 0;
+                let _ = self.notes.push(&[&short]);
             }
         }
     }
@@ -235,20 +539,51 @@ impl Plan {
         self.note(Weight::Warning, kind, id, path, b"");
     }
 
+    fn push_rename(&mut self, old: &[u8], new: &[u8]) -> bool {
+        old.len() <= PATH_MAX && self.renames.push(&[&[old.len() as u8], old, new])
+    }
+
     /// The new path of `path` after the renames of the plan, including
     /// renamed directories above it.
     pub fn renamed(&self, path: &[u8]) -> Path {
         let mut p = norm(path);
-        for r in &self.renames {
+        for r in self.renames() {
             if p == r.old {
-                p = r.new.clone();
-            } else if p.starts_with(&r.old) && p.get(r.old.len()) == Some(&b'/') {
-                let mut q = r.new.clone();
+                p = Path::from_slice(r.new).unwrap_or_default();
+            } else if p.starts_with(r.old) && p.get(r.old.len()) == Some(&b'/') {
+                let mut q = Path::from_slice(r.new).unwrap_or_default();
                 let _ = q.extend_from_slice(&p[r.old.len()..]);
                 p = q;
             }
         }
         p
+    }
+
+    /// The path on the card now of a path after the plan's renames.
+    fn original(&self, path: &[u8]) -> Path {
+        let mut p = norm(path);
+        for r in self.renames().rev() {
+            if p == r.new {
+                p = Path::from_slice(r.old).unwrap_or_default();
+            } else if p.starts_with(r.new) && p.get(r.new.len()) == Some(&b'/') {
+                let mut q = Path::from_slice(r.old).unwrap_or_default();
+                let _ = q.extend_from_slice(&p[r.new.len()..]);
+                p = q;
+            }
+        }
+        p
+    }
+
+    /// Records an edit of the new configuration: `value` `None` unsets
+    /// the key.
+    fn edit(&mut self, table: u8, key: &str, value: Option<&[u8]>) {
+        let head = [table, u8::from(value.is_none()), key.len() as u8];
+        if !self
+            .edits
+            .push(&[&head, key.as_bytes(), value.unwrap_or(b"")])
+        {
+            self.conflict(NoteKind::TextTooLong, None, b"");
+        }
     }
 }
 
@@ -289,23 +624,16 @@ pub fn replace_paths(text: &[u8], old: &[u8], new: &[u8], out: &mut [u8]) -> Opt
 /// runs on it without creating or removing anything.
 struct View<'f, F> {
     fs: &'f mut F,
-    renames: &'f [Rename],
+    plan: Option<&'f Plan>,
 }
 
 impl<F: Fs> View<'_, F> {
     /// The directory on the card that `dir` names after the renames.
     fn real_dir(&self, dir: &[u8]) -> Path {
-        let mut p = norm(dir);
-        for r in self.renames.iter().rev() {
-            if p == r.new {
-                p = r.old.clone();
-            } else if p.starts_with(&r.new) && p.get(r.new.len()) == Some(&b'/') {
-                let mut q = r.old.clone();
-                let _ = q.extend_from_slice(&p[r.new.len()..]);
-                p = q;
-            }
+        match self.plan {
+            Some(p) => p.original(dir),
+            None => norm(dir),
         }
-        p
     }
 }
 
@@ -319,10 +647,11 @@ impl<F: Fs> Fs for View<'_, F> {
         let real = self.real_dir(dir);
         let info = self.fs.entry(&real, index, name)?;
         if info.is_some()
+            && let Some(plan) = self.plan
             && let Some(full) = discovery::join(&real, name)
-            && let Some(r) = self.renames.iter().find(|r| r.old == full)
+            && let Some(r) = plan.renames().find(|r| r.old == full.as_slice())
         {
-            let (_, n) = split_path(&r.new);
+            let (_, n) = split_path(r.new);
             name.clear();
             let _ = name.extend_from_slice(n);
         }
@@ -349,6 +678,25 @@ fn lookup<F: Fs>(fs: &mut F, dir: &[u8], name: &[u8]) -> Option<EntryInfo> {
     None
 }
 
+/// The entry `name` of the card directory `dir` as the plan's renames
+/// leave it.
+fn lookup_after<F: Fs>(fs: &mut F, plan: &Plan, dir: &[u8], name: &[u8]) -> Option<EntryInfo> {
+    let mut view = View {
+        fs,
+        plan: Some(plan),
+    };
+    let real = view.real_dir(dir);
+    lookup(&mut view, &real, name)
+}
+
+/// The entry `name` of `dir`, a path after the plan's renames.
+fn lookup_renamed<F: Fs>(fs: &mut F, plan: &Plan, dir: &[u8], name: &[u8]) -> Option<EntryInfo> {
+    let mut view = View {
+        fs,
+        plan: Some(plan),
+    };
+    lookup(&mut view, dir, name)
+}
 // ---------------------------------------------------------------------
 // Names (SCF-83, SCF-84, SCF-88).
 
@@ -513,17 +861,9 @@ fn free_path<F: Fs>(
         }
         cand.extend_from_slice(ext).ok()?;
         let path = discovery::join(dir, &cand)?;
-        let mut view = View {
-            fs: &mut *fs,
-            renames: &plan.renames,
-        };
-        let real = view.real_dir(dir);
-        let taken = lookup(&mut view, &real, &cand).is_some()
+        let taken = lookup_after(fs, plan, dir, &cand).is_some()
             && !(cand.eq_ignore_ascii_case(old_name))
-            || plan
-                .renames
-                .iter()
-                .any(|r| r.new.eq_ignore_ascii_case(&path));
+            || plan.renames().any(|r| r.new.eq_ignore_ascii_case(&path));
         if !taken {
             return Some(path);
         }
@@ -562,35 +902,16 @@ fn add_rename<F: Fs>(
     let mut ori_old = old.clone();
     let ori = !is_dir && ori_old.extend_from_slice(b".ori").is_ok() && {
         let (dir, n) = split_path(&ori_old);
-        let mut view = View {
-            fs: &mut *fs,
-            renames: &plan.renames,
-        };
-        let real = view.real_dir(dir);
-        lookup(&mut view, &real, n).is_some()
+        lookup_after(fs, plan, dir, n).is_some()
     };
-    if plan
-        .renames
-        .push(Rename {
-            old: old.clone(),
-            new: new.clone(),
-        })
-        .is_err()
-    {
+    if !plan.push_rename(&old, &new) {
         plan.conflict(NoteKind::TooManyRenames, id, &old);
         return old;
     }
     if ori {
         let mut ori_new = new.clone();
         let _ = ori_new.extend_from_slice(b".ori");
-        if plan
-            .renames
-            .push(Rename {
-                old: ori_old,
-                new: ori_new,
-            })
-            .is_err()
-        {
+        if !plan.push_rename(&ori_old, &ori_new) {
             plan.conflict(NoteKind::TooManyRenames, id, &old);
         }
     }
@@ -763,249 +1084,475 @@ impl Text<'_> {
 // ---------------------------------------------------------------------
 // The plan.
 
-/// Computes the plan of converting the card configured by `settings`
-/// (parsed from `text`) to `input.target`, and writes the new
-/// configuration into `out`. `scratch` (at least as large as `out`)
-/// holds the parsed new configuration while discovery checks it.
-/// Nothing on the card changes (SCF-81).
-pub fn plan<F: Fs>(
-    fs: &mut F,
-    text: &[u8],
-    settings: &Settings<'_>,
-    input: &Input<'_>,
-    out: &mut [u8],
-    scratch: &mut [u8],
-) -> Plan {
-    let mut plan = Plan::new(input.target);
-    plan_into(&mut plan, fs, text, settings, input, out, scratch);
-    plan
+/// Settings of the canonical text `doc` for the plan's board.
+#[inline(always)]
+fn parse<'d>(doc: &Document<'d>, input: &Input<'d>) -> Settings<'d> {
+    Settings::from_toml_for(doc, input.board, input.bcf, |_| {})
 }
 
-/// [`plan`] into `plan`, which it empties first.
-pub fn plan_into<F: Fs>(
-    plan: &mut Plan,
+/// Writes a file of the plan, in a frame of its own so the card's
+/// futures stay out of the frames that hold settings and discovery.
+#[inline(never)]
+fn write_file<F: Files>(fs: &mut F, path: &[u8], data: &[u8]) -> Result<(), IoError> {
+    fs.write(path, data)
+}
+
+/// Reads a file of the plan, in a frame of its own.
+#[inline(never)]
+fn read_file<F: Files>(fs: &mut F, path: &[u8], buf: &mut [u8]) -> Result<Option<usize>, IoError> {
+    fs.read(path, buf)
+}
+
+/// Reads `path` into `text`: its length, 0 for a missing file, `None`
+/// for a card error or a text that does not fit.
+fn read_text<F: Files>(fs: &mut F, path: &[u8], text: &mut [u8]) -> Option<usize> {
+    match read_file(fs, path, text) {
+        Ok(Some(n)) if n < text.len() => Some(n),
+        Ok(None) => Some(0),
+        _ => None,
+    }
+}
+
+/// The memory of a plan besides the stack (SCF-91): the text buffer
+/// ([`TEXT_BYTES`]), the plan and the result of a discovery.
+pub struct Work<'w> {
+    pub text: &'w mut [u8],
+    pub plan: &'w mut Plan,
+    pub found: &'w mut discovery::Discovery,
+}
+
+/// Computes the plan of converting the card to `input.target` (SCF-81)
+/// into `w.plan` and writes it onto the card: the new configuration as
+/// [`PLAN_CONFIG`], the journal with the plan as shown as
+/// [`JOURNAL_NEW`]. Images and the configuration stay as they are.
+///
+/// `w.text` is the text buffer: it holds the configuration, its parsed
+/// copy and the new configuration in turn, and at the end the journal,
+/// whose length is returned (0 when the card refused it).
+pub fn plan_into<F: Fs + Files>(
+    w: &mut Work<'_>,
     fs: &mut F,
-    text: &[u8],
-    settings: &Settings<'_>,
+    source: Source,
     input: &Input<'_>,
-    out: &mut [u8],
-    scratch: &mut [u8],
-) {
+) -> usize {
+    let plan = &mut *w.plan;
     plan.reset(input.target);
-    if text.len() > out.len() {
-        plan.conflict(NoteKind::TextTooLong, None, b"");
-        return;
-    }
-    out[..text.len()].copy_from_slice(text);
-    let mut t = Text {
-        out,
-        len: text.len(),
-        overflow: false,
+    let cap = w.text.len().min(TEXT_BYTES);
+    let buf = &mut w.text[..cap];
+    let (len, src) = match source {
+        Source::Card => match read_file(fs, CONFIG, buf) {
+            Ok(Some(n)) if n < buf.len() => {
+                plan.old_crc = Some(crc32(&buf[..n]));
+                (Some(n), CONFIG)
+            }
+            Ok(Some(_)) => {
+                plan.conflict(NoteKind::TextTooLong, None, b"");
+                (None, CONFIG)
+            }
+            Ok(None) => (Some(0), CONFIG),
+            Err(_) => {
+                plan.conflict(NoteKind::CardError, None, CONFIG);
+                (None, CONFIG)
+            }
+        },
+        // The converted text goes onto the card, where the passes read
+        // it again.
+        Source::Text(n) => match write_file(fs, PLAN_CONFIG, &buf[..n.min(cap)]) {
+            Ok(()) => (Some(n.min(cap)), PLAN_CONFIG),
+            Err(_) => {
+                plan.conflict(NoteKind::CardError, None, PLAN_CONFIG);
+                (None, PLAN_CONFIG)
+            }
+        },
     };
-    match input.target {
-        CardMode::Native => to_native(fs, settings, input, plan, &mut t),
-        CardMode::Compatible => to_compatible(fs, settings, input, plan, &mut t, scratch),
+    let found = &mut *w.found;
+    let new = len.and_then(|len| match input.target {
+        CardMode::Native => to_native(plan, fs, buf, found, len, src, input),
+        CardMode::Compatible => to_compatible(plan, fs, buf, found, len, src, input),
+    });
+    let n = new.unwrap_or(0);
+    if new.is_some() && write_file(fs, PLAN_CONFIG, &buf[..n]).is_err() {
+        plan.conflict(NoteKind::CardError, None, PLAN_CONFIG);
     }
-    if t.overflow {
-        plan.conflict(NoteKind::TextTooLong, None, b"");
-    }
-    plan.len = t.len;
+    plan.len = n;
+    plan.new_crc = crc32(&buf[..n]);
+    plan.fingerprint = plan.fingerprint_of(buf);
+    write_plan_journal(plan, fs, w.text)
 }
 
-/// Settings of `text`, parsed in `scratch`.
-fn parse_into<'s>(text: &[u8], scratch: &'s mut [u8], board: Board) -> Option<Settings<'s>> {
-    let buf = scratch.get_mut(..text.len())?;
-    buf.copy_from_slice(text);
-    let doc = Document::parse(buf, |_| {});
-    Some(Settings::from_toml(&doc, board, |_| {}))
-}
-
-fn slot_device(slot: &discovery::Slot) -> Device {
-    Device {
-        path: norm(&slot.path),
-        device_type: Some(slot.device_type),
-        block_size: slot.block_size,
+/// Writes the journal of `plan` into `text` and onto the card as
+/// [`JOURNAL_NEW`]; its length, 0 when the card refused it.
+#[inline(never)]
+fn write_plan_journal<F: Files>(plan: &mut Plan, fs: &mut F, text: &mut [u8]) -> usize {
+    let cap = text.len().min(JOURNAL_BYTES);
+    let mut len = journal_into(plan, &mut text[..cap], true);
+    if len.is_none() {
+        // The plan as shown does not fit the journal: it says so, and
+        // the conversion is blocked.
+        plan.conflict(NoteKind::PlanTooLarge, None, b"");
+        len = journal_into(plan, &mut text[..cap], false);
+    }
+    let len = len.unwrap_or(0);
+    match write_file(fs, JOURNAL_NEW, &text[..len]) {
+        Ok(()) => len,
+        Err(_) => 0,
     }
 }
 
-/// Compatible to native (SCF-82, SCF-83).
-fn to_native<F: Fs>(
-    fs: &mut F,
-    settings: &Settings<'_>,
-    input: &Input<'_>,
+fn journal_into(plan: &Plan, buf: &mut [u8], full: bool) -> Option<usize> {
+    let mut w = Bytes { buf, len: 0 };
+    write_journal_of(&mut w, plan, full).ok()?;
+    Some(w.len)
+}
+
+/// A text writer into a byte buffer.
+pub struct Bytes<'b> {
+    pub buf: &'b mut [u8],
+    pub len: usize,
+}
+
+impl fmt::Write for Bytes<'_> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let end = self.len + s.len();
+        if end > self.buf.len() {
+            return Err(fmt::Error);
+        }
+        self.buf[self.len..end].copy_from_slice(s.as_bytes());
+        self.len = end;
+        Ok(())
+    }
+}
+
+fn slot_device(slot: &discovery::Slot) -> (Path, Option<DeviceType>, u32) {
+    (norm(&slot.path), Some(slot.device_type), slot.block_size)
+}
+
+fn set_dev(plan: &mut Plan, id: u8, which: u8, d: &(Path, Option<DeviceType>, u32)) {
+    plan.set_device(
+        id,
+        which,
+        Device {
+            path: &d.0,
+            device_type: d.1,
+            block_size: d.2,
+        },
+    );
+}
+
+/// Applies the plan's recorded edits to the text.
+fn apply_edits(plan: &Plan, t: &mut Text<'_>) {
+    for r in plan.edits.iter() {
+        let n = usize::from(r[2]);
+        let key = core::str::from_utf8(&r[3..3 + n]).unwrap_or("");
+        let value = &r[3 + n..];
+        let table = if r[0] == SYSTEM {
+            String::<12>::try_from("system").unwrap_or_default()
+        } else {
+            device_table(r[0])
+        };
+        if r[1] == 1 {
+            t.unset(&table, key);
+        } else {
+            t.set(&table, key, value);
+        }
+    }
+}
+
+/// What the plan needs of one ID's settings once they are parsed, so
+/// the settings need not stay on the stack while the renames are found.
+#[derive(Clone, Copy, Default)]
+struct IdInfo {
+    device_type: Option<DeviceType>,
+    block_size: Option<u32>,
+    quirks: QuirkSet,
+    luns: u8,
+    img_dir: bool,
+    /// One image in `image` or `images`.
+    single: bool,
+    /// `name-from-image`, and the identity it gives now.
+    name_from_image: bool,
+    vendor: [u8; 8],
+    product: [u8; 16],
+}
+
+/// Parses the configuration in `text`, runs discovery with it into
+/// `found` (`view` with the plan's renames) and collects what the plan
+/// needs of each ID's settings. `None` for the system quirk set means
+/// the text could not be read.
+#[inline(never)]
+fn parse_and_discover<F: Fs>(
     plan: &mut Plan,
-    t: &mut Text<'_>,
-) {
-    let hw = input.hw;
-    let mut skipped: Vec<Path, 16> = Vec::new();
-    let found = {
-        let mut view = View {
+    fs: &mut F,
+    text: &mut [u8],
+    found: &mut discovery::Discovery,
+    input: &Input<'_>,
+    view: bool,
+    mut skipped: impl FnMut(&mut Plan, &[u8]),
+) -> ([IdInfo; 16], QuirkSet) {
+    let doc = Document::parse(text, |_| {});
+    let settings = parse(&doc, input);
+    let mut gone: Vec<Path, 8> = Vec::new();
+    discover_into(
+        found,
+        &mut View {
             fs: &mut *fs,
-            renames: &[],
-        };
-        discovery::discover(&mut view, settings, hw, input.opts, |e| {
-            let p = match e {
-                Event::IdInUse { path, .. }
-                | Event::NetworkUnsupported(path)
-                | Event::VhdRejected(path) => path,
-                Event::Empty(name) | Event::Compressed(name) => name,
-                _ => return,
-            };
-            let _ = skipped.push(norm(p));
-        })
-    };
-    for p in &skipped {
-        plan.warn(NoteKind::Skipped, None, p);
+            plan: view.then_some(&*plan),
+        },
+        &settings,
+        input,
+        &mut gone,
+    );
+    for p in &gone {
+        skipped(plan, p);
     }
-
-    // Renames and image sources per ID.
-    for id in 0..hw.ids {
-        let Some(slot) = &found.slots[usize::from(id)] else {
-            continue;
+    let mut info = [IdInfo::default(); 16];
+    for (id, (i, d)) in info.iter_mut().zip(settings.devices.iter()).enumerate() {
+        *i = IdInfo {
+            device_type: d.device_type,
+            block_size: d.block_size,
+            quirks: d.quirks,
+            luns: d.luns,
+            img_dir: d.img_dir.is_some(),
+            single: d.images.iter().flatten().count() == 1,
+            name_from_image: d.name_from_image,
+            ..IdInfo::default()
         };
-        if slot.source == Source::RawFallback {
-            continue;
-        }
-        plan.before[usize::from(id)] = Some(slot_device(slot));
-        let table = device_table(id);
-        let d = &settings.devices[usize::from(id)];
-        let mut after = slot_device(slot);
-        match &slot.source {
-            Source::Scan => {
-                let (dir, name) = split_path(&slot.path);
-                let is_dir = lookup(fs, dir, name).is_some_and(|e| e.is_dir);
-                let cycle = prefix_cycle(fs, dir, name, hw.wide);
-                if cycle.len() > 1 {
-                    let mut list: String<1536> = String::new();
-                    let _ = list.push('[');
-                    for (i, entry) in cycle.iter().enumerate() {
-                        let old = discovery::join(dir, entry).unwrap_or_default();
-                        let new = rename_native(
-                            fs,
-                            plan,
-                            id,
-                            &old,
-                            entry,
-                            false,
-                            slot.device_type,
-                            hw.wide,
-                        );
-                        if i == 0 {
-                            after.path = new.clone();
-                        }
-                        let own = image_name::image_name(entry, hw.wide)
-                            .and_then(|n| n.block_size)
-                            .unwrap_or_else(|| {
-                                d.block_size
-                                    .unwrap_or(slot.device_type.default_block_size())
-                            });
-                        let _ = list.push_str(if i == 0 { "" } else { ", " });
-                        let q = quoted(&new);
-                        let q = core::str::from_utf8(&q).unwrap_or("\"\"");
-                        if own == slot.block_size {
-                            let _ = list.push_str(q);
-                        } else {
-                            let _ = write!(list, "{{ path = {q}, block-size = {own} }}");
-                        }
-                    }
-                    let _ = list.push(']');
-                    t.unset(&table, "image");
-                    t.set(&table, "images", list.as_bytes());
-                } else {
-                    let new = rename_native(
-                        fs,
-                        plan,
-                        id,
-                        &slot.path,
-                        name,
-                        is_dir,
-                        slot.device_type,
-                        hw.wide,
-                    );
-                    after.path = new.clone();
-                    t.unset(&table, "images");
-                    t.set(&table, "image", &quoted(&new));
-                }
-            }
-            Source::Directory(dir) if d.img_dir.is_none() => {
-                let (_, name) = split_path(dir);
-                let new_name = native_name(name, true, id, slot.device_type, hw.wide);
-                let new = add_rename(fs, plan, Some(id), dir, &new_name, true);
-                after.path = plan.renamed(&slot.path);
-                t.set(&table, "image-dir", &quoted(&new));
-            }
-            Source::Directory(_) | Source::List(_) => {
-                plan.warn(NoteKind::Configured, Some(id), &slot.path);
-            }
-            Source::RawFallback => {}
-        }
-        let mut n = String::<16>::new();
-        let _ = write!(n, "\"{}\"", type_name(slot.device_type));
-        t.set(&table, "type", n.as_bytes());
-        let mut n = String::<16>::new();
-        let _ = write!(n, "{}", slot.block_size);
-        t.set(&table, "block-size", n.as_bytes());
-        if d.name_from_image {
+        if let Some(slot) = found.slots[id].as_ref().filter(|_| d.name_from_image) {
             let (_, file) = split_path(&slot.path);
             let ident = identity::identity(d, slot.device_type, d.profile(), input.platform, file);
-            t.set(
-                &table,
-                "vendor",
-                &quoted(crate::form::trim_end(&ident.vendor)),
-            );
-            t.set(
-                &table,
-                "product",
-                &quoted(crate::form::trim_end(&ident.product)),
-            );
-            t.unset(&table, "name-from-image");
+            i.vendor = ident.vendor;
+            i.product = ident.product;
         }
-        plan.after[usize::from(id)] = Some(after);
     }
+    (info, settings.system.quirk_set)
+}
 
-    // [defaults] into every device table (SCF-82), the RAM disk's included.
-    let defaults: Vec<(Vec<u8, 32>, Vec<u8, 256>), 34> = table_keys(t.text(), b"defaults")
-        .filter_map(|(k, v)| Some((Vec::from_slice(k).ok()?, Vec::from_slice(v).ok()?)))
-        .collect();
-    if !defaults.is_empty() {
-        for id in 0..hw.ids {
+/// Runs discovery into `found`, in a frame of its own beside the
+/// settings; `gone` collects the images it skipped (SCF-83).
+#[inline(never)]
+fn discover_into<F: Fs>(
+    found: &mut discovery::Discovery,
+    fs: &mut F,
+    settings: &Settings<'_>,
+    input: &Input<'_>,
+    gone: &mut Vec<Path, 8>,
+) {
+    discovery::discover_in(found, fs, settings, input.hw, input.opts, |e| {
+        let p = match e {
+            Event::IdInUse { path, .. }
+            | Event::NetworkUnsupported(path)
+            | Event::VhdRejected(path) => path,
+            Event::Empty(name) | Event::Compressed(name) => name,
+            _ => return,
+        };
+        let _ = gone.push(norm(p));
+    });
+}
+
+/// Compatible to native (SCF-82, SCF-83): the first pass on the parsed
+/// configuration records renames, devices and edits; the second applies
+/// the edits to the configuration read again.
+#[inline(never)]
+fn to_native<F: Fs + Files>(
+    plan: &mut Plan,
+    fs: &mut F,
+    buf: &mut [u8],
+    found: &mut discovery::Discovery,
+    len: usize,
+    src: &[u8],
+    input: &Input<'_>,
+) -> Option<usize> {
+    let (info, sys) =
+        parse_and_discover(plan, fs, &mut buf[..len], found, input, false, |p, path| {
+            p.warn(NoteKind::Skipped, None, path)
+        });
+    for id in 0..input.hw.ids {
+        let Some(slot) = found.slots[usize::from(id)].as_ref() else {
+            continue;
+        };
+        if slot.source != SlotSource::RawFallback {
+            native_id(plan, fs, id, slot, &info[usize::from(id)], input);
+        }
+    }
+    plan.sys_quirks = sys;
+    plan.quirks = [sys; 16];
+    let Some(len) = read_text(fs, src, buf) else {
+        plan.conflict(NoteKind::CardError, None, src);
+        return None;
+    };
+    let mut t = Text {
+        out: buf,
+        len,
+        overflow: false,
+    };
+    apply_edits(plan, &mut t);
+    fold_defaults(plan, &mut t, input);
+    t.set(
+        "system",
+        "quirks",
+        quirk_array(plan.sys_quirks, QuirkSet::EMPTY).as_bytes(),
+    );
+    t.unset("system", "scan");
+    t.unset("system", "dirs");
+    t.set("system", "card-mode", b"\"native\"");
+    if t.overflow {
+        plan.conflict(NoteKind::TextTooLong, None, b"");
+        return None;
+    }
+    Some(t.len)
+}
+
+/// The renames, devices and edits of one ID (SCF-82, SCF-83).
+#[inline(never)]
+fn native_id<F: Fs>(
+    plan: &mut Plan,
+    fs: &mut F,
+    id: u8,
+    slot: &discovery::Slot,
+    d: &IdInfo,
+    input: &Input<'_>,
+) {
+    let hw = input.hw;
+    set_dev(plan, id, 0, &slot_device(slot));
+    let mut after = slot_device(slot);
+    match &slot.source {
+        SlotSource::Scan => {
+            let (dir, name) = split_path(&slot.path);
+            let is_dir = lookup(fs, dir, name).is_some_and(|e| e.is_dir);
+            if !native_cycle(plan, fs, id, slot, d, &mut after.0, hw.wide) {
+                let new = rename_native(
+                    fs,
+                    plan,
+                    id,
+                    &slot.path,
+                    name,
+                    is_dir,
+                    slot.device_type,
+                    hw.wide,
+                );
+                plan.edit(id, "images", None);
+                plan.edit(id, "image", Some(&quoted(&new)));
+                after.0 = new;
+            }
+        }
+        SlotSource::Directory(dir) if !d.img_dir => {
+            let (_, name) = split_path(dir);
+            let new_name = native_name(name, true, id, slot.device_type, hw.wide);
+            let new = add_rename(fs, plan, Some(id), dir, &new_name, true);
+            after.0 = plan.renamed(&slot.path);
+            plan.edit(id, "image-dir", Some(&quoted(&new)));
+        }
+        SlotSource::Directory(_) | SlotSource::List(_) => {
+            plan.warn(NoteKind::Configured, Some(id), &slot.path);
+        }
+        SlotSource::RawFallback => {}
+    }
+    let mut n = String::<16>::new();
+    let _ = write!(n, "\"{}\"", type_name(slot.device_type));
+    plan.edit(id, "type", Some(n.as_bytes()));
+    let mut n = String::<16>::new();
+    let _ = write!(n, "{}", slot.block_size);
+    plan.edit(id, "block-size", Some(n.as_bytes()));
+    if d.name_from_image {
+        plan.edit(
+            id,
+            "vendor",
+            Some(&quoted(crate::form::trim_end(&d.vendor))),
+        );
+        plan.edit(
+            id,
+            "product",
+            Some(&quoted(crate::form::trim_end(&d.product))),
+        );
+        plan.edit(id, "name-from-image", None);
+    }
+    set_dev(plan, id, 1, &after);
+}
+
+/// A prefix cycle (CFG-096) at `slot` becomes `images` in cycle order
+/// (SCF-82), each entry renamed; `false` for a single image.
+#[inline(never)]
+fn native_cycle<F: Fs>(
+    plan: &mut Plan,
+    fs: &mut F,
+    id: u8,
+    slot: &discovery::Slot,
+    d: &IdInfo,
+    first: &mut Path,
+    wide: bool,
+) -> bool {
+    let (dir, name) = split_path(&slot.path);
+    let cycle = prefix_cycle(fs, dir, name, wide);
+    if cycle.len() < 2 {
+        return false;
+    }
+    let mut list: String<1536> = String::new();
+    let _ = list.push('[');
+    for (i, entry) in cycle.iter().enumerate() {
+        let old = discovery::join(dir, entry).unwrap_or_default();
+        let new = rename_native(fs, plan, id, &old, entry, false, slot.device_type, wide);
+        if i == 0 {
+            *first = new.clone();
+        }
+        let own = image_name::image_name(entry, wide)
+            .and_then(|n| n.block_size)
+            .unwrap_or_else(|| {
+                d.block_size
+                    .unwrap_or(slot.device_type.default_block_size())
+            });
+        let _ = list.push_str(if i == 0 { "" } else { ", " });
+        let q = quoted(&new);
+        let q = core::str::from_utf8(&q).unwrap_or("\"\"");
+        if own == slot.block_size {
+            let _ = list.push_str(q);
+        } else {
+            let _ = write!(list, "{{ path = {q}, block-size = {own} }}");
+        }
+    }
+    let _ = list.push(']');
+    plan.edit(id, "image", None);
+    plan.edit(id, "images", Some(list.as_bytes()));
+    true
+}
+
+/// `[defaults]` into every device table (SCF-82), the RAM disk's
+/// included, then `[defaults]` removed.
+#[inline(never)]
+fn fold_defaults(plan: &Plan, t: &mut Text<'_>, input: &Input<'_>) {
+    let mut i = 0;
+    loop {
+        let Some((k, v)) = table_keys(t.text(), b"defaults").nth(i) else {
+            break;
+        };
+        i += 1;
+        let (Ok(key), Ok(value)) = (Vec::<u8, 32>::from_slice(k), Vec::<u8, 256>::from_slice(v))
+        else {
+            continue;
+        };
+        let key = core::str::from_utf8(&key).unwrap_or("");
+        for id in 0..input.hw.ids {
             let table = device_table(id);
-            let used = plan.after[usize::from(id)].is_some()
+            let used = plan.after(usize::from(id)).is_some()
                 || input.opts.ramdisk == Some(id)
                 || has_table(t.text(), table.as_bytes());
             if !used {
                 continue;
             }
-            for (k, v) in &defaults {
-                let key = core::str::from_utf8(k).unwrap_or("");
-                if key == "quirks" {
-                    let own = table_keys(t.text(), table.as_bytes())
-                        .find(|(k, _)| *k == b"quirks")
-                        .map(|(_, v)| Vec::<u8, 256>::from_slice(v).unwrap_or_default());
-                    let joined = join_arrays(v, own.as_deref());
-                    t.set(&table, "quirks", &joined);
-                } else if !sets(t.text(), &table, key)
-                    && !(key == "image" && sets(t.text(), &table, "images"))
-                    && !(key == "images" && sets(t.text(), &table, "image"))
-                {
-                    t.set(&table, key, v);
-                }
+            if key == "quirks" {
+                let own = table_keys(t.text(), table.as_bytes())
+                    .find(|(k, _)| *k == b"quirks")
+                    .map(|(_, v)| Vec::<u8, 256>::from_slice(v).unwrap_or_default());
+                let joined = join_arrays(&value, own.as_deref());
+                t.set(&table, "quirks", &joined);
+            } else if !sets(t.text(), &table, key)
+                && !(key == "image" && sets(t.text(), &table, "images"))
+                && !(key == "images" && sets(t.text(), &table, "image"))
+            {
+                t.set(&table, key, &value);
             }
         }
     }
     t.len = toml_edit::remove_table(t.out, t.len, "defaults");
-
-    // The quirks the card relied on, by name (SCF-82, SCF-54).
-    let q = settings.system.quirk_set;
-    plan.quirks = [q; 16];
-    t.set(
-        "system",
-        "quirks",
-        quirk_array(q, QuirkSet::EMPTY).as_bytes(),
-    );
-    t.unset("system", "scan");
-    t.unset("system", "dirs");
-    t.set("system", "card-mode", b"\"native\"");
 }
 
 /// `[a…]` and `[b…]` as one array, `a`'s entries first.
@@ -1087,258 +1634,324 @@ fn prefix_cycle<F: Fs>(fs: &mut F, dir: &[u8], current: &[u8], wide: bool) -> Ve
     all
 }
 
-/// Native to compatible (SCF-88).
-fn to_compatible<F: Fs>(
-    fs: &mut F,
-    settings: &Settings<'_>,
-    input: &Input<'_>,
+/// Native to compatible (SCF-88): the first pass on the parsed
+/// configuration records renames, devices and edits; the second applies
+/// the edits; then discovery runs on the renamed card with the new
+/// configuration, parsed in the same buffer, which [`PLAN_CONFIG`] keeps
+/// between the passes.
+#[inline(never)]
+fn to_compatible<F: Fs + Files>(
     plan: &mut Plan,
-    t: &mut Text<'_>,
-    scratch: &mut [u8],
-) {
-    let hw = input.hw;
-    let found = {
-        let mut view = View {
-            fs: &mut *fs,
-            renames: &[],
-        };
-        discovery::discover(&mut view, settings, hw, input.opts, |_| {})
-    };
-    let mut kept_dirs = 0u16;
-    for id in 0..hw.ids {
-        let table = device_table(id);
-        let d = &settings.devices[usize::from(id)];
-        if d.luns != 0 {
-            plan.warn(NoteKind::KeptInConfig, Some(id), b"");
-        }
-        let Some(slot) = &found.slots[usize::from(id)] else {
-            if matches!(
-                d.device_type,
-                Some(DeviceType::Network | DeviceType::AmigaNetwork | DeviceType::Printer)
-            ) {
-                plan.warn(NoteKind::KeptInConfig, Some(id), b"");
-            }
-            continue;
-        };
-        if slot.source == Source::RawFallback {
-            continue;
-        }
-        plan.before[usize::from(id)] = Some(slot_device(slot));
-        let mut after = slot_device(slot);
-        let single = d.images.iter().flatten().count() == 1;
-        let path = norm(&slot.path);
-        let (dir, name) = split_path(&path);
-        match &slot.source {
-            Source::List(_)
-                if single
-                    && dir == b"/"
-                    && !slot.rom
-                    && !slot.path.starts_with(b"RAW:")
-                    && prefix(slot.device_type).is_some() =>
-            {
-                let is_dir = lookup(fs, b"/", name).is_some_and(|e| e.is_dir);
-                let Some(new_name) =
-                    compatible_name(name, is_dir, id, slot.device_type, slot.block_size, hw.wide)
-                else {
-                    continue;
-                };
-                let new = add_rename(fs, plan, Some(id), &path, &new_name, is_dir);
-                after.path = new;
-                t.unset(&table, "image");
-                t.unset(&table, "images");
-                t.unset(&table, "type");
-                t.unset(&table, "block-size");
-            }
-            Source::Directory(dir)
-                if split_path(dir).0 == b"/"
-                    && dir.len() > 1
-                    && matches!(
-                        slot.device_type,
-                        DeviceType::Fixed
-                            | DeviceType::Optical
-                            | DeviceType::Removable
-                            | DeviceType::MagnetoOptical
-                            | DeviceType::Tape
-                            | DeviceType::Floppy
-                            | DeviceType::Zip100
-                    ) =>
-            {
-                let p = prefix(slot.device_type).unwrap_or(b"HD");
-                let new_name = [p[0], p[1], id_char(id)];
-                let new = discovery::join(b"/", &new_name).unwrap_or_default();
-                let free = {
-                    let mut view = View {
-                        fs: &mut *fs,
-                        renames: &plan.renames,
-                    };
-                    lookup(&mut view, b"/", &new_name).is_none()
-                } && !plan
-                    .renames
-                    .iter()
-                    .any(|r| r.new.eq_ignore_ascii_case(&new));
-                if free {
-                    let n = add_rename(fs, plan, Some(id), dir, &new_name, true);
-                    after.path = plan.renamed(&slot.path);
-                    let _ = n;
-                    t.unset(&table, "image-dir");
-                    if d.device_type.is_some() {
-                        t.unset(&table, "type");
-                    }
-                } else {
-                    plan.warn(NoteKind::DirectoryNameTaken, Some(id), dir);
-                    kept_dirs |= 1 << id;
-                }
-            }
-            _ => plan.warn(NoteKind::KeptInConfig, Some(id), &slot.path),
-        }
-        plan.after[usize::from(id)] = Some(after);
+    fs: &mut F,
+    buf: &mut [u8],
+    found: &mut discovery::Discovery,
+    len: usize,
+    src: &[u8],
+    input: &Input<'_>,
+) -> Option<usize> {
+    let (info, sys) = parse_and_discover(plan, fs, &mut buf[..len], found, input, false, |_, _| {});
+    for id in 0..input.hw.ids {
+        let i = usize::from(id);
+        // The quirks of the card now, against which the plan names the
+        // ones that come into effect.
+        plan.quirks[i] = info[i].quirks;
+        compatible_id(plan, fs, id, found.slots[i].as_ref(), &info[i], input);
     }
-    let _ = kept_dirs;
+    plan.sys_quirks = sys;
+    let old = plan.quirks;
+    let Some(len) = read_text(fs, src, buf) else {
+        plan.conflict(NoteKind::CardError, None, src);
+        return None;
+    };
+    let mut t = Text {
+        out: &mut *buf,
+        len,
+        overflow: false,
+    };
+    apply_edits(plan, &mut t);
     t.set("system", "card-mode", b"\"compatible\"");
-
-    // Discovery on the renamed card: a file it assigns outside the
-    // mapping gets a leading `_` (CFG-076), unless it is kept.
-    let intended: [Option<Path>; 16] =
-        core::array::from_fn(|i| plan.after[i].as_ref().map(|a| a.path.clone()));
-    let mut kept: Vec<Path, 16> = Vec::new();
-    for _round in 0..12 {
-        if t.overflow {
-            return;
-        }
-        let Some(new) = parse_into(t.text(), scratch, input.board) else {
-            t.overflow = true;
-            return;
-        };
-        let found = {
-            let mut view = View {
-                fs: &mut *fs,
-                renames: &plan.renames,
-            };
-            discovery::discover(&mut view, &new, hw, input.opts, |_| {})
-        };
-        let mut changed = false;
-        for id in 0..hw.ids {
-            let Some(slot) = &found.slots[usize::from(id)] else {
-                continue;
-            };
-            let path = norm(&slot.path);
-            let want = intended[usize::from(id)].as_ref();
-            if want == Some(&path) || slot.source != Source::Scan {
-                continue;
-            }
-            let now = original_path(plan, &path);
-            if input
-                .keep_names
-                .iter()
-                .any(|k| norm(k) == now || norm(k) == path)
-            {
-                if !kept.contains(&path) {
-                    let _ = kept.push(path.clone());
-                    plan.note(Weight::Warning, NoteKind::KeptName, Some(id), &path, b"");
-                }
-                continue;
-            }
-            let (_, name) = split_path(&path);
-            let mut hidden = Name::new();
-            let _ = hidden.push(b'_');
-            let _ = hidden.extend_from_slice(name);
-            let is_dir = {
-                let mut view = View {
-                    fs: &mut *fs,
-                    renames: &plan.renames,
-                };
-                let (dir, n) = split_path(&path);
-                lookup(&mut view, dir, n).is_some_and(|e| e.is_dir)
-            };
-            // The rename applies to the path the card has now.
-            let original = now;
-            let before = plan.renames.len();
-            let to = if let Some(i) = plan.renames.iter().position(|r| r.new == path) {
-                // Already renamed by the plan: rename further.
-                let old = plan.renames[i].old.clone();
-                plan.renames.remove(i);
-                let to = add_rename(fs, plan, Some(id), &old, &hidden, is_dir);
-                if plan.renames.len() < before {
-                    plan.conflict(NoteKind::NotReproduced, Some(id), &path);
-                    return;
-                }
-                to
-            } else {
-                add_rename(fs, plan, Some(id), &original, &hidden, is_dir)
-            };
-            if to == path {
-                plan.conflict(NoteKind::NotReproduced, Some(id), &path);
-                return;
-            }
-            t.replace_path(&path, &to);
-            plan.note(Weight::Warning, NoteKind::Hidden, Some(id), &path, &to);
-            changed = true;
-            break;
-        }
-        if !changed {
-            for id in 0..hw.ids {
-                let got = found.slots[usize::from(id)].as_ref().map(|s| norm(&s.path));
-                let want = intended[usize::from(id)].clone();
-                let kept_extra = want.is_none() && got.as_ref().is_some_and(|g| kept.contains(g));
-                if got != want && !kept_extra {
-                    plan.note(
-                        Weight::Conflict,
-                        NoteKind::NotReproduced,
-                        Some(id),
-                        want.as_deref().unwrap_or(b""),
-                        got.as_deref().unwrap_or(b""),
-                    );
-                }
-            }
-            break;
-        }
+    if t.overflow {
+        plan.conflict(NoteKind::TextTooLong, None, b"");
+        return None;
     }
-
-    // The quirks that come into effect (SCF-88).
-    let Some(new) = parse_into(t.text(), scratch, input.board) else {
-        t.overflow = true;
-        return;
-    };
+    let mut len = t.len;
+    // Discovery on the renamed card: a file it assigns outside the
+    // mapping gets a leading `_` (CFG-076), unless it is kept. The last
+    // round only collects the quirks.
+    plan.quirks = [QuirkSet::EMPTY; 16];
     let mut coming = QuirkSet::EMPTY;
-    for id in 0..usize::from(hw.ids) {
-        let q = new.devices[id].quirks.minus(settings.devices[id].quirks);
-        plan.quirks[id] = q;
-        coming = coming.union(q);
+    for round in 0..13 {
+        if write_file(fs, PLAN_CONFIG, &buf[..len]).is_err() {
+            plan.conflict(NoteKind::CardError, None, PLAN_CONFIG);
+            return None;
+        }
+        let (info, _) =
+            parse_and_discover(plan, fs, &mut buf[..len], found, input, true, |_, _| {});
+        let Some(n) = read_text(fs, PLAN_CONFIG, buf) else {
+            plan.conflict(NoteKind::CardError, None, PLAN_CONFIG);
+            return None;
+        };
+        len = n;
+        let check = if round < 12 {
+            compatible_check(plan, fs, found, input)
+        } else {
+            Check::Done
+        };
+        match check {
+            Check::Hide(path, to) => {
+                let mut t = Text {
+                    out: &mut *buf,
+                    len,
+                    overflow: false,
+                };
+                t.replace_path(&path, &to);
+                if t.overflow {
+                    plan.conflict(NoteKind::TextTooLong, None, b"");
+                    return None;
+                }
+                len = t.len;
+            }
+            Check::Stop => return Some(len),
+            Check::Done => {
+                // The quirks that come into effect (SCF-88).
+                let ids = usize::from(input.hw.ids);
+                for (q, (new, old)) in plan.quirks.iter_mut().zip(info.iter().zip(old)).take(ids) {
+                    *q = new.quirks.minus(old);
+                    coming = coming.union(*q);
+                }
+                break;
+            }
+        }
     }
     if input.keep_protocol && !coming.is_empty() {
-        let sys = settings.system.quirk_set;
+        let sys = plan.sys_quirks;
         let removed = ORIGINAL_DEFAULTS.minus(sys).union(coming.minus(sys));
+        let mut t = Text {
+            out: &mut *buf,
+            len,
+            overflow: false,
+        };
         t.set("system", "quirks", quirk_array(sys, removed).as_bytes());
+        if t.overflow {
+            plan.conflict(NoteKind::TextTooLong, None, b"");
+            return None;
+        }
+        len = t.len;
     }
+    Some(len)
 }
 
-/// The path on the card now of a path after the plan's renames.
-fn original_path(plan: &Plan, path: &[u8]) -> Path {
-    let mut p = norm(path);
-    for r in plan.renames.iter().rev() {
-        if p == r.new {
-            p = r.old.clone();
-        } else if p.starts_with(&r.new) && p.get(r.new.len()) == Some(&b'/') {
-            let mut q = r.old.clone();
-            let _ = q.extend_from_slice(&p[r.new.len()..]);
-            p = q;
+/// The renames, devices and edits of one ID (SCF-88).
+#[inline(never)]
+fn compatible_id<F: Fs>(
+    plan: &mut Plan,
+    fs: &mut F,
+    id: u8,
+    slot: Option<&discovery::Slot>,
+    d: &IdInfo,
+    input: &Input<'_>,
+) {
+    let hw = input.hw;
+    if d.luns != 0 {
+        plan.warn(NoteKind::KeptInConfig, Some(id), b"");
+    }
+    let Some(slot) = slot else {
+        if matches!(
+            d.device_type,
+            Some(DeviceType::Network | DeviceType::AmigaNetwork | DeviceType::Printer)
+        ) {
+            plan.warn(NoteKind::KeptInConfig, Some(id), b"");
+        }
+        return;
+    };
+    if slot.source == SlotSource::RawFallback {
+        return;
+    }
+    set_dev(plan, id, 0, &slot_device(slot));
+    let mut after = slot_device(slot);
+    let path = norm(&slot.path);
+    let (dir, name) = split_path(&path);
+    match &slot.source {
+        SlotSource::List(_)
+            if d.single
+                && dir == b"/"
+                && !slot.rom
+                && !slot.path.starts_with(b"RAW:")
+                && prefix(slot.device_type).is_some() =>
+        {
+            let is_dir = lookup(fs, b"/", name).is_some_and(|e| e.is_dir);
+            let Some(new_name) =
+                compatible_name(name, is_dir, id, slot.device_type, slot.block_size, hw.wide)
+            else {
+                return;
+            };
+            after.0 = add_rename(fs, plan, Some(id), &path, &new_name, is_dir);
+            plan.edit(id, "image", None);
+            plan.edit(id, "images", None);
+            plan.edit(id, "type", None);
+            plan.edit(id, "block-size", None);
+        }
+        SlotSource::Directory(dir)
+            if split_path(dir).0 == b"/"
+                && dir.len() > 1
+                && matches!(
+                    slot.device_type,
+                    DeviceType::Fixed
+                        | DeviceType::Optical
+                        | DeviceType::Removable
+                        | DeviceType::MagnetoOptical
+                        | DeviceType::Tape
+                        | DeviceType::Floppy
+                        | DeviceType::Zip100
+                ) =>
+        {
+            let p = prefix(slot.device_type).unwrap_or(b"HD");
+            let new_name = [p[0], p[1], id_char(id)];
+            let new = discovery::join(b"/", &new_name).unwrap_or_default();
+            let free = lookup_renamed(fs, plan, b"/", &new_name).is_none()
+                && !plan.renames().any(|r| r.new.eq_ignore_ascii_case(&new));
+            if free {
+                add_rename(fs, plan, Some(id), dir, &new_name, true);
+                after.0 = plan.renamed(&slot.path);
+                plan.edit(id, "image-dir", None);
+                if d.device_type.is_some() {
+                    plan.edit(id, "type", None);
+                }
+            } else {
+                plan.warn(NoteKind::DirectoryNameTaken, Some(id), dir);
+            }
+        }
+        _ => plan.warn(NoteKind::KeptInConfig, Some(id), &slot.path),
+    }
+    set_dev(plan, id, 1, &after);
+}
+
+/// What a round of discovery on the renamed card found (SCF-88). It
+/// lives for one round on the stack.
+#[allow(clippy::large_enum_variant, reason = "one value per round")]
+enum Check {
+    /// The file at the first path gets the second, a leading `_`.
+    Hide(Path, Path),
+    /// A conflict ends the rounds.
+    Stop,
+    /// The mapping is checked.
+    Done,
+}
+
+fn kept_name(plan: &Plan, path: &[u8]) -> bool {
+    plan.notes()
+        .any(|n| n.kind == NoteKind::KeptName && n.path == path)
+}
+
+/// Checks what discovery found on the card as the renames leave it
+/// (`found`): the first file it assigns outside the mapping gets a
+/// leading `_`; else each ID's device is compared with the mapping.
+#[inline(never)]
+fn compatible_check<F: Fs>(
+    plan: &mut Plan,
+    fs: &mut F,
+    found: &discovery::Discovery,
+    input: &Input<'_>,
+) -> Check {
+    let hw = input.hw;
+    for id in 0..hw.ids {
+        let Some(slot) = &found.slots[usize::from(id)] else {
+            continue;
+        };
+        let path = norm(&slot.path);
+        let want = plan
+            .after(usize::from(id))
+            .map(|a| a.path == path.as_slice());
+        if want == Some(true) || slot.source != SlotSource::Scan {
+            continue;
+        }
+        let now = plan.original(&path);
+        if input
+            .keep_names
+            .iter()
+            .any(|k| norm(k) == now || norm(k) == path)
+        {
+            if !kept_name(plan, &path) {
+                plan.note(Weight::Warning, NoteKind::KeptName, Some(id), &path, b"");
+            }
+            continue;
+        }
+        let (dir, name) = split_path(&path);
+        let mut hidden = Name::new();
+        let _ = hidden.push(b'_');
+        let _ = hidden.extend_from_slice(name);
+        let is_dir = lookup_renamed(fs, plan, dir, name).is_some_and(|e| e.is_dir);
+        // The rename applies to the path the card has now.
+        let before = plan.rename_count();
+        let at = plan.renames().position(|r| r.new == path.as_slice());
+        let to = if let Some(i) = at {
+            // Already renamed by the plan: rename further.
+            let old =
+                Path::from_slice(plan.rename(i).map_or(&[][..], |r| r.old)).unwrap_or_default();
+            plan.renames.remove(i);
+            let to = add_rename(fs, plan, Some(id), &old, &hidden, is_dir);
+            if plan.rename_count() < before {
+                plan.conflict(NoteKind::NotReproduced, Some(id), &path);
+                return Check::Stop;
+            }
+            to
+        } else {
+            add_rename(fs, plan, Some(id), &now, &hidden, is_dir)
+        };
+        if to == path {
+            plan.conflict(NoteKind::NotReproduced, Some(id), &path);
+            return Check::Stop;
+        }
+        plan.note(Weight::Warning, NoteKind::Hidden, Some(id), &path, &to);
+        return Check::Hide(path, to);
+    }
+    for id in 0..hw.ids {
+        let got = found.slots[usize::from(id)].as_ref().map(|s| norm(&s.path));
+        let want = plan
+            .after(usize::from(id))
+            .map(|a| Path::from_slice(a.path).unwrap_or_default());
+        let kept_extra = want.is_none() && got.as_ref().is_some_and(|g| kept_name(plan, g));
+        if got != want && !kept_extra {
+            plan.note(
+                Weight::Conflict,
+                NoteKind::NotReproduced,
+                Some(id),
+                want.as_deref().unwrap_or(b""),
+                got.as_deref().unwrap_or(b""),
+            );
         }
     }
-    p
+    Check::Done
 }
 
 // ---------------------------------------------------------------------
 // The journal (SCF-85).
 
-/// Writes the journal: the target mode, the CRC-32 of the `spork.toml` it
-/// replaces (none for a card without one), the CRC-32 of the new one,
-/// and the renames in order.
-pub fn write_journal(
+/// Writes `b` as the inside of a TOML string: bytes that are no UTF-8,
+/// `"` and `\` become `?`. The renames hold neither (SCF-84).
+fn write_field(out: &mut dyn Write, b: &[u8]) -> fmt::Result {
+    for c in b.utf8_chunks() {
+        for part in c.valid().split_inclusive(['"', '\\']) {
+            match part.strip_suffix(['"', '\\']) {
+                Some(head) => {
+                    out.write_str(head)?;
+                    out.write_char('?')?;
+                }
+                None => out.write_str(part)?,
+            }
+        }
+        for _ in c.invalid() {
+            out.write_char('?')?;
+        }
+    }
+    Ok(())
+}
+
+fn write_head(
     out: &mut dyn Write,
     mode: CardMode,
     old_crc: Option<u32>,
     new_crc: u32,
-    renames: &[Rename],
 ) -> fmt::Result {
     out.write_str(
         "# Card conversion in progress (SCF-85); the firmware completes it at start-up.\n",
@@ -1347,15 +1960,114 @@ pub fn write_journal(
     if let Some(c) = old_crc {
         writeln!(out, "old-crc = 0x{c:08x}")?;
     }
-    write!(out, "new-crc = 0x{new_crc:08x}\nrenames = [\n")?;
+    writeln!(out, "new-crc = 0x{new_crc:08x}")
+}
+
+fn write_renames<'r>(
+    out: &mut dyn Write,
+    renames: impl Iterator<Item = Rename<'r>>,
+) -> fmt::Result {
+    out.write_str("renames = [\n")?;
     for r in renames {
         out.write_str("  [\"")?;
-        write_bytes(out, &r.old)?;
+        write_field(out, r.old)?;
         out.write_str("\", \"")?;
-        write_bytes(out, &r.new)?;
+        write_field(out, r.new)?;
         out.write_str("\"],\n")?;
     }
     out.write_str("]\n")
+}
+
+/// Writes a journal without the plan as shown: the target mode, the
+/// CRC-32 of the `spork.toml` it replaces (none for a card without one),
+/// the CRC-32 of the new one, and the renames in order.
+pub fn write_journal(
+    out: &mut dyn Write,
+    mode: CardMode,
+    old_crc: Option<u32>,
+    new_crc: u32,
+    renames: &[Rename<'_>],
+) -> fmt::Result {
+    write_head(out, mode, old_crc, new_crc)?;
+    write_renames(out, renames.iter().copied())
+}
+
+/// Writes the journal of `plan`; with `full` also the plan as shown:
+/// the devices before and after, the notes and the quirks (SCF-85).
+pub fn write_journal_of(out: &mut dyn Write, plan: &Plan, full: bool) -> fmt::Result {
+    write_head(out, plan.target, plan.old_crc, plan.new_crc)?;
+    writeln!(out, "fingerprint = 0x{:08x}", plan.fingerprint)?;
+    writeln!(out, "blocked = {}", plan.blocked())?;
+    if full {
+        write_renames(out, plan.renames())?;
+    } else {
+        out.write_str("renames = []\n")?;
+    }
+    if full {
+        out.write_str("devices = [\n")?;
+        for id in 0..16 {
+            let (b, a) = (plan.before(id), plan.after(id));
+            if b.is_none() && a.is_none() {
+                continue;
+            }
+            write!(out, "  [\"{id}\"")?;
+            for d in [b, a] {
+                match d {
+                    Some(d) => {
+                        out.write_str(", \"")?;
+                        write_field(out, d.path)?;
+                        write!(
+                            out,
+                            "\", \"{}\", \"{}\"",
+                            d.device_type.map_or("", type_name),
+                            d.block_size
+                        )?;
+                    }
+                    None => out.write_str(", \"\", \"\", \"\"")?,
+                }
+            }
+            out.write_str("],\n")?;
+        }
+        out.write_str("]\n")?;
+    }
+    out.write_str("notes = [\n")?;
+    for n in plan.notes() {
+        write!(
+            out,
+            "  [\"{}\", \"{}\", \"",
+            match n.weight {
+                Weight::Warning => "warning",
+                Weight::Conflict => "conflict",
+            },
+            kind_name(n.kind)
+        )?;
+        if let Some(id) = n.id {
+            write!(out, "{id}")?;
+        }
+        out.write_str("\", \"")?;
+        write_field(out, n.path)?;
+        out.write_str("\", \"")?;
+        write_field(out, n.other)?;
+        out.write_str("\"],\n")?;
+    }
+    out.write_str("]\n")?;
+    if full {
+        out.write_str("quirks = [\n")?;
+        for (id, q) in plan.quirks.iter().enumerate() {
+            if q.is_empty() || (plan.target == CardMode::Native && id > 0) {
+                continue;
+            }
+            write!(out, "  [\"{id}\"")?;
+            for (b, (_, name)) in QUIRKS.iter().enumerate() {
+                if q.0 & 1 << b != 0 {
+                    write!(out, ", \"{name}\"")?;
+                }
+            }
+            out.write_str("],\n")?;
+        }
+        out.write_str("]\n")?;
+    }
+    Ok(())
 }
 
 fn mode_name(m: CardMode) -> &'static str {
@@ -1379,6 +2091,22 @@ fn write_bytes(out: &mut dyn Write, b: &[u8]) -> fmt::Result {
 #[derive(Clone, Copy, Debug)]
 pub struct Journal<'a> {
     doc: Document<'a>,
+}
+
+/// The strings of an array row of the journal.
+fn strings<'a>(v: &Value<'a>) -> impl Iterator<Item = &'a [u8]> + use<'a> {
+    let a = match v {
+        Value::Array(a) => Some(*a),
+        _ => None,
+    };
+    a.into_iter().flat_map(|a| a.iter()).map(|(v, _)| match v {
+        Value::Str(s) => s,
+        _ => &[][..],
+    })
+}
+
+fn number(s: &[u8]) -> Option<u32> {
+    core::str::from_utf8(s).ok()?.parse().ok()
 }
 
 impl<'a> Journal<'a> {
@@ -1415,17 +2143,37 @@ impl<'a> Journal<'a> {
         self.crc("new-crc")
     }
 
-    /// The renames in order, as (old, new).
-    pub fn renames(&self) -> impl Iterator<Item = (&'a [u8], &'a [u8])> + 'a {
-        let a = match self.doc.get(&["renames"]).map(|e| e.value) {
+    /// The plan's fingerprint (SCF-81).
+    pub fn fingerprint(&self) -> Option<u32> {
+        self.crc("fingerprint")
+    }
+
+    /// The plan has a conflict.
+    pub fn blocked(&self) -> bool {
+        matches!(
+            self.doc.get(&["blocked"]).map(|e| e.value),
+            Some(Value::Bool(true))
+        )
+    }
+
+    /// The rows of the array `key`.
+    fn rows(&self, key: &str) -> impl Iterator<Item = Value<'a>> + use<'a> {
+        let a = match self.doc.get(&[key]).map(|e| e.value) {
             Some(Value::Array(a)) => Some(a),
             _ => None,
         };
-        a.into_iter().flat_map(|a| a.iter()).filter_map(|(v, _)| {
+        a.into_iter().flat_map(|a| a.iter()).map(|(v, _)| v)
+    }
+
+    /// The renames in order.
+    pub fn renames(&self) -> impl Iterator<Item = Rename<'a>> + use<'a> {
+        self.rows("renames").filter_map(|v| {
             let Value::Array(pair) = v else { return None };
             let mut it = pair.iter();
             match (it.next(), it.next()) {
-                (Some((Value::Str(o), _)), Some((Value::Str(n), _))) => Some((o, n)),
+                (Some((Value::Str(o), _)), Some((Value::Str(n), _))) => {
+                    Some(Rename { old: o, new: n })
+                }
                 _ => None,
             }
         })
@@ -1435,8 +2183,71 @@ impl<'a> Journal<'a> {
         self.renames().count()
     }
 
-    pub fn rename(&self, i: usize) -> Option<(&'a [u8], &'a [u8])> {
+    pub fn rename(&self, i: usize) -> Option<Rename<'a>> {
         self.renames().nth(i)
+    }
+
+    /// The devices before and after, per ID.
+    pub fn devices(
+        &self,
+    ) -> impl Iterator<Item = (u8, Option<Device<'a>>, Option<Device<'a>>)> + use<'a> {
+        self.rows("devices").filter_map(|v| {
+            let mut f = strings(&v);
+            let id = number(f.next()?)? as u8;
+            let mut dev = || -> Option<Device<'a>> {
+                let (path, t, bs) = (f.next()?, f.next()?, f.next()?);
+                if t.is_empty() && path.is_empty() {
+                    return None;
+                }
+                Some(Device {
+                    path,
+                    device_type: DEVICE_TYPES
+                        .iter()
+                        .find(|(n, _)| n.as_bytes() == t)
+                        .map(|(_, d)| *d),
+                    block_size: number(bs).unwrap_or(0),
+                })
+            };
+            let b = dev();
+            let a = dev();
+            Some((id, b, a))
+        })
+    }
+
+    /// The warnings and conflicts.
+    pub fn notes(&self) -> impl Iterator<Item = Note<'a>> + use<'a> {
+        self.rows("notes").filter_map(|v| {
+            let mut f = strings(&v);
+            let weight = match f.next()? {
+                b"conflict" => Weight::Conflict,
+                _ => Weight::Warning,
+            };
+            let kind = kind_of(f.next()?)?;
+            let id = number(f.next()?).map(|n| n as u8);
+            Some(Note {
+                weight,
+                kind,
+                id,
+                path: f.next()?,
+                other: f.next().unwrap_or(b""),
+            })
+        })
+    }
+
+    /// The quirks of the plan per ID (SCF-82, SCF-88): to native mode
+    /// ID 0 holds the system set.
+    pub fn quirks(&self) -> impl Iterator<Item = (u8, QuirkSet)> + use<'a> {
+        self.rows("quirks").filter_map(|v| {
+            let mut f = strings(&v);
+            let id = number(f.next()?)? as u8;
+            let mut q = QuirkSet::EMPTY;
+            for name in f {
+                if let Some(b) = QUIRKS.iter().position(|(_, n)| n.as_bytes() == name) {
+                    q.0 |= 1 << b;
+                }
+            }
+            Some((id, q))
+        })
     }
 }
 
@@ -1504,9 +2315,12 @@ impl fmt::Display for Failure {
 /// Where a run is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
-    WriteJournal,
+    /// [`JOURNAL_NEW`] becomes [`JOURNAL`].
     InstallJournal,
-    WriteConfig,
+    /// A `spork.new` on the card goes.
+    RemoveStaleConfig,
+    /// [`PLAN_CONFIG`] becomes [`CONFIG_NEW`].
+    InstallNewConfig,
     /// The rename with this index is next.
     Rename(u16),
     RemoveOldConfig,
@@ -1516,7 +2330,10 @@ pub enum Step {
     Done,
     /// Undoing: the rename below this index is undone next.
     Undo(u16),
+    /// `spork.new` and the plan's configuration go.
     UndoRemoveConfig,
+    /// The plan's configuration goes; `spork.new` was not touched yet.
+    UndoRemovePlan,
     UndoRemoveJournal,
     /// Undone after a failure (SCF-87).
     Undone,
@@ -1524,7 +2341,9 @@ pub enum Step {
     Stuck,
 }
 
-/// A conversion run, one file operation per [`Runner::step`].
+/// A conversion run, one file operation per [`Runner::step`]. The plan
+/// is on the card ([`JOURNAL_NEW`], [`PLAN_CONFIG`]); each rename is read
+/// from the journal, so the runner is all the run keeps in RAM.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Runner {
     pub step: Step,
@@ -1535,6 +2354,10 @@ pub struct Runner {
     pub failure: Option<(u16, Failure)>,
     /// The step of the undo that failed.
     pub undo_failed: bool,
+    /// The bytes of the journal the last step read into its buffer, and
+    /// the rename it took from there.
+    read: u16,
+    at: u16,
 }
 
 /// What one step did.
@@ -1556,14 +2379,24 @@ pub enum Progress {
     Stuck,
 }
 
+/// The journal on the card read into `buf`.
+fn read_journal<'b, F: Files>(fs: &mut F, buf: &'b mut [u8]) -> Option<(usize, Journal<'b>)> {
+    match fs.read(JOURNAL, buf) {
+        Ok(Some(n)) if n < buf.len() => Some((n, Journal::new(&buf[..n])?)),
+        _ => None,
+    }
+}
+
 impl Runner {
     pub fn new(total: usize) -> Self {
         Runner {
-            step: Step::WriteJournal,
+            step: Step::InstallJournal,
             total: total as u16,
             done: 0,
             failure: None,
             undo_failed: false,
+            read: 0,
+            at: 0,
         }
     }
 
@@ -1572,20 +2405,35 @@ impl Runner {
         matches!(self.step, Step::Done | Step::Undone | Step::Stuck)
     }
 
-    /// Runs the next step: `journal` is the journal text, `config` the new
-    /// configuration.
-    pub fn step<F: Files>(&mut self, fs: &mut F, journal: &[u8], config: &[u8]) -> Progress {
-        let j = Journal::new(journal);
+    /// The rename the last step took from the journal in `buf`, the
+    /// buffer it was given.
+    pub fn names<'b>(&self, buf: &'b [u8]) -> Option<Rename<'b>> {
+        Journal::new(buf.get(..usize::from(self.read))?)?.rename(usize::from(self.at))
+    }
+
+    /// Rename `i` from the journal on the card, read into `buf`.
+    fn take<'b, F: Files>(&mut self, fs: &mut F, buf: &'b mut [u8], i: u16) -> Option<Rename<'b>> {
+        self.read = 0;
+        let (n, j) = read_journal(fs, buf)?;
+        let r = j.rename(usize::from(i))?;
+        self.read = n as u16;
+        self.at = i;
+        Some(r)
+    }
+
+    /// Runs the next step; `buf` takes the journal while a rename is read
+    /// from it ([`JOURNAL_BYTES`] and one more byte).
+    pub fn step<F: Files>(&mut self, fs: &mut F, buf: &mut [u8]) -> Progress {
         match self.step {
-            Step::WriteJournal => match fs.write(JOURNAL_NEW, journal) {
-                Ok(()) => self.go(Step::InstallJournal),
-                Err(_) => self.fail_early(),
-            },
             Step::InstallJournal => match fs.rename(JOURNAL_NEW, JOURNAL) {
-                Ok(()) => self.go(Step::WriteConfig),
+                Ok(()) => self.go(Step::RemoveStaleConfig),
                 Err(_) => self.fail_early(),
             },
-            Step::WriteConfig => match fs.write(CONFIG_NEW, config) {
+            Step::RemoveStaleConfig => match fs.remove(CONFIG_NEW) {
+                Ok(()) => self.go(Step::InstallNewConfig),
+                Err(_) => self.fail_early(),
+            },
+            Step::InstallNewConfig => match fs.rename(PLAN_CONFIG, CONFIG_NEW) {
                 Ok(()) => self.go(if self.total == 0 {
                     Step::RemoveOldConfig
                 } else {
@@ -1594,40 +2442,26 @@ impl Runner {
                 Err(_) => self.fail(0, Failure::Io),
             },
             Step::Rename(i) => {
-                let Some((old, new)) = j.and_then(|j| j.rename(usize::from(i))) else {
+                let Some(r) = self.take(fs, buf, i) else {
                     return self.fail(i, Failure::Io);
                 };
+                let (old, new) = (r.old, r.new);
                 match (fs.exists(old), fs.exists(new)) {
                     (Ok(true), Ok(false)) => {}
                     (Ok(true), Ok(true)) => {
                         return match finish_rename(fs, old, new) {
-                            Ok(true) => {
-                                self.done = i + 1;
-                                self.step = if i + 1 >= self.total {
-                                    Step::RemoveOldConfig
-                                } else {
-                                    Step::Rename(i + 1)
-                                };
-                                Progress::Renamed(i)
-                            }
+                            Ok(true) => self.renamed(i),
                             Ok(false) => self.fail(i, Failure::BothExist),
                             Err(_) => self.fail(i, Failure::Io),
                         };
                     }
-                    (Ok(false), Ok(false)) => return self.fail(i, Failure::NeitherExists),
-                    (Ok(false), Ok(true)) => return self.fail(i, Failure::NeitherExists),
+                    (Ok(false), _) => return self.fail(i, Failure::NeitherExists),
                     _ => return self.fail(i, Failure::Io),
                 }
                 if fs.rename(old, new).is_err() {
                     return self.fail(i, Failure::Io);
                 }
-                self.done = i + 1;
-                self.step = if i + 1 >= self.total {
-                    Step::RemoveOldConfig
-                } else {
-                    Step::Rename(i + 1)
-                };
-                Progress::Renamed(i)
+                self.renamed(i)
             }
             Step::RemoveOldConfig => match fs.remove(CONFIG) {
                 Ok(()) => self.go(Step::InstallConfig),
@@ -1651,10 +2485,10 @@ impl Runner {
             }
             Step::Undo(0) => self.go(Step::UndoRemoveConfig),
             Step::Undo(i) => {
-                let Some((old, new)) = j.and_then(|j| j.rename(usize::from(i - 1))) else {
+                let Some(r) = self.take(fs, buf, i - 1) else {
                     return self.stuck();
                 };
-                if fs.rename(new, old).is_err() {
+                if fs.rename(r.new, r.old).is_err() {
                     return self.stuck();
                 }
                 self.done = i - 1;
@@ -1663,6 +2497,12 @@ impl Runner {
             }
             Step::UndoRemoveConfig => {
                 if fs.remove(CONFIG_NEW).is_err() {
+                    return self.stuck();
+                }
+                self.go(Step::UndoRemovePlan)
+            }
+            Step::UndoRemovePlan => {
+                if fs.remove(PLAN_CONFIG).is_err() {
                     return self.stuck();
                 }
                 self.go(Step::UndoRemoveJournal)
@@ -1680,15 +2520,26 @@ impl Runner {
         }
     }
 
+    fn renamed(&mut self, i: u16) -> Progress {
+        self.done = i + 1;
+        self.step = if i + 1 >= self.total {
+            Step::RemoveOldConfig
+        } else {
+            Step::Rename(i + 1)
+        };
+        Progress::Renamed(i)
+    }
+
     fn go(&mut self, s: Step) -> Progress {
         self.step = s;
         Progress::Working
     }
 
-    /// A failure before any rename: the journal and `spork.new` go.
+    /// A failure before `spork.new` was touched: the plan's files and
+    /// the journal go.
     fn fail_early(&mut self) -> Progress {
         self.failure = Some((0, Failure::Io));
-        self.step = Step::UndoRemoveConfig;
+        self.step = Step::UndoRemovePlan;
         Progress::Failed(0, Failure::Io)
     }
 
@@ -1710,8 +2561,8 @@ impl Runner {
 pub enum Completion {
     /// No journal on the card.
     None,
-    /// A journal being written was removed with `spork.new`; no rename
-    /// had started.
+    /// The files of a plan that did not run were removed; no rename had
+    /// started.
     Discarded,
     /// The conversion to `mode` is complete; `done` of `total` renames
     /// were done before.
@@ -1728,20 +2579,41 @@ pub enum Completion {
     Failed { index: u16, why: Failure },
 }
 
+/// Ends the interrupted rename of `from` to `to` (both names on the same
+/// data) by keeping `to`, or removes `from`, a file of a plan the run
+/// did not install.
+fn drop_plan_file<F: Files>(fs: &mut F, from: &[u8], to: &[u8]) -> Result<(), IoError> {
+    if !fs.exists(from)? {
+        return Ok(());
+    }
+    if fs.same_file(from, to)? {
+        fs.unlink(from)
+    } else {
+        fs.remove(from)
+    }
+}
+
 /// Completes a journal on the card (SCF-86): runs at every
 /// (re)initialization before kiosk restore and image configuration.
-/// `buf` holds the journal and, after it, the configuration texts while
-/// their CRCs are checked.
+/// `buf` ([`WORK_BYTES`]) holds the journal and, after it, the
+/// configuration texts while their CRCs are checked.
 pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
     let len = match fs.read(JOURNAL, buf) {
         Ok(Some(n)) => n,
         Ok(None) => {
-            if fs.exists(JOURNAL_NEW).unwrap_or(false) {
-                let _ = fs.remove(JOURNAL_NEW);
-                let _ = fs.remove(CONFIG_NEW);
-                return Completion::Discarded;
+            // A plan that did not run (SCF-81).
+            let mut found = false;
+            for p in [JOURNAL_NEW, PLAN_CONFIG] {
+                if fs.exists(p).unwrap_or(false) {
+                    found = true;
+                    let _ = fs.remove(p);
+                }
             }
-            return Completion::None;
+            return if found {
+                Completion::Discarded
+            } else {
+                Completion::None
+            };
         }
         Err(_) => {
             return Completion::Failed {
@@ -1760,19 +2632,15 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
     let mode = j.mode().unwrap_or_default();
     let total = j.count() as u16;
     let new_crc = j.new_crc();
-    // The journal's own installation may have been interrupted.
-    if fs.exists(JOURNAL_NEW).unwrap_or(false) {
-        let r = if fs.same_file(JOURNAL_NEW, JOURNAL).unwrap_or(false) {
-            fs.unlink(JOURNAL_NEW)
-        } else {
-            fs.remove(JOURNAL_NEW)
+    // The installations of the journal and of the new configuration may
+    // have been interrupted (SCF-85 steps 1 and 2).
+    if drop_plan_file(fs, JOURNAL_NEW, JOURNAL).is_err()
+        || drop_plan_file(fs, PLAN_CONFIG, CONFIG_NEW).is_err()
+    {
+        return Completion::Failed {
+            index: 0,
+            why: Failure::Io,
         };
-        if r.is_err() {
-            return Completion::Failed {
-                index: 0,
-                why: Failure::Io,
-            };
-        }
     }
     let crc_of = |fs: &mut F, path: &[u8], cbuf: &mut [u8]| -> Option<u32> {
         match fs.read(path, cbuf) {
@@ -1785,12 +2653,12 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
 
     if !pending && !installed {
         // The new configuration is gone: undo the renames done.
-        for (old, new) in j.renames().collect::<Vec<_, MAX_RENAMES>>().iter().rev() {
-            let (o, n) = (fs.exists(old), fs.exists(new));
+        for r in j.renames().collect::<Vec<_, MAX_RENAMES>>().iter().rev() {
+            let (o, n) = (fs.exists(r.old), fs.exists(r.new));
             // An interrupted rename keeps its old name.
             if let (Ok(true), Ok(true)) = (o, n)
-                && fs.same_file(old, new).unwrap_or(false)
-                && fs.unlink(new).is_err()
+                && fs.same_file(r.old, r.new).unwrap_or(false)
+                && fs.unlink(r.new).is_err()
             {
                 return Completion::Failed {
                     index: 0,
@@ -1798,7 +2666,7 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
                 };
             }
             if let (Ok(false), Ok(true)) = (o, n)
-                && fs.rename(new, old).is_err()
+                && fs.rename(r.new, r.old).is_err()
             {
                 return Completion::Failed {
                     index: 0,
@@ -1817,44 +2685,25 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
     }
 
     let mut done = 0u16;
-    for (i, (old, new)) in j.renames().enumerate() {
-        match (fs.exists(old), fs.exists(new)) {
+    for (i, r) in j.renames().enumerate() {
+        let fail = |why| Completion::Failed {
+            index: i as u16,
+            why,
+        };
+        match (fs.exists(r.old), fs.exists(r.new)) {
             (Ok(true), Ok(false)) => {
-                if fs.rename(old, new).is_err() {
-                    return Completion::Failed {
-                        index: i as u16,
-                        why: Failure::Io,
-                    };
+                if fs.rename(r.old, r.new).is_err() {
+                    return fail(Failure::Io);
                 }
             }
             (Ok(false), Ok(true)) => done += 1,
-            (Ok(true), Ok(true)) => match finish_rename(fs, old, new) {
+            (Ok(true), Ok(true)) => match finish_rename(fs, r.old, r.new) {
                 Ok(true) => {}
-                Ok(false) => {
-                    return Completion::Failed {
-                        index: i as u16,
-                        why: Failure::BothExist,
-                    };
-                }
-                Err(_) => {
-                    return Completion::Failed {
-                        index: i as u16,
-                        why: Failure::Io,
-                    };
-                }
+                Ok(false) => return fail(Failure::BothExist),
+                Err(_) => return fail(Failure::Io),
             },
-            (Ok(false), Ok(false)) => {
-                return Completion::Failed {
-                    index: i as u16,
-                    why: Failure::NeitherExists,
-                };
-            }
-            _ => {
-                return Completion::Failed {
-                    index: i as u16,
-                    why: Failure::Io,
-                };
-            }
+            (Ok(false), Ok(false)) => return fail(Failure::NeitherExists),
+            _ => return fail(Failure::Io),
         }
     }
     if pending && fs.same_file(CONFIG_NEW, CONFIG).unwrap_or(false) {
@@ -1884,25 +2733,6 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
     Completion::Completed { mode, done, total }
 }
 
-/// The journal text for `plan` and its new configuration `config`, with
-/// the CRC of the configuration it replaces.
-pub fn journal_text<const N: usize>(
-    plan: &Plan,
-    config: &[u8],
-    old_config: Option<&[u8]>,
-) -> Option<String<N>> {
-    let mut s = String::new();
-    write_journal(
-        &mut s,
-        plan.target,
-        old_config.map(crc32),
-        crc32(config),
-        &plan.renames,
-    )
-    .ok()?;
-    Some(s)
-}
-
 // ---------------------------------------------------------------------
 // Texts for the console and the log.
 
@@ -1916,7 +2746,7 @@ impl fmt::Display for Shown<'_> {
 }
 
 /// Writes a note of the plan in words.
-pub fn describe(out: &mut dyn Write, n: &Note) -> fmt::Result {
+pub fn describe(out: &mut dyn Write, n: &Note<'_>) -> fmt::Result {
     out.write_str(match n.weight {
         Weight::Warning => "warning: ",
         Weight::Conflict => "conflict: ",
@@ -1924,8 +2754,8 @@ pub fn describe(out: &mut dyn Write, n: &Note) -> fmt::Result {
     if let Some(id) = n.id {
         write!(out, "ID {id}: ")?;
     }
-    let p = Shown(&n.path);
-    let o = Shown(&n.other);
+    let p = Shown(n.path);
+    let o = Shown(n.other);
     match n.kind {
         NoteKind::Skipped => write!(out, "{p} keeps its name; discovery skips it"),
         NoteKind::NamedByCue => write!(out, "{p} keeps its name; a cue sheet names it"),
@@ -1974,9 +2804,13 @@ pub fn describe(out: &mut dyn Write, n: &Note) -> fmt::Result {
         }
         NoteKind::TooManyRenames => write!(
             out,
-            "more than {MAX_RENAMES} renames; convert after moving images into image directories"
+            "more than {MAX_RENAMES} renames or {RENAME_BYTES} bytes of paths; convert after moving images into image directories"
         ),
         NoteKind::TextTooLong => out.write_str("the new spork.toml does not fit in 16 KiB"),
+        NoteKind::PlanTooLarge => out.write_str(
+            "the plan does not fit the conversion's working memory; convert after moving images into image directories",
+        ),
+        NoteKind::CardError => write!(out, "the SD card reported an error on {p}"),
     }
 }
 
@@ -1987,25 +2821,25 @@ pub fn write_plan(out: &mut dyn Write, plan: &Plan) -> fmt::Result {
         out,
         "Conversion to {} mode: {} renames\r\n",
         mode_name(plan.target),
-        plan.renames.len()
+        plan.rename_count()
     )?;
-    for r in &plan.renames {
-        write!(out, "  {} -> {}\r\n", Shown(&r.old), Shown(&r.new))?;
+    for r in plan.renames() {
+        write!(out, "  {} -> {}\r\n", Shown(r.old), Shown(r.new))?;
     }
-    for (id, d) in plan.after.iter().enumerate() {
-        if let Some(d) = d {
+    for id in 0..16 {
+        if let Some(d) = plan.after(id) {
             write!(
                 out,
                 "  ID {id}: {} {}, {}-byte blocks\r\n",
                 d.device_type.map_or("fixed", type_name),
-                Shown(&d.path),
+                Shown(d.path),
                 d.block_size
             )?;
         }
     }
-    for n in &plan.notes {
+    for n in plan.notes() {
         out.write_str("  ")?;
-        describe(out, n)?;
+        describe(out, &n)?;
         out.write_str("\r\n")?;
     }
     Ok(())

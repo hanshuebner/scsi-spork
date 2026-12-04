@@ -1,15 +1,17 @@
 //! Conversion between the card modes (docs/requirements/
-//! configuration-files.md, SCF-80 to SCF-89) against an in-memory card.
+//! configuration-files.md, SCF-80 to SCF-91) against an in-memory card.
 
 use std::collections::BTreeMap;
 
-use spork_config::discovery::{EntryInfo, Fs, Hardware, Name, NotFound, Options, Slot, discover};
+use spork_config::discovery::{
+    Discovery, EntryInfo, Fs, Hardware, Name, NotFound, Options, Slot, discover,
+};
 use spork_config::identity::Platform;
 use spork_config::image_name::{CreateCommand, DeviceType};
 use spork_config::mode_convert::{
     self, CONFIG, CONFIG_NEW, Completion, Failure, Files, Input, IoError, JOURNAL, JOURNAL_NEW,
-    Journal, NoteKind, Plan, Progress, Rename, Runner, Weight, compatible_name, complete,
-    native_name, plan,
+    Journal, NoteKind, PLAN_CONFIG, Plan, Progress, Rename, Runner, Source, TEXT_BYTES, WORK_BYTES,
+    Weight, Work, compatible_name, complete, native_name, plan_into,
 };
 use spork_config::quirks::{ORIGINAL_DEFAULTS, QuirkSet};
 use spork_config::settings::CardMode;
@@ -240,6 +242,25 @@ impl PowerLoss<'_> {
     }
 }
 
+impl Fs for PowerLoss<'_> {
+    fn entry(
+        &mut self,
+        dir: &[u8],
+        index: usize,
+        name: &mut Name,
+    ) -> Result<Option<EntryInfo>, NotFound> {
+        self.card.entry(dir, index, name)
+    }
+
+    fn create_image(&mut self, _: &[u8], _: &[u8], _: &CreateCommand<'_>) -> bool {
+        panic!("the plan creates nothing")
+    }
+
+    fn clear_rom(&mut self, _: &[u8]) {
+        panic!("the plan clears nothing")
+    }
+}
+
 impl Files for PowerLoss<'_> {
     fn exists(&mut self, path: &[u8]) -> Result<bool, IoError> {
         self.card.exists(path)
@@ -314,6 +335,7 @@ fn input(target: CardMode) -> Input<'static> {
     Input {
         target,
         board: V2,
+        bcf: None,
         hw: HW,
         opts: Options::default(),
         platform: PLATFORM,
@@ -322,22 +344,51 @@ fn input(target: CardMode) -> Input<'static> {
     }
 }
 
-fn make_plan(card: &mut Card, text: &str, input: &Input<'_>) -> (Plan, String) {
-    let s = settings(text);
-    let mut out = vec![0u8; 16 * 1024];
-    let mut scratch = vec![0u8; 16 * 1024];
-    let p = plan(card, text.as_bytes(), &s, input, &mut out, &mut scratch);
-    let new = String::from_utf8(out[..p.len].to_vec()).unwrap();
+/// Plans on `fs` in a work area of the plan's sizes: the plan, the
+/// journal's length, and the text buffer, which holds the journal.
+fn plan_on<F: Fs + Files>(
+    fs: &mut F,
+    text: &[u8],
+    source: Source,
+    input: &Input<'_>,
+) -> (Box<Plan>, usize, Vec<u8>) {
+    let mut p = Box::new(Plan::new(input.target));
+    let mut found = Box::new(Discovery::default());
+    let mut buf = vec![0u8; TEXT_BYTES];
+    buf[..text.len()].copy_from_slice(text);
+    let mut w = Work {
+        text: &mut buf,
+        plan: &mut p,
+        found: &mut found,
+    };
+    let n = plan_into(&mut w, fs, source, input);
+    (p, n, buf)
+}
+
+/// Writes `text` as the card's `spork.toml` (none for an empty text) and
+/// plans in a text buffer of [`TEXT_BYTES`]: the plan and the new
+/// configuration the plan left on the card.
+fn make_plan(card: &mut Card, text: &str, input: &Input<'_>) -> (Box<Plan>, String) {
+    if !text.is_empty() {
+        card.write(CONFIG, text.as_bytes()).unwrap();
+    }
+    let (p, n, buf) = plan_on(card, b"", Source::Card, input);
+    assert!(n > 0, "the journal is on the card");
+    assert_eq!(
+        card.text("/spork-convert.new").unwrap().as_bytes(),
+        &buf[..n]
+    );
+    let new = card.text("/spork-convert.cfg").unwrap();
+    assert_eq!(new.len(), p.len);
     (p, new)
 }
 
 fn renames(p: &Plan) -> Vec<(String, String)> {
-    p.renames
-        .iter()
+    p.renames()
         .map(|r| {
             (
-                String::from_utf8_lossy(&r.old).to_string(),
-                String::from_utf8_lossy(&r.new).to_string(),
+                String::from_utf8_lossy(r.old).to_string(),
+                String::from_utf8_lossy(r.new).to_string(),
             )
         })
         .collect()
@@ -362,18 +413,16 @@ fn slots(card: &mut Card, text: &str) -> Vec<Option<(String, DeviceType, u32)>> 
         .collect()
 }
 
-/// Runs the plan to the end on `card`.
-fn run(card: &mut Card, p: &Plan, new: &str, old: Option<&str>) -> Runner {
-    let journal: String =
-        mode_convert::journal_text::<8192>(p, new.as_bytes(), old.map(str::as_bytes))
-            .unwrap()
-            .to_string();
-    let mut r = Runner::new(p.renames.len());
+/// Runs the plan on the card to the end, with a work area of
+/// [`WORK_BYTES`] for the journal.
+fn run(card: &mut Card, p: &Plan) -> Runner {
+    let mut buf = vec![0u8; WORK_BYTES];
+    let mut r = Runner::new(p.rename_count());
     for _ in 0..200 {
         if r.finished() {
             break;
         }
-        r.step(card, journal.as_bytes(), new.as_bytes());
+        r.step(card, &mut buf);
     }
     r
 }
@@ -486,7 +535,7 @@ fn scf_82_83_compatible_to_native_renames_and_writes_the_mapping() {
         .insert("/spork.toml".into(), Some(COMPAT.as_bytes().to_vec()));
     let before = slots(&mut card, COMPAT);
     let (p, new) = make_plan(&mut card, COMPAT, &input(CardMode::Native));
-    assert!(!p.blocked(), "{:?}", p.notes);
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
     assert_eq!(
         renames(&p),
         [
@@ -501,13 +550,11 @@ fn scf_82_83_compatible_to_native_renames_and_writes_the_mapping() {
     );
     // The cue sheet's image keeps its name; ID 5's list stays.
     assert!(
-        p.notes
-            .iter()
+        p.notes()
             .any(|n| n.kind == NoteKind::NamedByCue && n.id == Some(4))
     );
     assert!(
-        p.notes
-            .iter()
+        p.notes()
             .any(|n| n.kind == NoteKind::Configured && n.id == Some(5))
     );
     // The configuration: explicit devices, [defaults] folded, quirks by
@@ -533,7 +580,7 @@ fn scf_82_83_compatible_to_native_renames_and_writes_the_mapping() {
     assert_eq!(p.quirks[0], settings(COMPAT).system.quirk_set);
 
     // Run it; native discovery then gives every ID its device (SCF-82).
-    let r = run(&mut card, &p, &new, Some(COMPAT));
+    let r = run(&mut card, &p);
     assert_eq!(r.step, mode_convert::Step::Done);
     assert_eq!(card.text("/spork.toml").as_deref(), Some(new.as_str()));
     assert!(card.find(JOURNAL).is_none() && card.find(CONFIG_NEW).is_none());
@@ -572,7 +619,7 @@ fn scf_82_every_id_keeps_its_effective_settings() {
         assert!(d.vendor.resolve(DeviceType::Fixed).is_some(), "ID {id}");
         assert_eq!(d.max_sync_speed, o.max_sync_speed, "ID {id}");
         assert_eq!(d.prefetch_bytes, o.prefetch_bytes, "ID {id}");
-        let after = p.after[id].as_ref().unwrap();
+        let after = p.after(id).unwrap();
         assert_eq!(d.device_type, after.device_type, "ID {id}");
         assert_eq!(d.block_size, Some(after.block_size), "ID {id}");
     }
@@ -596,7 +643,7 @@ fn scf_84_collisions_get_a_number_and_long_names_conflict() {
     let mut card = Card::new(&[long.as_str(), taken.as_str()]);
     let (p, _) = make_plan(&mut card, "", &input(CardMode::Native));
     assert!(p.blocked());
-    assert!(p.notes.iter().any(|n| n.kind == NoteKind::NameTooLong));
+    assert!(p.notes().any(|n| n.kind == NoteKind::NameTooLong));
 }
 
 #[test]
@@ -608,9 +655,8 @@ fn scf_83_skipped_images_keep_their_names() {
         [("/HD1.img".into(), "/scsi1-fixed.img".into())]
     );
     assert!(
-        p.notes
-            .iter()
-            .any(|n| n.kind == NoteKind::Skipped && n.path.as_slice() == b"/CD1-other.iso")
+        p.notes()
+            .any(|n| n.kind == NoteKind::Skipped && n.path == b"/CD1-other.iso")
     );
     // Files with one prefix cycle on eject (CFG-096) and become a list.
     let mut card = Card::new(&["/HD1.img", "/HD1-other.img"]);
@@ -668,7 +714,7 @@ fn native_card() -> Card {
 fn scf_88_native_to_compatible_renames_hides_and_keeps() {
     let mut card = native_card();
     let (p, new) = make_plan(&mut card, NATIVE, &input(CardMode::Compatible));
-    assert!(!p.blocked(), "{:?}", p.notes);
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
     assert_eq!(
         renames(&p),
         [
@@ -692,17 +738,15 @@ fn scf_88_native_to_compatible_renames_hides_and_keeps() {
     );
     assert!(new.contains("card-mode = \"compatible\""), "{new}");
     let kept: Vec<_> = p
-        .notes
-        .iter()
+        .notes()
         .filter(|n| n.kind == NoteKind::KeptInConfig)
         .filter_map(|n| n.id)
         .collect();
     assert_eq!(kept, [2]);
     let hidden: Vec<_> = p
-        .notes
-        .iter()
+        .notes()
         .filter(|n| n.kind == NoteKind::Hidden)
-        .map(|n| String::from_utf8_lossy(&n.path).to_string())
+        .map(|n| String::from_utf8_lossy(n.path).to_string())
         .collect();
     assert_eq!(hidden, ["/reboot.img", "/HD6.img"]);
     // The quirks of original-defaults come into effect.
@@ -711,7 +755,7 @@ fn scf_88_native_to_compatible_renames_hides_and_keeps() {
     }
 
     // After the run, compatible discovery reproduces the mapping.
-    let r = run(&mut card, &p, &new, Some(NATIVE));
+    let r = run(&mut card, &p);
     assert_eq!(r.step, mode_convert::Step::Done);
     let got = slots(&mut card, &new);
     assert_eq!(got[1].as_ref().unwrap().0, "/HD1-MacOS9.img");
@@ -734,8 +778,7 @@ fn scf_88_keep_switches_keep_names_and_protocol() {
     let (p, new) = make_plan(&mut card, NATIVE, &i);
     assert!(!renames(&p).iter().any(|r| r.0 == "/HD6.img"));
     assert!(
-        p.notes
-            .iter()
+        p.notes()
             .any(|n| n.kind == NoteKind::KeptName && n.id == Some(6))
     );
     // The quirks are written as removals; nothing comes into effect.
@@ -755,15 +798,14 @@ fn scf_88_a_mapping_discovery_cannot_reproduce_is_a_conflict() {
     i.keep_names = &[b"/HD1.img"];
     let (p, _) = make_plan(&mut card, text, &i);
     assert_eq!(renames(&p), [("/a.img".into(), "/HD1-a.img".into())]);
-    assert!(p.blocked(), "{:?}", p.notes);
+    assert!(p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
     assert!(
-        p.notes
-            .iter()
+        p.notes()
             .any(|n| n.kind == NoteKind::NotReproduced && n.id == Some(1))
     );
     // Without the switch it gets a leading `_`.
     let (p, _) = make_plan(&mut card, text, &input(CardMode::Compatible));
-    assert!(!p.blocked(), "{:?}", p.notes);
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
     assert_eq!(renames(&p)[1], ("/HD1.img".into(), "/_HD1.img".into()));
 }
 
@@ -772,11 +814,11 @@ fn scf_80_88_round_trip_keeps_the_mapping() {
     let mut card = compat_card();
     let before = slots(&mut card, COMPAT);
     let (p, native) = make_plan(&mut card, COMPAT, &input(CardMode::Native));
-    run(&mut card, &p, &native, Some(COMPAT));
+    run(&mut card, &p);
     let native: &'static str = Box::leak(native.into_boxed_str());
     let (q, compat) = make_plan(&mut card, native, &input(CardMode::Compatible));
-    assert!(!q.blocked(), "{:?}", q.notes);
-    run(&mut card, &q, &compat, Some(native));
+    assert!(!q.blocked(), "{:?}", q.notes().collect::<Vec<_>>());
+    run(&mut card, &q);
     let after = slots(&mut card, &compat);
     for id in 0..8 {
         assert_eq!(
@@ -793,30 +835,76 @@ fn scf_80_88_round_trip_keeps_the_mapping() {
 
 #[test]
 fn scf_85_journal_round_trip() {
-    let mut p =
-        Plan::clone(&make_plan(&mut Card::new(&["/HD1.img"]), "", &input(CardMode::Native)).0);
-    p.renames
-        .push(Rename {
-            old: spork_config::discovery::Path::from_slice(b"/a b.img").unwrap(),
-            new: spork_config::discovery::Path::from_slice(b"/c.img").unwrap(),
-        })
-        .unwrap();
-    let text = mode_convert::journal_text::<4096>(&p, b"new", Some(b"old")).unwrap();
+    let renames = [
+        Rename {
+            old: b"/HD1.img",
+            new: b"/scsi1-fixed.img",
+        },
+        Rename {
+            old: b"/a b.img",
+            new: b"/c.img",
+        },
+    ];
+    let mut text = String::new();
+    mode_convert::write_journal(
+        &mut text,
+        CardMode::Native,
+        Some(spork_config::board_flash::crc32(b"old")),
+        spork_config::board_flash::crc32(b"new"),
+        &renames,
+    )
+    .unwrap();
     let j = Journal::new(text.as_bytes()).unwrap();
     assert_eq!(j.mode(), Some(CardMode::Native));
     assert_eq!(j.old_crc(), Some(spork_config::board_flash::crc32(b"old")));
     assert_eq!(j.new_crc(), Some(spork_config::board_flash::crc32(b"new")));
     assert_eq!(j.count(), 2);
-    assert_eq!(j.rename(1), Some((&b"/a b.img"[..], &b"/c.img"[..])));
+    assert_eq!(j.rename(1), Some(renames[1]));
     let mut buf = text.as_bytes().to_vec();
     Document::parse(&mut buf, |e| panic!("{e:?}"));
     assert_eq!(buf, text.as_bytes());
 }
 
-fn sample_run() -> (Card, Plan, String) {
+/// The plan's journal holds the plan as shown (SCF-81, SCF-85): read
+/// back, it gives the renames, devices, notes and quirks of the plan.
+#[test]
+fn scf_81_85_the_journal_holds_the_plan_as_shown() {
+    let (card, p, new) = sample_run();
+    let text = card.text("/spork-convert.new").unwrap();
+    let mut buf = text.as_bytes().to_vec();
+    Document::parse(&mut buf, |e| panic!("{e:?}"));
+    assert_eq!(buf, text.as_bytes(), "the journal is canonical");
+    let j = Journal::new(text.as_bytes()).unwrap();
+    assert_eq!(j.mode(), Some(CardMode::Native));
+    assert_eq!(j.fingerprint(), Some(p.fingerprint));
+    assert_eq!(p.fingerprint, p.fingerprint_of(new.as_bytes()));
+    assert_eq!(
+        j.new_crc(),
+        Some(spork_config::board_flash::crc32(new.as_bytes()))
+    );
+    assert_eq!(
+        j.old_crc(),
+        Some(spork_config::board_flash::crc32(COMPAT.as_bytes()))
+    );
+    assert!(!j.blocked());
+    assert!(j.renames().eq(p.renames()));
+    assert!(j.notes().eq(p.notes()));
+    for (id, b, a) in j.devices() {
+        let id = usize::from(id);
+        assert_eq!(b, p.before(id), "ID {id}");
+        assert_eq!(a, p.after(id), "ID {id}");
+    }
+    assert_eq!(
+        j.devices().count(),
+        (0..16)
+            .filter(|&i| p.before(i).is_some() || p.after(i).is_some())
+            .count()
+    );
+    assert_eq!(j.quirks().collect::<Vec<_>>(), [(0, p.quirks[0])]);
+}
+
+fn sample_run() -> (Card, Box<Plan>, String) {
     let mut card = compat_card();
-    card.files
-        .insert("/spork.toml".into(), Some(COMPAT.as_bytes().to_vec()));
     let (p, new) = make_plan(&mut card, COMPAT, &input(CardMode::Native));
     (card, p, new)
 }
@@ -827,16 +915,30 @@ fn old_state(card: &Card) -> bool {
 
 fn new_state(card: &Card, p: &Plan, new: &str) -> bool {
     card.text("/spork.toml").as_deref() == Some(new)
-        && p.renames
-            .iter()
-            .all(|r| card.find(&r.new).is_some() && card.find(&r.old).is_none())
+        && p.renames()
+            .all(|r| card.find(r.new).is_some() && card.find(r.old).is_none())
 }
 
-#[test]
-fn scf_85_86_power_loss_at_every_step_completes_or_rolls_back() {
-    let (start, p, new) = sample_run();
-    let journal =
-        mode_convert::journal_text::<8192>(&p, new.as_bytes(), Some(COMPAT.as_bytes())).unwrap();
+/// No file of the conversion is left on the card.
+fn clean(card: &Card) -> bool {
+    [JOURNAL, JOURNAL_NEW, CONFIG_NEW, PLAN_CONFIG]
+        .iter()
+        .all(|f| card.find(f).is_none())
+}
+
+/// The card before the run: its configuration and every rename's old
+/// name.
+fn before_run(card: &Card, p: &Plan, old: &str) -> bool {
+    card.text("/spork.toml").as_deref() == Some(old)
+        && p.renames()
+            .all(|r| card.find(r.old).is_some() && card.find(r.new).is_none())
+}
+
+/// Runs the plan on `start` with a power loss after each number of file
+/// operations, then the completion of the next start-up (SCF-85,
+/// SCF-86): the card is as before or as after, with no file of the
+/// conversion left. The number of operations of the whole run.
+fn power_loss_at_every_step(start: &Card, p: &Plan, old: &str, new: &str) -> usize {
     let mut ops = 0;
     loop {
         let mut card = start.clone();
@@ -847,66 +949,124 @@ fn scf_85_86_power_loss_at_every_step_completes_or_rolls_back() {
                 budget: ops,
                 fail_rename: None,
             };
-            let mut r = Runner::new(p.renames.len());
+            let mut buf = vec![0u8; WORK_BYTES];
+            let mut r = Runner::new(p.rename_count());
             while !r.finished() {
                 if fs.budget == 0 {
                     lost = true;
                     break;
                 }
-                r.step(&mut fs, journal.as_bytes(), new.as_bytes());
+                r.step(&mut fs, &mut buf);
             }
         }
         // The next start-up completes the journal (SCF-86).
-        let mut buf = vec![0u8; 48 * 1024];
+        let mut buf = vec![0u8; WORK_BYTES];
         let c = complete(&mut card, &mut buf);
-        assert!(card.find(JOURNAL).is_none(), "{ops}: {c:?}");
-        assert!(card.find(JOURNAL_NEW).is_none(), "{ops}: {c:?}");
-        assert!(card.find(CONFIG_NEW).is_none(), "{ops}: {c:?}");
+        assert!(clean(&card), "{ops}: {c:?} {:?}", card.order);
         assert!(
-            old_state(&card) || new_state(&card, &p, &new),
+            before_run(&card, p, old) || new_state(&card, p, new),
             "{ops}: {c:?} {:?}",
             card.names()
         );
         match c {
             Completion::Completed { mode, done, total } => {
-                assert_eq!(mode, CardMode::Native);
-                assert_eq!(usize::from(total), p.renames.len());
+                assert_eq!(mode, p.target);
+                assert_eq!(usize::from(total), p.rename_count());
                 assert!(done <= total);
-                assert!(new_state(&card, &p, &new));
+                assert!(new_state(&card, p, new));
             }
             Completion::None => {}
             Completion::RolledBack { .. } | Completion::Discarded => {
-                assert!(old_state(&card), "{ops}: {c:?}");
+                assert!(before_run(&card, p, old), "{ops}: {c:?}");
             }
             Completion::Failed { .. } => panic!("{ops}: {c:?}"),
         }
         if !lost {
-            assert!(new_state(&card, &p, &new));
-            break;
+            assert!(new_state(&card, p, new));
+            return ops;
         }
         ops += 1;
     }
-    assert!(ops > p.renames.len() + 4);
+}
+
+#[test]
+fn scf_85_86_power_loss_at_every_step_completes_or_rolls_back() {
+    let (start, p, new) = sample_run();
+    let ops = power_loss_at_every_step(&start, &p, COMPAT, &new);
+    assert!(ops >= p.rename_count() + 5);
+    assert!(old_state(&start));
+}
+
+/// The same to compatible mode, with renames that hide files (SCF-88).
+#[test]
+fn scf_85_86_88_power_loss_to_compatible_mode() {
+    let mut start = native_card();
+    let (p, new) = make_plan(&mut start, NATIVE, &input(CardMode::Compatible));
+    assert!(!p.blocked());
+    assert!(p.notes().any(|n| n.kind == NoteKind::Hidden));
+    let ops = power_loss_at_every_step(&start, &p, NATIVE, &new);
+    assert!(ops >= p.rename_count() + 5);
+}
+
+/// A power loss while the plan writes its files leaves the card as it
+/// was; the next start-up removes the plan's files (SCF-81, SCF-86).
+#[test]
+fn scf_81_86_power_loss_while_planning_changes_nothing() {
+    for target in [CardMode::Native, CardMode::Compatible] {
+        let (text, base) = match target {
+            CardMode::Native => (COMPAT, compat_card()),
+            CardMode::Compatible => (NATIVE, native_card()),
+        };
+        let mut start = base;
+        start.write(CONFIG, text.as_bytes()).unwrap();
+        let names = start.names();
+        let mut ops = 0;
+        loop {
+            let mut card = start.clone();
+            let lost = {
+                let mut fs = PowerLoss {
+                    card: &mut card,
+                    budget: ops,
+                    fail_rename: None,
+                };
+                plan_on(&mut fs, b"", Source::Card, &input(target));
+                fs.budget == 0
+            };
+            let mut buf = vec![0u8; WORK_BYTES];
+            let c = complete(&mut card, &mut buf);
+            assert!(
+                matches!(c, Completion::Discarded | Completion::None),
+                "{ops}: {c:?}"
+            );
+            assert!(clean(&card), "{ops}: {:?}", card.order);
+            assert_eq!(card.names(), names, "{ops}");
+            assert_eq!(card.text("/spork.toml").as_deref(), Some(text), "{ops}");
+            if !lost {
+                break;
+            }
+            ops += 1;
+        }
+        // Planning writes the configuration in passes.
+        assert!(ops >= 2, "{target:?}: {ops}");
+    }
 }
 
 #[test]
 fn scf_87_a_failed_rename_is_undone() {
-    let (mut card, p, new) = sample_run();
+    let (mut card, p, _) = sample_run();
     // The third rename finds both names.
     card.add("/MacOS9.img", Some(vec![1]));
-    let r = run(&mut card, &p, &new, Some(COMPAT));
+    let r = run(&mut card, &p);
     assert_eq!(r.step, mode_convert::Step::Undone);
     assert_eq!(r.failure, Some((2, Failure::BothExist)));
     assert!(old_state(&card), "{:?}", card.names());
     assert!(card.find(b"/HD2-MacOS9_1024.img").is_some());
-    assert!(card.find(JOURNAL).is_none() && card.find(CONFIG_NEW).is_none());
+    assert!(clean(&card), "{:?}", card.order);
 }
 
 #[test]
 fn scf_87_a_failed_undo_keeps_the_journal_and_completes_later() {
     let (start, p, new) = sample_run();
-    let journal =
-        mode_convert::journal_text::<8192>(&p, new.as_bytes(), Some(COMPAT.as_bytes())).unwrap();
     let mut card = start.clone();
     {
         // The fourth rename fails, and so does undoing the first.
@@ -915,10 +1075,11 @@ fn scf_87_a_failed_undo_keeps_the_journal_and_completes_later() {
             budget: usize::MAX,
             fail_rename: Some(b"/CD3-a.iso"),
         };
-        let mut r = Runner::new(p.renames.len());
+        let mut buf = vec![0u8; WORK_BYTES];
+        let mut r = Runner::new(p.rename_count());
         let mut failed = None;
         while !r.finished() {
-            if let Progress::Failed(i, why) = r.step(&mut fs, journal.as_bytes(), new.as_bytes()) {
+            if let Progress::Failed(i, why) = r.step(&mut fs, &mut buf) {
                 failed = Some((i, why));
                 fs.fail_rename = Some(b"/scsi1-fixed.hda");
             }
@@ -928,26 +1089,172 @@ fn scf_87_a_failed_undo_keeps_the_journal_and_completes_later() {
     }
     assert!(card.find(JOURNAL).is_some());
     // "Try again" runs the completion (WEB-146).
-    let mut buf = vec![0u8; 48 * 1024];
+    let mut buf = vec![0u8; WORK_BYTES];
     let c = complete(&mut card, &mut buf);
     assert!(matches!(c, Completion::Completed { .. }), "{c:?}");
     assert!(new_state(&card, &p, &new), "{:?}", card.names());
+    assert!(clean(&card), "{:?}", card.order);
+}
+
+/// The run names each rename it does from the journal it read.
+#[test]
+fn scf_85_each_rename_is_read_from_the_journal_on_the_card() {
+    let (mut card, p, _) = sample_run();
+    let mut buf = vec![0u8; WORK_BYTES];
+    let mut r = Runner::new(p.rename_count());
+    let mut seen = Vec::new();
+    while !r.finished() {
+        if let Progress::Renamed(i) = r.step(&mut card, &mut buf) {
+            let n = r.names(&buf).unwrap();
+            seen.push((i, n.old.to_vec(), n.new.to_vec()));
+        }
+    }
+    let want: Vec<_> = p
+        .renames()
+        .enumerate()
+        .map(|(i, r)| (i as u16, r.old.to_vec(), r.new.to_vec()))
+        .collect();
+    assert_eq!(seen, want);
 }
 
 #[test]
-fn scf_86_journal_being_written_is_discarded() {
-    let mut card = Card::new(&["/spork-convert.new", "/spork.new", "/spork.toml"]);
+fn scf_86_a_plan_that_did_not_run_is_discarded() {
+    let mut card = Card::new(&[
+        "/spork-convert.new",
+        "/spork-convert.cfg",
+        "/spork.new",
+        "/spork.toml",
+    ]);
     let mut buf = vec![0u8; 4096];
     assert_eq!(complete(&mut card, &mut buf), Completion::Discarded);
-    assert_eq!(card.names(), Vec::<String>::new());
-    assert!(card.find(CONFIG).is_some());
+    assert!(card.find(JOURNAL_NEW).is_none() && card.find(PLAN_CONFIG).is_none());
+    // `spork.new` follows the rule of WEB-130.
+    assert!(card.find(CONFIG).is_some() && card.find(CONFIG_NEW).is_some());
     assert_eq!(complete(&mut card, &mut buf), Completion::None);
 }
 
 #[test]
 fn scf_85_weights_of_notes() {
     let mut card = Card::new(&["/HD1.img", "/HD1-b.img"]);
+    let (p, new) = make_plan(&mut card, "", &input(CardMode::Native));
+    assert!(p.notes().all(|n| n.weight == Weight::Warning));
+    assert_eq!(p.fingerprint, p.fingerprint_of(new.as_bytes()));
+    // The same card plans to the same fingerprint (SCF-81).
+    let (q, _) = make_plan(&mut card, "", &input(CardMode::Native));
+    assert_eq!(p.fingerprint, q.fingerprint);
+}
+
+// ---------------------------------------------------------------------
+// The budget (SCF-91).
+
+#[test]
+fn scf_91_the_plan_and_the_text_fit_the_work_area() {
+    let plan = core::mem::size_of::<Plan>() + core::mem::align_of::<Plan>();
+    let found = core::mem::size_of::<Discovery>() + core::mem::align_of::<Discovery>();
+    assert!(plan + found <= WORK_BYTES - TEXT_BYTES, "{plan} {found}");
+    const { assert!(mode_convert::JOURNAL_BYTES < WORK_BYTES - TEXT_BYTES) };
+}
+
+/// A converted `bluescsi.ini` is planned from the text buffer and passes
+/// through the plan's configuration file (SCF-80, SCF-91).
+#[test]
+fn scf_80_91_a_converted_ini_plans_from_the_text_buffer() {
+    let mut card = Card::new(&["/HD1.img", "/bluescsi.ini"]);
+    let text = b"# converted\n[system]\n";
+    let (p, n, _) = plan_on(
+        &mut card,
+        text,
+        Source::Text(text.len()),
+        &input(CardMode::Native),
+    );
+    assert!(n > 0);
+    assert_eq!(p.old_crc, None);
+    let new = card.text("/spork-convert.cfg").unwrap();
+    assert!(new.starts_with("# converted\n[system]\n"), "{new}");
+    assert!(new.contains("card-mode = \"native\""), "{new}");
+    assert!(new.contains("image = \"/scsi1-fixed.img\""), "{new}");
+    assert!(card.find(CONFIG).is_none());
+    let j = Journal::new(card.text("/spork-convert.new").unwrap().as_bytes())
+        .unwrap()
+        .old_crc();
+    assert_eq!(j, None);
+}
+
+/// More renames than the plan holds are a conflict (SCF-91).
+#[test]
+fn scf_91_more_renames_than_the_plan_holds_conflict() {
+    // Eight prefix cycles of nine images: 72 renames.
+    let paths: Vec<String> = (0..8)
+        .flat_map(|id| (0..9).map(move |k| format!("/HD{id}-image{k}.img")))
+        .collect();
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let mut card = Card::new(&refs);
     let (p, _) = make_plan(&mut card, "", &input(CardMode::Native));
-    assert!(p.notes.iter().all(|n| n.weight == Weight::Warning));
-    assert_eq!(p.fingerprint(b""), p.clone().fingerprint(b""));
+    assert!(p.blocked());
+    assert!(p.notes().any(|n| n.kind == NoteKind::TooManyRenames));
+    assert_eq!(p.rename_count(), mode_convert::MAX_RENAMES);
+}
+
+// ---------------------------------------------------------------------
+// The plan in pages (WEB-145).
+
+/// The four arrays of a page of the plan, their items as text, and its
+/// `next`.
+fn page_parts(page: &str) -> ([String; 4], Option<usize>) {
+    let marks = [
+        "\"renames\":[",
+        "],\"devices\":[",
+        "],\"notes\":[",
+        "],\"quirks\":[",
+        "],\"next\":",
+    ];
+    let at: Vec<usize> = marks.iter().map(|m| page.find(m).unwrap()).collect();
+    let parts = core::array::from_fn(|i| page[at[i] + marks[i].len()..at[i + 1]].to_string());
+    let next = page[at[4] + marks[4].len()..].split(',').next().unwrap();
+    (parts, next.parse().ok())
+}
+
+/// Pages of any size give the whole plan once, in order.
+#[test]
+fn web_145_the_plan_pages_through_the_journal() {
+    let (card, _, _) = sample_run();
+    let text = card.text("/spork-convert.new").unwrap();
+    let j = Journal::new(text.as_bytes()).unwrap();
+    let mut whole = vec![0u8; 64 * 1024];
+    let n = spork_config::card_files::plan_page(&mut whole, &j, 0, true).unwrap();
+    let whole = String::from_utf8(whole[..n].to_vec()).unwrap();
+    assert!(whole.ends_with(",\"next\":null,\"ini\":true}"), "{whole}");
+    assert!(
+        whole.contains(&format!("\"total\":{}", j.count())),
+        "{whole}"
+    );
+    let (all, next) = page_parts(&whole);
+    assert_eq!(next, None);
+    for size in [700usize, 1000, 1500] {
+        let mut merged: [Vec<String>; 4] = Default::default();
+        let mut from = 0;
+        let mut pages = 0;
+        loop {
+            let mut buf = vec![0u8; size];
+            let n = spork_config::card_files::plan_page(&mut buf, &j, from, true)
+                .unwrap_or_else(|| panic!("{size} from {from}"));
+            let page = String::from_utf8(buf[..n].to_vec()).unwrap();
+            let (parts, next) = page_parts(&page);
+            assert!(parts.iter().any(|p| !p.is_empty()), "{page}");
+            for (m, p) in merged.iter_mut().zip(parts) {
+                if !p.is_empty() {
+                    m.push(p);
+                }
+            }
+            pages += 1;
+            match next {
+                Some(next) => from = next,
+                None => break,
+            }
+        }
+        assert!(pages > 1, "{size}");
+        for (m, a) in merged.iter().zip(&all) {
+            assert_eq!(&m.join(","), a, "{size}");
+        }
+    }
 }

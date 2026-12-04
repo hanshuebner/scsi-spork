@@ -7,7 +7,9 @@ use core::fmt::Write as _;
 
 use spork_config::card_files::{self, Open};
 use spork_config::discovery::{Hardware, Options};
-use spork_config::mode_convert::{self, Completion, Files, IoError, Plan, Progress, Runner};
+use spork_config::mode_convert::{
+    self, Completion, Files, IoError, Journal, Plan, Progress, Rename, Runner, Source,
+};
 use spork_config::settings::{CardMode, Settings};
 use spork_config::toml::Document;
 use spork_config::{Ini, convert};
@@ -68,13 +70,46 @@ impl Files for Volume {
     }
 }
 
+/// The card's file operations for a plan, which reads the card as
+/// discovery does and writes its files (SCF-81).
+impl Files for card::DiscoveryFs<'_> {
+    fn exists(&mut self, path: &[u8]) -> Result<bool, IoError> {
+        self.0.exists(path)
+    }
+
+    fn rename(&mut self, from: &[u8], to: &[u8]) -> Result<(), IoError> {
+        Files::rename(self.0, from, to)
+    }
+
+    fn write(&mut self, path: &[u8], data: &[u8]) -> Result<(), IoError> {
+        Files::write(self.0, path, data)
+    }
+
+    fn read(&mut self, path: &[u8], buf: &mut [u8]) -> Result<Option<usize>, IoError> {
+        Files::read(self.0, path, buf)
+    }
+
+    fn remove(&mut self, path: &[u8]) -> Result<(), IoError> {
+        Files::remove(self.0, path)
+    }
+
+    fn same_file(&mut self, a: &[u8], b: &[u8]) -> Result<bool, IoError> {
+        self.0.same_file(a, b)
+    }
+
+    fn unlink(&mut self, path: &[u8]) -> Result<(), IoError> {
+        self.0.unlink(path)
+    }
+}
+
+/// The mailbox a page of the plan fills, as on the RP2040 (WEB-56).
+const MAILBOX: usize = 8 * 1024;
+
 /// A card conversion of the simulator: the plan shown, its run and its
 /// outcome.
 #[derive(Default)]
 pub struct Conversion {
     plan: Option<Box<Plan>>,
-    config: Vec<u8>,
-    journal: String,
     runner: Option<Runner>,
     /// The fingerprint of the plan last shown (SCF-81).
     shown: Option<u32>,
@@ -103,7 +138,7 @@ impl Conversion {
 pub fn completion_line(c: Completion) -> Option<String> {
     Some(match c {
         Completion::None => return None,
-        Completion::Discarded => "Card conversion journal removed; no rename had started".into(),
+        Completion::Discarded => "Card conversion plan removed; it did not run".into(),
         Completion::Completed { mode, done, total } => format!(
             "Completing card conversion to {}: {done} of {total} renames were done",
             mode.toml_name()
@@ -139,22 +174,20 @@ const HW: Hardware = Hardware {
 };
 
 impl Sim {
-    /// The configuration text a conversion starts from (SCF-80) and
-    /// whether it is `spork.toml`.
-    fn conversion_text(&self, target: CardMode) -> Result<(Vec<u8>, bool), String> {
+    /// Where the configuration a conversion starts from comes from
+    /// (SCF-80): `spork.toml`, or `bluescsi.ini` converted into `text`.
+    fn conversion_source(&self, target: CardMode, text: &mut [u8]) -> Result<Source, String> {
         let v = self.volume().ok_or("no SD card")?;
-        if let Some(t) = v.read("spork.toml") {
-            return Ok((t.to_vec(), true));
+        if v.read("spork.toml").is_some() {
+            return Ok(Source::Card);
         }
         if target != CardMode::Native {
             return Err("the card has no spork.toml".into());
         }
         let ini = v.read("bluescsi.ini").unwrap_or(&[]);
-        let mut text = vec![0u8; 16 * 1024];
-        let n = convert::convert(&Ini::new(ini), &mut text, true, |_| {})
+        let n = convert::convert(&Ini::new(ini), text, true, |_| {})
             .map_err(|_| "bluescsi.ini takes more than 16 KiB converted")?;
-        text.truncate(n);
-        Ok((text, false))
+        Ok(Source::Text(n))
     }
 
     /// Refuses file operations and conversions while they cannot run
@@ -194,17 +227,16 @@ impl Sim {
             _ => return Err("to=native or to=compatible".into()),
         };
         self.files_busy()?;
-        let (text, toml) = self.conversion_text(target)?;
+        let mut text = vec![0u8; mode_convert::TEXT_BYTES];
+        let source = self.conversion_source(target, &mut text)?;
         let keep_names = all(q, "keep");
         let keep: Vec<&[u8]> = keep_names.iter().map(|k| k.as_bytes()).collect();
-        let mut doc_buf = text.clone();
-        let doc = Document::parse(&mut doc_buf, |_| {});
         let board = self.board.cfg.clone();
-        let settings = Settings::from_toml_with(&doc, BOARD, &board, self.hw, |_| {});
         let pt = board.passthrough(self.hw);
         let input = mode_convert::Input {
             target,
             board: BOARD,
+            bcf: Some((&board, self.hw)),
             hw: HW,
             opts: Options {
                 initiator: false,
@@ -215,49 +247,51 @@ impl Sim {
             keep_protocol: query(q, "keep-protocol") == Some("1"),
             keep_names: &keep,
         };
-        let mut out = vec![0u8; 16 * 1024];
-        let mut scratch = vec![0u8; 16 * 1024];
         let v = self.volume_mut().ok_or("no SD card")?;
-        let plan = mode_convert::plan(
-            &mut card::DiscoveryFs(v),
-            &text,
-            &settings,
-            &input,
-            &mut out,
-            &mut scratch,
-        );
-        out.truncate(plan.len);
-        let mut journal = String::new();
-        mode_convert::write_journal(
-            &mut journal,
-            target,
-            toml.then(|| spork_config::board_flash::crc32(&text)),
-            spork_config::board_flash::crc32(&out),
-            &plan.renames,
-        )
-        .map_err(|_| "the journal does not fit")?;
-        self.conv.plan = Some(Box::new(plan));
-        self.conv.config = out;
-        self.conv.journal = journal;
+        let mut plan = Box::new(Plan::new(target));
+        let mut found = Box::<spork_config::discovery::Discovery>::default();
+        let mut w = mode_convert::Work {
+            text: &mut text,
+            plan: &mut plan,
+            found: &mut found,
+        };
+        let n = mode_convert::plan_into(&mut w, &mut card::DiscoveryFs(v), source, &input);
+        if n == 0 {
+            return Err("the plan could not be written to the SD card".into());
+        }
+        self.conv.plan = Some(plan);
         Ok(())
     }
 
-    /// `GET /api/convert/plan` (WEB-145).
+    /// `GET /api/convert/plan` (WEB-145): the plan computed, its first
+    /// page; with `from` a later page, read from the plan on the card.
     pub fn convert_plan(&mut self, q: &str) -> Done {
-        if let Err(e) = self.make_plan(q) {
-            return Done::failed(&e);
+        let from: Option<usize> = query(q, "from").and_then(|f| f.parse().ok());
+        if from.is_none() {
+            if let Err(e) = self.make_plan(q) {
+                return Done::failed(&e);
+            }
+            self.conv.shown = self.conv.plan.as_ref().map(|p| p.fingerprint);
         }
-        let plan = self.conv.plan.as_ref().expect("made");
-        let mut s = String::new();
-        let _ = card_files::plan_json(&mut s, plan, &self.conv.config, true);
-        self.conv.shown = Some(plan.fingerprint(&self.conv.config));
+        let Some(journal) = self.volume().and_then(|v| v.read("spork-convert.new")) else {
+            return Done::failed("no plan on the card; plan again");
+        };
+        let Some(j) = Journal::new(journal) else {
+            return Done::failed("no plan on the card; plan again");
+        };
+        let shown = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok());
+        if from.is_some() && shown != j.fingerprint() {
+            return Done::failed("the card changed: the plan differs from the one shown");
+        }
         // The dialog notes a bluescsi.ini that stays on the card.
         let ini = self
             .volume()
             .is_some_and(|v| v.file("bluescsi.ini").is_some());
-        s.pop();
-        let _ = write!(s, ",\"ini\":{ini}}}");
-        Done::ok(s)
+        let mut buf = vec![0u8; MAILBOX];
+        match card_files::plan_page(&mut buf, &j, from.unwrap_or(0), ini) {
+            Some(n) => Done::ok(String::from_utf8_lossy(&buf[..n]).into_owned()),
+            None => Done::failed("the plan does not fit the answer"),
+        }
     }
 
     /// `POST /api/convert/run`: the plan again, compared with the one
@@ -271,10 +305,10 @@ impl Sim {
         if plan.blocked() {
             return Done::failed("conflicts block the conversion");
         }
-        if shown.is_none() || shown != Some(plan.fingerprint(&self.conv.config)) {
+        if shown.is_none() || shown != Some(plan.fingerprint) {
             return Done::failed("the card changed: the plan differs from the one shown");
         }
-        let n = plan.renames.len();
+        let n = plan.rename_count();
         self.log(&format!(
             "Converting the card to {} mode: {n} renames",
             plan.target.toml_name()
@@ -290,31 +324,30 @@ impl Sim {
         if !self.conv.running() {
             return;
         }
-        let journal = std::mem::take(&mut self.conv.journal);
-        let config = std::mem::take(&mut self.conv.config);
+        let mut buf = vec![0u8; mode_convert::WORK_BYTES];
         let mut runner = self.conv.runner.take().expect("running");
         let progress = match self.volume_mut() {
-            Some(v) => runner.step(v, journal.as_bytes(), &config),
+            Some(v) => runner.step(v, &mut buf),
             None => Progress::Stuck,
         };
-        self.conv.journal = journal;
-        self.conv.config = config;
         self.conv.runner = Some(runner);
         let plan = self.conv.plan.as_ref().expect("planned");
         let target = plan.target.toml_name();
         match progress {
-            Progress::Renamed(i) => {
-                let r = &plan.renames[usize::from(i)];
+            Progress::Renamed(_) => {
+                let Some(r) = runner.names(&buf) else {
+                    return;
+                };
                 let line = format!(
                     "Renamed {} to {}",
-                    String::from_utf8_lossy(&r.old),
-                    String::from_utf8_lossy(&r.new)
+                    String::from_utf8_lossy(r.old),
+                    String::from_utf8_lossy(r.new)
                 );
                 self.log(&line);
                 self.files_changed();
             }
             Progress::Done => {
-                let n = plan.renames.len();
+                let n = plan.rename_count();
                 self.conv.outcome = format!("Converted to {target} mode: {n} files renamed");
                 let o = self.conv.outcome.clone();
                 self.log(&o);
@@ -323,12 +356,9 @@ impl Sim {
             }
             Progress::Undone => {
                 let (i, why) = runner.failure.unwrap_or((0, mode_convert::Failure::Io));
-                let name = plan
-                    .renames
-                    .get(usize::from(i))
-                    .map_or("spork.new".into(), |r| {
-                        String::from_utf8_lossy(&r.old).into_owned()
-                    });
+                let name = plan.rename(usize::from(i)).map_or("spork.new".into(), |r| {
+                    String::from_utf8_lossy(r.old).into_owned()
+                });
                 self.conv.outcome = format!(
                     "Not converted: renaming {name} failed: {why}; the renames were undone"
                 );
@@ -696,27 +726,35 @@ impl Sim {
         }
         let text = v.read("spork.toml").map(<[u8]>::to_vec);
         let mut out = vec![0u8; 16 * 1024];
-        let plan = text.as_ref().and_then(|t| {
-            card_files::rename_plan(self.mode, t, old.as_bytes(), new.as_bytes(), &mut out)
-        });
+        let len = text
+            .as_ref()
+            .and_then(|t| card_files::rename_config(t, old.as_bytes(), new.as_bytes(), &mut out));
         let changes_config = text
             .as_ref()
-            .zip(plan.as_ref())
-            .is_some_and(|(t, p)| t[..] != out[..p.len]);
+            .zip(len)
+            .is_some_and(|(t, n)| t[..] != out[..n]);
+        let mode = self.mode;
         let v = self.volume_mut().expect("checked");
-        if let (true, Some(p)) = (changes_config, plan) {
-            let config = out[..p.len].to_vec();
+        if let (true, Some(n)) = (changes_config, len) {
+            let config = out[..n].to_vec();
+            let (o, w) = (
+                mode_convert::rooted(old.as_bytes()),
+                mode_convert::rooted(new.as_bytes()),
+            );
             let mut journal = String::new();
             let _ = mode_convert::write_journal(
                 &mut journal,
-                p.target,
+                mode,
                 text.as_ref().map(|t| spork_config::board_flash::crc32(t)),
                 spork_config::board_flash::crc32(&config),
-                &p.renames,
+                &[Rename { old: &o, new: &w }],
             );
+            let _ = Files::write(v, mode_convert::JOURNAL_NEW, journal.as_bytes());
+            let _ = Files::write(v, mode_convert::PLAN_CONFIG, &config);
+            let mut buf = vec![0u8; mode_convert::WORK_BYTES];
             let mut r = Runner::new(1);
             while !r.finished() {
-                r.step(v, journal.as_bytes(), &config);
+                r.step(v, &mut buf);
             }
             if r.step != mode_convert::Step::Done {
                 return Done::failed("the rename failed and was undone");

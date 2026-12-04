@@ -122,7 +122,7 @@ conflicts; a conflict blocks it.
   again; the plan lists them, and a switch keeps the current behaviour by
   writing them as removals.
 
-The run writes the journal `spork-convert.toml` (the target mode, the
+The run installs the journal `spork-convert.toml` (the target mode, the
 CRCs of the old and new `spork.toml` and the renames), the new
 configuration as `spork.new`, renames one file per step between SCSI
 commands, installs `spork.new` as `spork.toml`, removes the journal and
@@ -133,10 +133,14 @@ were done`), or rolls the renames back when the new configuration was
 not yet complete. A failed rename undoes the renames done; when the undo
 fails too, the journal stays and the SD card tab offers "Try again".
 
-The conversion's working memory is the RAM region of BCF-48 while
-neither the RAM disk nor WiFi holds it (OQ-CFG-13): a Pico 2 without the
-RAM disk converts; other boards say that the region is held. Every board
-completes a journal at start-up.
+Every board converts, whatever holds the RAM region of BCF-48: the plan
+and the run use 32 KiB of the RAM the SCSI transfers leave idle between
+commands (SCF-91). The plan is written onto the card as
+`spork-convert.new` (the journal to be, with the plan as shown) and
+`spork-convert.cfg` (the new configuration); the run installs both by
+renames and reads each rename from the journal. A plan that does not run
+is removed at the next start-up. Every board completes a journal at
+start-up.
 
 Console: `:mode` names the card mode and the configuration source;
 `:rom <path>` names the file and its size (this firmware has no ROM

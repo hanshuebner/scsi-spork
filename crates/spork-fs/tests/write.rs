@@ -931,11 +931,10 @@ fn scf_85_rename_entry_moves_files_and_directories_by_name() {
 
 #[test]
 fn scf_85_a_conversion_runs_on_the_card_images() {
+    use spork_config::Board;
     use spork_config::discovery::{Hardware, Options};
-    use spork_config::mode_convert::{self, Input, Runner, Step};
+    use spork_config::mode_convert::{self, Files as _, Input, Plan, Runner, Source, Step};
     use spork_config::settings::CardMode;
-    use spork_config::toml::Document;
-    use spork_config::{Board, Settings};
     use spork_fs::CardFs;
 
     let text = b"[system]\ndirs = [\"/\"]\n".to_vec();
@@ -946,17 +945,15 @@ fn scf_85_a_conversion_runs_on_the_card_images() {
         }
         let vol = mount(&mut card);
         let mut fs = CardFs::new(&mut card, vol);
-        let mut buf = text.clone();
-        let doc = Document::parse(&mut buf, |_| {});
         let board = Board {
             ids: 8,
             max_width: 0,
             cd_audio_default: false,
         };
-        let s = Settings::from_toml(&doc, board, |_| {});
         let input = Input {
             target: CardMode::Native,
             board,
+            bcf: None,
             hw: Hardware {
                 wide: false,
                 ids: 8,
@@ -970,21 +967,34 @@ fn scf_85_a_conversion_runs_on_the_card_images() {
             keep_protocol: false,
             keep_names: &[],
         };
-        let mut out = vec![0u8; 16384];
-        let mut scratch = vec![0u8; 16384];
-        let p = mode_convert::plan(&mut fs, &text, &s, &input, &mut out, &mut scratch);
-        assert!(!p.blocked(), "{name}: {:?}", p.notes);
+        // The plan in its fixed budget: the text buffer and the plan.
+        let mut p = Box::new(Plan::new(CardMode::Native));
+        let mut found = Box::<spork_config::discovery::Discovery>::default();
+        let mut buf = vec![0u8; mode_convert::TEXT_BYTES];
+        buf[..text.len()].copy_from_slice(&text);
+        let mut w = mode_convert::Work {
+            text: &mut buf,
+            plan: &mut p,
+            found: &mut found,
+        };
+        let n = mode_convert::plan_into(&mut w, &mut fs, Source::Text(text.len()), &input);
+        assert!(n > 0, "{name}");
+        assert!(!p.blocked(), "{name}: {:?}", p.notes().collect::<Vec<_>>());
         assert!(
-            p.renames
-                .iter()
-                .any(|r| r.old.as_slice() == b"/CD3-a.iso" && r.new.as_slice() == b"/a.iso"),
+            p.renames()
+                .any(|r| r.old == b"/CD3-a.iso" && r.new == b"/a.iso"),
             "{name}"
         );
-        let new = &out[..p.len];
-        let journal = mode_convert::journal_text::<8192>(&p, new, None).unwrap();
-        let mut r = Runner::new(p.renames.len());
+        let mut new = vec![0u8; mode_convert::TEXT_BYTES];
+        let len = fs
+            .read(mode_convert::PLAN_CONFIG, &mut new)
+            .unwrap()
+            .unwrap();
+        new.truncate(len);
+        let mut work = vec![0u8; mode_convert::WORK_BYTES];
+        let mut r = Runner::new(p.rename_count());
         while !r.finished() {
-            r.step(&mut fs, journal.as_bytes(), new);
+            r.step(&mut fs, &mut work);
         }
         assert_eq!(r.step, Step::Done, "{name}: {r:?}");
         drop(fs);
@@ -1003,6 +1013,9 @@ fn scf_85_a_conversion_runs_on_the_card_images() {
         let file: File<4> = block_on(vol.open_file(&mut card, b"/spork.toml")).unwrap();
         let got = read_all(&mut card, &file);
         assert_eq!(got, new, "{name}");
+        for f in ["/spork-convert.new", "/spork-convert.cfg", "/spork.new"] {
+            assert_eq!(lookup(&mut card, f), Err(Error::NotFound), "{name} {f}");
+        }
         check(&mut card);
     }
 }

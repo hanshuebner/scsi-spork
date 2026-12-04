@@ -776,6 +776,13 @@ test("web_105_defaults_in_native_mode", () => {
 
 test("web_145_conversion_dialog_to_native", () => {
   assert.strictEqual(page.convertQuery({to: "native"}), "to=native");
+  // WEB-145: later pages of the plan add to the first.
+  const first = {to: "native", renames: [["/a", "/b"]], devices: [], notes: [], quirks: [], next: 1};
+  page.mergePlanPage(first, {renames: [], devices: [{id: 1}], notes: [{kind: "cue"}], quirks: [[0, ["x"]]], next: null});
+  assert.deepStrictEqual(first.renames, [["/a", "/b"]]);
+  assert.deepStrictEqual(first.devices, [{id: 1}]);
+  assert.strictEqual(first.notes.length, 1);
+  assert.strictEqual(first.next, null);
   assert.strictEqual(page.convertQuery({to: "compatible", keepProtocol: true, keep: ["/HD6.img"]}), "to=compatible&keep-protocol=1&keep=%2FHD6.img");
   const h = page.convertDialogHtml({to: "native", phase: "plan", plan: nativePlan});
   const t = text(h);

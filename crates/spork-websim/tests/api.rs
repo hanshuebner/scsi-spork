@@ -1007,8 +1007,30 @@ fn web_145_conversion_to_native_runs_in_steps() {
         renames.contains(&("/CD3_2048.iso".into(), "/scsi3-cdrom.iso".into())),
         "{renames:?}"
     );
-    assert!(plan.get("config").s().contains("card-mode = \"native\""));
+    // The plan is on the card: its new configuration downloads (SCF-81).
+    let cfg = request(p, "GET", "/api/files/download?path=spork-convert.cfg", b"");
+    assert!(cfg.body.contains("card-mode = \"native\""), "{}", cfg.body);
+    assert_eq!(plan.get("next"), &J::Null);
+    assert_eq!(plan.get("total").n() as usize, renames.len());
     assert_eq!(plan.get("to").s(), "native");
+    // A later page comes from the plan on the card, for the plan shown.
+    let fp = plan.get("fingerprint").n() as u64;
+    let page = get(
+        p,
+        &format!("/api/convert/plan?to=native&from=1&fingerprint={fp}"),
+    );
+    assert_eq!(
+        page.get("renames").arr().len() + 1,
+        renames.len(),
+        "{page:?}"
+    );
+    let a = request(
+        p,
+        "GET",
+        "/api/convert/plan?to=native&from=1&fingerprint=7",
+        b"",
+    );
+    assert_eq!(a.status, 409, "{}", a.body);
     let d0 = plan
         .get("devices")
         .arr()

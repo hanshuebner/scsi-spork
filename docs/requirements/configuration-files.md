@@ -1063,10 +1063,11 @@ writes it.
     buffers and the disks' transfer buffer leave idle while the bus is
     free, and a stack of at most 32 KiB: on the RP2350 the chunk
     buffers, on the RP2040 the main stack;
-  - the work area holds the configuration text (16 KiB, SCF-5) and the
-    plan (16 KiB): at most 64 renames in 6 KiB of paths, 32 warnings and
-    conflicts, the devices before and after, and the edits of the new
-    configuration; a plan beyond that is a conflict;
+  - the work area holds the configuration text (16 KiB, SCF-5), the
+    plan (about 10 KiB: at most 64 renames in 4 KiB of paths, 32
+    warnings and conflicts in 1.5 KiB, the devices before and after in
+    2 KiB, and the edits of the new configuration in 2 KiB) and the
+    result of a discovery; a plan beyond that is a conflict;
   - the plan reads the configuration from the card and writes the new
     one to `spork-convert.cfg` between its passes, so one text buffer
     holds in turn the configuration, its parsed copy, the new
