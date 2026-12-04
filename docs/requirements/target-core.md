@@ -795,7 +795,7 @@ be selected on its own and per device (SCF-20 to SCF-25).
   | fixed, removable, Zip | 00h | WP bit 80h if write-protected | 00h |
   | floppy | per image geometry (DSK-50) | WP | 00h |
   | optical (Apple quirk) | 00h | 00h | 00h |
-  | optical (other) | 02h | 00h | 01h |
+  | optical (other) | 01h data, 02h audio, 03h both, per the disc (CDR-68) | 00h | 01h |
   | tape | 00h | WP OR buffered mode bits 6-4 | tape density (tape document) |
   | MO | 03h | WP | 00h |
   | others | 00h | 00h | 00h |
@@ -813,12 +813,12 @@ be selected on its own and per device (SCF-20 to SCF-25).
 
   | Page | Condition | Content (bytes from page code) |
   |---|---|---|
-  | 01h | always | SCSI-2 mode: `01 0A 26 00 00 00 00 00 00 00 00 00`; SCSI-1 mode: `01 06 26 00 00 00 00 FF` |
+  | 01h | always | SCSI-2 mode: `01 0A 26 00 00 00 00 00 00 00 00 00`, on optical `01 06 26 00 00 00 00 00` (DSK-92); SCSI-1 mode: `01 06 26 00 00 00 00 FF` |
   | 02h | not PC-9801-55 | SCSI-2 mode: `02 0E 00 00 00 0A` + 10 zero bytes; SCSI-1 mode: `02 0A 00 00 00 0A` + 6 zero bytes (bus inactivity limit 1 ms) |
-  | 03h | not optical | `83 16`, tracks/zone `00 00`, alt sectors/zone `00 00`, alt tracks/zone `00 00`, alt tracks/LU `00 00`, sectors per track (configured), bytes per sector (live block size), interleave `00 01`, track skew `00 00`, cylinder skew `00 00`, `C0` (SSEC, HSEC), `00 00 00` |
+  | 03h | not optical | `03 16`, tracks/zone `00 00`, alt sectors/zone `00 00`, alt tracks/zone `00 00`, alt tracks/LU `00 00`, sectors per track (configured), bytes per sector (live block size), interleave `00 01`, track skew `00 00`, cylinder skew `00 00`, `80` (SSEC) or `A0` (SSEC, RMB) on removable types (DSK-92), `00 00 00`. Quirk QRK-52: `83 16` and `C0` |
   | 04h | not optical | SCSI-2 mode: `04 16`, cylinders (3 bytes), heads, write precomp cylinder (3 bytes = cylinders), reduced write current cylinder (3 bytes = cylinders), step rate `00 01`, landing zone `00 00 00`, RPL `00`, rotational offset `00`, `00`, RPM `15 18` (5400), `00 00`. SCSI-1 mode: `04 12`, same up to and including the reserved byte after rotational offset. Cylinders = capacity / (heads × sectors per track) |
   | 05h | floppy | `05 1E`, transfer rate (2 bytes, kbit/s), heads, sectors per track, data bytes per sector (2 bytes, live block size), cylinders (2 bytes), write precomp cylinder (2 bytes = cylinders), reduced write current cylinder (2 bytes = cylinders), then 18 zero bytes; values from the image geometry (DSK-50, DSK-92) |
-  | 07h | SCSI-2 mode | `07 0A 00 01` + 8 zero bytes |
+  | 07h | SCSI-2 mode | `07 0A 00 01` + 8 zero bytes; on optical `07 06 00 01 00 00 00 00` (DSK-92) |
   | 08h | SCSI-2 mode | `08 0A 01` + 9 zero bytes (read cache disabled) |
   | 0Ah | SCSI-2 mode | `0A 06 00 01 00 00 00 00` (tagged queuing disabled) |
   | 0Ch | SCSI-2 mode, not optical, not tape | `0C 16` + 22 zero bytes (not notched) |

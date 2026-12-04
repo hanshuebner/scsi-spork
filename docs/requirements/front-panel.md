@@ -359,7 +359,9 @@ Header, 5 bytes:
   advances to the next image, preferring `.cue`, and flags a media-removal
   event.
 - **PNL-067** On other ejectable types, eject toggles exactly like the
-  physical button.
+  physical button. A panel eject on any type is a short press (DSK-84):
+  a medium whose removal a host prevents stays in, and the command
+  reports ERROR.
 
 ## 7. Files and panel firmware relay
 

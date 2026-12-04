@@ -580,9 +580,12 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   bus unless `DisableI2C` is set; without `DisableI2C` (and on non-S/PDIF
   builds) the board has no physical eject buttons, and the front panel
   (PNL-, `front-panel.md`) is the eject control.
-- **PLT-091** Button states shall be debounced for 50 ms. A press (released
-  to pressed) of button b shall eject every removable device (optical,
-  removable, MO, floppy, ZIP, tape) whose `EjectButton` mask contains b.
+- **PLT-091** Button states shall be debounced for 50 ms. A press of
+  button b shall eject every removable device (optical, removable, MO,
+  floppy, ZIP, tape) whose `EjectButton` mask contains b. A short press
+  (released within 2 s) acts on release and leaves a medium in whose
+  removal a host prevents; a long press acts after 2 s held and ejects
+  it too (DSK-84, DSK-73a, quirk QRK-50).
   - Optical devices toggle the tray (CDR-).
   - Others toggle ejected/loaded and move to the next image (DSK-).
   - With no matching device, the firmware shall log `Eject button <b>
