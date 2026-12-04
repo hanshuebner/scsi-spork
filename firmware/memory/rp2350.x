@@ -114,6 +114,12 @@ SECTIONS {
         *(.text._R*8spork_fs4file*Kj8_E*)
         *(.text._R*3fmt5Debug3fmt*)
         *(.text._R*10spork_disk8geometry*)
+        /* SASI personalities: parameter commands, vendor commands and the
+         * geometry text, slow commands on old hosts (SAS-2, SAS-3). */
+        *(.text._R*10spork_disk4sasi*)
+        *(.rodata._R*10spork_disk4sasi*)
+        *(.text._R*10spork_disk4disk*12sasi_command*)
+        *(.text._R*10spork_disk4disk*16acb_mode_select*)
         /* Read-ahead between commands (DSK-99); the image read it calls
          * stays in RAM. */
         *(.text._R*5spork4unit10read_ahead*)
