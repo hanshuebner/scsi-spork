@@ -435,8 +435,10 @@ fallback for CD-ROM commands not handled in section 9.
   length is CDB byte 4.
 - DSK-97: A Zip 100 image whose size is not exactly 100663296 bytes shall be
   accepted with a warning.
-- DSK-98: OMTI-5204 commands C0 (define flexible disk format) shall return
-  GOOD and C2 (assign disk parameters) shall receive and discard 10 bytes.
+- DSK-98: With the quirk `omti-commands` (QRK-802, TGT-111), OMTI-5204
+  commands C0 (define flexible disk format) shall return GOOD and C2
+  (assign disk parameters) shall receive and discard 10 bytes; without it
+  they are unknown commands.
   With the XEBEC quirk: 0C (initialize drive characteristics) receives and
   discards 8 bytes; 0F (write sector buffer) receives one block and discards
   it; E0 (RAM diagnostic) and E4 (drive diagnostic) return GOOD.

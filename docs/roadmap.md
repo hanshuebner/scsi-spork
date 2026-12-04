@@ -150,8 +150,16 @@ lands.
      the firmware wiring of the disk (eject buttons, LED blink, next image
      on eject, log lines for the `Events`); READ
      BUFFER/WRITE BUFFER (TGT-107 to TGT-110, with the firmware's shared
-     data buffer); the AS/400 and EWSD target-core quirks; first boot of a
-     real host.
+     data buffer); WRITE SAME with LBdata and PBdata (TGT-167); the
+     AS/400, EWSD, Xebec and OMTI target-core quirks with the sense codes
+     of the Xebec and OMTI manuals (TGT-84, TGT-85, TGT-117 to TGT-127);
+     first boot of a real host.
+   - In place (host-tested): the target core follows SCSI-2 with the
+     quirks of `quirks.md` sections 1 to 4 and 8 selectable, and the
+     compatible card mode applies `original-defaults` (QRK-1a). Open: the
+     selection check before BSY (TGT-12, TGT-16a) and the SCSI-2
+     synchronous minimums (TGT-28) measured on the board; a Mac Plus and
+     a SCSI-1 sampler in native mode.
 4. **Core-load measurement** (`docs/research/core-allocation.md`), before
    adding work to core 1.
 5. **Tape**, including the Tandberg TDC 3820 personality and COPY (TAP-),

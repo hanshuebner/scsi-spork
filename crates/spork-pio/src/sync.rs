@@ -10,26 +10,34 @@ pub struct ClassTiming {
     pub assert_ps: u32,
     /// REQ negation period.
     pub negate_ps: u32,
+    /// Data held after REQ is asserted. The program changes data with the
+    /// negation of REQ, so the assertion lasts at least this long.
+    pub hold_ps: u32,
 }
 
 /// The speed class of a transfer period factor (×4 ns): Fast-20 below
-/// 100 ns, Fast-10 below 200 ns, otherwise Fast-5.
+/// 100 ns, Fast-10 below 200 ns, otherwise the SCSI-2 Table 7 values
+/// (TGT-28): setup is deskew plus cable skew, hold is deskew plus cable
+/// skew plus hold time (SCSI-2 6.1.5.2).
 pub fn class(period: u8) -> ClassTiming {
     match period {
         0..25 => ClassTiming {
             setup_ps: 11_500,
             assert_ps: 15_000,
             negate_ps: 15_000,
+            hold_ps: 15_000,
         },
         25..50 => ClassTiming {
             setup_ps: 25_000,
             assert_ps: 30_000,
             negate_ps: 30_000,
+            hold_ps: 35_000,
         },
         _ => ClassTiming {
-            setup_ps: 25_000,
-            assert_ps: 80_000,
-            negate_ps: 80_000,
+            setup_ps: 55_000,
+            assert_ps: 90_000,
+            negate_ps: 90_000,
+            hold_ps: 100_000,
         },
     }
 }
@@ -79,7 +87,7 @@ pub fn sync_timing(period: u8, pio_hz: u32) -> Option<SyncTiming> {
         let cycle_ps = u64::from(divider) * 1_000_000_000_000 / u64::from(pio_hz);
         let cycles = |ps: u64| ps.div_ceil(cycle_ps) as u32;
         let total = cycles(period_ps);
-        let assert_min = cycles(u64::from(c.assert_ps));
+        let assert_min = cycles(u64::from(c.assert_ps.max(c.hold_ps)));
         let negate_min = cycles(u64::from(c.negate_ps.max(c.setup_ps)));
         if assert_min + negate_min > total {
             return None;
@@ -114,6 +122,7 @@ mod tests {
         );
         assert!(ps(t.cycles()) < u64::from(period) * 4_000 + cycle_ps);
         assert!(ps(t.assert_cycles) >= u64::from(c.assert_ps));
+        assert!(ps(t.assert_cycles) >= u64::from(c.hold_ps));
         assert!(ps(t.negate_cycles) >= u64::from(c.negate_ps));
         assert!(ps(t.negate_cycles) >= u64::from(c.setup_ps));
         assert!(t.assert_cycles <= MAX_HALF && t.negate_cycles <= MAX_HALF);
@@ -124,6 +133,18 @@ mod tests {
     fn tgt_28_tgt_38_every_period_from_60_ns_to_fast5() {
         for period in 15..=80 {
             check(period);
+        }
+    }
+
+    #[test]
+    fn tgt_28_tgt_38_scsi2_minimums_fit_every_platform_floor() {
+        // The PIO clocks of TGT-38: RP2040 at 125 and 133 MHz, RP2350 at
+        // 155.25 MHz, from the Fast-10 floor of the slowest up to Fast-5.
+        for hz in [125_000_000, 133_000_000, 155_250_000] {
+            for period in 30..=80 {
+                let t = sync_timing(period, hz);
+                assert!(t.is_some(), "period {period} at {hz} Hz");
+            }
         }
     }
 
