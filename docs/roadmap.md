@@ -410,10 +410,12 @@ lands.
      (`vendor/cyw43/PATCHES.md`), so a chip fault leaves WiFi off and the
      rest running (WEB-39a). The WiFi state is in `/api/status`, on the
      console's `i` key and in the RP2350 launch drive's `README.TXT`.
-     Uploads stream requests of up to 1 MiB through the mailbox in
-     pieces over a kept connection, core 0 keeps the `.part` file open,
+     Uploads stream requests of up to 1 MiB through the two halves of
+     the mailbox, core 1 reading one piece while core 0 writes the other,
+     over a kept connection, core 0 keeps the `.part` file open,
      and the WiFi driver holds frames in the chip while its receive queue
-     is full (WEB-170); the rate on a Pico W waits for a measurement.
+     is full (WEB-170); 432 KiB/s measured before the double buffer
+     (OQ-WEB-21).
      Open: the RP2040 has no generated USB drive yet (USB-1 to USB-51),
      so `OPEN-SPORK.html` and `README.TXT` with the WiFi URL wait for it;
      the RP2040 throughput comparison (OQ-WEB-15) and its RAM use with the

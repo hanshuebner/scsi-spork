@@ -1236,13 +1236,27 @@ fn web_170_upload_streams_a_body_larger_than_the_mailbox_over_a_kept_connection(
     let mut c = TcpStream::connect(("127.0.0.1", p)).unwrap();
     c.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
     // The first request carries one piece, so a refusal comes at once.
-    let a = send_on(&mut c, "POST", &q(0), &data[..7680]);
-    assert_eq!(a.json().get("received").n(), 7680.0, "{}", a.body);
+    let a = send_on(&mut c, "POST", &q(0), &data[..3584]);
+    assert_eq!(a.json().get("received").n(), 3584.0, "{}", a.body);
     assert!(a.head.contains("Connection: keep-alive"), "{}", a.head);
     // The rest, more than four mailboxes, on the same connection.
-    let a = send_on(&mut c, "POST", &q(7680), &data[7680..]);
+    let a = send_on(&mut c, "POST", &q(3584), &data[3584..]);
     assert!(a.json().get("done").b(), "{}", a.body);
     assert_eq!(a.json().get("received").n(), 40000.0);
+    // The status has the figures of the last upload request.
+    let u = get(p, "/api/status").get("upload").clone();
+    assert_eq!(u.get("bytes").n(), 36416.0);
+    assert_eq!(u.get("pieces").n(), 11.0);
+    for k in [
+        "ms",
+        "pickup_us_avg",
+        "pickup_us_max",
+        "write_us_avg",
+        "write_us_max",
+        "wait_ms",
+    ] {
+        assert!(u.get(k).n() >= 0.0, "{k}");
+    }
     // Any request may follow on the kept connection; its answer closes it.
     let a = send_on(&mut c, "GET", "/api/files/download?path=%2Fbig.img", b"");
     assert_eq!(a.body.as_bytes(), &data[..]);
@@ -1269,7 +1283,7 @@ fn cut_upload(port: u16, path: &str, len: usize, sent: &[u8]) {
 
 #[test]
 fn web_170_a_cut_request_keeps_the_pieces_written_and_resumes() {
-    for (chip, piece) in [(Chip::Rp2040, 7680.0), (Chip::Rp2350, 15872.0)] {
+    for (chip, piece) in [(Chip::Rp2040, 3584.0), (Chip::Rp2350, 7680.0)] {
         let s = sim("native", |o| o.chip = chip);
         let p = s.addr.port();
         let data = file_bytes(50_000);

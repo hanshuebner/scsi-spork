@@ -111,6 +111,34 @@ impl Reply {
     }
 }
 
+/// The timing of an upload request's pieces as the firmware reports it
+/// (WEB-170): the simulator's pieces are picked up at once, and their
+/// write time is the time of the simulated job.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UploadStats {
+    pub bytes: u64,
+    pub ms: u64,
+    pub pieces: u32,
+    pub write_us_sum: u64,
+    pub write_us_max: u32,
+}
+
+impl UploadStats {
+    /// `"upload":{…}` for the status.
+    pub fn json(&self, w: &mut impl std::fmt::Write) {
+        let _ = write!(
+            w,
+            "\"upload\":{{\"bytes\":{},\"ms\":{},\"pieces\":{},\"pickup_us_avg\":0,\
+             \"pickup_us_max\":0,\"write_us_avg\":{},\"write_us_max\":{},\"wait_ms\":0}}",
+            self.bytes,
+            self.ms,
+            self.pieces,
+            self.write_us_sum / u64::from(self.pieces.max(1)),
+            self.write_us_max
+        );
+    }
+}
+
 /// The answer of a job: its JSON, or an error with or without JSON.
 #[derive(Debug, Default)]
 pub struct Done {
@@ -442,6 +470,8 @@ pub struct Sim {
     /// Bytes received, size and start of each unfinished upload, until
     /// a restart or a card change (WEB-170, OQ-WEB-20).
     pub uploads: std::collections::BTreeMap<String, (u64, u64, std::time::Instant)>,
+    /// The figures of the last upload request (WEB-170).
+    pub upload_stats: UploadStats,
     /// The ROM drive in the board's flash (DSK-44).
     pub rom: crate::rom::RomSim,
 }
@@ -642,6 +672,7 @@ impl Sim {
             slots: vec![None; 16],
             conv: Default::default(),
             uploads: Default::default(),
+            upload_stats: UploadStats::default(),
             rom: Default::default(),
             opts,
         };
@@ -2064,7 +2095,9 @@ impl Sim {
         opt(&mut w, self.usb_off());
         let _ = w.write_str(",\"wifi_off\":");
         opt(&mut w, self.wifi_off());
-        let _ = w.write_str("},\"wifi\":");
+        let _ = w.write_str("},");
+        self.upload_stats.json(&mut w);
+        let _ = w.write_str(",\"wifi\":");
         self.wifi_json(&mut w);
         let _ = w.write_str(",");
         let _ = w.write_str(&self.snapshot);

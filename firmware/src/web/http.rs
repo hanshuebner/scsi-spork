@@ -69,8 +69,8 @@ use static_cell::ConstStaticCell;
 
 use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS, core1_stack_unused};
 use super::{
-    BOOT_ID, ConfigFile, DONE, Done, GENERATION, Identity, JOBS, Job, MAILBOX_BYTES, MAILBOX_LOCK,
-    SNAPSHOT, mailbox,
+    BOOT_ID, ConfigFile, CsCell, DONE, Done, GENERATION, Identity, JOBS, Job, MAILBOX_BYTES,
+    MAILBOX_LOCK, SNAPSHOT, mailbox, mailbox_part,
 };
 use crate::textlog;
 use crate::usb::{USB_CONFIGURED, now_ms};
@@ -458,12 +458,87 @@ async fn answer_job_conn(
     respond_conn(sock, status, "application/json", &mb[..n], keep).await
 }
 
+/// The timing of an upload request's pieces (WEB-170), for the debug line
+/// and the status.
+#[derive(Clone, Copy, Default)]
+pub struct UploadStats {
+    pub bytes: u64,
+    pub ms: u64,
+    pub pieces: u32,
+    pub pickup_us_sum: u64,
+    pub pickup_us_max: u32,
+    pub write_us_sum: u64,
+    pub write_us_max: u32,
+    pub wait_us: u64,
+}
+
+impl UploadStats {
+    /// Adds core 0's figures of the piece it has just answered.
+    fn piece(&mut self) {
+        let pickup = super::PIECE_PICKUP_US.load(Ordering::Relaxed);
+        let write = super::PIECE_WRITE_US.load(Ordering::Relaxed);
+        self.pieces += 1;
+        self.pickup_us_sum += u64::from(pickup);
+        self.pickup_us_max = self.pickup_us_max.max(pickup);
+        self.write_us_sum += u64::from(write);
+        self.write_us_max = self.write_us_max.max(write);
+    }
+
+    fn avg(sum: u64, n: u32) -> u64 {
+        sum / u64::from(n.max(1))
+    }
+
+    /// `"upload":{…}` for the status.
+    fn json(&self, w: &mut SliceWriter<'_>) {
+        let _ = write!(
+            w,
+            "\"upload\":{{\"bytes\":{},\"ms\":{},\"pieces\":{},\"pickup_us_avg\":{},\
+             \"pickup_us_max\":{},\"write_us_avg\":{},\"write_us_max\":{},\"wait_ms\":{}}}",
+            self.bytes,
+            self.ms,
+            self.pieces,
+            Self::avg(self.pickup_us_sum, self.pieces),
+            self.pickup_us_max,
+            Self::avg(self.write_us_sum, self.pieces),
+            self.write_us_max,
+            self.wait_us / 1000
+        );
+    }
+}
+
+/// The figures of the last upload request (WEB-170).
+static UPLOAD_STATS: CsCell<UploadStats> = CsCell::new(UploadStats {
+    bytes: 0,
+    ms: 0,
+    pieces: 0,
+    pickup_us_sum: 0,
+    pickup_us_max: 0,
+    write_us_sum: 0,
+    write_us_max: 0,
+    wait_us: 0,
+});
+
+/// Reads `buf.len()` body bytes: first from `have`, then from the socket.
+async fn read_piece(sock: &mut TcpSocket<'_>, have: &mut &[u8], buf: &mut [u8]) -> Result<()> {
+    let mut got = have.len().min(buf.len());
+    buf[..got].copy_from_slice(&have[..got]);
+    *have = &have[got..];
+    while got < buf.len() {
+        match read(sock, &mut buf[got..], IO_TIMEOUT).await? {
+            0 => return Err("body cut short"),
+            n => got += n,
+        }
+    }
+    Ok(())
+}
+
 /// `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]`
-/// (WEB-170): the body goes to core 0 in pieces through the mailbox,
-/// each behind the query, and the answer follows the last piece. The
-/// lock is taken per piece, so other requests use the mailbox in
-/// between. `true` when the whole body was read and the connection can
-/// serve the next request.
+/// (WEB-170): the body goes to core 0 in pieces through the two halves of
+/// the mailbox behind the query. Core 1 reads the next piece into one
+/// half while core 0 writes the other to the card; the answer follows the
+/// last piece. After [`upload::HOLD_PIECES`] pieces core 1 lets other
+/// requests use the mailbox. `true` when the whole body was read and the
+/// connection can serve the next request.
 async fn upload_route(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> Result<bool> {
     let q = req.query.as_bytes();
     if q.len() > upload::QUERY_MAX {
@@ -486,74 +561,153 @@ async fn upload_route(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) 
     };
     let started = Instant::now();
     let total = req.content_length;
+    let mut stats = UploadStats {
+        bytes: total as u64,
+        ..UploadStats::default()
+    };
+    let result = upload_pieces(sock, q, offset, total, have, &mut stats).await;
+    stats.ms = started.elapsed().as_millis();
+    UPLOAD_STATS.with(|s| *s = stats);
+    say_debug!(
+        "Upload request at {}: {} bytes in {} ms, {} KiB/s; {} pieces, pickup {}/{} us, \
+         write {}/{} us (avg/max), core 1 waited {} ms",
+        offset,
+        total,
+        stats.ms,
+        upload::kib_per_s(total as u64, stats.ms),
+        stats.pieces,
+        UploadStats::avg(stats.pickup_us_sum, stats.pieces),
+        stats.pickup_us_max,
+        UploadStats::avg(stats.write_us_sum, stats.pieces),
+        stats.write_us_max,
+        stats.wait_us / 1000
+    );
+    result
+}
+
+/// Waits for the piece with core 0, if any, and answers the request when
+/// that piece ends it: the last piece, a refused piece or a failure.
+/// `true` when the request was answered.
+async fn settle(
+    sock: &mut TcpSocket<'_>,
+    in_flight: &mut Option<upload::Piece>,
+    unread: usize,
+    stats: &mut UploadStats,
+    received: &mut Option<u64>,
+) -> Result<bool> {
+    let Some(prev) = in_flight.take() else {
+        return Ok(false);
+    };
+    let t = Instant::now();
+    let done = DONE.wait().await;
+    stats.wait_us += t.elapsed().as_micros();
+    stats.piece();
+    *received = Some(done.a);
+    if !(prev.last || !done.error.is_empty() || done.b == 0) {
+        return Ok(false);
+    }
+    // The rest of the body is read before the answer, so the browser
+    // takes it; the answer is in the query's part of the mailbox.
+    let mut rest = unread;
+    while rest > 0 {
+        // SAFETY: the caller holds the lock and no job is in flight.
+        let scratch = unsafe {
+            mailbox_part(
+                upload::half_at(MAILBOX_BYTES, 0),
+                2 * upload::piece_len(MAILBOX_BYTES),
+            )
+        };
+        let want = rest.min(scratch.len());
+        let n = read(sock, &mut scratch[..want], IO_TIMEOUT).await?;
+        if n == 0 {
+            return Err("body cut short");
+        }
+        rest -= n;
+    }
+    answer_job_conn(sock, done, "409 Conflict", true).await?;
+    Ok(true)
+}
+
+/// The pipeline of [`upload_route`].
+async fn upload_pieces(
+    sock: &mut TcpSocket<'_>,
+    q: &[u8],
+    offset: u64,
+    total: usize,
+    have: &[u8],
+    stats: &mut UploadStats,
+) -> Result<bool> {
     let mut have = &have[..have.len().min(total)];
     let mut pieces = Pieces::new(offset, total as u64, MAILBOX_BYTES);
-    while let Some(p) = pieces.next() {
-        let _lock = MAILBOX_LOCK.lock().await;
-        // SAFETY: the lock is held and no job is in flight.
-        let mb = unsafe { mailbox() };
-        let body = &mut mb[upload::QUERY_MAX..upload::QUERY_MAX + p.len];
-        let mut got = have.len().min(p.len);
-        body[..got].copy_from_slice(&have[..got]);
-        have = &have[got..];
-        while got < p.len {
-            let cut = match read(sock, &mut body[got..], IO_TIMEOUT).await {
-                Ok(0) => "body cut short",
-                Ok(n) => {
-                    got += n;
-                    continue;
-                }
-                Err(e) => e,
-            };
-            // The pieces written so far stay; an empty last piece
-            // completes the card's write.
-            mb[..q.len()].copy_from_slice(q);
-            run_job(Job::Upload {
-                qlen: q.len(),
-                len: 0,
-                at: p.at,
-                last: true,
-            })
-            .await;
-            return Err(cut);
+    let mut lock = MAILBOX_LOCK.lock().await;
+    // SAFETY: the lock is held and no job is in flight.
+    unsafe { mailbox_part(0, q.len()) }.copy_from_slice(q);
+    // The piece with core 0, and the received length of the last answer.
+    let mut in_flight: Option<upload::Piece> = None;
+    let mut received: Option<u64> = None;
+    let mut half = 0;
+    let mut held = 0;
+    loop {
+        // Other requests get the mailbox between runs of pieces, once the
+        // piece with core 0 is done and no piece waits in a half.
+        if held >= upload::HOLD_PIECES {
+            held = 0;
+            let unread = pieces.left() as usize - have.len();
+            if settle(sock, &mut in_flight, unread, stats, &mut received).await? {
+                return Ok(true);
+            }
+            drop(lock);
+            embassy_futures::yield_now().await;
+            lock = MAILBOX_LOCK.lock().await;
+            // SAFETY: the lock is held and no job is in flight.
+            unsafe { mailbox_part(0, q.len()) }.copy_from_slice(q);
         }
-        mb[..q.len()].copy_from_slice(q);
-        let done = run_job(Job::Upload {
+        let next = pieces.next();
+        if let Some(p) = next {
+            // SAFETY: the lock is held, and the job in flight uses the
+            // other half.
+            let buf = unsafe { mailbox_part(upload::half_at(MAILBOX_BYTES, half), p.len) };
+            if let Err(cut) = read_piece(sock, &mut have, buf).await {
+                if in_flight.take().is_some() {
+                    received = Some(DONE.wait().await.a);
+                    stats.piece();
+                }
+                // The pieces written so far stay; an empty last piece
+                // completes the card's write.
+                if let Some(at) = received {
+                    run_job(Job::Upload {
+                        qlen: q.len(),
+                        half: upload::half_at(MAILBOX_BYTES, half),
+                        len: 0,
+                        at,
+                        last: true,
+                        sent: Instant::now().as_micros(),
+                    })
+                    .await;
+                }
+                return Err(cut);
+            }
+        }
+        let unread = pieces.left() as usize - have.len();
+        if settle(sock, &mut in_flight, unread, stats, &mut received).await? {
+            return Ok(true);
+        }
+        let Some(p) = next else {
+            return Ok(true);
+        };
+        JOBS.send(Job::Upload {
             qlen: q.len(),
+            half: upload::half_at(MAILBOX_BYTES, half),
             len: p.len,
             at: p.at,
             last: p.last,
+            sent: Instant::now().as_micros(),
         })
         .await;
-        if p.last || !done.error.is_empty() || done.b == 0 {
-            // The rest of the body is read before the answer, so the
-            // browser takes it; the answer stays in the mailbox's front.
-            // SAFETY: the job is done and the lock is held.
-            let mb = unsafe { mailbox() };
-            let mut rest = pieces.left() as usize - have.len();
-            while rest > 0 {
-                let scratch = &mut mb[2 * upload::QUERY_MAX..];
-                let want = rest.min(scratch.len());
-                let n = read(sock, &mut scratch[..want], IO_TIMEOUT).await?;
-                if n == 0 {
-                    return Err("body cut short");
-                }
-                rest -= n;
-            }
-            answer_job_conn(sock, done, "409 Conflict", true).await?;
-            let ms = started.elapsed().as_millis();
-            say_debug!(
-                "Upload request at {}: {} bytes in {} ms, {} KiB/s, received {}",
-                offset,
-                total,
-                ms,
-                upload::kib_per_s(total as u64, ms),
-                done.a
-            );
-            return Ok(true);
-        }
+        in_flight = Some(p);
+        half ^= 1;
+        held += 1;
     }
-    Ok(true)
 }
 
 /// The request of the conversion dialog or the Images sub-tab a route
@@ -761,7 +915,9 @@ fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
     why(&mut w, crate::region::usb_off());
     let _ = w.write_str(",\"wifi_off\":");
     why(&mut w, crate::region::wifi_off());
-    let _ = w.write_str("},\"wifi\":");
+    let _ = w.write_str("},");
+    UPLOAD_STATS.with(|s| *s).json(&mut w);
+    let _ = w.write_str(",\"wifi\":");
     crate::wifi::report::status_json(&mut w, id.unique_name.as_str());
     let _ = w.write_str(",");
     let at = w.len;

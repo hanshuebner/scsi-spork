@@ -200,6 +200,33 @@ pub unsafe fn mailbox() -> &'static mut [u8] {
     }
 }
 
+/// Part of the mailbox: `len` bytes from `start`. An upload hands one
+/// half to core 0 while core 1 fills the other (WEB-56, WEB-170).
+///
+/// # Safety
+///
+/// As [`mailbox`], for the part: core 1 uses a part that no job in
+/// flight uses, core 0 the part of the job it serves.
+pub unsafe fn mailbox_part(start: usize, len: usize) -> &'static mut [u8] {
+    #[cfg(feature = "rp2350")]
+    let p = MAILBOX.0.get().cast::<u8>();
+    #[cfg(feature = "rp2040")]
+    let p = MAILBOX.load(Ordering::Acquire).cast::<u8>();
+    if p.is_null() {
+        return &mut [];
+    }
+    let end = (start + len).min(MAILBOX_BYTES);
+    let start = start.min(end);
+    // SAFETY: within the mailbox; the caller holds the part by the
+    // protocol above, so no other reference covers it.
+    unsafe { core::slice::from_raw_parts_mut(p.add(start), end - start) }
+}
+
+/// Timing of the last upload piece core 0 served (WEB-170): from its
+/// hand-over to core 0's start, and core 0's time writing it, in µs.
+pub static PIECE_PICKUP_US: AtomicU32 = AtomicU32::new(0);
+pub static PIECE_WRITE_US: AtomicU32 = AtomicU32::new(0);
+
 /// Which configuration file a job reads.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ConfigFile {
@@ -267,13 +294,17 @@ pub enum Job {
     Api { api: files::Api, qlen: usize },
     /// A piece of an upload request (WEB-170): the query in the first
     /// `qlen` mailbox bytes, the piece's `len` bytes for file position
-    /// `at` from mailbox byte `spork_web::upload::QUERY_MAX` on; the
-    /// request's `last` piece completes the card's write.
+    /// `at` from mailbox byte `half` on, handed over at `sent` (µs since
+    /// start-up); the request's `last` piece completes the card's write.
+    /// Core 0 uses only the query's 512 bytes and this half, so core 1
+    /// fills the other half meanwhile.
     Upload {
         qlen: usize,
+        half: usize,
         len: usize,
         at: u64,
         last: bool,
+        sent: u64,
     },
 }
 

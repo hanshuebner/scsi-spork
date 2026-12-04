@@ -486,6 +486,18 @@ Questions raised while implementing, with the source that resolved them.
   restart it starts again (WEB-170).
 - OQ-WEB-21 (web-interface WEB-167, WEB-170, WEB-171): resolved: no throughput floor is required; the figures
   measured per link once transfers are built are recorded here.
+  Pico W over WiFi, one 1.56 GiB upload from a Mac: 73 KiB/s with one
+  7.5 KiB piece per request; 432 KiB/s with streamed requests over a kept
+  connection (reception and card writing one after the other). Receive
+  window and receive frames with the double-buffered mailbox: an 8 KiB
+  window per worker bounds the rate at 8 KiB per round trip, 1.6 to
+  4 MB/s at 2 to 5 ms, above the 700 KiB/s aimed at; each further KiB of
+  window costs 2 KiB of the region (two workers). Frames beyond the
+  driver's four-frame queue wait in the chip (`rx_held`), so further
+  queue slots (about 1.5 KiB each) only shorten that wait. The window
+  stays at 8 KiB and the queue at four frames; the region keeps about
+  6 KiB free until the piece timing in the status (`upload`) shows the
+  limit.
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while
   XIP is off code from flash cannot run. A selection during the erase

@@ -516,21 +516,24 @@ fn upload_state(q: &[u8], mb: &mut [u8]) -> Done {
 }
 
 /// A piece of `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]`
-/// (WEB-170): `mb[..qlen]` holds the request's query, the piece's `len`
-/// bytes for file position `at` follow at [`upload::QUERY_MAX`]. The
-/// piece goes into `<name>.part`, reserved at its full size when the
+/// (WEB-170): `mb[..qlen]` holds the request's query, `body` the piece
+/// for file position `at`, in the half of the mailbox core 1 handed over.
+/// The piece goes into `<name>.part`, reserved at its full size when the
 /// upload starts and renamed to `<name>` when complete; the file stays
 /// open for the next piece, and the card's write is completed after the
 /// request's `last` piece. [`Done::a`] is the received length,
-/// [`Done::b`] 1 when the piece was written.
+/// [`Done::b`] 1 when the piece was written. A piece that is written and
+/// ends neither the request nor the upload leaves `mb` alone; every other
+/// answer is JSON in `mb`, which holds the query's 512 bytes.
 pub fn upload_piece(
     shared: &'static SharedCard,
     mb: &mut [u8],
+    body: &[u8],
     qlen: usize,
-    len: usize,
     at: u64,
     last: bool,
 ) -> Done {
+    let len = body.len();
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         forget_part();
         return fail(mb, format_args!("no SD card"));
@@ -577,7 +580,7 @@ pub fn upload_piece(
         return fail(mb, format_args!("the piece goes past the file's size"));
     }
     let done = end == total;
-    let body = &mb[upload::QUERY_MAX..upload::QUERY_MAX + len];
+    let t0 = embassy_time::Instant::now();
     let written = block_on(async {
         let open = part_file();
         if open.as_ref().is_none_or(|p| p.path != path) {
@@ -599,6 +602,10 @@ pub fn upload_piece(
         }
         Some(p.vol)
     });
+    super::PIECE_WRITE_US.store(
+        u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX),
+        core::sync::atomic::Ordering::Relaxed,
+    );
     let Some(vol) = written else {
         forget_part();
         return fail(mb, format_args!("writing the SD card failed"));
@@ -627,6 +634,13 @@ pub fn upload_piece(
             upload::kib_per_s(total, ms)
         );
         super::images::files_changed();
+    }
+    if !last && !done {
+        return Done {
+            a: end,
+            b: 1,
+            ..Done::default()
+        };
     }
     Done {
         a: end,

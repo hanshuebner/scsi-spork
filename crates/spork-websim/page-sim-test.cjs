@@ -328,7 +328,7 @@ test("dsk_44_cfg_077_cfg_071_rom_drive_by_name", ["--chip", "rp2040", "--scenari
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const body = "r".repeat(8192);
   const up = (o, b) => api(base, `/api/files/upload?path=HD5_1024.rom&offset=${o}&size=${body.length}`, {method: "POST", body: b});
-  // WEB-170: a piece and its query fit the 8 KiB mailbox of the RP2040.
+  // WEB-170: requests larger than a piece go through the mailbox in pieces.
   assert.strictEqual((await up(0, body.slice(0, 8192 - 512))).received, 8192 - 512);
   assert.strictEqual((await up(8192 - 512, body.slice(8192 - 512))).done, true);
   await api(base, "/api/reload", {method: "POST"});
@@ -429,7 +429,7 @@ function cutRequest(base, p, len, sent) {
 
 test("web_170_web_56_upload_streams_the_page_requests_through_the_rp2040_mailbox", ["--chip", "rp2040", "--scenario", "disks"], async (base) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const size = 2 * page.UPLOAD_REQUEST + 4321, pieceLen = 8192 - 512;
+  const size = 2 * page.UPLOAD_REQUEST + 4321, pieceLen = 3584;
   const data = Buffer.alloc(size);
   for (let i = 0; i < size; i++) data[i] = (i * 7) % 251;
   const q = (o) => `/api/files/upload?path=big.img&offset=${o}&size=${size}`;

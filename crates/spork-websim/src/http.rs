@@ -345,6 +345,11 @@ fn upload(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Repl
     let total = req.content_length;
     let mut have = &req.have[..req.have.len().min(total)];
     let mut pieces = spork_web::upload::Pieces::new(offset, total as u64, mailbox);
+    let started = Instant::now();
+    let mut stats = crate::sim::UploadStats {
+        bytes: total as u64,
+        ..Default::default()
+    };
     stream.set_read_timeout(Some(IO_TIMEOUT)).ok()?;
     while let Some(p) = pieces.next() {
         let mut piece = vec![0u8; p.len];
@@ -352,7 +357,14 @@ fn upload(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Repl
         piece[..got].copy_from_slice(&have[..got]);
         have = &have[got..];
         stream.read_exact(&mut piece[got..]).ok()?;
+        let t = Instant::now();
         let (done, taken) = shared.job(|s| s.upload(q, p.at, &piece));
+        let us = t.elapsed().as_micros() as u32;
+        stats.pieces += 1;
+        stats.write_us_sum += u64::from(us);
+        stats.write_us_max = stats.write_us_max.max(us);
+        stats.ms = started.elapsed().as_millis() as u64;
+        shared.lock().upload_stats = stats;
         if p.last || !done.error.is_empty() || !taken {
             let rest = pieces.left() as usize - have.len();
             io::copy(&mut (&mut *stream).take(rest as u64), &mut io::sink()).ok()?;

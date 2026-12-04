@@ -3148,12 +3148,12 @@ async function filesState() {
 }
 // Uploads (WEB-170): queued, one at a time (two on the RP2350), in
 // requests of up to 1 MiB. The firmware moves a request's body through
-// the mailbox in pieces behind the query (at most 512 bytes): 7.5 KiB on
-// the RP2040, 15.5 KiB on the RP2350. The first request of an upload
-// carries one piece, so a refusal comes before the file is sent; an
+// the two halves of the mailbox behind the query (at most 512 bytes),
+// in pieces of 3.5 KiB on the RP2040 and 7.5 KiB on the RP2350. The
+// first request of an upload carries one piece, so a refusal comes before the file is sent; an
 // upload the board still holds resumes where it ended.
 const isRp2350 = () => !!(status && /2350/.test(status.chip || ""));
-const piece = () => (isRp2350() ? 16384 : 8192) - 512;
+const piece = () => isRp2350() ? 7680 : 3584;
 const UPLOAD_REQUEST = 1 << 20;
 // Bytes of the next request of an upload at `off`.
 const uploadLen = (off, size, pieceLen) => Math.min(off === 0 ? pieceLen : UPLOAD_REQUEST, size - off);

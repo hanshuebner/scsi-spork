@@ -573,6 +573,10 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
     let Ok(job) = JOBS.try_receive() else {
         return false;
     };
+    if let Job::Upload { .. } = job {
+        serve_upload(card, targets, job);
+        return false;
+    }
     // SAFETY: core 0 holds the mailbox from receiving the job until DONE.
     let mb = unsafe { super::mailbox() };
     let done = match job {
@@ -642,17 +646,6 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             }
             done
         }
-        Job::Upload {
-            qlen,
-            len,
-            at,
-            last,
-        } => {
-            let shared = card.shared();
-            on_idle_stack(None, || {
-                super::files::upload_piece(shared, mb, qlen, len, at, last)
-            })
-        }
         Job::Board => on_idle_stack(Some("Web board form"), || super::form::get(mb)),
         Job::BoardCheck { len } => {
             on_idle_stack(Some("Web board check"), || super::form::check(mb, len))
@@ -695,6 +688,45 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
     local().card_events = None;
     publish(card, targets);
     false
+}
+
+/// Writes a piece of an upload (WEB-170) and answers it; publishes the
+/// state after a request's last piece.
+#[inline(never)]
+fn serve_upload(card: &mut Card, targets: &mut Targets, job: Job) {
+    let Job::Upload {
+        qlen,
+        half,
+        len,
+        at,
+        last,
+        sent,
+    } = job
+    else {
+        return;
+    };
+    let start = embassy_time::Instant::now().as_micros();
+    super::PIECE_PICKUP_US.store(
+        u32::try_from(start.saturating_sub(sent)).unwrap_or(u32::MAX),
+        Ordering::Relaxed,
+    );
+    // SAFETY: core 0 holds the query's part and the piece's half from
+    // receiving the job until DONE; core 1 fills the other half.
+    let (front, data) = unsafe {
+        (
+            super::mailbox_part(0, spork_web::upload::QUERY_MAX),
+            super::mailbox_part(half, len),
+        )
+    };
+    let shared = card.shared();
+    let done = on_idle_stack(None, || {
+        super::files::upload_piece(shared, front, data, qlen, at, last)
+    });
+    DONE.signal(done);
+    if last || !done.error.is_empty() {
+        local().card_events = None;
+        publish(card, targets);
+    }
 }
 
 /// Ends the reload job [`serve`] handed to the main loop.
