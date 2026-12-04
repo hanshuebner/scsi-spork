@@ -1139,10 +1139,20 @@ absent is left out of the snapshot.
 - **PLT-154** Main stack: the RAM the static data, the code in SRAM
   (PLT-153) and the buffers leave for core 0's main stack shall hold the
   deepest path the firmware takes on it plus at least 25 %, and on the
-  RP2350 at least 32 KiB. The deepest path is measured from the firmware
-  built with `-Zemit-stack-sizes` over its direct calls, counting work
-  that runs on a borrowed stack (the PHY's chunk buffers between
-  commands) against that stack. Code that runs at start-up, between
+  RP2350 at least 32 KiB. Work that runs on a borrowed stack (the PHY's
+  chunk buffers between commands, the idle region after the
+  configuration texts while a load decides its targets) counts against
+  that stack, with the same 25 %. The deepest path is measured over the
+  firmware's direct calls from the frame each function's prologue sets
+  up (`tools/stack-depth.py`, whose frames equal those of a build with
+  `-Zemit-stack-sizes`); CI checks the start-up, the bus loop, the slot
+  check, card reloads, opening a CD and the eject paths of both builds
+  against these budgets and fails the build on one over its budget.
+  Values of several KiB that a load or a medium change builds (the
+  settings and the discovery's result, the cue sheet parser and the disc
+  being opened, the plan of the targets) live in work areas of the idle
+  buffers (SCF-91) or in their final place and move by reference, so no
+  frame holds them. Code that runs at start-up, between
   commands or on error paths runs from flash where SRAM is short: the
   start-up, the slot check, card reloads, conversions, ROM drive
   programming, the flash driver's erase and write wrappers, the web
