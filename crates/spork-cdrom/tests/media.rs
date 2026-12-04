@@ -337,7 +337,8 @@ fn cdr_69_cdr_70_cd_pages() {
         ]
     );
     assert_eq!(page_of(&mut t, 2, 0x0E), current);
-    assert_eq!(page_of(&mut t, 3, 0x0E), current);
+    // No saved pages (TGT-135).
+    assert_eq!(check(&mut t, &[0x1A, 0x08, 0xCE, 0, 0xFF, 0]).1, 0x39);
 
     let mut c = config();
     c.audio = false;

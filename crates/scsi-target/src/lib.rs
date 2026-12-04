@@ -65,8 +65,9 @@ pub mod mode;
 mod phy;
 mod unit;
 
-pub use engine::{Activity, HostMode, SyncLimits, Target, TargetConfig};
+pub use engine::{Activity, CoreQuirks, HostMode, SyncLimits, Target, TargetConfig};
 pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, selection_delay_us,
+    selection_valid,
 };
 pub use unit::{CommandError, Context, DataPhase, LogicalUnit, SENSE_DATA_MAX};

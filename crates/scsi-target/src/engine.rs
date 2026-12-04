@@ -48,10 +48,70 @@ pub struct TargetConfig {
     pub delays: BusDelays,
 }
 
+/// Quirks of the target core (`quirks.md`); each one off is the standard
+/// behaviour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub struct CoreQuirks {
+    /// QRK-302: reset unit attentions carry `29/01`, `29/02`, `29/03`.
+    pub reset_ascq: bool,
+    /// QRK-203: SCSI-1 mode INQUIRY reports SCSI-2 version and features.
+    pub inquiry_scsi2_features: bool,
+    /// QRK-401: MODE SELECT accepts and ignores what it cannot change.
+    pub lenient_mode_select: bool,
+    /// QRK-402: MODE SENSE PC = 2 and 3 return the current values.
+    pub mode_saved_current: bool,
+    /// QRK-801: a first CDB byte 1Fh is the ICD prefix.
+    pub icd_prefix: bool,
+}
+
 /// How a MESSAGE OUT phase ended.
 enum Flow {
     Continue,
     BusFree,
+}
+
+/// A message the target sent in MESSAGE IN, kept so that MESSAGE PARITY
+/// ERROR can have it sent again (TGT-51).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Sent {
+    /// An SDTR reply with the agreement it stands for (TGT-40).
+    Sdtr(u8, u8),
+    /// A WDTR reply with the width it stands for (TGT-44a).
+    Wdtr(u8),
+    /// Any other single-byte message.
+    Byte(u8),
+}
+
+impl Sent {
+    fn bytes(self, out: &mut [u8; 5]) -> &[u8] {
+        match self {
+            Sent::Sdtr(p, o) => {
+                *out = message::sdtr(p, o);
+                &out[..5]
+            }
+            Sent::Wdtr(w) => {
+                out[..4].copy_from_slice(&message::wdtr(w));
+                &out[..4]
+            }
+            Sent::Byte(b) => {
+                out[0] = b;
+                &out[..1]
+            }
+        }
+    }
+}
+
+/// Retransmissions of an SDTR or WDTR reply after MESSAGE PARITY ERROR
+/// (TGT-40, TGT-44a).
+const NEGOTIATION_RETRIES: u8 = 2;
+
+/// Synchronous and wide agreement with one initiator (TGT-42).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Agreement {
+    period: u8,
+    offset: u8,
+    width: u8,
 }
 
 /// A reservation of the target (TGT-92).
@@ -92,11 +152,15 @@ pub struct Target<L> {
     /// Page sent by each initiator's last SEND DIAGNOSTIC with SelfTest
     /// clear: page code and up to the translate page's length (TGT-106).
     diagnostic: [Option<[u8; TRANSLATE_LEN]>; SLOTS],
-    period: u8,
-    offset: u8,
-    width: u8,
-    /// The last MESSAGE IN was an SDTR reply not yet accepted (TGT-40).
-    sdtr_reply_pending: bool,
+    /// Transfer agreement per initiator slot (TGT-42).
+    agreements: [Agreement; SLOTS],
+    /// The message the target sent last in the current MESSAGE IN, until
+    /// the initiator accepts it (TGT-51).
+    last_in: Option<Sent>,
+    /// Retransmissions of the pending SDTR or WDTR reply (TGT-40).
+    retries: u8,
+    /// INITIATOR DETECTED ERROR arrived for the current command (TGT-51a).
+    initiator_error: bool,
     /// The initiator slot whose SDTR or WDTR set the transfer mode
     /// (OQ-WEB-10); `None` before any negotiation.
     agreed_by: Option<u8>,
@@ -108,8 +172,9 @@ pub struct Target<L> {
     /// as 254 (TGT-99, TGT-123).
     vms: bool,
     /// AS/400 quirk: queue tag messages are accepted and the tag discarded
-    /// (TGT-55).
+    /// (TGT-55), and reset unit attentions are `29/01` (TGT-155).
     as400: bool,
+    quirks: CoreQuirks,
 }
 
 impl<L: LogicalUnit> Target<L> {
@@ -118,19 +183,51 @@ impl<L: LogicalUnit> Target<L> {
             config,
             unit,
             sense: [None; SLOTS],
-            unit_attention: [Some(asc::POWER_ON_OCCURRED); SLOTS],
+            unit_attention: [Some(asc::POWER_ON_RESET_OR_BUS_DEVICE_RESET); SLOTS],
             reservation: None,
             diagnostic: [None; SLOTS],
-            period: 0,
-            offset: 0,
-            width: 0,
-            sdtr_reply_pending: false,
+            agreements: [Agreement::default(); SLOTS],
+            last_in: None,
+            retries: 0,
+            initiator_error: false,
             agreed_by: None,
             connection: UNIDENTIFIED as u8,
             activity: Activity::default(),
             mode: HostMode::Scsi1,
             vms: false,
             as400: false,
+            quirks: CoreQuirks::default(),
+        }
+    }
+
+    /// Sets the core quirks (`quirks.md`). Called after [`Target::new`],
+    /// before the first selection: the power-on unit attention follows
+    /// `reset_ascq`.
+    pub fn set_quirks(&mut self, quirks: CoreQuirks) {
+        self.quirks = quirks;
+        let power_on = self.reset_asc(asc::POWER_ON_OCCURRED);
+        for ua in self.unit_attention.iter_mut().flatten() {
+            if ua.asc == 0x29 {
+                *ua = power_on;
+            }
+        }
+    }
+
+    /// The core quirks in effect.
+    pub fn quirks(&self) -> CoreQuirks {
+        self.quirks
+    }
+
+    /// The unit attention for a reset whose SPC-2 code is `spc2`: `29/00`
+    /// (TGT-86), the SPC-2 code with `reset-ascq` (QRK-302), `29/01` on
+    /// the AS/400 (TGT-155).
+    fn reset_asc(&self, spc2: Asc) -> Asc {
+        if self.as400 {
+            asc::POWER_ON_OCCURRED
+        } else if self.quirks.reset_ascq {
+            spc2
+        } else {
+            asc::POWER_ON_RESET_OR_BUS_DEVICE_RESET
         }
     }
 
@@ -139,9 +236,10 @@ impl<L: LogicalUnit> Target<L> {
         self.vms = on;
     }
 
-    /// Turns the AS/400 quirk on or off (TGT-55).
+    /// Turns the AS/400 quirk on or off (TGT-55, TGT-155).
     pub fn set_as400_quirk(&mut self, on: bool) {
         self.as400 = on;
+        self.set_quirks(self.quirks);
     }
 
     pub fn id(&self) -> u8 {
@@ -161,9 +259,19 @@ impl<L: LogicalUnit> Target<L> {
         &mut self.unit
     }
 
-    /// Agreed synchronous period, offset and width exponent.
+    /// Synchronous period, offset and width exponent agreed with the
+    /// initiator that negotiated last ([`Target::agreed_by`]).
     pub fn transfer_mode(&self) -> (u8, u8, u8) {
-        (self.period, self.offset, self.width)
+        let a = self
+            .agreed_by
+            .map_or(Agreement::default(), |s| self.agreements[usize::from(s)]);
+        (a.period, a.offset, a.width)
+    }
+
+    /// The agreement with initiator `initiator` (`None`: unidentified).
+    pub fn transfer_mode_with(&self, initiator: Option<u8>) -> (u8, u8, u8) {
+        let a = self.agreements[slot_of(initiator)];
+        (a.period, a.offset, a.width)
     }
 
     /// The initiator that negotiated the transfer mode: its ID, or 16 for
@@ -180,7 +288,7 @@ impl<L: LogicalUnit> Target<L> {
 
     /// RST was asserted on the bus (TGT-32, TGT-86).
     pub fn bus_reset(&mut self) {
-        self.hard_reset(asc::SCSI_BUS_RESET_OCCURRED);
+        self.hard_reset(self.reset_asc(asc::SCSI_BUS_RESET_OCCURRED));
     }
 
     /// Queues a unit attention for every initiator, e.g. a medium change.
@@ -196,10 +304,8 @@ impl<L: LogicalUnit> Target<L> {
         }
         self.sense = [None; SLOTS];
         self.reservation = None;
-        self.period = 0;
-        self.offset = 0;
-        self.width = 0;
-        self.sdtr_reply_pending = false;
+        self.agreements = [Agreement::default(); SLOTS];
+        self.last_in = None;
         self.agreed_by = None;
         self.unit.reset();
         self.unit.device_reset();
@@ -210,7 +316,9 @@ impl<L: LogicalUnit> Target<L> {
     /// [`BusError::Reset`] this target has already been reset and the caller
     /// resets the other targets (TGT-32).
     pub async fn run<P: TargetPhy>(&mut self, phy: &mut P, sel: Selection) -> Result<(), BusError> {
-        phy.set_transfer_mode(self.period, self.offset, self.width);
+        let a = self.agreements[slot_of(sel.initiator)];
+        phy.set_transfer_mode(a.period, a.offset, a.width);
+        self.last_in = None;
         let result = self.connected(phy, sel).await;
         match result {
             Err(BusError::Reset) => self.bus_reset(),
@@ -224,9 +332,7 @@ impl<L: LogicalUnit> Target<L> {
         phy: &mut P,
         sel: Selection,
     ) -> Result<(), BusError> {
-        let slot = sel
-            .initiator
-            .map_or(UNIDENTIFIED, |i| usize::from(i & 0x0F));
+        let slot = slot_of(sel.initiator);
         self.connection = slot as u8;
         if slot != UNIDENTIFIED {
             self.activity.initiators |= 1 << slot;
@@ -237,6 +343,11 @@ impl<L: LogicalUnit> Target<L> {
             HostMode::Scsi1
         };
         phy.set_delays(BusDelays::for_host(self.config.delays, self.mode));
+        // TGT-18: under `no-unit-attention` a selection without ATN drops
+        // the pending unit attention.
+        if !sel.atn && !self.config.report_unit_attention {
+            self.unit_attention[slot] = None;
+        }
         let mut lun = None;
         if sel.atn {
             if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
@@ -247,6 +358,11 @@ impl<L: LogicalUnit> Target<L> {
         loop {
             let mut buf = [0u8; 16];
             phy.receive(Phase::Command, &mut buf[..1]).await?;
+            // TGT-63: the ICD prefix is discarded and the CDB follows.
+            if buf[0] == ICD_PREFIX && self.quirks.icd_prefix {
+                phy.receive(Phase::Command, &mut buf[..1]).await?;
+            }
+            self.initiator_error = false;
             let len = standard_length(buf[0])
                 .or_else(|| self.unit.vendor_cdb_length(buf[0]))
                 .unwrap_or(6)
@@ -267,6 +383,17 @@ impl<L: LogicalUnit> Target<L> {
             let lun = lun.unwrap_or_else(|| cdb.cdb_lun());
             let result = self.dispatch(phy, slot, lun, &cdb).await;
 
+            // TGT-51a: INITIATOR DETECTED ERROR during the command.
+            if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
+                return Ok(());
+            }
+            let result = match result {
+                Ok(()) if self.initiator_error => Err(CommandError::Check(Sense::new(
+                    SenseKey::AbortedCommand,
+                    asc::INITIATOR_DETECTED_ERROR_MESSAGE_RECEIVED,
+                ))),
+                r => r,
+            };
             let linked = cdb.link() && result.is_ok();
             let status = match result {
                 Ok(()) if linked => Status::Intermediate,
@@ -310,9 +437,6 @@ impl<L: LogicalUnit> Target<L> {
                     self.config.id, self.sense[slot]
                 );
             }
-            if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
-                return Ok(());
-            }
             phy.send(Phase::Status, &[status.code()]).await?;
 
             let complete = match (linked, cdb.flag()) {
@@ -323,11 +447,26 @@ impl<L: LogicalUnit> Target<L> {
             if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
                 return Ok(());
             }
-            phy.send(Phase::MessageIn, &[complete]).await?;
+            self.send_message(phy, Sent::Byte(complete)).await?;
+            // TGT-59: ATN at the ACK of COMMAND COMPLETE asks for MESSAGE
+            // OUT before bus free; MESSAGE PARITY ERROR there sends it again.
+            if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
+                return Ok(());
+            }
+            self.last_in = None;
             if !linked {
                 return Ok(());
             }
         }
+    }
+
+    /// Sends a message in MESSAGE IN and keeps it for a retransmission
+    /// (TGT-51).
+    async fn send_message<P: TargetPhy>(&mut self, phy: &mut P, m: Sent) -> Result<(), BusError> {
+        let mut b = [0u8; 5];
+        phy.send(Phase::MessageIn, m.bytes(&mut b)).await?;
+        self.last_in = Some(m);
+        Ok(())
     }
 
     async fn message_out_if_atn<P: TargetPhy>(
@@ -361,9 +500,37 @@ impl<L: LogicalUnit> Target<L> {
                 }
             };
             let bytes = &m[..len];
-            let sdtr_reply_was_pending = core::mem::take(&mut self.sdtr_reply_pending);
+            // The message the target sent just before this one, if any.
+            let previous = self.last_in.take();
 
             match Message::parse(bytes) {
+                Message::Simple(code::MESSAGE_PARITY_ERROR) => match previous {
+                    // TGT-40, TGT-44a: a garbled SDTR or WDTR reply drops
+                    // the agreement until a retransmission is accepted.
+                    Some(Sent::Sdtr(p, o)) => {
+                        self.set_sync(0, 0, phy);
+                        if self.retries < NEGOTIATION_RETRIES {
+                            self.retries += 1;
+                            self.send_message(phy, Sent::Sdtr(p, o)).await?;
+                            self.set_sync(p, o, phy);
+                        } else {
+                            self.retries = 0;
+                        }
+                    }
+                    Some(Sent::Wdtr(w)) => {
+                        self.set_width(0, phy);
+                        if self.retries < NEGOTIATION_RETRIES {
+                            self.retries += 1;
+                            self.send_message(phy, Sent::Wdtr(w)).await?;
+                            self.set_width(w, phy);
+                        } else {
+                            self.retries = 0;
+                        }
+                    }
+                    Some(m) => self.send_message(phy, m).await?,
+                    // SCSI-2 6.6.13: out of context, a catastrophic error.
+                    None => return Ok(Flow::BusFree),
+                },
                 Message::Identify {
                     target_routine,
                     lun: l,
@@ -379,19 +546,27 @@ impl<L: LogicalUnit> Target<L> {
                     return Ok(Flow::BusFree);
                 }
                 Message::Simple(code::BUS_DEVICE_RESET) => {
-                    self.hard_reset(asc::BUS_DEVICE_RESET_FUNCTION_OCCURRED);
+                    let reason = self.reset_asc(asc::BUS_DEVICE_RESET_FUNCTION_OCCURRED);
+                    self.hard_reset(reason);
                     return Ok(Flow::BusFree);
                 }
-                Message::Simple(code::COMMAND_COMPLETE | code::RELEASE_RECOVERY) => {
-                    return Ok(Flow::BusFree);
+                Message::Simple(code::RELEASE_RECOVERY) => return Ok(Flow::BusFree),
+                Message::Simple(code::INITIATOR_DETECTED_ERROR) => {
+                    self.initiator_error = true;
                 }
-                Message::Simple(
-                    code::NO_OPERATION | code::INITIATOR_DETECTED_ERROR | code::INITIATE_RECOVERY,
-                ) => {}
+                Message::Simple(code::NO_OPERATION | code::INITIATE_RECOVERY) => {}
                 Message::Simple(code::MESSAGE_REJECT) => {
-                    if sdtr_reply_was_pending {
-                        self.set_sync(0, 0, phy);
-                        self.agreed_by = Some(self.connection);
+                    self.retries = 0;
+                    match previous {
+                        Some(Sent::Sdtr(..)) => {
+                            self.set_sync(0, 0, phy);
+                            self.agreed_by = Some(self.connection);
+                        }
+                        Some(Sent::Wdtr(_)) => {
+                            self.set_width(0, phy);
+                            self.agreed_by = Some(self.connection);
+                        }
+                        _ => {}
                     }
                 }
                 Message::SynchronousDataTransferRequest { period, offset } => {
@@ -402,30 +577,33 @@ impl<L: LogicalUnit> Target<L> {
                     );
                     self.set_sync(p, o, phy);
                     self.agreed_by = Some(self.connection);
-                    phy.send(Phase::MessageIn, &message::sdtr(p, o)).await?;
-                    self.sdtr_reply_pending = true;
+                    self.retries = 0;
+                    self.send_message(phy, Sent::Sdtr(p, o)).await?;
                 }
                 Message::WideDataTransferRequest { width_exponent } => {
                     let max = self.config.sync.map_or(0, |s| s.max_width_exponent);
-                    self.width = width_exponent.min(max);
+                    let w = width_exponent.min(max);
                     self.set_sync(0, 0, phy);
+                    self.set_width(w, phy);
                     self.agreed_by = Some(self.connection);
-                    phy.send(Phase::MessageIn, &message::wdtr(self.width))
-                        .await?;
+                    self.retries = 0;
+                    self.send_message(phy, Sent::Wdtr(w)).await?;
                 }
-                Message::IgnoreWideResidue(_) => {}
                 Message::QueueTag { .. } if self.as400 => {}
                 _ => self.reject(phy).await?,
             }
 
             if !phy.atn() {
+                // ATN released: the initiator accepted the last message.
+                self.last_in = None;
                 return Ok(Flow::Continue);
             }
         }
     }
 
     async fn reject<P: TargetPhy>(&mut self, phy: &mut P) -> Result<(), BusError> {
-        phy.send(Phase::MessageIn, &[code::MESSAGE_REJECT]).await
+        self.send_message(phy, Sent::Byte(code::MESSAGE_REJECT))
+            .await
     }
 
     /// SDTR reply values (TGT-36, TGT-37).
@@ -439,9 +617,16 @@ impl<L: LogicalUnit> Target<L> {
     }
 
     fn set_sync<P: TargetPhy>(&mut self, period: u8, offset: u8, phy: &mut P) {
-        self.period = period;
-        self.offset = offset;
-        phy.set_transfer_mode(period, offset, self.width);
+        let a = &mut self.agreements[usize::from(self.connection)];
+        a.period = period;
+        a.offset = offset;
+        phy.set_transfer_mode(a.period, a.offset, a.width);
+    }
+
+    fn set_width<P: TargetPhy>(&mut self, width: u8, phy: &mut P) {
+        let a = &mut self.agreements[usize::from(self.connection)];
+        a.width = width;
+        phy.set_transfer_mode(a.period, a.offset, a.width);
     }
 
     /// Dispatch order of TGT-73 for the rules implemented so far.
@@ -468,13 +653,15 @@ impl<L: LogicalUnit> Target<L> {
             opcode::REPORT_LUNS => return report_luns(phy, cdb).await,
             _ => {}
         }
+        // TGT-73 step 8: an unsupported LUN, before the unit attention of
+        // LUN 0.
+        if lun != 0 {
+            return Err(illegal(asc::LOGICAL_UNIT_NOT_SUPPORTED));
+        }
         if self.config.report_unit_attention {
             if let Some(a) = self.unit_attention[slot].take() {
                 return Err(Sense::new(SenseKey::UnitAttention, a).into());
             }
-        }
-        if lun != 0 && op < 0xD0 {
-            return Err(illegal(asc::LOGICAL_UNIT_NOT_SUPPORTED));
         }
         // TGT-73 steps 10 and 11.
         match op {
@@ -482,7 +669,9 @@ impl<L: LogicalUnit> Target<L> {
             opcode::RELEASE_6 => return self.release(slot, cdb),
             _ => {}
         }
-        if self.reservation.is_some_and(|r| r.holder != slot) {
+        let allow_removal =
+            op == opcode::PREVENT_ALLOW_MEDIUM_REMOVAL && cdb.field(4, 1) & 0x01 == 0;
+        if self.reservation.is_some_and(|r| r.holder != slot) && !allow_removal {
             return Err(CommandError::Status(Status::ReservationConflict));
         }
         let ctx = Context {
@@ -512,7 +701,7 @@ impl<L: LogicalUnit> Target<L> {
                     return self.mode_sense(phy, &ctx, &params, cdb).await;
                 }
                 opcode::MODE_SELECT_6 | opcode::MODE_SELECT_10 => {
-                    return self.mode_select(phy, &params, cdb).await;
+                    return self.mode_select(phy, &ctx, &params, cdb).await;
                 }
                 _ => {}
             }
@@ -543,18 +732,17 @@ impl<L: LogicalUnit> Target<L> {
         Ok(())
     }
 
-    /// RELEASE(6) (TGT-93).
+    /// RELEASE(6) (TGT-93): always GOOD; it clears only a reservation
+    /// the requester may release.
     fn release(&mut self, slot: usize, cdb: &Cdb<'_>) -> Result<(), CommandError> {
         let (third_party, id) = reservation_fields(cdb)?;
-        match self.reservation {
-            Some(r) if !may_release(r, slot, third_party, id) => {
-                Err(CommandError::Status(Status::ReservationConflict))
-            }
-            _ => {
-                self.reservation = None;
-                Ok(())
-            }
+        if self
+            .reservation
+            .is_some_and(|r| may_release(r, slot, third_party, id))
+        {
+            self.reservation = None;
         }
+        Ok(())
     }
 
     /// SEND DIAGNOSTIC (TGT-105, TGT-106).
@@ -580,7 +768,23 @@ impl<L: LogicalUnit> Target<L> {
             phy.receive(Phase::DataOut, &mut rest[..n]).await?;
             len -= n;
         }
-        self.diagnostic[slot] = (head > 0).then_some(page);
+        if head == 0 {
+            return Ok(());
+        }
+        // TGT-105: the page is validated here; RECEIVE DIAGNOSTIC RESULTS
+        // reports a valid one.
+        match page[0] {
+            0x00 => {}
+            diag::TRANSLATE_ADDRESS => {
+                let params = self
+                    .unit
+                    .mode_parameters()
+                    .ok_or_else(|| illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST))?;
+                diag::translate(&page, &params)?;
+            }
+            _ => return Err(illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST)),
+        }
+        self.diagnostic[slot] = Some(page);
         Ok(())
     }
 
@@ -601,15 +805,14 @@ impl<L: LogicalUnit> Target<L> {
                 out[..6].copy_from_slice(&diag::SUPPORTED_PAGES);
                 6
             }
-            Some(page) if page[0] == diag::TRANSLATE_ADDRESS => {
+            Some(page) => {
                 let params = self
                     .unit
                     .mode_parameters()
-                    .ok_or_else(|| illegal(asc::INVALID_FIELD_IN_CDB))?;
+                    .ok_or_else(|| illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST))?;
                 out = diag::translate(&page, &params)?;
                 TRANSLATE_LEN
             }
-            Some(_) => return Err(illegal(asc::INVALID_FIELD_IN_CDB)),
         };
         let n = len.min(cdb.field(3, 2) as usize);
         if n > 0 {
@@ -638,6 +841,19 @@ impl<L: LogicalUnit> Target<L> {
         };
         let mut buf = [0u8; 255];
         let n = self.unit.inquiry_for(self.mode).encode(&mut buf[..alloc]);
+        if n > 7 {
+            // TGT-97: Sync only for an ID that offers synchronous
+            // transfer; SCSI-1 mode reports version 1 and no features.
+            if self.config.sync.is_none() {
+                buf[7] &= !SYNC_BIT;
+            }
+            if self.mode == HostMode::Scsi1 && !self.quirks.inquiry_scsi2_features {
+                buf[7] = 0;
+            }
+        }
+        if n > 2 && self.mode == HostMode::Scsi1 && !self.quirks.inquiry_scsi2_features {
+            buf[2] = buf[2].min(1);
+        }
         if n > 0 {
             if lun != 0 {
                 buf[0] = UNSUPPORTED_LUN;
@@ -656,7 +872,22 @@ impl<L: LogicalUnit> Target<L> {
         params: &ModeParameters,
         cdb: &Cdb<'_>,
     ) -> Result<(), CommandError> {
-        let req = SenseRequest::parse(cdb)?;
+        let mut req = SenseRequest::parse(cdb)?;
+        // TGT-135: no saved pages; default values are the power-on ones.
+        // `mode-saved-current` (QRK-402) reports the current values.
+        if req.pc >= 2 && self.quirks.mode_saved_current {
+            req.pc = 0;
+        }
+        if req.pc == 3 {
+            return Err(illegal(asc::SAVING_PARAMETERS_NOT_SUPPORTED));
+        }
+        let defaults;
+        let params = if req.pc == 2 {
+            defaults = self.unit.default_mode_parameters().unwrap_or(*params);
+            &defaults
+        } else {
+            params
+        };
         let mut buf = [0u8; mode::SENSE_BUFFER];
         let unit = &self.unit;
         let n = mode::mode_sense(
@@ -678,10 +909,16 @@ impl<L: LogicalUnit> Target<L> {
     async fn mode_select<P: TargetPhy>(
         &mut self,
         phy: &mut P,
+        ctx: &Context,
         params: &ModeParameters,
         cdb: &Cdb<'_>,
     ) -> Result<(), CommandError> {
         let req = SelectRequest::parse(cdb);
+        let lenient = self.quirks.lenient_mode_select;
+        // TGT-140: no saved pages.
+        if cdb.field(1, 1) & 0x01 != 0 && !lenient {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
         if req.length == 0 {
             return Ok(());
         }
@@ -700,8 +937,37 @@ impl<L: LogicalUnit> Target<L> {
         let select = mode::mode_select(req.ten, req.pf, list, params.variable_blocks, |page| {
             unit.check_mode_page(page)
         })?;
+        let (mode, ua) = (self.mode, self.config.report_unit_attention);
+        let report = |code: u8, pc: u8, out: &mut [u8]| {
+            mode::page(code, pc, params, mode, ua, out, |c, o| {
+                unit.mode_page_for(ctx, c, pc, o)
+            })
+        };
+        // TGT-143: every page against what MODE SENSE reports.
+        if !lenient {
+            for page in select.pages() {
+                mode::check_page_against(page, |pc, out| report(page[0] & 0x3F, pc, out))?;
+            }
+        }
         self.unit.check_mode_select(&select)?;
+        // TGT-87a: changed shared parameters are news for the other
+        // initiators.
+        let changed = select.block_size.is_some_and(|b| b != params.block_size)
+            || select.density.is_some_and(|d| d != params.density)
+            || params.variable_blocks
+                && (select.device_specific ^ params.device_specific) & 0x70 != 0
+            || select
+                .pages()
+                .any(|page| mode::page_changes(page, |out| report(page[0] & 0x3F, 0, out)));
         self.unit.apply_mode_select(&select);
+        if changed {
+            let me = usize::from(self.connection);
+            for (slot, ua) in self.unit_attention.iter_mut().enumerate() {
+                if slot != me && ua.is_none() {
+                    *ua = Some(asc::MODE_PARAMETERS_CHANGED);
+                }
+            }
+        }
         Ok(())
     }
 
@@ -713,12 +979,11 @@ impl<L: LogicalUnit> Target<L> {
         lun: u8,
         cdb: &Cdb<'_>,
     ) -> Result<(), CommandError> {
-        let sense = match self.sense[slot].take() {
-            Some(s) => s,
-            None if lun != 0 => {
-                Sense::new(SenseKey::IllegalRequest, asc::LOGICAL_UNIT_NOT_SUPPORTED)
-            }
-            None => Sense::NO_SENSE,
+        // TGT-79: an unsupported LUN leaves LUN 0's sense data alone.
+        let sense = if lun != 0 {
+            Sense::new(SenseKey::IllegalRequest, asc::LOGICAL_UNIT_NOT_SUPPORTED)
+        } else {
+            self.sense[slot].take().unwrap_or(Sense::NO_SENSE)
         };
         // Allocation length 0: 4 bytes in SCSI-1 mode (X3.131-1986 7.1.2),
         // nothing in SCSI-2 mode (TGT-78).
@@ -748,6 +1013,17 @@ impl<L: LogicalUnit> Target<L> {
 
 fn illegal(a: Asc) -> CommandError {
     Sense::new(SenseKey::IllegalRequest, a).into()
+}
+
+/// The Atari ICD extended-command prefix (TGT-63).
+const ICD_PREFIX: u8 = 0x1F;
+
+/// Sync bit of INQUIRY byte 7.
+const SYNC_BIT: u8 = 0x10;
+
+/// The slot of an initiator ID; selections without one share a slot.
+fn slot_of(initiator: Option<u8>) -> usize {
+    initiator.map_or(UNIDENTIFIED, |i| usize::from(i & 0x0F))
 }
 
 /// 3rdPty and the third-party device ID of RESERVE/RELEASE(6); the extent

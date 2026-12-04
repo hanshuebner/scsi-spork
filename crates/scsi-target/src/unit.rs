@@ -113,6 +113,16 @@ pub trait LogicalUnit {
         None
     }
 
+    /// The mode parameters at power-on, before any MODE SELECT, for
+    /// MODE SENSE with PC = 2 (default values, TGT-135). The default
+    /// reports the current values; units whose MODE SELECT changes
+    /// [`mode_parameters`] override it.
+    ///
+    /// [`mode_parameters`]: LogicalUnit::mode_parameters
+    fn default_mode_parameters(&self) -> Option<ModeParameters> {
+        self.mode_parameters()
+    }
+
     /// Writes the current values of the device-specific page `code`
     /// (05h floppy, 2Fh Zip, 0Dh/0Eh/2Ah optical, 10h tape) into `out`
     /// and returns its length including the 2-byte header, or 0 when the

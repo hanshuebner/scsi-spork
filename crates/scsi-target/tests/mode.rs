@@ -4,10 +4,11 @@
 use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Cdb, Sense, SenseKey, message};
-use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select};
+use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select, select_from};
 use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters, ModeSelect};
 use scsi_target::{
-    BusDelays, CommandError, Context, DataPhase, LogicalUnit, Phase, Target, TargetConfig,
+    BusDelays, CommandError, Context, CoreQuirks, DataPhase, LogicalUnit, Phase, Target,
+    TargetConfig,
 };
 
 struct Unit {
@@ -299,14 +300,41 @@ fn tgt_135_dsk_90_changeable_values() {
 }
 
 #[test]
-fn tgt_135_default_and_saved_values_are_current() {
+fn tgt_135_qrk_402_default_and_saved_values() {
+    // Standard: PC = 2 returns the default values, PC = 3 fails with
+    // SAVING PARAMETERS NOT SUPPORTED.
+    let mut t = target(unit());
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0x81, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[4..7], &[0x01, 0x0A, 0x26]);
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, 0xC1, 0, 255, 0]));
+    assert_eq!(ini.status(), [0x02]);
+    assert!(ini.data_in().is_empty());
+    assert_eq!(sense_of(&mut t), (0x05, 0x39, 0x00));
+    // Quirk: both report the current values.
+    let mut t = target(unit());
+    t.set_quirks(CoreQuirks {
+        mode_saved_current: true,
+        ..CoreQuirks::default()
+    });
     for pc in [0x80, 0xC0] {
-        let ini = select(
-            &mut target(unit()),
-            scsi2().command(&[0x1A, 0x08, pc | 0x01, 0, 255, 0]),
-        );
+        let ini = select(&mut t, scsi2().command(&[0x1A, 0x08, pc | 0x01, 0, 255, 0]));
         assert_eq!(&ini.data_in()[4..7], &[0x01, 0x0A, 0x26]);
     }
+}
+
+/// The unit's default values (PC = 2) are its power-on values.
+#[test]
+fn tgt_135_default_values_are_power_on_values() {
+    let mut t = target(unit());
+    let ini = select(
+        &mut t,
+        mode_select6(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    // The test unit keeps no power-on values of its own, so the framework
+    // reports the current block size for PC = 2.
+    let ini = select(&mut t, scsi2().command(&[0x1A, 0, 0x81, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[9..12], &[0, 0x04, 0x00]);
 }
 
 #[test]
@@ -486,11 +514,20 @@ fn tgt_140_dsk_93_length_errors() {
     }
 }
 
+/// Page 03h with the current values from MODE SENSE and the bytes per
+/// sector set.
+fn current_page3(t: &mut Target<Unit>, bytes_per_sector: u16) -> Vec<u8> {
+    let ini = select(t, scsi2().command(&[0x1A, 0x08, 0x03, 0, 255, 0]));
+    let mut p = ini.data_in()[4..].to_vec();
+    p[12..14].copy_from_slice(&bytes_per_sector.to_be_bytes());
+    p
+}
+
 #[test]
 fn tgt_143_dsk_95_page_03_sets_block_size() {
     let mut t = target(unit());
     let mut list = vec![0u8, 0, 0, 0];
-    list.extend(page3(256, 0x16));
+    list.extend(current_page3(&mut t, 256));
     let ini = select(&mut t, mode_select6(&list));
     assert_eq!(ini.status(), [0x00]);
     assert_eq!(t.unit().block_size, 256);
@@ -551,13 +588,92 @@ fn tgt_139_unit_check_rejects_whole_list() {
 }
 
 #[test]
-fn tgt_143_page_00_ends_parsing_and_others_are_ignored() {
+fn tgt_143_qrk_401_page_length_unsupported_page_and_fixed_fields() {
+    let lenient = CoreQuirks {
+        lenient_mode_select: true,
+        ..CoreQuirks::default()
+    };
+    // Page 08h with a length the target does not report, page 00h ends
+    // parsing.
+    let mut short = vec![0u8, 0, 0, 0, 0x08, 0x02, 0x01, 0x00];
+    short.extend([0x00, 0xFF, 0x12]);
+    // Page 31h, which the target does not report.
+    let unsupported = vec![0u8, 0, 0, 0, 0x31, 0x02, 0, 0];
+    // Page 08h with its reported length and a field that is not
+    // changeable.
+    let mut fixed = vec![0u8, 0, 0, 0, 0x08, 0x0A];
+    fixed.extend([0x05, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    for list in [short, unsupported, fixed] {
+        let mut t = target(unit());
+        let ini = select(&mut t, mode_select6(&list));
+        assert_eq!(ini.status(), [0x02], "{list:02X?}");
+        assert_eq!(t.unit().applied, 0);
+        assert_eq!(sense_of(&mut t), (0x05, 0x26, 0x00));
+        // The quirk accepts and ignores them.
+        let mut t = target(unit());
+        t.set_quirks(lenient);
+        let ini = select(&mut t, mode_select6(&list));
+        assert_eq!(ini.status(), [0x00], "{list:02X?}");
+        assert_eq!(t.unit().applied, 1);
+    }
+    // Page 08h unchanged passes; PS (bit 7) is not compared.
     let mut t = target(unit());
-    let mut list = vec![0u8, 0, 0, 0, 0x08, 0x02, 0x01, 0x00];
-    list.extend([0x00, 0xFF, 0x12]);
-    let ini = select(&mut t, mode_select6(&list));
+    let list = [0u8, 0, 0, 0, 0x88, 0x0A, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    assert_eq!(select(&mut t, mode_select6(&list)).status(), [0x00]);
+}
+
+#[test]
+fn tgt_140_qrk_401_save_pages_rejected() {
+    let list = [0u8, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00];
+    let mut t = target(unit());
+    let ini = select(
+        &mut t,
+        scsi2()
+            .command(&[0x15, 0x11, 0, 0, list.len() as u8, 0])
+            .data(&list),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(t.unit().block_size, 512);
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00));
+    let mut t = target(unit());
+    t.set_quirks(CoreQuirks {
+        lenient_mode_select: true,
+        ..CoreQuirks::default()
+    });
+    let ini = select(
+        &mut t,
+        scsi2()
+            .command(&[0x15, 0x11, 0, 0, list.len() as u8, 0])
+            .data(&list),
+    );
     assert_eq!(ini.status(), [0x00]);
-    assert_eq!(t.unit().applied, 1);
+    assert_eq!(t.unit().block_size, 1024);
+}
+
+#[test]
+fn tgt_87a_mode_select_change_posts_unit_attention_to_other_initiators() {
+    let mut t = target_with(unit(), true);
+    // Clear the power-on unit attention of initiators 6 and 7.
+    for id in [6, 7] {
+        select_from(&mut t, id, scsi2().command(&[0, 0, 0, 0, 0, 0]));
+    }
+    // An unchanged round trip posts nothing.
+    assert_eq!(mode_round_trip(&mut t, scsi2, false, true, 0x3F), (0, 0, 0));
+    let ini = select_from(&mut t, 6, scsi2().command(&[0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), [0x00]);
+    // A new block size does, for the other initiator only.
+    let ini = select(
+        &mut t,
+        mode_select6(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(&mut t, scsi2().command(&[0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select_from(&mut t, 6, scsi2().command(&[0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select_from(&mut t, 6, scsi2().command(&[0x03, 0, 0, 0, 18, 0]));
+    let s = ini.data_in();
+    assert_eq!((s[2] & 0x0F, s[12], s[13]), (0x06, 0x2A, 0x01));
 }
 
 #[test]
@@ -668,5 +784,4 @@ fn tgt_135_device_page_reports_its_own_page_controls() {
     assert_eq!(page(&mut t, 0), [0x05, 0x02, 0xAB, 0xCD]);
     assert_eq!(page(&mut t, 1), [0x05, 0x02, 0xFF, 0x00]);
     assert_eq!(page(&mut t, 2), [0x05, 0x02, 0x11, 0x22]);
-    assert_eq!(page(&mut t, 3), [0x05, 0x02, 0x11, 0x22]);
 }

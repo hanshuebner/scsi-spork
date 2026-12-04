@@ -6,13 +6,13 @@ use core::cell::RefCell;
 use embassy_rp::Peri;
 use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1, PWM_SLICE5};
 use embassy_rp::pio;
-use scsi_target::{BusDelays, Target, TargetConfig};
+use scsi_target::{BusDelays, CoreQuirks, Target, TargetConfig};
 use spork_config::board::{CardLines, CardWifi, RamDisk};
 use spork_config::convert;
 use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
 use spork_config::ini::Ini;
-use spork_config::quirks::Quirk;
+use spork_config::quirks::{Quirk, QuirkSet};
 use spork_config::settings::DevicePreset;
 use spork_config::toml::Document;
 use spork_config::{Board, DeviceType, Diagnostic, Settings};
@@ -62,7 +62,10 @@ pub fn target_config(id: u8, settings: &Settings<'_>) -> TargetConfig {
         // asynchronous: it answers SDTR with offset 0 (TGT-36).
         sync: (settings.max_sync_speed(id) >= 5).then_some(phy::SYNC_LIMITS),
         scsi2: system.enable_scsi2,
-        report_unit_attention: system.enable_unit_attention,
+        // QRK-301 per ID: `quirks` in a device table can drop it.
+        report_unit_attention: !settings.devices[usize::from(id)]
+            .quirks
+            .contains(Quirk::NoUnitAttention),
         delays: BusDelays {
             bus_free: system.bus_free_delay_us,
             phase_change: system.phase_change_delay_us,
@@ -83,11 +86,51 @@ pub struct SdPeripherals {
     ),
 }
 
+/// The quirks of the target core for a device's quirk set (`quirks.md`).
+pub fn core_quirks(q: QuirkSet) -> CoreQuirks {
+    CoreQuirks {
+        reset_ascq: q.contains(Quirk::ResetAscq),
+        inquiry_scsi2_features: q.contains(Quirk::InquiryScsi2Features),
+        lenient_mode_select: q.contains(Quirk::LenientModeSelect),
+        mode_saved_current: q.contains(Quirk::ModeSavedCurrent),
+        icd_prefix: q.contains(Quirk::IcdPrefix),
+    }
+}
+
+/// How the board answers selections, from `[system]` (TGT-12, TGT-13,
+/// TGT-16a).
+#[derive(Clone, Copy, Debug)]
+pub struct BusQuirks {
+    /// `SelectionDelay` in ms; 255 is automatic.
+    pub selection_delay: u8,
+    /// Quirk `scsi1-selection-delay` (QRK-202).
+    pub scsi1_delay: bool,
+    /// Quirk `late-selection` (QRK-201).
+    pub late_selection: bool,
+    /// `EnableParity`: selections with bad parity get no answer.
+    pub parity: bool,
+}
+
+impl BusQuirks {
+    fn of(system: &spork_config::settings::SystemSettings<'_>) -> Self {
+        BusQuirks {
+            selection_delay: system.selection_delay,
+            scsi1_delay: system.quirk_set.contains(Quirk::Scsi1SelectionDelay),
+            late_selection: system.quirk_set.contains(Quirk::LateSelection),
+            parity: system.enable_parity,
+        }
+    }
+}
+
 /// The targets and the IDs they answer, in the same order.
 pub struct Targets {
     pub targets: &'static mut heapless::Vec<Target<Unit>, 8>,
     pub ids: heapless::Vec<u8, 8>,
     pub scsi2: bool,
+    /// Selection handling of the bus.
+    pub bus: BusQuirks,
+    /// Core quirks per ID.
+    core: [CoreQuirks; 16],
     /// IDs with the VMS quirk `inquiry-254` (TGT-99, TGT-123).
     vms: u16,
     /// IDs with the AS/400 quirk (TGT-55).
@@ -111,6 +154,7 @@ impl Targets {
     fn push(&mut self, target: TargetConfig, unit: Unit) {
         let id = target.id;
         let mut target = Target::new(target, unit);
+        target.set_quirks(self.core[usize::from(id & 0x0F)]);
         target.set_vms_quirk(self.vms & 1 << id != 0);
         target.set_as400_quirk(self.as400 & 1 << id != 0);
         if self.targets.push(target).is_ok() {
@@ -340,6 +384,13 @@ pub async fn start(
         },
         ids: heapless::Vec::new(),
         scsi2: true,
+        bus: BusQuirks {
+            selection_delay: 255,
+            scsi1_delay: false,
+            late_selection: false,
+            parity: true,
+        },
+        core: [CoreQuirks::default(); 16],
         vms: 0,
         as400: 0,
         // SAFETY: the one owner of the tape slots.
@@ -464,6 +515,8 @@ enum UnitConfig {
 /// configuration, and the image slot for images on the card.
 struct Plan {
     scsi2: bool,
+    bus: BusQuirks,
+    core: [CoreQuirks; 16],
     /// IDs with the VMS quirk `inquiry-254`.
     vms: u16,
     /// IDs with the AS/400 quirk.
@@ -534,6 +587,8 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         plan(text, ini, config, vol, handle, ready)
     };
     targets.scsi2 = plan.scsi2;
+    targets.bus = plan.bus;
+    targets.core = plan.core;
     targets.vms = plan.vms;
     targets.as400 = plan.as400;
     spork_log::configure(plan.debug.0, plan.debug.1);
@@ -711,8 +766,14 @@ fn plan(
         ids: crate::BOARD.ids,
         wifi: false,
     };
+    let mut core = [CoreQuirks::default(); 16];
+    for (c, d) in core.iter_mut().zip(&settings.devices) {
+        *c = core_quirks(d.quirks);
+    }
     let mut plan = Plan {
         scsi2: system.enable_scsi2,
+        bus: BusQuirks::of(system),
+        core,
         vms,
         as400,
         debug: (system.debug, system.debug_log_mask),

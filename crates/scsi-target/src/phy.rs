@@ -39,9 +39,13 @@ pub struct Selection {
 impl Selection {
     /// Decodes the selection data (bit n asserted = DBn) for the target IDs
     /// in `ids`, in configuration slot order. The first slot whose ID bit is
-    /// set is selected (TGT-4); the highest other set bit is the initiator
-    /// (TGT-16). `None` when no ID of ours is selected.
+    /// set is selected (TGT-4); the other set bit is the initiator
+    /// (TGT-16). `None` when no ID of ours is selected or more than two ID
+    /// bits are set (TGT-16a).
     pub fn decode(data: u16, atn: bool, ids: &[u8]) -> Option<Selection> {
+        if data.count_ones() > 2 {
+            return None;
+        }
         let target = *ids.iter().find(|&&id| id < 16 && data & (1 << id) != 0)?;
         let others = data & !(1 << target);
         let initiator = (others != 0).then(|| 15 - others.leading_zeros() as u8);
@@ -88,16 +92,36 @@ impl BusDelays {
     }
 }
 
+/// Whether a selection of `target` is still valid on the bus as sampled
+/// just before BSY (TGT-12, TGT-16a): SEL asserted, the target's ID bit
+/// asserted, at most two ID bits, and with `check_parity` odd parity.
+/// `levels` holds the line levels of DB0–DB7 in bits 0–7 and DBP in bit 8,
+/// 1 meaning negated (`scsi_core::bus`).
+pub fn selection_valid(sel: bool, levels: u16, target: u8, check_parity: bool) -> bool {
+    let data = scsi_core::bus::byte_of(levels);
+    sel && target < 8
+        && data & (1 << target) != 0
+        && data.count_ones() <= 2
+        && (!check_parity || scsi_core::bus::parity_ok(levels))
+}
+
 /// `SelectionDelay` value that selects the automatic delay (TGT-13).
 pub const SELECTION_DELAY_AUTO: u8 = 255;
 
 /// Time from detecting a selection to asserting BSY (TGT-13), in
 /// microseconds. `last_mode` is the host mode of the previous selection,
-/// `None` after power-on and bus reset.
-pub fn selection_delay_us(setting: u8, last_mode: Option<crate::HostMode>) -> u32 {
+/// `None` after power-on and bus reset. The automatic value is 0, or with
+/// `scsi1_delay` (quirk `scsi1-selection-delay`, QRK-202) 1 ms unless the
+/// last host was a SCSI-2 one.
+pub fn selection_delay_us(
+    setting: u8,
+    last_mode: Option<crate::HostMode>,
+    scsi1_delay: bool,
+) -> u32 {
     match (setting, last_mode) {
         (SELECTION_DELAY_AUTO, Some(crate::HostMode::Scsi2)) => 0,
-        (SELECTION_DELAY_AUTO, _) => 1000,
+        (SELECTION_DELAY_AUTO, _) if scsi1_delay => 1000,
+        (SELECTION_DELAY_AUTO, _) => 0,
         (ms, _) => u32::from(ms) * 1000,
     }
 }

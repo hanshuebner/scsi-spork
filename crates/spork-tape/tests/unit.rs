@@ -19,7 +19,8 @@ fn mode_sense(t: &mut scsi_target::Target<TestTape>, page: u8, pc: u8) -> Vec<u8
 fn tap_1_tap_3_inquiry() {
     let (mut t, _) = raw(&[]);
     let d = good(&mut t, &[0x12, 0, 0, 0, 255, 0]);
-    assert_eq!((d[0], d[1], d[2], d[3], d[7]), (0x01, 0x80, 2, 2, 0x18));
+    // Linked; no Sync on the asynchronous test target (TGT-97).
+    assert_eq!((d[0], d[1], d[2], d[3], d[7]), (0x01, 0x80, 2, 2, 0x08));
     assert_eq!(&d[8..16], b"SPORK   ");
     assert_eq!(&d[16..32], b"TAPE            ");
     assert_eq!(&d[36..], b"Spork Pico v2026.12.01\0");

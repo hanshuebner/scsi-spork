@@ -58,7 +58,9 @@ fn tap_101_inquiry() {
     let (mut t, _) = tdc(&[]);
     let d = good(&mut t, &[0x12, 0, 0, 0, 255, 0]);
     assert_eq!(d.len(), 51);
-    assert_eq!(&d[..8], &[0x01, 0x80, 0x02, 0x02, 0x2E, 0, 0, 0x18]);
+    // Linked; Sync only for an ID that offers synchronous transfer, and
+    // the test target is asynchronous (TGT-97).
+    assert_eq!(&d[..8], &[0x01, 0x80, 0x02, 0x02, 0x2E, 0, 0, 0x08]);
     assert_eq!(&d[8..16], b"TANDBERG");
     assert_eq!(&d[16..32], b" TDC 3820       ");
     assert_eq!(&d[32..51], b"=00:00CREATED120126");

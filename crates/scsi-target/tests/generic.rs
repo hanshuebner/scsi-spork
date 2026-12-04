@@ -125,9 +125,11 @@ fn tgt_92_tgt_94_reservation_conflict_for_other_initiators() {
         select_from(&mut t, 6, cmd(&[0x12, 0, 0, 0, 36, 0])).status(),
         [0x00]
     );
-    // Another initiator can neither reserve nor release.
+    // Another initiator cannot reserve; its RELEASE is GOOD and changes
+    // nothing (TGT-93).
     assert_eq!(select_from(&mut t, 6, cmd(&RESERVE)).status(), [0x18]);
-    assert_eq!(select_from(&mut t, 6, cmd(&RELEASE)).status(), [0x18]);
+    assert_eq!(select_from(&mut t, 6, cmd(&RELEASE)).status(), [0x00]);
+    assert_eq!(select_from(&mut t, 6, cmd(&TUR)).status(), [0x18]);
     // The holder may reserve again and release.
     assert_eq!(select_from(&mut t, 7, cmd(&RESERVE)).status(), [0x00]);
     assert_eq!(select_from(&mut t, 7, cmd(&RELEASE)).status(), [0x00]);
@@ -146,7 +148,8 @@ fn tgt_91_tgt_93_third_party_reservation() {
     assert_eq!(select_from(&mut t, 2, cmd(&TUR)).status(), [0x00]);
     // A third-party release must name the same device.
     let wrong = [0x17, 0x10 | (3 << 1), 0, 0, 0, 0];
-    assert_eq!(select_from(&mut t, 7, cmd(&wrong)).status(), [0x18]);
+    assert_eq!(select_from(&mut t, 7, cmd(&wrong)).status(), [0x00]);
+    assert_eq!(select_from(&mut t, 7, cmd(&TUR)).status(), [0x18]);
     let right = [0x17, 0x10 | (2 << 1), 0, 0, 0, 0];
     assert_eq!(select_from(&mut t, 7, cmd(&right)).status(), [0x00]);
     assert_eq!(select_from(&mut t, 7, cmd(&TUR)).status(), [0x00]);
@@ -244,23 +247,35 @@ fn tgt_106_translate_physical_to_lba() {
 }
 
 #[test]
-fn tgt_106_translate_errors() {
+fn tgt_105_tgt_106_send_diagnostic_validates_its_page() {
     for page in [
         translate(1, 0, [0; 8]),
         translate(0, 6, [0; 8]),
         translate(0, 5, [0, 0, 0x03, 0xE8, 0, 0, 0, 0]),
         translate(5, 0, [0, 0, 0, 4, 0, 0, 0, 0]),
+        vec![0x80, 0, 0, 0],
     ] {
         let mut t = target(false);
-        select(&mut t, send_page(&page));
-        let ini = select(&mut t, cmd(&RECEIVE));
+        let ini = select(&mut t, send_page(&page));
         assert_eq!(ini.status(), [0x02], "{page:02X?}");
         assert_eq!(sense_from(&mut t, 7), (0x05, 0x26, 0x00));
+        // Nothing was stored: RECEIVE reports the supported pages.
+        let ini = select(&mut t, cmd(&RECEIVE));
+        assert_eq!(ini.status(), [0x00]);
+        assert_eq!(ini.data_in(), [0x00, 0x00, 0x00, 0x02, 0x00, 0x40]);
     }
+}
+
+#[test]
+fn tgt_94_prevent_allow_with_prevent_0_is_exempt_from_reservations() {
     let mut t = target(false);
-    select(&mut t, send_page(&[0x80, 0, 0, 0]));
-    assert_eq!(select(&mut t, cmd(&RECEIVE)).status(), [0x02]);
-    assert_eq!(sense_from(&mut t, 7), (0x05, 0x24, 0x00));
+    assert_eq!(select_from(&mut t, 7, cmd(&RESERVE)).status(), [0x00]);
+    // The unit does not implement PREVENT ALLOW: past the reservation
+    // check it ends in INVALID COMMAND OPERATION CODE, not in a conflict.
+    let allow = select_from(&mut t, 6, cmd(&[0x1E, 0, 0, 0, 0, 0]));
+    assert_eq!(allow.status(), [0x02]);
+    let prevent = select_from(&mut t, 6, cmd(&[0x1E, 0, 0, 0, 1, 0]));
+    assert_eq!(prevent.status(), [0x18]);
 }
 
 #[test]

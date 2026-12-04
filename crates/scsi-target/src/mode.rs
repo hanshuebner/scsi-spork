@@ -195,25 +195,19 @@ pub fn mode_sense(
         d[5..8].copy_from_slice(&p.block_size.min(0xFF_FFFF).to_be_bytes()[1..]);
         n += 8;
     }
-    let changeable = req.pc == 1;
     let mut emit = |code: u8, out: &mut [u8; SENSE_BUFFER], n: &mut usize| -> bool {
         let room = &mut out[*n..];
-        let (len, common) = match common_page(code, p, mode, unit_attention, room) {
-            Some(len) => (len, true),
-            None => (device_page(code, room), false),
-        };
-        if len == 0 {
-            return false;
-        }
-        if changeable && common {
-            room[2..len].fill(0);
-            if code == 0x03 {
-                room[12] = 0xFF;
-                room[13] = 0xFF;
-            }
-        }
+        let len = page(
+            code,
+            req.pc,
+            p,
+            mode,
+            unit_attention,
+            room,
+            &mut device_page,
+        );
         *n += len;
-        true
+        len != 0
     };
     if req.page == 0x3F {
         for code in ALL_PAGES_ORDER {
@@ -238,6 +232,71 @@ pub fn mode_sense(
         out[3] = if req.dbd { 0 } else { 8 };
     }
     Ok(n)
+}
+
+/// Writes page `code` for page control `pc` into `out` and returns its
+/// length including the header, 0 when the page does not apply: the
+/// common pages of TGT-136 with the changeable values of TGT-135, else
+/// the unit's `device_page`.
+pub fn page(
+    code: u8,
+    pc: u8,
+    p: &ModeParameters,
+    mode: HostMode,
+    unit_attention: bool,
+    out: &mut [u8],
+    mut device_page: impl FnMut(u8, &mut [u8]) -> usize,
+) -> usize {
+    let (len, common) = match common_page(code, p, mode, unit_attention, out) {
+        Some(len) => (len, true),
+        None => (device_page(code, out), false),
+    };
+    if pc == 1 && common && len > 2 {
+        out[2..len].fill(0);
+        if code == 0x03 {
+            out[12] = 0xFF;
+            out[13] = 0xFF;
+        }
+    }
+    len
+}
+
+/// Checks a MODE SELECT page against the page MODE SENSE reports
+/// (TGT-143, SCSI-2 8.2.8): `report(pc, out)` writes the page for page
+/// control 0 (current) or 1 (changeable) and returns its length. A page
+/// the target does not report, a different page length, or a change
+/// outside the changeable bits is INVALID FIELD IN PARAMETER LIST. Bit 7
+/// of byte 0 (PS) is reserved in MODE SELECT and not compared.
+pub fn check_page_against(
+    sent: &[u8],
+    mut report: impl FnMut(u8, &mut [u8]) -> usize,
+) -> Result<(), Sense> {
+    let invalid = || illegal(asc::INVALID_FIELD_IN_PARAMETER_LIST);
+    let mut current = [0u8; 256];
+    let n = report(0, &mut current);
+    if n < 2 || n != sent.len() {
+        return Err(invalid());
+    }
+    let mut changeable = [0u8; 256];
+    if report(1, &mut changeable) != n {
+        return Err(invalid());
+    }
+    let fixed = sent[2..n]
+        .iter()
+        .zip(&current[2..n])
+        .zip(&changeable[2..n])
+        .any(|((s, c), m)| (s ^ c) & !m != 0);
+    if fixed { Err(invalid()) } else { Ok(()) }
+}
+
+/// Whether page `sent` differs from the current values `report` writes
+/// (PS not compared).
+pub fn page_changes(sent: &[u8], mut report: impl FnMut(&mut [u8]) -> usize) -> bool {
+    let mut current = [0u8; 256];
+    let n = report(&mut current);
+    n != sent.len()
+        || sent.len() > 1 && (sent[0] ^ current[0]) & 0x7F != 0
+        || sent[1..] != current[1..n]
 }
 
 /// A page of the TGT-136 table that the framework owns: `Some(len)` with

@@ -44,7 +44,7 @@ use latency::Step;
 #[cfg(not(feature = "diag-bootsel"))]
 use panic_probe as _;
 use profile::Stage;
-use scsi_target::{BusError, HostMode, SELECTION_DELAY_AUTO, Selection, selection_delay_us};
+use scsi_target::{BusError, HostMode, Selection, selection_delay_us};
 use static_cell::ConstStaticCell;
 use textlog::{log_info, log_warn};
 
@@ -500,20 +500,25 @@ async fn main(_spawner: Spawner) {
                 continue;
             }
         };
-        let delay = selection_delay_us(SELECTION_DELAY_AUTO, last_mode);
-        let atn = match phy.respond(delay).await {
-            Ok(atn) => {
+        // TGT-16a: more than two ID bits get no answer.
+        let Some(mut sel) = Selection::decode(u16::from(data), false, &targets.ids) else {
+            continue;
+        };
+        let bus = targets.bus;
+        phy.set_parity_check(bus.parity);
+        let delay = selection_delay_us(bus.selection_delay, last_mode, bus.scsi1_delay);
+        let atn = match phy.respond(delay, sel.target, bus.late_selection).await {
+            Ok(Some(atn)) => {
                 mark = phy.prof.add(Stage::Respond, mark, 0);
                 atn
             }
+            Ok(None) => continue,
             Err(e) => {
                 reset = e == BusError::Reset;
                 continue;
             }
         };
-        let Some(sel) = Selection::decode(u16::from(data), atn, &targets.ids) else {
-            continue;
-        };
+        sel.atn = atn;
         // TGT-17 to TGT-19.
         last_mode = Some(if atn && targets.scsi2 {
             HostMode::Scsi2

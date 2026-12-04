@@ -208,7 +208,8 @@ fn dsk_2_dsk_10_tgt_97_inquiry_of_a_fixed_disk() {
     assert_eq!(d.len(), 36 + tail.len());
     assert_eq!(&d[..4], &[0x00, 0x00, 0x02, 0x02]);
     assert_eq!(usize::from(d[4]), d.len() - 5);
-    assert_eq!(d[7], 0x18);
+    // Linked; no Sync, the test target is asynchronous only (TGT-97).
+    assert_eq!(d[7], 0x08);
     assert_eq!(&d[8..36], b"QUANTUM scsi-spork Pico 2026");
     assert_eq!(&d[36..], tail);
 }
@@ -219,7 +220,8 @@ fn tgt_97_inquiry_versions_follow_host_mode_and_scsi2_setting() {
         &mut fixed(),
         Initiator::default().command(&[0x12, 0, 0, 0, 36, 0]),
     );
-    assert_eq!(&ini.data_in()[2..4], &[0x02, 0x01]);
+    // SCSI-1 mode: version 1, CCS format (TGT-97).
+    assert_eq!(&ini.data_in()[2..4], &[0x01, 0x01]);
     let mut c = config(DeviceType::Fixed);
     c.scsi2 = false;
     let mut t = target_with::<8192>(c, Mem::new(512), false);
@@ -1150,8 +1152,10 @@ fn dsk_52_geometry_warning_once() {
 #[test]
 fn dsk_95_page_03_select_changes_block_size_for_reads() {
     let mut t = fixed();
-    let mut list = vec![0u8, 0, 0, 0, 0x03, 0x16];
-    list.extend([0u8; 22]);
+    // The current page 03h with 256 bytes per sector (TGT-143).
+    let page = select(&mut t, cmd(&[0x1A, 0x08, 0x03, 0, 255, 0])).data_in();
+    let mut list = vec![0u8, 0, 0, 0];
+    list.extend(&page[4..]);
     list[4 + 12] = 0x01;
     list[4 + 13] = 0x00;
     let ini = select(

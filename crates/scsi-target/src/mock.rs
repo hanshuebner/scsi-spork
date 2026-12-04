@@ -199,6 +199,11 @@ pub fn check_mode_page_lengths<L: LogicalUnit>(
                     checked += 1;
                 }
                 let ini = select(target, host().command(&mode_sense_cdb(ten, dbd, pc, 0x3F)));
+                // Saved values without saved pages fail for every page
+                // (TGT-135).
+                if pc == 3 && ini.status() != [0x00] && single.is_empty() {
+                    continue;
+                }
                 assert_eq!(ini.status(), [0x00], "page 3Fh pc {pc} ten {ten}");
                 for p in mode_pages(ten, &ini.data_in()) {
                     let code = p[0] & 0x3F;

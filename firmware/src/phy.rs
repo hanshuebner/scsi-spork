@@ -485,17 +485,34 @@ impl<'d> V2TargetPhy<'d> {
         self.cd.is_low() || self.rst.as_ref().is_some_and(|r| r.is_low())
     }
 
-    /// Answers a selection: waits `delay_us` (TGT-13), asserts BSY, samples
-    /// ATN (TGT-15) and waits for SEL to be released (TGT-14). Returns ATN.
+    /// Answers a selection of `target`: waits `delay_us` (TGT-13), checks
+    /// that the selection is still valid unless `late` (TGT-12, TGT-16a,
+    /// quirk `late-selection`), asserts BSY, samples ATN (TGT-15) and
+    /// waits for SEL to be released (TGT-14). Returns ATN, or `None` for a
+    /// selection aborted before BSY, which gets no answer.
     /// [`BusError::Reset`] asks for the bus reset procedure: RST was
     /// asserted, or SEL stayed asserted.
-    pub async fn respond(&mut self, delay_us: u32) -> Result<bool, BusError> {
+    pub async fn respond(
+        &mut self,
+        delay_us: u32,
+        target: u8,
+        late: bool,
+    ) -> Result<Option<bool>, BusError> {
         let filter = self.cycles_100ns * 5;
         if delay_us > 0 {
             let delay = Timer::after_micros(u64::from(delay_us));
             if let Err(e) = guarded(delay, &mut self.rst, filter).await {
                 return self.fail(e);
             }
+        }
+        // The bus as it is now, within the selection abort time of BSY:
+        // GPIO 18 shows SEL until BSY is asserted, GPIO 0-8 DB0-DB7 and
+        // DBP.
+        let levels = (embassy_rp::pac::SIO.gpio_in(0).read() & 0x1FF) as u16;
+        if !late
+            && !scsi_target::selection_valid(self.cd.is_low(), levels, target, self.check_parity)
+        {
+            return Ok(None);
         }
 
         self.send.set_pins(Level::High, &[&self.req]);
@@ -527,7 +544,7 @@ impl<'d> V2TargetPhy<'d> {
         self.cd.set_as_output();
         self.phase = None;
         self.phase_end = Instant::now();
-        Ok(atn)
+        Ok(Some(atn))
     }
 
     /// Drives MSG, C/D and I/O for `phase` with one register write.
