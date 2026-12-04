@@ -143,11 +143,13 @@ board that does SCSI target emulation does SASI with firmware support alone.
   the image defines the drive the controller is attached to.
   - Values outside the manual's ranges end with CHECK CONDITION and the
     illegal-parameter code 22h (ILLEGAL REQUEST `26/00`, TGT-84); on
-    `wd1002-shd` with the invalid-command code 20h (WD1002-SHD manual
-    4.3.11). Ranges: cylinders 1 to 1024 and heads 1 to 8 on
-    `xebec-s1410` and `wd1002-shd`; heads 1 to 8 and sector size code 01b
-    or 10b on `xebec-s1420`; heads 1 to 16 on `omti-5000`; cylinders 1
-    to 2048, heads 1 to 16, block size 256, 512 or 1024 on `acb-4000`.
+    `xebec-s1410` and `wd1002-shd`, whose code tables have no parameter
+    code, with the invalid-command code 20h (WD1002-SHD manual 4.3.11).
+    The geometry in effect stays. Ranges: cylinders 1 to 1024 and heads 1
+    to 8 on `xebec-s1410` and `wd1002-shd`; at least 2 cylinders, heads 1
+    to 7 and sector size code 01b or 10b on `xebec-s1420`; heads 1 to 16
+    on `omti-5000`; cylinders 1 to 2048, heads 1 to 16, block size 256,
+    512 or 1024 on `acb-4000`.
   - READ INITIALIZE DATA (`xebec-s1420`) returns the 10 bytes of the
     geometry in effect, zeros while none is set. MODE SENSE (`acb-4000`)
     returns 12 bytes, or 22 with an allocation length of 22 or more, in

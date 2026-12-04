@@ -305,6 +305,12 @@ device personality.
 
 ## 8. SASI and ACSI
 
+The SASI controller personalities (SAS-2) follow their controllers'
+manuals and are device personalities. They use the status and sense
+formats of `xebec-status`, `xebec-sense`, `omti-status-id`, `omti-link`
+and `omti-sense` for their IDs as those manuals require, so these are
+not quirks of such an ID.
+
 - QRK-801: **icd-prefix** (`quirks = ["icd-prefix"]`; preset
   `mega-ste`).
   - Changes: a first CDB byte `1Fh` is the Atari ICD extended-command
