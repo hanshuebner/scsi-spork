@@ -281,7 +281,7 @@ pub fn after_command(t: &mut TapeUnit, id: u8) {
     }
     if events.filemarks_dropped > 0 {
         log_info!(
-            "SCSI ID {}: {} filemarks not stored, a single-file tape holds one",
+            "SCSI ID {}: {} filemarks not stored, the raw tape image cannot hold them (tape-raw-filemarks)",
             id,
             events.filemarks_dropped
         );

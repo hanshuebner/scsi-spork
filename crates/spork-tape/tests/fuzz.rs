@@ -167,6 +167,7 @@ fn random_config(rng: &mut Rng) -> TapeConfig {
     c.capacity_mb = *rng.pick(&[0, 0, 1, 2, 100]);
     c.early_warning_kb = *rng.pick(&[0, 0, 1, 64]);
     c.create_volumes = rng.bool();
+    c.raw_filemarks = rng.bool();
     c.scsi2 = !rng.one_in(4);
     c.quirks = *rng.pick(&[
         Quirks::None,

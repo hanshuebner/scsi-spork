@@ -136,7 +136,7 @@ fn tap_31_tap_34_tap_35_tap_36_folder_tape_on_a_card() {
         block_on(raw.write_at_head(bs, 0, &data)).unwrap();
         raw.forward(3, bs);
         // TAP-52: the second filemark is stored as an empty file.
-        assert_eq!(block_on(raw.write_filemarks(2, bs)).unwrap(), 0);
+        assert_eq!(block_on(raw.write_filemarks(2, bs, false)).unwrap(), 0);
         // TAP-34: data behind the last filemark goes into a new file.
         block_on(raw.prepare_write(bs)).unwrap();
         block_on(raw.write_at_head(bs, 0, &data[..512])).unwrap();
@@ -159,7 +159,7 @@ fn tap_31_tap_34_tap_35_tap_36_folder_tape_on_a_card() {
         raw.forward(1, bs);
         block_on(raw.prepare_write(bs)).unwrap();
         assert_eq!(raw.count(), 1);
-        block_on(raw.write_filemarks(2, bs)).unwrap();
+        block_on(raw.write_filemarks(2, bs, false)).unwrap();
         let t = block_on(raw.close());
         assert_eq!(t.count(), 2);
         assert_eq!(last_name(&t), "tape.001");

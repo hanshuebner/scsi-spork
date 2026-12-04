@@ -96,6 +96,8 @@ pub type Files = Rc<RefCell<Vec<(Vec<u8>, Mem)>>>;
 pub struct Folder {
     pub files: Files,
     pub folder: bool,
+    /// Opening the tape file with this index fails.
+    pub fail_open: Rc<RefCell<Option<usize>>>,
 }
 
 impl Folder {
@@ -108,6 +110,7 @@ impl Folder {
                     .collect(),
             )),
             folder: true,
+            fail_open: Rc::default(),
         }
     }
 
@@ -159,6 +162,9 @@ impl TapeFolder for Folder {
     }
 
     async fn open(&mut self, index: usize) -> Result<Mem, FolderError> {
+        if *self.fail_open.borrow() == Some(index) {
+            return Err(FolderError::Open);
+        }
         self.files
             .borrow()
             .get(index)
@@ -256,6 +262,7 @@ pub fn config() -> TapeConfig {
         build_date: *b"120126",
         scsi2: true,
         quirks: Quirks::None,
+        raw_filemarks: false,
     }
 }
 
@@ -303,14 +310,14 @@ pub fn cmd(cdb: &[u8]) -> Initiator {
 }
 
 /// Every page MODE SENSE returns, for SCSI-2 and SCSI-1 hosts, matches its
-/// page length (TGT-171), and the current values of pages 03h, 10h and
+/// page length (TGT-171), and the current values of pages 01h, 10h and
 /// 3Fh go back through MODE SELECT unchanged (TGT-172).
 pub fn check_mode_pages(t: &mut Target<TestTape>) {
     for host in [scsi2 as fn() -> Initiator, Initiator::default] {
         assert!(check_mode_page_lengths(t, host) > 0);
         for ten in [false, true] {
             for dbd in [false, true] {
-                for page in [0x03, 0x10, 0x3F] {
+                for page in [0x01, 0x10, 0x3F] {
                     let before = good(t, &[0x1A, 0, 0x3F, 0, 255, 0]);
                     assert_eq!(
                         mode_round_trip(t, host, ten, dbd, page),
@@ -416,7 +423,10 @@ pub fn locate(pos: u32) -> [u8; 10] {
 pub const READ_POSITION: [u8; 10] = [0x34, 0, 0, 0, 0, 0, 0, 0, 0, 0];
 pub const READ_BLOCK_LIMITS: [u8; 6] = [0x05, 0, 0, 0, 0, 0];
 pub const REWIND: [u8; 6] = [0x01, 0, 0, 0, 0, 0];
-pub const ERASE: [u8; 6] = [0x19, 0, 0, 0, 0, 0];
+/// ERASE with LONG set: the rest of the tape.
+pub const ERASE: [u8; 6] = [0x19, 0x01, 0, 0, 0, 0];
+/// ERASE with LONG clear: an erase gap.
+pub const ERASE_GAP: [u8; 6] = [0x19, 0, 0, 0, 0, 0];
 
 /// Block number from READ POSITION and the BOP/EOP byte.
 pub fn position(t: &mut Target<TestTape>) -> (u8, u32) {

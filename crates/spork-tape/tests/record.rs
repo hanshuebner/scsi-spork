@@ -112,8 +112,10 @@ fn tap_42_tap_60_bad_records_gaps_and_end_of_medium() {
     assert_eq!(good(&mut t, &read6(false, false, 4)), block(1, 4));
     let ini = run(&mut t, &read6(false, false, 10));
     assert_eq!(ini.data_in(), block(2, 6));
+    // FIXED = 0: the information field is the requested length (SCSI-2
+    // 10.1.8).
     let s = sense(&mut t);
-    assert_eq!((s.byte2, s.asc, s.info), (0x03, 0x11, 4));
+    assert_eq!((s.byte2, s.asc, s.info), (0x03, 0x11, 10));
     assert_eq!(good(&mut t, &read6(false, false, 4)), block(3, 4));
     // The end-of-medium marker is end of data; the head does not pass it.
     let s = check(&mut t, &read6(false, false, 4));

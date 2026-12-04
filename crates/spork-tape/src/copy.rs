@@ -17,7 +17,8 @@ use spork_disk::{Buffer, Delay, StoreError};
 use crate::raw::RawError;
 use crate::store::{CopyDisk, CopyPeers, TapeFolder};
 use crate::tape::{
-    CopyDetail, TDC3820_BLOCK, Tape, filemark_sense, overflow_sense, raw_sense, sense_info,
+    CopyDetail, TDC3820_BLOCK, Tape, filemark_sense, overflow_sense, raw_sense, raw_write_sense,
+    sense_info,
 };
 
 /// Longest parameter list: header and 256 segment descriptors (TAP-81).
@@ -129,7 +130,8 @@ impl Fail {
                 Sense::new(SenseKey::MediumError, asc::NO_SEEK_COMPLETE)
             }
             RawError::Store(_) => Sense::new(SenseKey::MediumError, asc::WRITE_ERROR),
-            e => raw_sense(e, 0),
+            e if reading => raw_sense(e, 0),
+            e => raw_write_sense(e, 0),
         };
         match e {
             RawError::NameTooLong => Fail::tape_direct(overflow_sense(0)),
@@ -279,8 +281,15 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
     ) -> CommandError {
         let info = i64::from(not_copied);
         if !self.tdc() {
-            let mut s = fail.generic;
-            s.information = Some(not_copied);
+            // Sense byte 1 holds the segment number (TAP-84).
+            let s = fail.generic.with_information(not_copied);
+            self.detail = Some(CopyDetail {
+                initiator: None,
+                sense: s,
+                segment: segment.min(255) as u8,
+                pointers: [0, 0],
+                device: None,
+            });
             return s.into();
         }
         let (sense, device, pointers) = match fail.side {
@@ -400,6 +409,11 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
                 Fail::tape_direct(Sense::new(SenseKey::DataProtect, asc::WRITE_PROTECTED)),
             ));
         }
+        if run.offset == 0 && raw.behind_single_file() && !self.config.raw_filemarks {
+            // A single-file tape ends behind its filemark (TAP-34).
+            return Err((blocks, Fail::tape_direct(overflow_sense(0))));
+        }
+        let (raw, _, _) = self.raw_parts().expect("raw tape");
         if run.offset == 0 {
             raw.prepare_write(tbs)
                 .await

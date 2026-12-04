@@ -44,9 +44,10 @@ fn tap_13_tap_14_mode_select_stores_parameters() {
     let d = mode_sense(&mut t, 0x10, 0);
     assert_eq!(d[2], 0x30);
     assert_eq!(&d[4..12], &[0x10, 0, 0, 0, 0, 0, 0x04, 0x00]);
+    // The limits cover what MODE SELECT accepts (TAP-56).
     assert_eq!(
         good(&mut t, &READ_BLOCK_LIMITS),
-        [0, 0, 0x04, 0x00, 0x04, 0x00]
+        [0, 0, 0x20, 0x00, 0x00, 0x40]
     );
     // Block length 0 selects variable mode and keeps the fixed length.
     assert_eq!(
@@ -57,9 +58,10 @@ fn tap_13_tap_14_mode_select_stores_parameters() {
     let d = mode_sense(&mut t, 0x10, 0);
     assert_eq!((d[2], d[4]), (0x00, 0x13));
     assert_eq!(&d[9..12], &[0, 0, 0]);
+    // The limits cover what MODE SELECT accepts (TAP-56).
     assert_eq!(
         good(&mut t, &READ_BLOCK_LIMITS),
-        [0, 0, 0x04, 0x00, 0x04, 0x00]
+        [0, 0, 0x20, 0x00, 0x00, 0x40]
     );
     // Out of range: nothing changes.
     assert_eq!(
@@ -92,19 +94,22 @@ fn tap_16_tap_17_device_configuration_page() {
     let p = &d[12..];
     assert_eq!(
         p,
-        &[0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0, 0, 0x18, 0, 0, 0, 0, 0]
+        &[
+            0x10, 0x0E, 0, 0, 0, 0, 0, 0x01, 0x40, 0, 0x18, 0, 0, 0, 0, 0
+        ]
     );
-    // SCSI-2 table 200: write delay time 1, DBR..REW byte 0, gap size 0,
-    // EOD defined 0 with EEG and SEW set, no compression.
+    // SCSI-2 table 200: write delay time 1, BIS set, REW clear, gap size
+    // 0, EOD defined 0 with EEG and SEW set, no compression.
     assert_eq!(u16::from_be_bytes([p[6], p[7]]), 1);
-    assert_eq!((p[8], p[9], p[10]), (0, 0, 0x18));
+    assert_eq!((p[8], p[9], p[10]), (0x40, 0, 0x18));
     assert_eq!(p.len(), usize::from(p[1]) + 2);
     // Changeable: REW only (TAP-96).
     let d = mode_sense(&mut t, 0x10, 1);
     assert_eq!(&d[12..14], &[0x10, 0x0E]);
     assert_eq!(d[20], 0x01);
     assert!(d[14..].iter().enumerate().all(|(i, &b)| b == 0 || i == 6));
-    // All pages: no notch page 0Ch, page 10h present.
+    // All pages: page 10h, and none of the pages SCSI-2 table 199
+    // reserves for tapes (03h to 08h, 0Ch).
     let d = good(&mut t, &[0x1A, 0x08, 0x3F, 0, 255, 0]);
     let mut codes = Vec::new();
     let mut i = 4;
@@ -112,12 +117,11 @@ fn tap_16_tap_17_device_configuration_page() {
         codes.push(d[i] & 0x3F);
         i += 2 + usize::from(d[i + 1]);
     }
-    assert_eq!(
-        codes,
-        [0x01, 0x02, 0x03, 0x04, 0x07, 0x08, 0x0A, 0x10, 0x00]
-    );
-    let ini = run(&mut t, &[0x1A, 0, 0x0C, 0, 255, 0]);
-    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(codes, [0x01, 0x02, 0x0A, 0x10, 0x00]);
+    for page in [0x03, 0x04, 0x07, 0x08, 0x0C] {
+        let ini = run(&mut t, &[0x1A, 0, page, 0, 255, 0]);
+        assert_eq!(ini.status(), [0x02], "page {page:02X}h");
+    }
 }
 
 #[test]
@@ -232,4 +236,18 @@ fn tap_94_tap_13_tap_14_vms_mount_selects_variable_mode() {
         let d = good(&mut t, &[0x5A, 0, 0x10, 0, 0, 0, 0, 0, 255, 0]);
         assert_eq!(&d[13..16], &[0, 0, 0]);
     }
+}
+
+#[test]
+fn tap_13_tap_14_density_7f_keeps_the_density() {
+    let (mut t, _) = raw(&[]);
+    assert_eq!(
+        mode_select(&mut t, &[0, 0, 0, 8, 0x10, 0, 0, 0, 0, 0, 0x02, 0]),
+        [0x00]
+    );
+    assert_eq!(
+        mode_select(&mut t, &[0, 0, 0, 8, 0x7F, 0, 0, 0, 0, 0, 0x02, 0]),
+        [0x00]
+    );
+    assert_eq!(mode_sense(&mut t, 0x00, 0)[4], 0x10);
 }

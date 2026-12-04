@@ -179,8 +179,10 @@ fn tap_84_failing_segment_keeps_earlier_ones() {
         ],
     );
     assert_eq!(copy(&mut t, false, &l), [0x02]);
-    let s = sense(&mut t);
-    assert_eq!((s.byte2, s.asc, s.info), (0x0A, 0x21, 2));
+    let b = sense_bytes(&mut t);
+    // Segment number 1 in byte 1, no device sense pointers.
+    assert_eq!((b[0], b[1], b[8], b[9]), (0xF0, 1, 0, 0));
+    assert_eq!((b[2], b[12], &b[3..7]), (0x0A, 0x21, &[0, 0, 0, 2][..]));
     assert_eq!(f.file(0), block(1, 512));
     assert_eq!(position(&mut t).1, 1);
 }

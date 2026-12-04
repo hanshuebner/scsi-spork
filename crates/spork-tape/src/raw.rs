@@ -307,9 +307,38 @@ impl<F: TapeFolder> RawTape<F> {
         self.cut(bs).await
     }
 
-    /// Writes `count` filemarks at the head (TAP-52). Returns the number
-    /// of filemarks that were not stored on a single-file tape.
-    pub async fn write_filemarks(&mut self, count: u64, bs: u32) -> Result<u64, RawError> {
+    /// The head is behind the filemark of a single-file tape, where the
+    /// tape holds nothing more (TAP-34).
+    pub fn behind_single_file(&self) -> bool {
+        !self.folder.is_folder() && self.f >= self.count() && !self.is_blank()
+    }
+
+    /// Writes up to `count` filemarks at the head (TAP-52) and returns the
+    /// number the tape cannot hold: behind the filemark of a single-file
+    /// tape, and at beginning of tape, where a single-file tape holds none
+    /// and a folder tape a single one (TAP-32). Filemarks it can hold are
+    /// written in front of them. With `drop` (QRK-701) the tape is cut and
+    /// written as far as it goes, and the rest is left out; without, a
+    /// tape that can hold none of them stays as it is.
+    pub async fn write_filemarks(
+        &mut self,
+        count: u64,
+        bs: u32,
+        drop: bool,
+    ) -> Result<u64, RawError> {
+        let at_bot = self.is_blank() || (self.f == 0 && self.b == 0);
+        let folder = self.folder.is_folder();
+        let none_fit = if at_bot {
+            !folder || count == 1
+        } else {
+            self.behind_single_file()
+        };
+        if none_fit && !drop {
+            return Ok(count);
+        }
+        if at_bot {
+            self.rewind();
+        }
         self.cut(bs).await?;
         let mut left = count;
         if self.f < self.count() && left > 0 {
@@ -319,7 +348,7 @@ impl<F: TapeFolder> RawTape<F> {
             self.b = 0;
             left -= 1;
         }
-        if !self.folder.is_folder() {
+        if !folder {
             return Ok(left);
         }
         while left > 0 {

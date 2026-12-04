@@ -59,7 +59,7 @@ fn select_rew(t: &mut Target<TestTape>, rew: bool) {
         0,
         0,
         0x01,
-        u8::from(rew),
+        0x40 | u8::from(rew),
         0,
         0x18,
         0,
@@ -76,7 +76,8 @@ fn select_rew(t: &mut Target<TestTape>, rew: bool) {
 fn tap_96_tap_51_raw_single_file_early_warning_and_overflow() {
     let f = Folder::single(&blocks((EW - 32 * 1024) / 512, 1));
     let mut t = target_with(ew_config(), f.clone(), Extension::Other);
-    good(&mut t, &space(3, 0));
+    // To the end of the tape file, in front of its filemark.
+    good(&mut t, &space(0, ((EW - 32 * 1024) / 512) as i32));
     // Ends before early warning.
     let ini = run_out(&mut t, &write6(true, 32), &blocks(32, 2));
     assert_eq!(ini.status(), [0x00]);
@@ -89,9 +90,6 @@ fn tap_96_tap_51_raw_single_file_early_warning_and_overflow() {
     assert!(eop_flag(&mut t));
     // Starts between early warning and the end: written, EOM again.
     let ini = run_out(&mut t, &write6(false, 512), &blocks(1, 4));
-    assert_eq!(ini.status(), [0x02]);
-    assert_warning(&mut t, 0);
-    let ini = run(&mut t, &write_filemarks(1));
     assert_eq!(ini.status(), [0x02]);
     assert_warning(&mut t, 0);
     // What does not fit before the end is refused, nothing written.
@@ -235,7 +233,7 @@ fn tap_96_record_reads_and_space_report_early_warning_with_rew() {
     let f = Folder::single(&image);
     let mut t = target_with(ew_config(), f, Extension::Tap);
     // REW = 0 (default): no early warning on reads.
-    assert_eq!(good(&mut t, &[0x1A, 0, 0x10, 0, 255, 0])[20], 0);
+    assert_eq!(good(&mut t, &[0x1A, 0, 0x10, 0, 255, 0])[20], 0x40);
     good(&mut t, &read6(false, false, 950_000 - 8));
     for tag in 2..=5 {
         assert_eq!(good(&mut t, &read6(false, false, 16384)), block(tag, 16384));
@@ -243,7 +241,7 @@ fn tap_96_record_reads_and_space_report_early_warning_with_rew() {
     // REW = 1: the record that reaches early warning and every one behind
     // it end CHECK CONDITION with EOM.
     select_rew(&mut t, true);
-    assert_eq!(good(&mut t, &[0x1A, 0, 0x10, 0, 255, 0])[20], 1);
+    assert_eq!(good(&mut t, &[0x1A, 0, 0x10, 0, 255, 0])[20], 0x41);
     good(&mut t, &REWIND);
     good(&mut t, &read6(false, false, 950_000 - 8));
     good(&mut t, &read6(false, false, 16384));
@@ -483,6 +481,7 @@ fn change_volume(t: &mut Target<TestTape>, card: &mut Card, slot: &mut Slot, fil
     let single = Folder {
         files: Rc::new(RefCell::new(vec![(name.clone(), mem)])),
         folder: false,
+        fail_open: Rc::default(),
     };
     assert!(embassy_futures::block_on(unit.insert(single, Extension::of(&name))).is_ok());
     slot.path = next;
@@ -500,6 +499,7 @@ fn tap_98_vms_backup_continues_on_a_new_volume() {
     let volume1 = Folder {
         files: Rc::new(RefCell::new(vec![files.borrow()[0].clone()])),
         folder: false,
+        fail_open: Rc::default(),
     };
     let mut t = target_with(c, volume1, Extension::Tap);
 

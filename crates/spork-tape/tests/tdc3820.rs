@@ -97,25 +97,39 @@ fn tap_100_tap_102_density() {
 }
 
 #[test]
-fn tap_103_block_length_fixed_at_512() {
+fn tap_103_block_lengths_and_limits() {
     let (mut t, _) = tdc(&[]);
-    for block in [0, 1024] {
-        assert_eq!(mode_select(&mut t, &descriptor(0, block)), [0x02]);
+    // 512 bytes in fixed block mode until the host selects another.
+    let d = good(&mut t, &[0x1A, 0, 0x00, 0, 255, 0]);
+    assert_eq!(&d[9..12], &[0, 0x02, 0x00]);
+    // QIC-525: maximum FFFFFFh, minimum 1 (manual section 19.3).
+    assert_eq!(
+        good(&mut t, &READ_BLOCK_LIMITS),
+        [0, 0xFF, 0xFF, 0xFF, 0x00, 0x01]
+    );
+    // 1024 in QIC-525, then variable block mode.
+    assert_eq!(mode_select(&mut t, &descriptor(0, 1024)), [0x00]);
+    let d = good(&mut t, &[0x1A, 0, 0x00, 0, 255, 0]);
+    assert_eq!(&d[9..12], &[0, 0x04, 0x00]);
+    assert_eq!(mode_select(&mut t, &descriptor(0, 0)), [0x00]);
+    let d = good(&mut t, &[0x1A, 0, 0x00, 0, 255, 0]);
+    assert_eq!(&d[9..12], &[0, 0, 0]);
+    let s = check(&mut t, &read6(true, false, 1));
+    assert_eq!((s.byte2, s.asc), (0x05, 0x24));
+    assert_eq!(mode_select(&mut t, &descriptor(0, 512)), [0x00]);
+    // Other lengths, and 1024 in QIC-150, are rejected.
+    for (density, block) in [(0, 256), (0, 2048), (0x10, 1024)] {
+        assert_eq!(mode_select(&mut t, &descriptor(density, block)), [0x02]);
         let s = sense(&mut t);
         assert_eq!((s.byte2, s.asc), (0x05, 0x26));
     }
-    // PF = 0 with a trailing vendor byte: block length 0 stays rejected.
-    let mut list = descriptor(0, 0);
-    list.push(0x01);
-    let ini = run_out(&mut t, &[0x15, 0x00, 0, 0, list.len() as u8, 0], &list);
-    assert_eq!(ini.status(), [0x02]);
-    assert_eq!(sense(&mut t).asc, 0x26);
+    // QIC-150: maximum 8000h, minimum 1.
+    assert_eq!(mode_select(&mut t, &descriptor(0x10, 512)), [0x00]);
     assert_eq!(
         good(&mut t, &READ_BLOCK_LIMITS),
-        [0, 0, 0x02, 0x00, 0x02, 0x00]
+        [0, 0x00, 0x80, 0x00, 0x00, 0x01]
     );
-    let d = good(&mut t, &[0x1A, 0, 0x00, 0, 255, 0]);
-    assert_eq!(&d[9..12], &[0, 0x02, 0x00]);
+    assert_eq!(mode_select(&mut t, &descriptor(0, 1024)), [0x02]);
 }
 
 #[test]
@@ -247,29 +261,71 @@ fn tap_106_disk_side_error_sense() {
     assert_eq!(sense_bytes(&mut t).len(), 30);
 }
 
-#[test]
-fn tap_90_labeling_and_backup_restore_round_trip() {
-    let (mut t, f) = tdc(&[]);
+/// TAMOS labels the tape and writes the backup behind the label's
+/// filemark (TAP-90).
+fn label_and_back_up(t: &mut Target<TestTape>) -> (Vec<u8>, common::Mem) {
     let disk: Vec<u8> = (0..32u8).flat_map(|i| block(i, 512)).collect();
     let disk_mem = t.unit().peers().add(DISK_ID, 512, &disk);
     // Label: two fixed blocks and a filemark.
     run_out(
-        &mut t,
+        t,
         &write6(true, 2),
         &[block(0xEE, 512), block(0xEF, 512)].concat(),
     );
-    good(&mut t, &write_filemarks(1));
-    // The single-file tape takes the backup behind the label.
+    good(t, &write_filemarks(1));
     let seg = segment(FROM_DISK, TO_TAPE, 0x200, 32, 0);
-    assert_eq!(copy(&mut t, BACKUP, &[seg]), [0x00]);
-    assert_eq!(&f.file(0)[1024..], &disk[..]);
-    // Wipe the disk and restore.
+    assert_eq!(copy(t, BACKUP, &[seg]), [0x00]);
+    (disk, disk_mem)
+}
+
+fn restore(t: &mut Target<TestTape>, disk: &[u8], disk_mem: &common::Mem) {
     disk_mem.data.borrow_mut().fill(0);
+    let seg = segment(FROM_TAPE, TO_DISK, 0x200, 32, 0);
+    assert_eq!(copy(t, RESTORE, &[seg]), [0x00]);
+    assert_eq!(disk_mem.bytes(), disk);
+}
+
+#[test]
+fn tap_90_tap_34_labeling_and_backup_restore_on_folder_tape() {
+    let mut c = config().tdc3820(TDC3820_DENSITY, *b"120126");
+    c.identity = TDC3820_IDENTITY;
+    let f = Folder::tape(&[]);
+    let mut t = target_with(c, f.clone(), Extension::Other);
+    let (disk, disk_mem) = label_and_back_up(&mut t);
+    assert_eq!(f.file(1), disk);
+    good(&mut t, &REWIND);
+    good(&mut t, &space(1, 1));
+    restore(&mut t, &disk, &disk_mem);
+}
+
+#[test]
+fn tap_90_tap_34_backup_behind_the_filemark_of_a_single_file_tape() {
+    let (mut t, f) = tdc(&[]);
+    t.unit().peers().add(DISK_ID, 512, &[0; 512]);
+    run_out(&mut t, &write6(true, 1), &block(0xEE, 512));
+    good(&mut t, &write_filemarks(1));
+    let seg = segment(FROM_DISK, TO_TAPE, 0x200, 1, 0);
+    assert_eq!(copy(&mut t, BACKUP, &[seg]), [0x02]);
+    let s = sense_bytes(&mut t);
+    // The tape side reports the end of the partition (TAP-106).
+    assert_eq!((s[2], s[12], s[30]), (0x0A, 0x44, 0x02));
+    assert_eq!((s[33] & 0x4F, s[43], s[44]), (0x40 | 0x0D, 0, 2));
+    assert_eq!(f.file(0), block(0xEE, 512));
+}
+
+#[test]
+fn qrk_701_tap_90_labeling_and_backup_restore_round_trip() {
+    let mut c = config().tdc3820(TDC3820_DENSITY, *b"120126");
+    c.identity = TDC3820_IDENTITY;
+    c.raw_filemarks = true;
+    let f = Folder::single(&[]);
+    let mut t = target_with(c, f.clone(), Extension::Other);
+    let (disk, disk_mem) = label_and_back_up(&mut t);
+    // The single-file tape takes the backup behind the label.
+    assert_eq!(&f.file(0)[1024..], &disk[..]);
     good(&mut t, &REWIND);
     good(&mut t, &space(0, 2));
-    let seg = segment(FROM_TAPE, TO_DISK, 0x200, 32, 0);
-    assert_eq!(copy(&mut t, RESTORE, &[seg]), [0x00]);
-    assert_eq!(disk_mem.bytes(), disk);
+    restore(&mut t, &disk, &disk_mem);
 }
 
 #[test]
