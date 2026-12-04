@@ -1112,6 +1112,10 @@ Hence:
     system's rules, the free space, and the size limit of the file system
     (4 GiB − 1 byte on FAT32); a name that exists asks to replace it,
     which WEB-168 and WEB-169 can refuse.
+  - The page sends the file in pieces, one per request. A piece and the
+    request's query (at most 512 bytes) fit the mailbox together
+    (WEB-56): pieces are 7.5 KiB on the RP2040 and 15.5 KiB on the
+    RP2350.
   - The file is written as `<name>.part`, reserved at its full size,
     contiguous where possible (CFG-101), and renamed to `<name>` when it
     is complete; a replaced file goes in that rename.

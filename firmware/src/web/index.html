@@ -3137,8 +3137,10 @@ async function filesState() {
   else if (files.wasWriting) { files.wasWriting = false; loadFiles(); }
 }
 // Uploads (WEB-170): queued, one at a time (two on the RP2350), in pieces
-// of 8 KiB; an upload the board still holds resumes where it ended.
-const PIECE = 8192;
+// that fit the mailbox with the request's query (at most 512 bytes): 7.5 KiB
+// on the RP2040, 15.5 KiB on the RP2350; an upload the board still holds
+// resumes where it ended.
+const piece = () => (status && /2350/.test(status.chip || "") ? 16384 : 8192) - 512;
 function queueUploads(list, path) {
   for (const f of list) transfers.push({file: f, path: path || joinPath(files.dir, f.name), size: f.size, received: 0, state: "queued"});
   pumpUploads();
@@ -3163,8 +3165,8 @@ async function upload(t) {
       let shown = 0;
       for (;;) {
         if (t.cancel) { await filePost("/api/files/cancel", "path=" + qp(t.path)); t.state = "cancelled"; return; }
-        const piece = t.file.slice(off, Math.min(off + PIECE, t.size));
-        const j = await api(`/api/files/upload?path=${qp(t.path)}&offset=${off}&size=${t.size}${replace}`, {method: "POST", body: piece}, 15000);
+        const body = t.file.slice(off, Math.min(off + piece(), t.size));
+        const j = await api(`/api/files/upload?path=${qp(t.path)}&offset=${off}&size=${t.size}${replace}`, {method: "POST", body}, 15000);
         if (j.error === "exists" && off === 0 && !replace) {
           if (!confirm(`${t.path} exists. Replace it?`)) { t.state = "cancelled"; return; }
           replace = "&replace=1";

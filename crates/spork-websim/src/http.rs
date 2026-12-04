@@ -310,7 +310,14 @@ fn num<T: core::str::FromStr>(q: &str, key: &str) -> Option<T> {
 /// answer when it is too large or cut short.
 fn body(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Result<Vec<u8>, Option<Reply>> {
     let max = shared.lock().mailbox();
-    if req.content_length > max {
+    // The file routes carry their query in the mailbox ahead of the body,
+    // as on the board.
+    let query = if req.path.starts_with("/api/files/") {
+        req.query.len()
+    } else {
+        0
+    };
+    if req.content_length > max - query {
         return Err(Some(Reply::error(
             "413 Content Too Large",
             &format!("the body is limited to {} KiB", max / 1024),

@@ -327,7 +327,10 @@ test("dsk_44_dsk_45_plt_122_rom_drive_native", ["--scenario", "native"], async (
 test("dsk_44_cfg_077_cfg_071_rom_drive_by_name", ["--chip", "rp2040", "--scenario", "disks"], async (base) => {
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const body = "r".repeat(8192);
-  assert.strictEqual((await api(base, `/api/files/upload?path=HD5_1024.rom&offset=0&size=${body.length}`, {method: "POST", body})).done, true);
+  const up = (o, b) => api(base, `/api/files/upload?path=HD5_1024.rom&offset=${o}&size=${body.length}`, {method: "POST", body: b});
+  // WEB-170: a piece and its query fit the 8 KiB mailbox of the RP2040.
+  assert.strictEqual((await up(0, body.slice(0, 8192 - 512))).received, 8192 - 512);
+  assert.strictEqual((await up(8192 - 512, body.slice(8192 - 512))).done, true);
   await api(base, "/api/reload", {method: "POST"});
   let s;
   for (let i = 0; i < 30 && ((s = await api(base, "/api/status")).rom.programming || !s.rom.content); i++) await sleep(100);
