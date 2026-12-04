@@ -18,7 +18,8 @@ use spork_config::rom_drive::{self, Activation, Header};
 use spork_config::settings::{DevicePreset, SystemPreset};
 use spork_config::toml::Document;
 use spork_config::{Board, DeviceType, Diagnostic, Settings};
-use spork_disk::{Disk, DiskConfig, ImageStore as _};
+use spork_disk::vhd::{self, Vhd};
+use spork_disk::{Disk, DiskConfig, Geometry, ImageStore as _};
 use spork_fs::{BlockDevice, CardFs, FileStore, RawStore, Volume};
 use spork_log::Text;
 use spork_tape::TapeConfig;
@@ -823,7 +824,11 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                 if config.prefetch_bytes == 0 {
                     log_info!("---- Read prefetch disabled");
                 }
-                if let Some(img) = open(vol.as_ref(), handle, slot).await {
+                if let Some((img, vhd)) = open_disk(vol.as_ref(), handle, slot).await {
+                    let mut config = config;
+                    if let Some(v) = vhd {
+                        apply_vhd(&mut config, &v);
+                    }
                     targets.push_disk(target, config, img);
                 }
             }
@@ -1453,8 +1458,78 @@ fn log_event(e: &Event<'_>) {
     }
 }
 
+/// The footer's geometry, unless `SectorsPerTrack` and `HeadsPerCylinder`
+/// set one (DSK-38), and its serial number (DSK-39).
+fn apply_vhd(config: &mut DiskConfig, v: &Vhd) {
+    if config.geometry.is_none() {
+        config.geometry = v.geometry().map(|(heads, sectors)| Geometry {
+            heads: heads.into(),
+            sectors_per_track: sectors.into(),
+        });
+    }
+    config.identity.serial = Some(v.serial);
+}
+
+/// Whether `path` names a VHD (DSK-35).
+fn is_vhd(path: &[u8]) -> bool {
+    path.len() >= 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".vhd")
+}
+
 /// Opens the image of `slot`.
-pub async fn open(vol: Option<&Volume>, mut card: SdHandle, slot: &Slot) -> Option<Image> {
+pub async fn open(vol: Option<&Volume>, card: SdHandle, slot: &Slot) -> Option<Image> {
+    open_disk(vol, card, slot).await.map(|(img, _)| img)
+}
+
+/// Opens the image of `slot`; a `.vhd` file is checked from its footer and
+/// served as its data area (DSK-35 to DSK-37).
+pub async fn open_disk(
+    vol: Option<&Volume>,
+    card: SdHandle,
+    slot: &Slot,
+) -> Option<(Image, Option<Vhd>)> {
+    let img = open_any(vol, card, slot).await?;
+    let Image::File(store) = img else {
+        return Some((img, None));
+    };
+    if !is_vhd(&slot.path) {
+        return Some((Image::File(store), None));
+    }
+    if !vhd::accepted_for(slot.device_type, slot.block_size) {
+        log_warn!(
+            "---- VHD rejected: {:?} with {}-byte blocks, a VHD is a fixed disk with 512-byte blocks",
+            slot.device_type,
+            slot.block_size
+        );
+        return None;
+    }
+    let mut store = store;
+    let size = store.size();
+    let mut footer = [0u8; vhd::FOOTER_LEN];
+    let checked = if size < vhd::FOOTER_LEN as u64 {
+        vhd::parse_footer(&footer, size)
+    } else if let Err(e) = store.read(size - vhd::FOOTER_LEN as u64, &mut footer).await {
+        log_warn!("---- VHD rejected: the footer cannot be read: {:?}", e);
+        return None;
+    } else {
+        vhd::parse_footer(&footer, size)
+    };
+    match checked {
+        Ok(v) => {
+            log_info!(
+                "---- Fixed VHD, {} blocks of 512 bytes, serial {}",
+                v.blocks(),
+                Text(&v.serial)
+            );
+            Some((Image::File(store.with_size(v.size)), Some(v)))
+        }
+        Err(e) => {
+            log_warn!("---- VHD rejected: {:?}", e);
+            None
+        }
+    }
+}
+
+async fn open_any(vol: Option<&Volume>, mut card: SdHandle, slot: &Slot) -> Option<Image> {
     if slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:") {
         let (first, last) = discovery::parse_raw(&slot.path).unwrap_or((0, card.sectors() - 1));
         let store = RawStore::new(card, first, last);

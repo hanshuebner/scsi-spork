@@ -161,7 +161,10 @@ lands.
      image directory, ID prefix or `IMGn` list on eject and log their
      `Events`; eject buttons on GPIO17 and GPIO16 with `DisableI2C`
      (PLT-090 to PLT-093, DSK-84, DSK-85).
-   - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges); the
+   - In place (firmware): fixed VHD images are checked from their footer
+     and served as their data area, with the footer's geometry and serial
+     number (DSK-35 to DSK-39).
+   - Open: the
      eject blink of the status LED (DSK-80; the firmware has no status
      LED driver yet); the AS/400 target-core section (TGT-154 to
      TGT-170); first boot of a real host.
