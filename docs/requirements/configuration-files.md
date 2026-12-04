@@ -241,6 +241,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
   - `TDC3820`: the Tandberg TDC 3820 tape personality (TAP-100).
   - `TZ30`, `TZK10`, `TLZ04`, `TZ85`, `TZ86`, `TZ87`: DEC tape drives,
     with identity, `TapeCapacityMB` and `TapeDensity` per TAP-97.
+  - In `spork.toml` only: the SASI controller personalities of SAS-2
+    (`sasi`, `xebec-s1410`, `xebec-s1420`, `omti-5000`, `dtc-510`,
+    `sa1400`, `wd1002-shd`, `acb-4000`), SAS-8.
 
   An unknown name shall log
   `Unknown Device preset name <x>, using default settings`. When a preset

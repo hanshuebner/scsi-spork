@@ -167,6 +167,29 @@ Questions raised while implementing, with the source that resolved them.
   bits 6-5, which address the two hard disks (bit 5) and the two floppy
   drives (bit 6) of an S1420.
 
+- OQ-SAS-1 (sasi-acsi SAS-1a, SAS-8): how a card selects a SASI controller
+  personality for one ID. Resolved: the personalities are device presets,
+  as the Tandberg TDC 3820 personality is (TAP-100), so `device =
+  "xebec-s1410"` in `[device.<id>]` selects one; the key already exists,
+  the web form lists the presets with their device type, and a preset is
+  the place where a device's identity and behaviour come together. A
+  `bluescsi.ini` name is left out because that format has no SASI
+  personalities.
+- OQ-SAS-2 (sasi-acsi SAS-3a): where the geometry a host sets is stored.
+  The Xebec S1420 and the ACB-4000 write their parameters to the drive
+  (cylinder 0, or the format), so a host expects them to survive a power
+  cycle. Resolved: a text file next to the image, `<image>.geometry.txt`,
+  written when the host sets the geometry. A file keeps the image itself
+  byte for byte the host's data, moves with the image when it is copied,
+  and can be read and edited on the card; the `.txt` extension keeps
+  discovery from taking it for an image (CFG-076).
+- OQ-SAS-3 (sasi-acsi SAS-2): the DTC 520, Emulex MD21 and Emulex MT02
+  personalities. The DTC 520A specification and the MD21 manual in
+  `manuals/` are image scans without text; the MT02 is a tape controller
+  and belongs to the tape personality. Recommendation: OCR the two scans
+  and add the personalities with SAS-4 (the DTC 520 serves floppies as
+  LUNs) and the tape work.
+
 - OQ-CFG-1 (configuration-files SCF-1): resolved: `spork.toml` is TOML v1.0
   without date and time values, for typed values, arrays for quirks and
   image lists, nested tables for devices and LUNs, comments, and a format
