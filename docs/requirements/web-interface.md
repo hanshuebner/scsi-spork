@@ -65,7 +65,12 @@ configuration (`board-configuration.md`).
   Browsers open connections ahead of time and leave some idle; the network
   stack has no listen backlog, so each idle connection holds a listening
   socket, and with every socket held the port refuses connections.
-  Workers per chip:
+  The answer to an upload request keeps its connection open for the
+  next request, for at most 1 s (`Connection: keep-alive`, WEB-170);
+  every other answer closes it. The server closes a connection by
+  sending its FIN and waiting up to 2 s for the browser's, so the
+  connection ends without a reset; a browser that does not close in
+  that time gets a reset. Workers per chip:
   - RP2350: more connections at once than a browser opens to one host,
     at least eight.
   - RP2040: two. The page served by an RP2040 keeps at most one request
@@ -254,7 +259,7 @@ BCF-21.
 ## 8. Design constraints
 
 The application runs in the browser; the firmware stays small. Every
-response closes its connection, and core 0 serves requests that need the
+response except an upload's (WEB-170) closes its connection, and core 0 serves requests that need the
 card or the parser between SCSI commands on its idle stack through one
 mailbox from core 1:
 
@@ -303,7 +308,9 @@ Hence:
   the page sends a heartbeat, `GET /api/ping`, every second in which no
   other request was answered, which core 1 answers without core 0; every
   answered request counts as a heartbeat, so the heartbeat takes an HTTP
-  worker only on an otherwise quiet link; a heartbeat without an answer within 1.5 s or
+  worker only on an otherwise quiet link; an upload request that is
+  sending counts as answered with each part of its body the device
+  takes (WEB-170); a heartbeat without an answer within 1.5 s or
   a network error counts as a miss, and two misses in a row show
   `reconnecting…`, so the header shows it within 3 s of the link going
   away. A failed request is retried at once; while the device stays unreachable the page
@@ -1112,12 +1119,45 @@ Hence:
     system's rules, the free space, and the size limit of the file system
     (4 GiB − 1 byte on FAT32); a name that exists asks to replace it,
     which WEB-168 and WEB-169 can refuse.
-  - The page sends the file in pieces, one per request. A piece and the
-    request's query (at most 512 bytes) fit the mailbox together
-    (WEB-56): pieces are 7.5 KiB on the RP2040 and 15.5 KiB on the
-    RP2350. An upload's rate is bounded by the TCP receive window over
-    the round-trip time, so each WiFi HTTP worker has an 8 KiB receive
-    window and the WiFi chip runs without power saving.
+  - The page sends the file in requests of up to 1 MiB,
+    `POST /api/files/upload?path=…&offset=…&size=…[&replace=1]` with
+    the bytes from `offset` as the body. The first request of an upload
+    carries one piece (below), so a name that exists or a file that does
+    not fit is answered before the rest of the file is sent.
+  - The firmware moves a request's body through the mailbox in pieces.
+    A piece and the request's query (at most 512 bytes) fit the mailbox
+    together (WEB-56): pieces are 7.5 KiB on the RP2040 and 15.5 KiB on
+    the RP2350. Core 1 reads a piece from the connection into the
+    mailbox and hands it to core 0, which writes it to the card between
+    SCSI commands (WEB-167) while the connection's receive window takes
+    in the next one. Core 0 keeps the `.part` file open from piece to
+    piece and from request to request of one upload, until the upload
+    ends, is cancelled, another file operation runs or the card changes,
+    and completes the card's write at the end of each request.
+  - The answer comes after the request's last piece:
+    `{"received":N,"size":S,"done":…}`. A request whose `offset` is not
+    the received length is answered with the received length and writes
+    nothing; it and a request that fails are answered after the rest of
+    the body has been read, so the browser receives the answer. A
+    request cut short keeps the pieces written before the cut; the page
+    resumes from the received length. The answer keeps the connection
+    open for the next request (WEB-16).
+  - An upload's rate is bounded by the TCP receive window over the
+    round-trip time, so each WiFi HTTP worker has an 8 KiB receive
+    window and the WiFi chip runs without power saving. When the WiFi
+    driver's receive queue is full, the driver leaves further frames in
+    the chip until the network stack has taken one, so a window's worth
+    of frames arriving back to back is received without loss. The WiFi
+    status counts the frames left in the chip (`rx_held`) and the frames
+    dropped (`rx_dropped`, only while the chip gives no transmit credit).
+  - While an upload request is sending, the page sends no heartbeat (its
+    progress counts as an answer, WEB-62) and, on the RP2040, does not
+    poll the Status tab (WEB-76), so the upload's connection and the
+    event request keep the two workers (WEB-16, WEB-73).
+  - The log has a line per finished upload, `Uploaded <path>, <n> bytes
+    in <ms> ms, <rate> KiB/s`, timed from its first piece to its last,
+    and at debug level a line per request with its bytes, time and
+    rate.
   - The file is written as `<name>.part`, reserved at its full size,
     contiguous where possible (CFG-101), and renamed to `<name>` when it
     is complete; a replaced file goes in that rename.
