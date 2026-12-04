@@ -114,12 +114,15 @@ async fn write_all(acm: &mut Acm, mut data: &[u8]) -> Result<(), EndpointError> 
 }
 
 /// A reboot armed by its key, done when `y` confirms (PLT-102).
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 enum Reboot {
     Normal,
     Bootloader,
     /// `:reset-board` (BCF-70), run by core 0.
     ResetBoard,
+    /// A line command that `y` confirms: `:convert` and `:rom` (SCF-90);
+    /// the line core 0 then runs.
+    Confirm(Line),
 }
 
 struct Session {
@@ -193,11 +196,11 @@ impl Session {
                 }
                 _ => match keys.key(c) {
                     Some(text) => write_all(acm, text.as_ref()).await?,
-                    None => {
-                        if self.armed.take().is_some() {
-                            crate::say!("Cleared reboot setting");
-                        }
-                    }
+                    None => match self.armed.take() {
+                        Some(Reboot::Confirm(_)) => crate::say!("Cancelled"),
+                        Some(_) => crate::say!("Cleared reboot setting"),
+                        None => {}
+                    },
                 },
             }
         }
@@ -233,8 +236,19 @@ impl Session {
                     crate::say!(
                         "Press y to reset the board configuration to factory defaults and restart"
                     );
-                } else if !line.trim().is_empty() && LINES.try_send(line).is_err() {
-                    crate::say!("The previous line command is still running");
+                } else if !line.trim().is_empty() {
+                    let word = line.trim().split(' ').next().unwrap_or("");
+                    let confirm = matches!(word, "convert" | "rom").then(|| {
+                        let mut c = Line::new();
+                        let _ = c.push_str(line.trim());
+                        let _ = c.push_str(" y");
+                        c
+                    });
+                    if LINES.try_send(line).is_err() {
+                        crate::say!("The previous line command is still running");
+                    } else if let Some(c) = confirm {
+                        self.armed = Some(Reboot::Confirm(c));
+                    }
                 }
             }
             0x08 | 0x7F => {
@@ -276,6 +290,11 @@ impl Session {
                 // The packet leaves while the timer counts, without interrupts.
                 embassy_time::block_for(Duration::from_millis(100));
                 embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+            }
+            Some(Reboot::Confirm(line)) => {
+                if LINES.try_send(line).is_err() {
+                    crate::say!("The previous line command is still running");
+                }
             }
             Some(Reboot::ResetBoard) => {
                 let mut line = Line::new();

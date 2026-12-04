@@ -409,6 +409,78 @@ impl Volume {
         Ok(new)
     }
 
+    /// Renames the file or directory `e` in the directory `dir` to
+    /// `name`, keeping its attributes and data (SCF-85). The new entry,
+    /// in the first free slots large enough, is written before the old
+    /// one is deleted: an interruption leaves both names on the same
+    /// data, never neither, and [`Volume::unlink`] then removes the old
+    /// name. Errors as [`Volume::create_file`] for the new name.
+    pub async fn rename_entry<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        dir: &[u8],
+        e: &DirEntry,
+        name: &[u8],
+    ) -> Result<DirEntry, Error<D::Error>> {
+        let mut new = self.create(dev, dir, name, 0, true).await?.entry;
+        new.size = e.size;
+        new.valid_size = e.valid_size;
+        new.first_cluster = e.first_cluster;
+        new.contiguous = e.contiguous;
+        new.attributes = e.attributes;
+        self.write_size(dev, &new).await?;
+        self.write_attributes(dev, &new).await?;
+        self.delete_slots(dev, e.loc).await?;
+        Ok(new)
+    }
+
+    /// Removes the name at `path` and leaves its data in place: the old
+    /// name of an interrupted [`Volume::rename_entry`], whose data the
+    /// new name holds.
+    pub async fn unlink<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        path: &[u8],
+    ) -> Result<(), Error<D::Error>> {
+        match self.lookup(dev, path).await? {
+            None => Err(Error::IsADirectory),
+            Some(e) => self.delete_slots(dev, e.loc).await,
+        }
+    }
+
+    /// Writes the attributes of `entry` into its directory entry.
+    async fn write_attributes<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        entry: &DirEntry,
+    ) -> Result<(), Error<D::Error>> {
+        let count = usize::from(entry.loc.count);
+        if self.fs_type() == FsType::ExFat {
+            let mut set = [[0u8; ENTRY]; MAX_SLOTS];
+            if !(3..=19).contains(&count) {
+                return Err(Error::Corrupt);
+            }
+            let set = &mut set[..count];
+            self.read_slots(dev, entry.loc, set).await?;
+            set[0][4..6].copy_from_slice(&u16::from(entry.attributes.0).to_le_bytes());
+            let sum = exfat_set_checksum(set);
+            set[0][2..4].copy_from_slice(&sum.to_le_bytes());
+            return self.write_slots(dev, entry.loc, set).await;
+        }
+        if count == 0 {
+            return Err(Error::Corrupt);
+        }
+        let mut short = [[0u8; ENTRY]; 1];
+        let loc = Loc {
+            index: entry.loc.index + (count as u32 - 1),
+            count: 1,
+            ..entry.loc
+        };
+        self.read_slots(dev, loc, &mut short).await?;
+        short[0][11] = entry.attributes.0;
+        self.write_slots(dev, loc, &short).await
+    }
+
     /// Marks the directory slots `loc` deleted. When no entry in use
     /// follows them, the deleted slots behind the last entry in use
     /// become end-of-directory slots, so passes over the directory stop

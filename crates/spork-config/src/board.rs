@@ -1108,13 +1108,31 @@ pub fn import(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command<'a> {
     Board,
-    Set { key: Key, value: &'a [u8] },
+    Set {
+        key: Key,
+        value: &'a [u8],
+    },
     Unset(Key),
-    Export { secrets: bool },
+    Export {
+        secrets: bool,
+    },
     Import,
     ResetBoard,
     WifiFromCard,
     Help,
+    /// `:mode`: the card mode and the configuration source (SCF-90).
+    Mode,
+    /// `:convert native|compatible`; `confirmed` once `y` answered the
+    /// plan (SCF-90).
+    Convert {
+        target: crate::settings::CardMode,
+        confirmed: bool,
+    },
+    /// `:rom <path>`; `confirmed` once `y` answered (SCF-63, SCF-90).
+    Rom {
+        path: &'a [u8],
+        confirmed: bool,
+    },
 }
 
 /// Why a line command is refused.
@@ -1124,6 +1142,8 @@ pub enum CommandError<'a> {
     /// `:set` or `:unset` without a known `table.key`, with the closest.
     NoSuchKey(&'a [u8], Option<&'static str>),
     MissingValue,
+    /// The command's usage.
+    Usage(&'static str),
 }
 
 impl fmt::Display for CommandError<'_> {
@@ -1141,6 +1161,7 @@ impl fmt::Display for CommandError<'_> {
             }
             CommandError::NoSuchKey(k, None) => write!(f, "no board key {}", toml::Bytes(k)),
             CommandError::MissingValue => f.write_str("usage: :set <table>.<key> <value>"),
+            CommandError::Usage(u) => f.write_str(u),
         }
     }
 }
@@ -1154,6 +1175,10 @@ pub const HELP: &str = "line commands (end with Enter, Esc cancels):\r\n\
     \x20 :import             read spork-board-import.toml or spork-board.toml\r\n\
     \x20 :reset-board        factory defaults (y confirms), then restart\r\n\
     \x20 :wifi-from-card     store the card's WiFi settings on the board\r\n\
+    \x20 :mode               card mode and configuration source\r\n\
+    \x20 :convert native     convert the card to native mode (y confirms)\r\n\
+    \x20 :convert compatible convert the card to compatible mode (y confirms)\r\n\
+    \x20 :rom <path>         program a file into the ROM drive (y confirms)\r\n\
     \x20 :help               this list\r\n";
 
 /// Parses a line command, the text after `:` (BCF-80 to BCF-83).
@@ -1188,6 +1213,26 @@ pub fn parse_command<'a>(line: &'a [u8]) -> Result<Command<'a>, CommandError<'a>
         b"import" if rest.is_empty() => Command::Import,
         b"reset-board" if rest.is_empty() => Command::ResetBoard,
         b"wifi-from-card" if rest.is_empty() => Command::WifiFromCard,
+        b"mode" if rest.is_empty() => Command::Mode,
+        b"convert" => {
+            let (target, confirmed) = match rest.strip_suffix(b" y") {
+                Some(t) => (t.trim_ascii(), true),
+                None => (rest, false),
+            };
+            let target = match target {
+                b"native" => crate::settings::CardMode::Native,
+                b"compatible" => crate::settings::CardMode::Compatible,
+                _ => return Err(CommandError::Usage("usage: :convert native|compatible")),
+            };
+            Command::Convert { target, confirmed }
+        }
+        b"rom" if !rest.is_empty() => {
+            let (path, confirmed) = match rest.strip_suffix(b" y") {
+                Some(p) => (p.trim_ascii(), true),
+                None => (rest, false),
+            };
+            Command::Rom { path, confirmed }
+        }
         b"help" | b"" => Command::Help,
         _ => return Err(CommandError::Unknown(line)),
     })
@@ -1768,6 +1813,38 @@ mod tests {
         assert_eq!(parse_command(b"wifi-from-card"), Ok(Command::WifiFromCard));
         assert_eq!(parse_command(b"help"), Ok(Command::Help));
         assert_eq!(parse_command(b"frob"), Err(CommandError::Unknown(b"frob")));
+    }
+
+    #[test]
+    fn scf_90_card_mode_commands() {
+        use crate::settings::CardMode;
+        assert_eq!(parse_command(b"mode"), Ok(Command::Mode));
+        assert_eq!(
+            parse_command(b"convert native"),
+            Ok(Command::Convert {
+                target: CardMode::Native,
+                confirmed: false
+            })
+        );
+        assert_eq!(
+            parse_command(b"convert compatible y"),
+            Ok(Command::Convert {
+                target: CardMode::Compatible,
+                confirmed: true
+            })
+        );
+        assert!(matches!(
+            parse_command(b"convert nativ"),
+            Err(CommandError::Usage(_))
+        ));
+        assert_eq!(
+            parse_command(b"rom /roms/a b.rom y"),
+            Ok(Command::Rom {
+                path: b"/roms/a b.rom",
+                confirmed: true
+            })
+        );
+        assert!(HELP.contains(":convert native"));
     }
 
     #[test]

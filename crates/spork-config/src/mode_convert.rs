@@ -152,6 +152,37 @@ impl Plan {
         }
     }
 
+    /// Makes `*p` an empty plan in place, so a plan can live in memory
+    /// the caller provides without passing through the stack.
+    ///
+    /// # Safety
+    ///
+    /// `p` is valid for writes and aligned for `Plan`.
+    pub unsafe fn init_at(p: *mut Plan) {
+        // SAFETY: the caller's guarantee; each field is written once.
+        unsafe {
+            core::ptr::addr_of_mut!((*p).target).write(CardMode::Compatible);
+            core::ptr::addr_of_mut!((*p).renames).write(Vec::new());
+            core::ptr::addr_of_mut!((*p).notes).write(Vec::new());
+            core::ptr::addr_of_mut!((*p).before).write(Default::default());
+            core::ptr::addr_of_mut!((*p).after).write(Default::default());
+            core::ptr::addr_of_mut!((*p).quirks).write([QuirkSet::EMPTY; 16]);
+            core::ptr::addr_of_mut!((*p).len).write(0);
+        }
+    }
+
+    /// Empties the plan for `target`.
+    fn reset(&mut self, target: CardMode) {
+        self.target = target;
+        self.renames.clear();
+        self.notes.clear();
+        for d in self.before.iter_mut().chain(self.after.iter_mut()) {
+            *d = None;
+        }
+        self.quirks = [QuirkSet::EMPTY; 16];
+        self.len = 0;
+    }
+
     /// The plan has a conflict and cannot run.
     pub fn blocked(&self) -> bool {
         self.notes.iter().any(|n| n.weight == Weight::Conflict)
@@ -726,9 +757,24 @@ pub fn plan<F: Fs>(
     scratch: &mut [u8],
 ) -> Plan {
     let mut plan = Plan::new(input.target);
+    plan_into(&mut plan, fs, text, settings, input, out, scratch);
+    plan
+}
+
+/// [`plan`] into `plan`, which it empties first.
+pub fn plan_into<F: Fs>(
+    plan: &mut Plan,
+    fs: &mut F,
+    text: &[u8],
+    settings: &Settings<'_>,
+    input: &Input<'_>,
+    out: &mut [u8],
+    scratch: &mut [u8],
+) {
+    plan.reset(input.target);
     if text.len() > out.len() {
         plan.conflict(NoteKind::TextTooLong, None, b"");
-        return plan;
+        return;
     }
     out[..text.len()].copy_from_slice(text);
     let mut t = Text {
@@ -737,14 +783,13 @@ pub fn plan<F: Fs>(
         overflow: false,
     };
     match input.target {
-        CardMode::Native => to_native(fs, settings, input, &mut plan, &mut t),
-        CardMode::Compatible => to_compatible(fs, settings, input, &mut plan, &mut t, scratch),
+        CardMode::Native => to_native(fs, settings, input, plan, &mut t),
+        CardMode::Compatible => to_compatible(fs, settings, input, plan, &mut t, scratch),
     }
     if t.overflow {
         plan.conflict(NoteKind::TextTooLong, None, b"");
     }
     plan.len = t.len;
-    plan
 }
 
 /// Settings of `text`, parsed in `scratch`.
@@ -1394,6 +1439,22 @@ pub trait Files {
     fn read(&mut self, path: &[u8], buf: &mut [u8]) -> Result<Option<usize>, IoError>;
     /// Removes `path`; a missing file is no error.
     fn remove(&mut self, path: &[u8]) -> Result<(), IoError>;
+    /// Whether `a` and `b` are two names of the same data: an interrupted
+    /// rename that wrote the new name before removing the old one.
+    fn same_file(&mut self, a: &[u8], b: &[u8]) -> Result<bool, IoError>;
+    /// Removes the name `path` and keeps its data, which the other name
+    /// of [`Files::same_file`] holds.
+    fn unlink(&mut self, path: &[u8]) -> Result<(), IoError>;
+}
+
+/// Ends an interrupted rename: both names on the same data lose the old
+/// one. `Ok(true)` when that was the case.
+fn finish_rename<F: Files>(fs: &mut F, old: &[u8], new: &[u8]) -> Result<bool, IoError> {
+    if fs.same_file(old, new)? {
+        fs.unlink(old)?;
+        return Ok(true);
+    }
+    Ok(false)
 }
 
 /// Why a rename failed (SCF-87).
@@ -1518,7 +1579,21 @@ impl Runner {
                 };
                 match (fs.exists(old), fs.exists(new)) {
                     (Ok(true), Ok(false)) => {}
-                    (Ok(true), Ok(true)) => return self.fail(i, Failure::BothExist),
+                    (Ok(true), Ok(true)) => {
+                        return match finish_rename(fs, old, new) {
+                            Ok(true) => {
+                                self.done = i + 1;
+                                self.step = if i + 1 >= self.total {
+                                    Step::RemoveOldConfig
+                                } else {
+                                    Step::Rename(i + 1)
+                                };
+                                Progress::Renamed(i)
+                            }
+                            Ok(false) => self.fail(i, Failure::BothExist),
+                            Err(_) => self.fail(i, Failure::Io),
+                        };
+                    }
                     (Ok(false), Ok(false)) => return self.fail(i, Failure::NeitherExists),
                     (Ok(false), Ok(true)) => return self.fail(i, Failure::NeitherExists),
                     _ => return self.fail(i, Failure::Io),
@@ -1665,6 +1740,20 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
     let mode = j.mode().unwrap_or_default();
     let total = j.count() as u16;
     let new_crc = j.new_crc();
+    // The journal's own installation may have been interrupted.
+    if fs.exists(JOURNAL_NEW).unwrap_or(false) {
+        let r = if fs.same_file(JOURNAL_NEW, JOURNAL).unwrap_or(false) {
+            fs.unlink(JOURNAL_NEW)
+        } else {
+            fs.remove(JOURNAL_NEW)
+        };
+        if r.is_err() {
+            return Completion::Failed {
+                index: 0,
+                why: Failure::Io,
+            };
+        }
+    }
     let crc_of = |fs: &mut F, path: &[u8], cbuf: &mut [u8]| -> Option<u32> {
         match fs.read(path, cbuf) {
             Ok(Some(n)) if n < cbuf.len() => Some(crc32(&cbuf[..n])),
@@ -1678,6 +1767,16 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
         // The new configuration is gone: undo the renames done.
         for (old, new) in j.renames().collect::<Vec<_, MAX_RENAMES>>().iter().rev() {
             let (o, n) = (fs.exists(old), fs.exists(new));
+            // An interrupted rename keeps its old name.
+            if let (Ok(true), Ok(true)) = (o, n)
+                && fs.same_file(old, new).unwrap_or(false)
+                && fs.unlink(new).is_err()
+            {
+                return Completion::Failed {
+                    index: 0,
+                    why: Failure::Io,
+                };
+            }
             if let (Ok(false), Ok(true)) = (o, n)
                 && fs.rename(new, old).is_err()
             {
@@ -1709,12 +1808,21 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
                 }
             }
             (Ok(false), Ok(true)) => done += 1,
-            (Ok(true), Ok(true)) => {
-                return Completion::Failed {
-                    index: i as u16,
-                    why: Failure::BothExist,
-                };
-            }
+            (Ok(true), Ok(true)) => match finish_rename(fs, old, new) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Completion::Failed {
+                        index: i as u16,
+                        why: Failure::BothExist,
+                    };
+                }
+                Err(_) => {
+                    return Completion::Failed {
+                        index: i as u16,
+                        why: Failure::Io,
+                    };
+                }
+            },
             (Ok(false), Ok(false)) => {
                 return Completion::Failed {
                     index: i as u16,
@@ -1729,7 +1837,15 @@ pub fn complete<F: Files>(fs: &mut F, buf: &mut [u8]) -> Completion {
             }
         }
     }
-    if pending {
+    if pending && fs.same_file(CONFIG_NEW, CONFIG).unwrap_or(false) {
+        // An interrupted installation: spork.toml holds the new text.
+        if fs.unlink(CONFIG_NEW).is_err() {
+            return Completion::Failed {
+                index: total,
+                why: Failure::Install,
+            };
+        }
+    } else if pending {
         if fs.remove(CONFIG).is_err() || fs.rename(CONFIG_NEW, CONFIG).is_err() {
             return Completion::Failed {
                 index: total,
@@ -1765,4 +1881,112 @@ pub fn journal_text<const N: usize>(
     )
     .ok()?;
     Some(s)
+}
+
+// ---------------------------------------------------------------------
+// Texts for the console and the log.
+
+/// A path shown as text.
+pub struct Shown<'a>(pub &'a [u8]);
+
+impl fmt::Display for Shown<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write_bytes(f, self.0)
+    }
+}
+
+/// Writes a note of the plan in words.
+pub fn describe(out: &mut dyn Write, n: &Note) -> fmt::Result {
+    out.write_str(match n.weight {
+        Weight::Warning => "warning: ",
+        Weight::Conflict => "conflict: ",
+    })?;
+    if let Some(id) = n.id {
+        write!(out, "ID {id}: ")?;
+    }
+    let p = Shown(&n.path);
+    let o = Shown(&n.other);
+    match n.kind {
+        NoteKind::Skipped => write!(out, "{p} keeps its name; discovery skips it"),
+        NoteKind::NamedByCue => write!(out, "{p} keeps its name; a cue sheet names it"),
+        NoteKind::Configured => {
+            write!(
+                out,
+                "{p} comes from the card configuration; its files keep their names"
+            )
+        }
+        NoteKind::KeptInConfig => {
+            out.write_str("kept in the card configuration, file names cannot express it")?;
+            if !n.path.is_empty() {
+                write!(out, " ({p})")?;
+            }
+            Ok(())
+        }
+        NoteKind::Hidden => write!(
+            out,
+            "{p} becomes {o}, so discovery does not assign it; keep its name to let it make this device"
+        ),
+        NoteKind::KeptName => write!(out, "{p} keeps its name and makes this device"),
+        NoteKind::DirectoryNameTaken => write!(
+            out,
+            "{p} stays a configured image directory; its directory name is taken"
+        ),
+        NoteKind::NameTooLong => write!(
+            out,
+            "the new name of {p} is too long; rename it shorter first"
+        ),
+        NoteKind::BadCharacter => write!(
+            out,
+            "{p} has a quote or backslash in its name; rename it first"
+        ),
+        NoteKind::NotReproduced => {
+            if n.other.is_empty() {
+                write!(
+                    out,
+                    "discovery would not find {p}; rename files that take its ID"
+                )
+            } else {
+                write!(
+                    out,
+                    "discovery would find {o} instead of {p}; rename or remove {o}"
+                )
+            }
+        }
+        NoteKind::TooManyRenames => write!(
+            out,
+            "more than {MAX_RENAMES} renames; convert after moving images into image directories"
+        ),
+        NoteKind::TextTooLong => out.write_str("the new spork.toml does not fit in 16 KiB"),
+    }
+}
+
+/// Writes the plan for the console (SCF-90): each rename, the devices
+/// after the conversion, the warnings and the conflicts.
+pub fn write_plan(out: &mut dyn Write, plan: &Plan) -> fmt::Result {
+    write!(
+        out,
+        "Conversion to {} mode: {} renames\r\n",
+        mode_name(plan.target),
+        plan.renames.len()
+    )?;
+    for r in &plan.renames {
+        write!(out, "  {} -> {}\r\n", Shown(&r.old), Shown(&r.new))?;
+    }
+    for (id, d) in plan.after.iter().enumerate() {
+        if let Some(d) = d {
+            write!(
+                out,
+                "  ID {id}: {} {}, {}-byte blocks\r\n",
+                d.device_type.map_or("fixed", type_name),
+                Shown(&d.path),
+                d.block_size
+            )?;
+        }
+    }
+    for n in &plan.notes {
+        out.write_str("  ")?;
+        describe(out, n)?;
+        out.write_str("\r\n")?;
+    }
+    Ok(())
 }

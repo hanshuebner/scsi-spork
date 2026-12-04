@@ -457,3 +457,139 @@ impl<D: BlockDevice> ImageStore for RawStore<D> {
         self.dev.flush().await.map_err(|_| StoreError::Write)
     }
 }
+
+/// The file operations of a card conversion (SCF-85 to SCF-87): renames
+/// of files and directories through [`Volume::rename_entry`], so an
+/// interrupted rename leaves two names of the same data, and whole files
+/// in a directory. Each runs to completion with `block_on`.
+impl<D: BlockDevice, H: CardHooks> spork_config::mode_convert::Files for CardFs<D, H> {
+    fn exists(&mut self, path: &[u8]) -> Result<bool, spork_config::mode_convert::IoError> {
+        use spork_config::mode_convert::IoError;
+        match embassy_futures::block_on(self.vol.lookup(&mut self.dev, path)) {
+            Ok(Some(_)) => Ok(true),
+            Ok(None) => Ok(true),
+            Err(Error::NotFound) => Ok(false),
+            Err(_) => Err(IoError),
+        }
+    }
+
+    fn rename(
+        &mut self,
+        from: &[u8],
+        to: &[u8],
+    ) -> Result<(), spork_config::mode_convert::IoError> {
+        use spork_config::mode_convert::IoError;
+        let (dir, _) = spork_config::discovery::split_path(from);
+        let (_, name) = spork_config::discovery::split_path(to);
+        let vol = self.vol;
+        let r = embassy_futures::block_on(async {
+            let e = vol
+                .lookup(&mut self.dev, from)
+                .await?
+                .ok_or(Error::IsADirectory)?;
+            vol.rename_entry(&mut self.dev, dir, &e, name).await?;
+            self.dev.flush().await.map_err(Error::Device)
+        });
+        self.reset_cursors();
+        r.map_err(|_| IoError)
+    }
+
+    fn write(
+        &mut self,
+        path: &[u8],
+        data: &[u8],
+    ) -> Result<(), spork_config::mode_convert::IoError> {
+        use spork_config::mode_convert::IoError;
+        let (dir, name) = spork_config::discovery::split_path(path);
+        let vol = self.vol;
+        let len = data.len() as u64;
+        let r = embassy_futures::block_on(async {
+            let mut entry = match vol.lookup(&mut self.dev, path).await {
+                Ok(Some(mut e)) if !e.attributes.is_dir() => {
+                    vol.set_size(&mut self.dev, &mut e, len).await?;
+                    e
+                }
+                Ok(_) => return Err(Error::IsADirectory),
+                Err(Error::NotFound) => {
+                    vol.create_file_in_free_slots(&mut self.dev, dir, name, len)
+                        .await?
+                        .entry
+                }
+                Err(e) => return Err(e),
+            };
+            vol.set_valid_size(&mut self.dev, &mut entry, len).await?;
+            if len > 0 {
+                let file: File<4> = File::open(&vol, &mut self.dev, &entry).await?;
+                file.write(&mut self.dev, 0, data).await?;
+            }
+            self.dev.flush().await.map_err(Error::Device)
+        });
+        self.reset_cursors();
+        r.map_err(|_| IoError)
+    }
+
+    fn read(
+        &mut self,
+        path: &[u8],
+        buf: &mut [u8],
+    ) -> Result<Option<usize>, spork_config::mode_convert::IoError> {
+        use spork_config::mode_convert::IoError;
+        let vol = self.vol;
+        embassy_futures::block_on(async {
+            let entry = match vol.lookup(&mut self.dev, path).await {
+                Ok(Some(e)) if !e.attributes.is_dir() => e,
+                Ok(_) | Err(Error::NotFound) => return Ok(None),
+                Err(_) => return Err(IoError),
+            };
+            let n = (entry.size as usize).min(buf.len());
+            let file: File<4> = File::open(&vol, &mut self.dev, &entry)
+                .await
+                .map_err(|_| IoError)?;
+            file.read(&mut self.dev, 0, &mut buf[..n])
+                .await
+                .map_err(|_| IoError)?;
+            Ok(Some(n))
+        })
+    }
+
+    fn remove(&mut self, path: &[u8]) -> Result<(), spork_config::mode_convert::IoError> {
+        let vol = self.vol;
+        let r = embassy_futures::block_on(async {
+            match vol.remove(&mut self.dev, path).await {
+                Ok(()) | Err(Error::NotFound) => self.dev.flush().await.map_err(Error::Device),
+                Err(e) => Err(e),
+            }
+        });
+        self.reset_cursors();
+        r.map_err(|_| spork_config::mode_convert::IoError)
+    }
+
+    fn same_file(
+        &mut self,
+        a: &[u8],
+        b: &[u8],
+    ) -> Result<bool, spork_config::mode_convert::IoError> {
+        let vol = self.vol;
+        let r = embassy_futures::block_on(async {
+            let ea = vol.lookup(&mut self.dev, a).await;
+            let eb = vol.lookup(&mut self.dev, b).await;
+            (ea, eb)
+        });
+        match r {
+            (Ok(Some(x)), Ok(Some(y))) => Ok(x.first_cluster == y.first_cluster && x.loc != y.loc),
+            (Err(Error::NotFound), _) | (_, Err(Error::NotFound)) => Ok(false),
+            (Ok(_), Ok(_)) => Ok(false),
+            _ => Err(spork_config::mode_convert::IoError),
+        }
+    }
+
+    fn unlink(&mut self, path: &[u8]) -> Result<(), spork_config::mode_convert::IoError> {
+        let vol = self.vol;
+        let r = embassy_futures::block_on(async {
+            vol.unlink(&mut self.dev, path).await?;
+            self.dev.flush().await.map_err(Error::Device)
+        });
+        self.reset_cursors();
+        r.map_err(|_| spork_config::mode_convert::IoError)
+    }
+}

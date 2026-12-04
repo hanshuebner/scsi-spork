@@ -116,6 +116,24 @@ pub fn note_image(id: u8, slot: &Slot) {
     }
 }
 
+/// A conversion renamed `old` to `new`: an image path that is `old` or
+/// lies in the renamed directory shows its new path (SCF-85).
+#[cfg(feature = "rp2350")]
+pub fn renamed(old: &[u8], new: &[u8]) {
+    for n in local().images.iter_mut() {
+        let p = n.path.clone();
+        let tail = match p.strip_prefix(old) {
+            Some(t) if t.is_empty() || t[0] == b'/' => t,
+            _ => continue,
+        };
+        n.path.clear();
+        let _ = n.path.extend_from_slice(&new[..new.len().min(PATH_BYTES)]);
+        let room = PATH_BYTES - n.path.len();
+        let _ = n.path.extend_from_slice(&tail[..tail.len().min(room)]);
+    }
+    local().card_events = None;
+}
+
 /// Forgets the image of each ID outside `ids` (a bit per ID): a load of
 /// the card configuration that leaves an ID without an image.
 pub fn keep_images(ids: u16) {

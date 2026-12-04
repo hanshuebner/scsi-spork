@@ -209,7 +209,11 @@ pub async fn reset(trigger: &str) -> ! {
 pub async fn at_init(vol: &Volume, mut dev: SdHandle) {
     // WEB-130: a save cut short leaves spork.new; without spork.toml it
     // is the new file, beside one it is a leftover.
-    if cardfile::exists(vol, &mut dev, b"spork.new").await {
+    // While a conversion journal is on the card, spork.new is its new
+    // configuration (SCF-86).
+    if cardfile::exists(vol, &mut dev, b"spork.new").await
+        && !crate::convert::journal_on_card(*vol, dev)
+    {
         let r = if cardfile::exists(vol, &mut dev, b"spork.toml").await {
             cardfile::remove(vol, &mut dev, b"spork.new").await
         } else {

@@ -124,6 +124,13 @@ impl fmt::Write for Reply {
     }
 }
 
+/// Writes a line to the console from work that runs after its command
+/// answered: the renames of a conversion (SCF-90).
+#[cfg(feature = "rp2350")]
+pub(crate) fn say(args: fmt::Arguments<'_>) {
+    let _ = Reply::new().write_fmt(args);
+}
+
 /// How a changed key takes effect (WEB-131).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Apply {
@@ -254,6 +261,25 @@ async fn command(line: &[u8]) -> bool {
             let _ = out.write_str("resetting the board configuration and restarting\r\n");
             files::reset("console").await;
         }
+        Command::Mode => {
+            let _ = write!(
+                out,
+                "card mode: {}; configuration: {}\r\n",
+                crate::convert::mode().toml_name(),
+                match crate::convert::source() {
+                    crate::convert::Source::Toml => "spork.toml",
+                    crate::convert::Source::Ini => "bluescsi.ini, converted in RAM",
+                    crate::convert::Source::Defaults => "built-in defaults",
+                }
+            );
+            if crate::convert::journal_stuck() {
+                let _ = out.write_str(
+                    "a conversion journal stays on the card; :convert completes it first\r\n",
+                );
+            }
+        }
+        Command::Convert { target, confirmed } => convert(&mut out, target, confirmed),
+        Command::Rom { path, confirmed } => rom(&mut out, path, confirmed).await,
         Command::WifiFromCard => {
             let mut new = board().clone();
             let stored = card().is_some_and(|c| new.wifi_from_card(&c.wifi));
@@ -272,6 +298,94 @@ async fn command(line: &[u8]) -> bool {
         }
     }
     reload
+}
+
+/// `:convert`: the plan, and with `confirmed` the run (SCF-90).
+#[cfg(feature = "rp2350")]
+fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed: bool) {
+    let Some(shared) = super::card_handle() else {
+        let _ = out.write_str("no SD card\r\n");
+        return;
+    };
+    if crate::convert::journal_stuck() {
+        let _ = match crate::convert::try_again(shared) {
+            Ok(true) => out.write_str("conversion journal completed\r\n"),
+            Ok(false) => out.write_str("the conversion journal still fails, see the log\r\n"),
+            Err(e) => write!(out, "{e}\r\n"),
+        };
+        return;
+    }
+    let req = crate::convert::Request {
+        target,
+        keep_protocol: false,
+        keep_names: &[],
+    };
+    if confirmed {
+        match crate::convert::start(shared, &req, true) {
+            Ok(()) => {
+                let _ = out.write_str("converting...\r\n");
+            }
+            Err(e) => {
+                let _ = write!(out, "not converted: {e}\r\n");
+            }
+        }
+        return;
+    }
+    match crate::convert::plan(shared, &req) {
+        Ok(plan) => {
+            let _ = spork_config::mode_convert::write_plan(out, plan);
+            let _ = out.write_str(if plan.blocked() {
+                "conflicts block the conversion; any key continues\r\n"
+            } else {
+                "press y to convert, any other key cancels\r\n"
+            });
+        }
+        Err(e) => {
+            let _ = write!(out, "{e}\r\n");
+        }
+    }
+}
+
+#[cfg(feature = "rp2040")]
+fn convert(out: &mut Reply, _: spork_config::settings::CardMode, _: bool) {
+    let _ = write!(out, "{}\r\n", crate::convert::UNAVAILABLE);
+}
+
+/// `:rom <path>`: the file, its size and the ROM drive's content (SCF-63,
+/// CFG-077).
+async fn rom(out: &mut Reply, path: &[u8], confirmed: bool) {
+    let size = match super::card_handle() {
+        Some(shared) => {
+            let mut dev = crate::storage::SdHandle(shared);
+            match spork_fs::Volume::mount(&mut dev).await {
+                Ok(vol) => match vol.lookup(&mut dev, path).await {
+                    Ok(Some(e)) if !e.attributes.is_dir() => Some(e.size),
+                    _ => None,
+                },
+                Err(_) => None,
+            }
+        }
+        None => None,
+    };
+    let Some(size) = size else {
+        let _ = write!(
+            out,
+            "{}: no such file on the SD card\r\n",
+            spork_log::Text(path)
+        );
+        return;
+    };
+    let _ = write!(
+        out,
+        "{}: {} bytes; ROM drive: this firmware has no ROM drive, nothing {}\r\n",
+        spork_log::Text(path),
+        size,
+        if confirmed {
+            "programmed"
+        } else {
+            "to program"
+        }
+    );
 }
 
 /// A console change waits for its save, which answers "saved".

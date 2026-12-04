@@ -867,3 +867,142 @@ fn web_161_free_space_counted_in_pieces() {
         }
     }
 }
+
+#[test]
+fn scf_85_rename_entry_moves_files_and_directories_by_name() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let data = pattern(3000, 9);
+        create(&mut card, "/", "Conv10_512.hda", 0).unwrap();
+        let old = append(&mut card, "/Conv10_512.hda", &data);
+        let vol = mount(&mut card);
+        let new = block_on(vol.rename_entry(&mut card, b"/", &old, b"scsi1-fixed.hda")).unwrap();
+        assert_eq!(new.first_cluster, old.first_cluster, "{name}");
+        assert_eq!(
+            lookup(&mut card, "/Conv10_512.hda"),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/scsi1-fixed.hda")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data, "{name}");
+        let after = check(&mut card);
+        assert_eq!(after.files, before.files + 1, "{name}");
+
+        // A directory keeps its entries under the new name.
+        let vol = mount(&mut card);
+        let dir = names(&vol, &mut card, "/").into_iter().find(
+            |n| matches!(lookup(&mut card, &format!("/{n}")), Ok(Some(e)) if e.attributes.is_dir()),
+        );
+        let Some(dir) = dir else { continue };
+        let inside = names(&vol, &mut card, &format!("/{dir}"));
+        let e = lookup(&mut card, &format!("/{dir}")).unwrap().unwrap();
+        let vol = mount(&mut card);
+        let moved = block_on(vol.rename_entry(&mut card, b"/", &e, b"scsi3-cdrom")).unwrap();
+        assert!(moved.attributes.is_dir(), "{name}");
+        assert_eq!(names(&vol, &mut card, "/scsi3-cdrom"), inside, "{name}");
+        assert_eq!(
+            lookup(&mut card, &format!("/{dir}")),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        check(&mut card);
+
+        // The old name of an interrupted rename goes without its data.
+        let e = lookup(&mut card, "/scsi1-fixed.hda").unwrap().unwrap();
+        let vol = mount(&mut card);
+        block_on(vol.create_file_in_free_slots(&mut card, b"/", b"again.hda", 0)).unwrap();
+        block_on(vol.unlink(&mut card, b"/again.hda")).unwrap();
+        assert_eq!(
+            lookup(&mut card, "/again.hda"),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        assert_eq!(
+            lookup(&mut card, "/scsi1-fixed.hda")
+                .unwrap()
+                .unwrap()
+                .first_cluster,
+            e.first_cluster
+        );
+        check(&mut card);
+    }
+}
+
+#[test]
+fn scf_85_a_conversion_runs_on_the_card_images() {
+    use spork_config::discovery::{Hardware, Options};
+    use spork_config::mode_convert::{self, Input, Runner, Step};
+    use spork_config::settings::CardMode;
+    use spork_config::toml::Document;
+    use spork_config::{Board, Settings};
+    use spork_fs::CardFs;
+
+    let text = b"[system]\ndirs = [\"/\"]\n".to_vec();
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        for f in ["Conv2_1024.hda", "CD3-a.iso"] {
+            create(&mut card, "/", f, 4096).unwrap();
+        }
+        let vol = mount(&mut card);
+        let mut fs = CardFs::new(&mut card, vol);
+        let mut buf = text.clone();
+        let doc = Document::parse(&mut buf, |_| {});
+        let board = Board {
+            ids: 8,
+            max_width: 0,
+            cd_audio_default: false,
+        };
+        let s = Settings::from_toml(&doc, board, |_| {});
+        let input = Input {
+            target: CardMode::Native,
+            board,
+            hw: Hardware {
+                wide: false,
+                ids: 8,
+                wifi: false,
+            },
+            opts: Options::default(),
+            platform: spork_config::identity::Platform {
+                apple_disk_product: b"P",
+                revision: b"1",
+            },
+            keep_protocol: false,
+            keep_names: &[],
+        };
+        let mut out = vec![0u8; 16384];
+        let mut scratch = vec![0u8; 16384];
+        let p = mode_convert::plan(&mut fs, &text, &s, &input, &mut out, &mut scratch);
+        assert!(!p.blocked(), "{name}: {:?}", p.notes);
+        assert!(
+            p.renames
+                .iter()
+                .any(|r| r.old.as_slice() == b"/CD3-a.iso" && r.new.as_slice() == b"/a.iso"),
+            "{name}"
+        );
+        let new = &out[..p.len];
+        let journal = mode_convert::journal_text::<8192>(&p, new, None).unwrap();
+        let mut r = Runner::new(p.renames.len());
+        while !r.finished() {
+            r.step(&mut fs, journal.as_bytes(), new);
+        }
+        assert_eq!(r.step, Step::Done, "{name}: {r:?}");
+        drop(fs);
+        assert!(lookup(&mut card, "/a.iso").unwrap().is_some(), "{name}");
+        assert_eq!(
+            lookup(&mut card, "/CD3-a.iso"),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        assert_eq!(
+            lookup(&mut card, "/spork-convert.toml"),
+            Err(Error::NotFound),
+            "{name}"
+        );
+        let vol = mount(&mut card);
+        let file: File<4> = block_on(vol.open_file(&mut card, b"/spork.toml")).unwrap();
+        let got = read_all(&mut card, &file);
+        assert_eq!(got, new, "{name}");
+        check(&mut card);
+    }
+}

@@ -7,6 +7,7 @@ mod bcf;
 mod board;
 mod boot;
 mod cardfile;
+mod convert;
 #[allow(dead_code, reason = "pin table used as drivers land")]
 #[cfg(feature = "diag-bootsel")]
 mod diag;
@@ -349,11 +350,21 @@ async fn main(_spawner: Spawner) {
         }
         s => s,
     };
-    if let Some(buffer) = _spare.filter(|_| holder == region::Use::Wifi)
-        && let Some(parts) = radio.take()
-    {
-        let link = wifi::link(bcf::board(), HW);
-        wifi::prepare(&mut common, parts, buffer, link);
+    let _spare = match _spare {
+        Some(buffer) if holder == region::Use::Wifi => {
+            if let Some(parts) = radio.take() {
+                let link = wifi::link(bcf::board(), HW);
+                wifi::prepare(&mut common, parts, buffer, link);
+            }
+            None
+        }
+        s => s,
+    };
+    // A region nothing holds is the working memory of card conversions
+    // (SCF-85).
+    #[cfg(feature = "rp2350")]
+    if let Some(buffer) = _spare {
+        convert::set_region(buffer);
     }
     #[cfg(feature = "diag-bootsel")]
     diag::stage(50);
@@ -474,6 +485,20 @@ async fn main(_spawner: Spawner) {
                 let t = Instant::now();
                 if unit::read_ahead(targets.targets) {
                     away.done(Step::ReadAhead, t);
+                    break 'work true;
+                }
+            }
+            // SCF-85: a card conversion, one file operation at a time;
+            // at its end the configuration applies.
+            #[cfg(feature = "rp2350")]
+            if !phy.bus_wanted() {
+                let t = Instant::now();
+                if let Some(apply) = convert::step(card.shared()) {
+                    if apply {
+                        card.reload(&mut targets).await;
+                    }
+                    web::publish(&card, &targets);
+                    away.done(Step::Background, t);
                     break 'work true;
                 }
             }

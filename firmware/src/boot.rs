@@ -551,6 +551,14 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     // The board configuration's reset and import files come first
     // (BCF-63, BCF-70); then nothing of the card is presented yet.
     crate::bcf::set_raw(false);
+    // A conversion journal is completed before anything else reads the
+    // card (SCF-86).
+    if let Some(vol) = vol.filter(|_| !crate::convert::running()) {
+        // SAFETY: no disk runs a command and no bus phase runs while the
+        // card is loaded.
+        let buf = unsafe { SharedBuffer::scratch() };
+        crate::convert::complete_at_load(vol, handle, buf);
+    }
     if let Some(vol) = &vol {
         on_idle_stack(Some("Board configuration files"), || {
             embassy_futures::block_on(crate::bcf::files::at_init(vol, handle))
@@ -731,6 +739,14 @@ fn plan(
         report(converted, None, &mut reports, &Diagnostic::Syntax(e))
     });
     let settings = settings(&doc, converted, crate::BOARD);
+    crate::convert::note_load(
+        settings.system.card_mode,
+        match config {
+            Config::Toml(_) => crate::convert::Source::Toml,
+            Config::Ini(_) => crate::convert::Source::Ini,
+            Config::Defaults => crate::convert::Source::Defaults,
+        },
+    );
     let file = match config {
         Config::Toml(_) => Some("spork.toml"),
         Config::Ini(_) => Some("bluescsi.ini"),
@@ -847,6 +863,10 @@ fn plan(
     {
         let Some(slot) = slot else { continue };
         let id = id as u8;
+        if slot.rom {
+            log_info!("SCSI ID {}: the ROM drive is not in this firmware", id);
+            continue;
+        }
         let device = &settings.devices[usize::from(id)];
         let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
         log_info!("SCSI ID {}: quirks {}", id, device.quirks);

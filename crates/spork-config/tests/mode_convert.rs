@@ -39,6 +39,8 @@ struct Card {
     /// Paths in on-card order; directories end without `/`.
     order: Vec<String>,
     files: BTreeMap<String, Option<Vec<u8>>>,
+    /// Two names of the same data, from an interrupted rename.
+    links: Vec<(String, String)>,
 }
 
 fn parent(p: &str) -> &str {
@@ -201,6 +203,22 @@ impl Files for Card {
         }
         Ok(())
     }
+
+    fn same_file(&mut self, a: &[u8], b: &[u8]) -> Result<bool, IoError> {
+        let (Some(a), Some(b)) = (self.find(a), self.find(b)) else {
+            return Ok(false);
+        };
+        Ok(self
+            .links
+            .iter()
+            .any(|(x, y)| (*x == a && *y == b) || (*x == b && *y == a)))
+    }
+
+    fn unlink(&mut self, path: &[u8]) -> Result<(), IoError> {
+        let p = self.find(path).ok_or(IoError)?;
+        self.links.retain(|(x, y)| *x != p && *y != p);
+        self.remove(path)
+    }
 }
 
 /// A card that loses power after `budget` operations: the operation
@@ -234,6 +252,16 @@ impl Files for PowerLoss<'_> {
         if !self.spend() {
             return Err(IoError);
         }
+        if self.budget == 0 {
+            // The power goes between the new name and the old one's
+            // removal: both name the same data (spork-fs rename_entry).
+            let old = self.card.find(from).ok_or(IoError)?;
+            let data = self.card.files[&old].clone();
+            let new = String::from_utf8_lossy(to).to_string();
+            self.card.add(&new, data);
+            self.card.links.push((old, new));
+            return Err(IoError);
+        }
         self.card.rename(from, to)
     }
 
@@ -258,6 +286,17 @@ impl Files for PowerLoss<'_> {
             return Err(IoError);
         }
         self.card.remove(path)
+    }
+
+    fn same_file(&mut self, a: &[u8], b: &[u8]) -> Result<bool, IoError> {
+        self.card.same_file(a, b)
+    }
+
+    fn unlink(&mut self, path: &[u8]) -> Result<(), IoError> {
+        if !self.spend() {
+            return Err(IoError);
+        }
+        self.card.unlink(path)
     }
 }
 

@@ -207,6 +207,18 @@ Questions raised while implementing, with the source that resolved them.
   leading `_` that hides a file from discovery.
 - OQ-CFG-12 (configuration-files SCF-83, CDR-2): resolved: a `.bin` named by a cue sheet keeps its name,
   and so does the cue sheet; cue sheets are user files (SCF-83).
+- OQ-CFG-13 (configuration-files SCF-81, SCF-85, BCF-48): open: the plan and
+  the run of a conversion need about 100 KiB of working memory (the plan
+  with its renames and notes, the configuration on the card, its parsed
+  copy, the new configuration and the journal). The firmware has it only
+  in the RAM region of BCF-48 while neither the RAM disk nor WiFi holds
+  it, so a Pico 2 without RAM disk converts, and a Pico 2 W with WiFi, a
+  board with the RAM disk and every RP2040 build answer that the region
+  is held. To decide: a smaller plan (renames read back from the journal,
+  notes as counts), a conversion that borrows the region for its run, or
+  conversions done by the page in the browser with the firmware running
+  only the journaled renames. The completion of a journal (SCF-86) needs
+  no extra memory and runs on every board.
 - OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10
