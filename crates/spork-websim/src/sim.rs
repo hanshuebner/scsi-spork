@@ -2085,7 +2085,7 @@ impl Sim {
         spork_web::json::string(w, wi.ssid.as_bytes());
         let _ = write!(
             w,
-            ",\"ip\":\"{}\",\"rssi\":{},\"ioctl_errors\":{},\"urls\":[",
+            ",\"ip\":\"{}\",\"rssi\":{},\"ioctl_errors\":{},\"rx_held\":0,\"rx_dropped\":0,\"urls\":[",
             std::net::Ipv4Addr::from(wi.ip),
             wi.rssi,
             wi.ioctl_errors

@@ -1,4 +1,6 @@
+use core::future::poll_fn;
 use core::sync::atomic::AtomicBool;
+use core::task::Poll;
 use core::sync::atomic::Ordering::Relaxed;
 
 use aligned::{A4, Aligned};
@@ -755,6 +757,9 @@ where
                     trace!("check status{}", FormatStatus(status));
 
                     if status & STATUS_F2_PKT_AVAILABLE != 0 {
+                        if !self.rx_room().await {
+                            break;
+                        }
                         let len = (status & STATUS_F2_PKT_LEN_MASK) >> STATUS_F2_PKT_LEN_SHIFT;
                         self.bus
                             .wlan_read(&mut aligned_mut(buf)[..len as usize])
@@ -1014,7 +1019,11 @@ where
                         buf[..packet.len()].copy_from_slice(packet);
                         self.ch.rx_done(packet.len())
                     }
-                    None => warn!("failed to push rxd packet to the channel."),
+                    None => {
+                        let n = crate::RX_DROPPED.load(Relaxed);
+                        crate::RX_DROPPED.store(n + 1, Relaxed);
+                        warn!("failed to push rxd packet to the channel.")
+                    }
                 }
             }
             _ => {}
@@ -1029,6 +1038,32 @@ where
             }
             self.sdpcm_seq_max = sdpcm_seq_max;
         }
+    }
+
+    /// Waits for room in the receive queue before a frame is read from
+    /// the chip; the frame waits in the chip meanwhile. `false` when a
+    /// frame to send is queued: the network stack takes a received frame
+    /// only with a free transmit slot, so the caller sends first. Without
+    /// transmit credit the frame is read regardless, since the credit
+    /// comes with the frames the chip sends.
+    async fn rx_room(&mut self) -> bool {
+        let mut held = false;
+        let room = poll_fn(|cx| {
+            if self.ch.poll_rx_buf(cx).is_ready() || !self.has_credit() {
+                return Poll::Ready(true);
+            }
+            if !held {
+                held = true;
+                let n = crate::RX_HELD.load(Relaxed);
+                crate::RX_HELD.store(n + 1, Relaxed);
+            }
+            if self.ch.poll_tx_buf(cx).is_ready() {
+                return Poll::Ready(false);
+            }
+            Poll::Pending
+        })
+        .await;
+        room
     }
 
     fn has_credit(&self) -> bool {

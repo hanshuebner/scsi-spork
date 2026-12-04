@@ -61,10 +61,12 @@ pub fn status_json(w: &mut impl Write, unique: &str) {
     spork_web::json::string(w, ssid().as_bytes());
     let _ = write!(
         w,
-        ",\"ip\":\"{}\",\"rssi\":{},\"ioctl_errors\":{},\"urls\":[",
+        ",\"ip\":\"{}\",\"rssi\":{},\"ioctl_errors\":{},\"rx_held\":{},\"rx_dropped\":{},\"urls\":[",
         Ipv4Addr::from(ADDRESS.load(Ordering::Relaxed)),
         RSSI.load(Ordering::Relaxed),
         cyw43::IOCTL_ERRORS.load(Ordering::Relaxed),
+        cyw43::RX_HELD.load(Ordering::Relaxed),
+        cyw43::RX_DROPPED.load(Ordering::Relaxed),
     );
     if address().is_some() {
         let _ = w.write_str("\"");

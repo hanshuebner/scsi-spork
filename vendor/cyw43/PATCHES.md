@@ -22,3 +22,11 @@ leaves the rest of the firmware running (WEB-39):
 - `BssInfo` has the two bytes of padding between `ie_offset` and
   `ie_length` that the chip's scan record carries, so `ie_length` and
   the information elements of a scan result are read from their place.
+- A frame the chip has received waits in the chip while the receive
+  queue to the network stack is full (`Runner::rx_room`), so a TCP
+  window's worth of frames arriving back to back is received without
+  loss (WEB-170). The runner sends a queued frame first, since the stack
+  takes a received frame only with a free transmit slot; without
+  transmit credit it reads the frame regardless, as the credit comes
+  with received frames. `RX_HELD` counts the waits, `RX_DROPPED` the
+  frames dropped.

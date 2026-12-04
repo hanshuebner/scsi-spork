@@ -31,6 +31,13 @@ pub static IOCTL_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// The status the last scan ended with: 0 when it completed, 4 when the
 /// chip aborted it.
 pub static SCAN_STATUS: AtomicU32 = AtomicU32::new(0);
+/// Times a received frame waited in the chip because the receive queue
+/// to the network stack was full.
+pub static RX_HELD: AtomicU32 = AtomicU32::new(0);
+/// Received frames dropped because the receive queue was full while the
+/// chip gave no transmit credit, so the frame had to be read to learn the
+/// next credit.
+pub static RX_DROPPED: AtomicU32 = AtomicU32::new(0);
 
 static IE_SUMMARY: core::sync::atomic::AtomicPtr<()> =
     core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
