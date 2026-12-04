@@ -588,7 +588,10 @@ Hence:
     back); picking a file or directory sets the source too.
   - Picking a file for the ID also offers "Assign by its name": the file
     is renamed so its name assigns it to this ID (the name rule of
-    SCF-88), shown before and after, as a rename of WEB-171.
+    SCF-88, with the ID's device type and block size), shown before and
+    after, as a rename of WEB-171. It is offered at LUN 0 for files
+    outside image directories whose name does not assign them to this
+    ID already, and asks before it renames.
 - WEB-104b: Image source in native mode (SCF-60, SCF-61): the menu of
   WEB-104a (none, one image, an ordered list, an image directory, SD card
   sectors) and, where a ROM drive is programmed, the ROM drive. The
@@ -598,7 +601,9 @@ Hence:
   Images sub-tab (WEB-166) set the image.
 - WEB-104c: LUNs (SCF-70, SCF-71): below the status line each ID sub-tab
   has a row "LUN 0" followed by each configured LUN from 1 to 7 and "Add
-  LUN", which adds the lowest unused LUN. The selected LUN is part of
+  LUN", which writes the empty table `[device.<id>.lun.<n>]` of the
+  lowest unused LUN into the working copy (WEB-115) and selects it; Save
+  writes it like any other change. The selected LUN is part of
   the URL fragment (`#card/3/lun/1`). A LUN from 1 to 7 shows its image
   source and device fields, checked as LUN 0's, under the note
   "Configured, not served: this firmware serves LUN 0 only. The host
@@ -702,7 +707,8 @@ Hence:
 ## 14. Configuration: editing and text view
 
 - WEB-115: Form edits are key-level operations (set a key, remove a key,
-  remove a table) that the firmware applies to the working copy through
+  add an empty table, remove a table) that the firmware applies to the
+  working copy through
   the format-preserving editor (SCF-41). Lines the operations do not touch
   stay byte for byte. Placement and form:
   - a new key goes after the last key of its table;
@@ -711,7 +717,11 @@ Hence:
   - removing a key removes the comment lines directly above it (no blank
     line between) and its end-of-line comment;
   - removing the last key of a table without comments removes the table
-    header;
+    header, except a LUN table (`[device.<id>.lun.<n>]`, SCF-70), which
+    stays until it is removed as a table;
+  - an added table goes where a new table of a key goes; a LUN table goes
+    after the tables of its ID with a lower LUN, else after
+    `[device.<id>]`; adding a table that exists changes nothing;
   - values are written as strings in quotes, names in lower case, sizes
     and durations as strings with the unit the user chose.
 - WEB-116: Every read and write of `spork.toml` carries the file's
@@ -1044,7 +1054,10 @@ Hence:
   folder, with its role: "ID 3 · image", "ID 4 · list, 2 of 3", "ID 5 ·
   image directory", "ID 1 · by its name" (compatible mode), "ID 3 LUN 1 ·
   not served" (SCF-71); "open" marks the image a target has open now.
-  Uses that the working copy adds or removes are marked "after save". In
+  Uses that the working copy adds or removes against the saved
+  configuration are marked: an added use shows with "after save", a
+  removed one struck through with "removed on save"; a use whose role
+  changes (a list position) shows its new role with "after save". In
   compatible mode a file whose name implies an assignment that discovery
   skipped says why ("name gives ID 6; ID 6 is taken by HD6.img",
   CFG-063).
@@ -1111,9 +1124,23 @@ Hence:
     (WEB-162), and the targets whose assignment changes are reloaded
     (WEB-132).
   - Delete asks first, naming the file, its uses and, for a folder, the
-    count and size of the files in it, and runs in steps. References in
-    `spork.toml` to a deleted file that no target has open (a list entry
-    other than the current one) are removed in the same journaled run.
+    count and size of the files in it, and runs in steps. A folder goes
+    with everything in it, its folders at any depth: the firmware removes
+    one entry per step, holding only the path of the folder it works in,
+    and each request removes entries for at most 5 ms of card time
+    (WEB-167); the page repeats the request until the firmware reports
+    the folder gone.
+  - References in `spork.toml` to a deleted file, or to anything in a
+    deleted folder, that no target has open (a list entry other than the
+    current one, an image a target does not serve) are removed in the
+    same run, and the SD card tab must have no unsaved changes: `image`
+    and `image-dir` lose their key, `images` the entry, and a list left
+    empty its key, in `[device.<id>]` and the LUN tables. The new
+    configuration is installed through a journal of no renames (SCF-85
+    steps 1, 2, 4 and 5) before the first entry is removed, so a power
+    loss in between leaves the files on the card and a configuration that
+    no longer names them. The targets whose configuration changes are
+    reloaded (WEB-132).
   - "New folder" makes a folder in the folder shown, its name checked as
     an upload's name.
 

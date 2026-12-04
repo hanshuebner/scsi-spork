@@ -862,7 +862,9 @@ writes it.
   keys that act on the target as a whole, `max-sync-speed` and the bus
   quirks (SCF-22), belong in `[device.<id>]` and are reported and ignored
   in a LUN table. A LUN table takes every device key it does not set
-  from `[device.<id>]`, its image source excepted (OQ-CFG-6).
+  from `[device.<id>]`, its image source excepted (OQ-CFG-6). A LUN
+  table without keys configures the LUN with the keys it takes from
+  `[device.<id>]` and no image source.
 - SCF-71: The target serves LUN 0 only (TGT-2). The firmware reads and
   checks the tables of LUNs 1 to 7 and keeps them in the file; it opens
   none of their images and presents nothing at those LUNs, so a host
