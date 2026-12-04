@@ -1,6 +1,7 @@
 //! The text log (PLT-LOG): a RAM ring buffer of CRLF-terminated lines
 //! (PLT-070), the line prefix and the number formats of PLT-071, and the
-//! debug switch with its per-target mask (PLT-074).
+//! debug switch with its per-target mask (PLT-074), and when the lines go
+//! to `log.txt` in which steps ([`schedule`], PLT-073).
 //!
 //! Library crates log through [`hook::emit`] (feature `hook`), which
 //! calls `spork_log`, a function the firmware defines; their log macros
@@ -17,6 +18,7 @@ mod format;
 pub mod hook;
 mod line;
 mod ring;
+pub mod schedule;
 
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 

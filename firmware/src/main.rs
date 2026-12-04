@@ -425,11 +425,10 @@ async fn main(_spawner: Spawner) {
                 }
                 break 'work true;
             }
-            // Lines logged while the bus is idle reach the card after 2 s
-            // (PLT-073).
-            if Instant::now() >= textlog::idle_deadline() {
-                let t = Instant::now();
-                textlog::flush();
+            // Pending log lines go to the card one sector per step
+            // (PLT-073, PLT-073a).
+            let t = Instant::now();
+            if textlog::step() {
                 away.done(Step::LogFlush, t);
                 break 'work true;
             }
@@ -475,7 +474,7 @@ async fn main(_spawner: Spawner) {
             Instant::now()
         } else {
             next_check
-                .min(textlog::idle_deadline())
+                .min(textlog::deadline())
                 .min(bcf::save_deadline(bus_idle_since))
                 .min(bcf::cmd::line_deadline())
         };
@@ -536,12 +535,7 @@ async fn main(_spawner: Spawner) {
         target.unit_mut().after_command(sel.target);
         mark = phy.prof.end_connection(mark, 1024);
         bus_idle_since = Instant::now();
-        // New lines go to the card once the bus is free (PLT-073).
-        if textlog::due_after_command() {
-            let t = Instant::now();
-            textlog::flush();
-            away.done(Step::LogFlush, t);
-        }
+        textlog::command_ended();
         if let Err(e) = result {
             log_warn!("selection by {:?} ended with {:?}", sel.initiator, e);
             // TGT-30: a transfer without progress ends in the bus reset

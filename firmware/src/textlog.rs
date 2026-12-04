@@ -1,6 +1,7 @@
 //! The text log (PLT-LOG): lines in the RAM ring buffer (PLT-070, PLT-071)
 //! and, while a card with a file system is in the slot, appended to
-//! `log.txt` in its root (PLT-072) between commands (PLT-073). Every line
+//! `log.txt` in its root (PLT-072) while the bus is free, one step at a
+//! time as `spork_log::schedule` decides (PLT-073, PLT-073a). Every line
 //! also goes to defmt, so the RTT log stays complete.
 //!
 //! The SCSI engine's command trace and warnings arrive through
@@ -15,9 +16,10 @@ use core::fmt::{Arguments, Write};
 use core::sync::atomic::Ordering;
 
 use embassy_futures::block_on;
-use embassy_time::{Duration, Instant};
+use embassy_time::Instant;
 use portable_atomic::AtomicBool;
 use spork_fs::{BlockDevice, DirEntry, Error, File, SECTOR_SIZE, Volume};
+use spork_log::schedule::{FileState, SECTOR, Schedule, Step};
 use spork_log::{Level, Line, Ring};
 
 use crate::boot::on_idle_stack;
@@ -34,13 +36,10 @@ const EXTENTS: usize = 8;
 const NAME: &[u8] = b"log.txt";
 const LAST_NAME: &[u8] = b"lastlog.txt";
 
-/// Flushes with debug off are at least this far apart (PLT-073).
-const FLUSH_INTERVAL: Duration = Duration::from_secs(1);
-/// Pending lines are flushed after the bus has been idle this long
-/// (PLT-073).
-const IDLE_FLUSH: Duration = Duration::from_secs(2);
-
 static mut RING: Ring<RING_BYTES> = Ring::new();
+/// When the lines go to the card; used in critical sections, as lines
+/// arrive with the ring's.
+static mut SCHEDULE: Schedule = Schedule::new();
 static mut LINE: Line<LINE_BYTES> = Line::new();
 static BUSY: AtomicBool = AtomicBool::new(false);
 
@@ -81,12 +80,9 @@ pub fn log(level: Level, args: Arguments<'_>, rtt: bool) {
     // SAFETY: as above.
     let (line, buf) = unsafe { (&mut *line, &mut *buf) };
     line.clear();
+    let now = Instant::now().as_millis();
     if spork_log::debug_on() {
-        let _ = write!(
-            line,
-            "{}",
-            spork_log::prefix(level, Instant::now().as_millis())
-        );
+        let _ = write!(line, "{}", spork_log::prefix(level, now));
     }
     let at = line.len();
     let _ = line.write_fmt(args);
@@ -101,7 +97,10 @@ pub fn log(level: Level, args: Arguments<'_>, rtt: bool) {
     }
     if ring {
         // The USB console on core 1 reads the ring in critical sections.
-        critical_section::with(|_| buf.push(line.bytes()));
+        critical_section::with(|cs| {
+            buf.push(line.bytes());
+            schedule(cs).line_added(now);
+        });
     }
     BUSY.store(false, Ordering::Release);
 }
@@ -135,10 +134,9 @@ struct Open {
     dev: SdHandle,
     /// The directory entry as on the card.
     entry: DirEntry,
-    /// Bytes written; the entry records them at most once a second, or
-    /// when the file needs another cluster, or after an idle flush.
+    /// Bytes written; the entry records them when the file needs another
+    /// cluster and after 2 s without a command (PLT-073).
     size: u64,
-    recorded: Instant,
     /// The file's clusters, all of them.
     map: File<EXTENTS>,
 }
@@ -150,17 +148,12 @@ struct State {
     rotated: bool,
     /// Ring position up to which the lines are in the file.
     flushed: u64,
-    last_flush: Instant,
-    /// End of the last command or flush, for the idle flush.
-    last_activity: Instant,
 }
 
 static mut STATE: State = State {
     open: None,
     rotated: false,
     flushed: 0,
-    last_flush: Instant::from_ticks(0),
-    last_activity: Instant::from_ticks(0),
 };
 
 /// The file's last sector, its bytes so far at the start; word aligned
@@ -192,32 +185,73 @@ fn ring_end() -> u64 {
     ring().end()
 }
 
-/// Lines wait to go to an open `log.txt`.
-#[inline(always)]
-fn pending() -> bool {
-    let s = state();
-    match &s.open {
-        Some(o) => s.flushed != ring_end() || o.size != o.entry.size,
-        None => false,
-    }
+fn schedule(_: critical_section::CriticalSection<'_>) -> &'static mut Schedule {
+    let p = &raw mut SCHEDULE;
+    // SAFETY: the critical section gives the caller the schedule alone,
+    // and no caller keeps the reference beyond it.
+    unsafe { &mut *p }
 }
 
-/// After a command: whether to flush now (PLT-073), on every command
-/// with debug on, at most once a second otherwise.
-#[inline(always)]
-pub fn due_after_command() -> bool {
-    let now = Instant::now();
-    state().last_activity = now;
-    pending() && (spork_log::debug_on() || now >= state().last_flush + FLUSH_INTERVAL)
+/// The ring position of the first line not in the file: `flushed`, or
+/// the oldest line the ring still holds.
+fn unwritten_start() -> u64 {
+    critical_section::with(|_| ring().since(state().flushed).start)
 }
 
-/// When the idle flush is due; far in the future while nothing waits.
+/// What decides the next step, while `log.txt` is open.
 #[inline(always)]
-pub fn idle_deadline() -> Instant {
-    if pending() {
-        state().last_activity + IDLE_FLUSH
-    } else {
-        Instant::MAX
+fn file_state() -> Option<FileState> {
+    let start = unwritten_start();
+    let o = state().open.as_ref()?;
+    Some(FileState {
+        written: o.size,
+        recorded: o.entry.size,
+        cluster_bytes: o.vol.cluster_bytes(),
+        unwritten: critical_section::with(|_| ring_end()) - start,
+    })
+}
+
+/// A connection ended (PLT-073).
+#[inline(always)]
+pub fn command_ended() {
+    let now = Instant::now().as_millis();
+    critical_section::with(|cs| schedule(cs).command_ended(now));
+}
+
+/// When the next step of writing the log falls due; far in the future
+/// while nothing waits.
+#[inline(always)]
+pub fn deadline() -> Instant {
+    file_state()
+        .and_then(|f| critical_section::with(|cs| schedule(cs).deadline(&f)))
+        .map_or(Instant::MAX, Instant::from_millis)
+}
+
+/// Performs the step of writing the log that is due, if any, while the
+/// bus is free; whether it did one (PLT-073, PLT-073a).
+#[inline(never)]
+pub fn step() -> bool {
+    let Some(f) = file_state() else {
+        return false;
+    };
+    let now = Instant::now().as_millis();
+    let Some(step) = critical_section::with(|cs| schedule(cs).next(now, &f)) else {
+        return false;
+    };
+    perform(step);
+    true
+}
+
+/// Writes all pending lines at once, at start-up and before a restart
+/// (PLT-073).
+#[inline(never)]
+pub fn flush() {
+    while let Some(f) = file_state()
+        && let Some(step) = Schedule::next_now(&f)
+    {
+        if !perform(step) {
+            break;
+        }
     }
 }
 
@@ -292,7 +326,6 @@ async fn open(
         vol,
         dev,
         size: entry.size,
-        recorded: Instant::now(),
         entry,
     })
 }
@@ -309,29 +342,26 @@ async fn map_clusters(
     File::open(vol, dev, &whole).await
 }
 
-/// Appends the lines not yet in `log.txt`, while the bus is free, on the
-/// idle stack. A failure closes the file until the next card is mounted.
-#[inline(never)]
-pub fn flush() {
-    let s = state();
-    let now = Instant::now();
-    let idle = now >= s.last_activity + IDLE_FLUSH;
-    s.last_flush = now;
-    s.last_activity = now;
-    if !pending() {
-        return;
-    }
-    if let Err(e) = on_idle_stack(None, || block_on(append(idle))) {
-        state().open = None;
+/// Performs one step on the idle stack; whether it succeeded. A failure
+/// closes the file until the next card is mounted.
+fn perform(step: Step) -> bool {
+    if let Err(e) = on_idle_stack(None, || block_on(run(step))) {
         log_warn!("Writing log.txt failed: {:?}; the log stays in RAM", e);
+        return false;
     }
+    critical_section::with(|cs| {
+        if state().flushed == ring_end() {
+            schedule(cs).caught_up();
+        }
+    });
+    true
 }
 
-async fn append(idle: bool) -> Result<(), Error<<SdHandle as BlockDevice>::Error>> {
+async fn run(step: Step) -> Result<(), Error<<SdHandle as BlockDevice>::Error>> {
     let Some(mut o) = state().open.take() else {
         return Ok(());
     };
-    if let Err(e) = write_out(&mut o, idle).await {
+    if let Err(e) = write_step(&mut o, step).await {
         // The lines behind the size the entry records go to the file again
         // when it is reopened.
         let s = state();
@@ -344,44 +374,28 @@ async fn append(idle: bool) -> Result<(), Error<<SdHandle as BlockDevice>::Error
     Ok(())
 }
 
-async fn write_out(
+async fn write_step(
     o: &mut Open,
-    idle: bool,
+    step: Step,
 ) -> Result<(), Error<<SdHandle as BlockDevice>::Error>> {
-    let (start, end) = {
-        let u = ring().since(state().flushed);
-        (u.start, u.start + u.len() as u64)
-    };
-    let mut at = o.size;
-    let end_size = at + (end - start);
-    let cb = o.vol.cluster_bytes();
-    let now = Instant::now();
-    // Data goes into allocated clusters; the entry records the size when
-    // the file grows by a cluster, and otherwise at most once a second or
-    // on an idle flush.
-    let grow = end_size.div_ceil(cb) > o.entry.size.div_ceil(cb);
-    if grow {
-        o.vol.set_size(&mut o.dev, &mut o.entry, end_size).await?;
-        o.recorded = now;
-        o.map = map_clusters(&o.vol, &mut o.dev, &o.entry).await?;
-    }
-    let mut pos = start;
-    while pos < end {
-        let fill = (at % SECTOR_SIZE as u64) as usize;
-        let n = (SECTOR_SIZE - fill).min((end - pos) as usize);
-        let tail = tail();
-        let got = ring().read(pos, &mut tail[fill..fill + n]);
-        tail[fill + got..].fill(0);
-        let lba = lba_of(&o.map, at / SECTOR_SIZE as u64).ok_or(Error::Corrupt)?;
-        o.dev.write(lba, tail).await.map_err(Error::Device)?;
-        at += n as u64;
-        pos += n as u64;
-    }
-    o.size = end_size;
-    state().flushed = end;
-    if o.entry.size != o.size && (idle || now >= o.recorded + FLUSH_INTERVAL) {
-        o.vol.set_size(&mut o.dev, &mut o.entry, o.size).await?;
-        o.recorded = now;
+    match step {
+        Step::Grow { size } => {
+            o.vol.set_size(&mut o.dev, &mut o.entry, size).await?;
+            o.map = map_clusters(&o.vol, &mut o.dev, &o.entry).await?;
+        }
+        Step::Write { at, len } => {
+            let start = unwritten_start();
+            let fill = (at % SECTOR) as usize;
+            let n = len as usize;
+            let tail = tail();
+            let got = critical_section::with(|_| ring().read(start, &mut tail[fill..fill + n]));
+            tail[fill + got..].fill(0);
+            let lba = lba_of(&o.map, at / SECTOR).ok_or(Error::Corrupt)?;
+            o.dev.write(lba, tail).await.map_err(Error::Device)?;
+            o.size = at + len;
+            state().flushed = start + len;
+        }
+        Step::Record => o.vol.set_size(&mut o.dev, &mut o.entry, o.size).await?,
     }
     Ok(())
 }
