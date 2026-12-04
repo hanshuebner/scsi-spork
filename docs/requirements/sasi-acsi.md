@@ -13,6 +13,16 @@ board that does SCSI target emulation does SASI with firmware support alone.
   ("All SASI bus devices shall implement the COMMAND COMPLETE message"),
   Xebec S1420 manual 4.3.4 (two bytes at the end of every command, the
   second a zero byte).
+  - The target runs in SCSI-1 host mode (TGT-20) for every selection,
+    with or without ATN.
+  - REQUEST SENSE returns exactly 4 bytes in the non-extended format
+    (SASI Rev F 6.8, X3.131-1986 7.1.2.1): byte 0 bit 7 address valid,
+    bits 6-4 error class and bits 3-0 error code, with the class/code
+    numbers of the table in TGT-84 (the SASI numbering the Xebec
+    controllers follow); byte 1 the LUN of the failing command (its CDB
+    byte 1 bits 7-5) in bits 7-5 and address bits 20-16; bytes 2-3
+    address bits 15-0. The address and the address-valid bit follow
+    TGT-84a. A quirk sense format (TGT-84, TGT-85) takes precedence.
 - SAS-1a: SASI target mode and the controller personalities (SAS-2) are
   selected only by configuration: a per-device personality or a system
   preset such as `X68000-SASI` (SAS-6). The bus behaviour of a host (a

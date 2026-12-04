@@ -175,15 +175,15 @@ Conventions:
   report filemarks, end of data and end of medium with the same sense keys
   and ASC/ASCQ (TAP-50…69).
 - TAP-22: With the OMTI quirk on a tape, REQUEST SENSE shall return the
-  non-standard OMTI layout: allocation length clamped to 4–12 bytes, zero
-  filled; byte 0 = 10h (tape exception) for UNIT ATTENTION, BLANK CHECK, and
-  ILLEGAL REQUEST with `21 00`; 20h for invalid opcode; 04h for NOT READY; 11h
-  for other non-zero keys; 00h for NO SENSE; bytes 1–3 = LUN bits from the
-  CDB and a 21-bit LBA; and in the extra tape bytes: byte 11 = 88h for BLANK
-  CHECK, byte 5 = 81h for UNIT ATTENTION, byte 4 = 81h for ILLEGAL REQUEST
-  `21 00`. A filemark (FILEMARK set, any sense key) shall be reported as
-  byte 0 = 10h (tape exception) with byte 4 = 81h (QIC-02 tape sense byte 0:
-  exception, file mark detected; OMTI 5000 Series Reference, sense bytes).
+  OMTI layout of TGT-85 with its tape bytes: allocation length clamped to
+  4–12 bytes, zero filled; the sense code in byte 0 (10h tape exception
+  for UNIT ATTENTION, BLANK CHECK and ILLEGAL REQUEST `21 00`), the LUN
+  bits of the CDB in byte 1, no address (TGT-84a); byte 11 = 88h for
+  BLANK CHECK, byte 5 = 81h for UNIT ATTENTION, byte 4 = 81h for ILLEGAL
+  REQUEST `21 00`. A filemark (FILEMARK set, any sense key) shall be
+  reported as byte 0 = 10h (tape exception) with byte 4 = 81h (QIC-02 tape
+  sense byte 0: exception, file mark detected; OMTI 5000 Series
+  Reference, sense bytes).
 - TAP-23: With the OMTI quirk, READ, WRITE and VERIFY on a raw image shall
   behave as if the FIXED bit were set.
 

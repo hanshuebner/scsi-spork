@@ -546,8 +546,7 @@ Conventions:
 
 - TGT-84: Exactly 4 bytes, the Xebec S1420 Request Sense Status layout
   (Xebec 104688C 4.5.3.4). Byte 0: bit 7 address valid, set when the
-  failing command carried a logical block address; bits 5-0 the error
-  code:
+  failing command has an address (TGT-84a); bits 5-0 the error code:
 
   | Sense | Error code |
   |---|---|
@@ -563,21 +562,35 @@ Conventions:
   | NOT READY, other | 04h |
   | anything else | 11h |
 
-  Byte 1: (CDB byte 1 bit 5) | (LBA bits 20-16); bytes 2-3: LBA bits 15-0.
+  Byte 1: the drive number of the failing command (its CDB byte 1 bits
+  6-5) in bits 6-5, address bits 20-16 in bits 4-0; bytes 2-3: address
+  bits 15-0.
+- TGT-84a: The address of a failing command, for the 4-byte sense
+  layouts (TGT-84, TGT-85, SAS-1): the information field of its sense data
+  when that is valid (the failing block, TGT-81, DSK-56), otherwise the
+  logical block address in its CDB when the command carries one (READ,
+  WRITE, WRITE AND VERIFY, VERIFY, SEEK, PRE-FETCH, SYNCHRONIZE CACHE,
+  WRITE SAME and ERASE, each in all its CDB lengths). A command on a
+  sequential-access device has no address. Commands without an address
+  report address 0 with the address-valid bit clear.
 
 ### REQUEST SENSE, OMTI quirk
 
 - TGT-85: Length: allocation length clamped to 4..12 for sequential devices,
   always 4 for other device types. All bytes zero, then byte 0 (OMTI 5000
-  reference 7.5.3, sense byte 1): bit 7 AV, set when bytes 1-3 carry the
-  logical block address of the failing command; bits 5-0 the code:
+  reference 7.5.3, sense byte 1): bit 7 AV, set when the failing command
+  has an address (TGT-84a); bits 5-0 the code:
   NO SENSE → 00h; UNIT ATTENTION on a tape → 10h; ILLEGAL REQUEST `21/00` →
   10h on tape, 21h otherwise; ILLEGAL REQUEST `20/00` → 20h; other ILLEGAL
   REQUEST → 21h (illegal parameters); DATA PROTECT → 17h (write
   protected); NOT READY → 04h; BLANK CHECK → 10h; anything else → 11h.
-  Byte 1: (CDB byte 1 bits 6-5) | (LBA bits 20-16); bytes 2-3: LBA bits 15-0.
-  For tapes additionally: BLANK CHECK → byte 11 = 88h; UNIT ATTENTION →
-  byte 5 = 81h; ILLEGAL REQUEST `21/00` → byte 4 = 81h.
+  Byte 1: (CDB byte 1 bits 6-5) | (address bits 20-16); bytes 2-3:
+  address bits 15-0.
+  For tapes additionally (TAP-22; OMTI 5000 reference section 8, tape
+  sense bytes 0, 1 and 7 at bytes 4, 5 and 11): BLANK CHECK → byte 11 =
+  88h; UNIT ATTENTION → byte 5 = 81h; ILLEGAL REQUEST `21/00` → byte 4 =
+  81h; a filemark (FILEMARK set, any sense key) → byte 0 = 10h and byte 4
+  = 81h.
 
 ### Unit attention
 
@@ -745,9 +758,11 @@ Conventions:
 
 ### READ BUFFER (3Ch) / WRITE BUFFER (3Bh)
 
-- TGT-107: The data buffer (64 KiB) is shared with all other commands, so
-  its contents after an intervening command are unspecified.
-  Allocation/parameter length is CDB bytes 6-8.
+- TGT-107: The data buffer is the transfer buffer the logical unit moves
+  its data through: 8 KiB on the RP2040, 32 KiB on the RP2350. It is
+  shared with all other commands of all targets, so its contents after an
+  intervening command are unspecified. Allocation/parameter length is CDB
+  bytes 6-8. "Buffer size" below is the size of this buffer.
 - TGT-108: READ BUFFER mode 0 (combined header and data): 4-byte header
   `00` + 3-byte available length (buffer size), followed by the buffer
   contents from offset 0, min(allocation length, 4 + buffer size) bytes in
