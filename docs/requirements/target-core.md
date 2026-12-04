@@ -915,7 +915,7 @@ section 1 lists each mode with its quirks (QRK-101 to QRK-108).
   PARAMETERS NOT SUPPORTED). Every page reports PS = 0. With the quirk
   `mode-saved-current` (QRK-402) PC = 2 and PC = 3 return the current
   values; page 03h with PS = 1 is the quirk `original-mode-pages`
-  (QRK-52).
+  (QRK-503).
 - TGT-136: Pages in this order for page code 3Fh, and individually by code
   (SCSI-1 mode means TGT-20):
 
@@ -923,7 +923,7 @@ section 1 lists each mode with its quirks (QRK-101 to QRK-108).
   |---|---|---|
   | 01h | always | SCSI-2 mode: `01 0A 26 00 00 00 00 00 00 00 00 00`, on optical `01 06 26 00 00 00 00 00` (DSK-92); SCSI-1 mode: `01 06 26 00 00 00 00 FF` |
   | 02h | not PC-9801-55 | SCSI-2 mode: `02 0E 00 00 00 0A` + 10 zero bytes; SCSI-1 mode: `02 0A 00 00 00 0A` + 6 zero bytes (bus inactivity limit 1 ms) |
-  | 03h | not optical | `03 16`, tracks/zone `00 00`, alt sectors/zone `00 00`, alt tracks/zone `00 00`, alt tracks/LU `00 00`, sectors per track (configured), bytes per sector (live block size), interleave `00 01`, track skew `00 00`, cylinder skew `00 00`, `80` (SSEC) or `A0` (SSEC, RMB) on removable types (DSK-92), `00 00 00`. Quirk QRK-52: `83 16` and `C0` |
+  | 03h | not optical | `03 16`, tracks/zone `00 00`, alt sectors/zone `00 00`, alt tracks/zone `00 00`, alt tracks/LU `00 00`, sectors per track (configured), bytes per sector (live block size), interleave `00 01`, track skew `00 00`, cylinder skew `00 00`, `80` (SSEC) or `A0` (SSEC, RMB) on removable types (DSK-92), `00 00 00`. Quirk QRK-503: `83 16` and `C0` |
   | 04h | not optical | SCSI-2 mode: `04 16`, cylinders (3 bytes), heads, write precomp cylinder (3 bytes = cylinders), reduced write current cylinder (3 bytes = cylinders), step rate `00 01`, landing zone `00 00 00`, RPL `00`, rotational offset `00`, `00`, RPM `15 18` (5400), `00 00`. SCSI-1 mode: `04 12`, same up to and including the reserved byte after rotational offset. Cylinders = capacity / (heads × sectors per track) |
   | 05h | floppy | `05 1E`, transfer rate (2 bytes, kbit/s), heads, sectors per track, data bytes per sector (2 bytes, live block size), cylinders (2 bytes), write precomp cylinder (2 bytes = cylinders), reduced write current cylinder (2 bytes = cylinders), then 18 zero bytes; values from the image geometry (DSK-50, DSK-92) |
   | 07h | SCSI-2 mode | `07 0A 00 01` + 8 zero bytes; on optical `07 06 00 01 00 00 00 00` (DSK-92) |

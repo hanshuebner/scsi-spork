@@ -277,7 +277,7 @@ fallback for CD-ROM commands not handled in section 9.
   "the target shall inhibit mechanisms that normally allow removal of the
   medium by an operator"). A long press of an eject button and the image
   selection of the web interface and the front panel override the lock,
-  as the emergency eject of a real drive does. With quirk QRK-50 a short
+  as the emergency eject of a real drive does. With quirk QRK-501 a short
   press also overrides the lock.
 - DSK-74: READ DEFECT DATA 37 shall return a 4-byte header: 00, CDB byte 2
   echoed, defect list length 0000, truncated to the allocation length (bytes
@@ -307,7 +307,7 @@ fallback for CD-ROM commands not handled in section 9.
     stopped, on every block type. A stopped unit fails the medium-access
     commands of DSK-86 with `02/0402` until a START STOP UNIT with Start=1
     (SCSI-2 9.2.17: "media cannot be accessed by the initiator"). With quirk
-    QRK-51 a stopped unit serves the medium-access commands; TEST UNIT READY
+    QRK-502 a stopped unit serves the medium-access commands; TEST UNIT READY
     still reports `02/0402`.
   - LoEj set on a removable disk, Zip, floppy or magneto-optical device:
     Start=0 ejects the medium (GOOD without effect when already ejected;
@@ -419,7 +419,7 @@ fallback for CD-ROM commands not handled in section 9.
   (TGT-144). A changed block size lasts until the next re-initialization
   and posts unit attention `06/2A01` (MODE PARAMETERS CHANGED) to the other
   initiators (SCSI-2 8.2.8).
-- DSK-95a: With quirk QRK-52 the pages keep the layout of the original
+- DSK-95a: With quirk QRK-503 the pages keep the layout of the original
   firmware: page 03 byte 0 = 83 (PS) and byte 20 = C0 (SSEC, HSEC) on every
   type, and on CD-ROM pages 01 and 07 have length 0A as on a disk.
 

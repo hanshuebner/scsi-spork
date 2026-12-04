@@ -585,7 +585,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   floppy, ZIP, tape) whose `EjectButton` mask contains b. A short press
   (released within 2 s) acts on release and leaves a medium in whose
   removal a host prevents; a long press acts after 2 s held and ejects
-  it too (DSK-84, DSK-73a, quirk QRK-50).
+  it too (DSK-84, DSK-73a, quirk QRK-501).
   - Optical devices toggle the tray (CDR-).
   - Others toggle ejected/loaded and move to the next image (DSK-).
   - With no matching device, the firmware shall log `Eject button <b>
