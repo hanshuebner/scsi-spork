@@ -72,22 +72,43 @@ fn tgt_1_wide_ids_decode() {
 fn tgt_13_qrk_202_auto_selection_delay() {
     // Standard: no delay.
     for mode in [None, Some(HostMode::Scsi1), Some(HostMode::Scsi2)] {
-        assert_eq!(selection_delay_us(SELECTION_DELAY_AUTO, mode, false), 0);
+        assert_eq!(
+            selection_delay_us(SELECTION_DELAY_AUTO, mode, false, false),
+            0
+        );
     }
     // Quirk: 1 ms unless the last host was a SCSI-2 one.
-    assert_eq!(selection_delay_us(SELECTION_DELAY_AUTO, None, true), 1000);
     assert_eq!(
-        selection_delay_us(SELECTION_DELAY_AUTO, Some(HostMode::Scsi1), true),
+        selection_delay_us(SELECTION_DELAY_AUTO, None, true, false),
         1000
     );
     assert_eq!(
-        selection_delay_us(SELECTION_DELAY_AUTO, Some(HostMode::Scsi2), true),
+        selection_delay_us(SELECTION_DELAY_AUTO, Some(HostMode::Scsi1), true, false),
+        1000
+    );
+    assert_eq!(
+        selection_delay_us(SELECTION_DELAY_AUTO, Some(HostMode::Scsi2), true, false),
         0
     );
 }
 
 #[test]
 fn tgt_13_configured_selection_delay_in_milliseconds() {
-    assert_eq!(selection_delay_us(0, None, true), 0);
-    assert_eq!(selection_delay_us(3, Some(HostMode::Scsi2), false), 3000);
+    assert_eq!(selection_delay_us(0, None, true, false), 0);
+    assert_eq!(
+        selection_delay_us(3, Some(HostMode::Scsi2), false, false),
+        3000
+    );
+}
+
+#[test]
+fn qrk_103_tgt_120_xebec_selection_delay_is_1_ms() {
+    // Standard: the setting decides.
+    assert_eq!(selection_delay_us(0, None, false, false), 0);
+    // Quirk: 1 ms for every setting and host mode.
+    for setting in [0, 3, SELECTION_DELAY_AUTO] {
+        for mode in [None, Some(HostMode::Scsi1), Some(HostMode::Scsi2)] {
+            assert_eq!(selection_delay_us(setting, mode, false, true), 1000);
+        }
+    }
 }

@@ -85,7 +85,11 @@ struct Disk {
 impl LogicalUnit for Disk {
     fn inquiry(&self) -> StandardInquiry<'_> {
         StandardInquiry {
-            device_type: device_type::DIRECT_ACCESS,
+            device_type: if OPTICAL.with(|o| o.get()) {
+                device_type::OPTICAL_MEMORY
+            } else {
+                device_type::DIRECT_ACCESS
+            },
             removable: false,
             device_type_modifier: 0,
             version: 2,
@@ -186,6 +190,8 @@ thread_local! {
     /// The test unit's INQUIRY data runs to 266 bytes (vendor-specific
     /// bytes 36 to 265).
     static LONG_INQUIRY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The test unit reports itself as an optical memory device.
+    static OPTICAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[test]
@@ -693,6 +699,7 @@ fn tgt_23_tgt_24_tgt_8_scsi1_host_gets_automatic_delays() {
             bus_free: 2,
             phase_change: 100,
             data_phase: 400,
+            ..BusDelays::default()
         })
     );
 }
@@ -714,6 +721,7 @@ fn tgt_23_tgt_24_tgt_8_configured_delays_apply_to_every_host() {
         bus_free: 7,
         phase_change: 0,
         data_phase: 900,
+        ..BusDelays::default()
     };
     let mut t = Target::new(
         TargetConfig {
@@ -739,6 +747,7 @@ fn tgt_23_tgt_24_tgt_8_configured_delays_apply_to_every_host() {
             bus_free: 7,
             phase_change: 100,
             data_phase: 900,
+            ..BusDelays::default()
         })
     );
 }
@@ -1229,4 +1238,266 @@ fn tgt_63_qrk_801_icd_prefix() {
     let ini = select(&mut t, Initiator::default().send(Phase::Command, &icd_tur));
     assert_eq!(ini.status(), [0x00]);
     assert!(ini.to_target.is_empty());
+}
+
+// Host quirk modes of target-core section 13 (QRK-102 to QRK-106).
+
+fn quirk_target(quirks: CoreQuirks) -> Target<Disk> {
+    let mut t = target();
+    t.set_quirks(quirks);
+    t
+}
+
+/// A READ(6) of a block past the 16 of the test disk, with `cdb1` as CDB
+/// byte 1: ends in CHECK CONDITION.
+fn failing_read(cdb1: u8) -> [u8; 6] {
+    [0x08, cdb1, 0, 0x20, 1, 0]
+}
+
+#[test]
+fn qrk_102_tgt_117_omti_status_carries_the_lun() {
+    // Standard: the status codes alone.
+    let mut t = target();
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x00, 0x20, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    // Quirk: the LUN of the command in bits 6-5.
+    let mut t = quirk_target(CoreQuirks {
+        omti_status_id: true,
+        ..CoreQuirks::default()
+    });
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x00, 0x20, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.status(), [0x22]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &failing_read(0)),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+}
+
+#[test]
+fn qrk_102_tgt_118_omti_link_skips_status_and_message() {
+    let quirks = CoreQuirks {
+        omti_link: true,
+        ..CoreQuirks::default()
+    };
+    // Standard (TGT-70): INTERMEDIATE and LINKED COMMAND COMPLETE.
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::Command, &[0, 0, 0, 0, 0, 0x01])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.status(), [0x10, 0x00]);
+    // Quirk: the next command follows without status or message.
+    let mut t = quirk_target(quirks);
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::Command, &[0, 0, 0, 0, 0, 0x01])
+            .send(Phase::Command, &[0, 0, 0, 0, 0, 0x01])
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+    assert_eq!(t.activity().commands, 3);
+    // A linked command that fails ends the chain with its status.
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x08, 0, 0, 0x20, 1, 0x01]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+    // The control byte of C0h reads as 0: FLAG alone is no error there.
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0xC0, 0, 0, 0, 0, 0x02]),
+    );
+    let ini2 = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &REQUEST_SENSE_18),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    // Invalid command operation code, not invalid field in CDB.
+    assert_eq!(ini2.sent(Phase::DataIn)[0][12], 0x20);
+}
+
+#[test]
+fn qrk_103_tgt_121_xebec_status_byte() {
+    let quirks = CoreQuirks {
+        xebec_status: true,
+        ..CoreQuirks::default()
+    };
+    let mut t = quirk_target(quirks);
+    // GOOD: LUN bits only; CHECK CONDITION: the error bit.
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &failing_read(0)),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0x00, 0x40, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.status(), [0x42]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+    // 10 µs before COMMAND COMPLETE.
+    assert_eq!(ini.delays.map(|d| d.complete), Some(10));
+    // LINK and FLAG are head step options: no linked command, no FLAG
+    // check.
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0, 0, 0, 0, 0, 0x03]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+    let ini = select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &[0, 0, 0, 0, 0, 0x02]),
+    );
+    assert_eq!(ini.status(), [0x00]);
+    // Standard: no delay, FLAG without LINK fails (TGT-69).
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &[0, 0, 0, 0, 0, 0x02]),
+    );
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(ini.delays.map(|d| d.complete), Some(0));
+}
+
+#[test]
+fn qrk_105_tgt_124_x68000_test_unit_ready() {
+    let tur_28 = [0x00, 0x28, 0, 0, 0, 0];
+    let tur_03 = [0x00, 0x03, 0, 0, 0, 0];
+    // Standard: byte 1 carries LUN 1 (28h): LOGICAL UNIT NOT SUPPORTED;
+    // 03h is a reserved field of LUN 0 and an ordinary TEST UNIT READY.
+    let mut t = ua_target(CoreQuirks::default());
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &tur_28));
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense_from(&mut t, Some(7)), (0x05, 0x25, 0x00));
+    // The unit attention is still pending and comes first for 03h.
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &tur_03));
+    assert_eq!(ini.status(), [0x02]);
+    // Quirk: both answered before the LUN and unit attention checks.
+    let mut t = ua_target(CoreQuirks {
+        x68000_tur: true,
+        ..CoreQuirks::default()
+    });
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &tur_03));
+    assert_eq!(ini.status(), [0x00]);
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &tur_28));
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense_from(&mut t, Some(7)), (0x00, 0x00, 0x00));
+    // Other byte 1 values follow the standard order: the unit attention.
+    assert_eq!(tur_from(&mut t, Some(7)), [0x02]);
+    assert_eq!(sense_from(&mut t, Some(7)), (0x06, 0x29, 0x00));
+}
+
+#[test]
+fn qrk_106_tgt_125_ewsd_status_delay() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.delays.map(|d| d.status), Some(0));
+    let mut t = quirk_target(CoreQuirks {
+        ewsd_status_delay: true,
+        ..CoreQuirks::default()
+    });
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.delays.map(|d| d.status), Some(1000));
+}
+
+#[test]
+fn qrk_106_tgt_126_ewsd_one_unit_attention_per_power_cycle() {
+    let ewsd = CoreQuirks {
+        ewsd_unit_attention: true,
+        ..CoreQuirks::default()
+    };
+    // Standard under `no-unit-attention`: never reported.
+    let mut t = target();
+    assert_eq!(tur_from(&mut t, Some(7)), [0x00]);
+    // Quirk under `no-unit-attention`: one report, kept across a selection
+    // without ATN, to the first initiator; none for the others, none
+    // after a bus reset.
+    let mut t = quirk_target(ewsd);
+    assert_eq!(tur_from(&mut t, Some(6)), [0x02]);
+    assert_eq!(sense_from(&mut t, Some(6)), (0x06, 0x29, 0x00));
+    assert_eq!(tur_from(&mut t, Some(7)), [0x00]);
+    t.bus_reset();
+    assert_eq!(tur_from(&mut t, Some(6)), [0x00]);
+    assert_eq!(tur_from(&mut t, Some(7)), [0x00]);
+    // With unit attention reporting on: still one per power cycle.
+    let mut t = ua_target(ewsd);
+    assert_eq!(tur_from(&mut t, Some(7)), [0x02]);
+    assert_eq!(tur_from(&mut t, Some(6)), [0x00]);
+    t.bus_reset();
+    assert_eq!(tur_from(&mut t, Some(7)), [0x00]);
+}
+
+#[test]
+fn qrk_106_tgt_126_ewsd_optical_memory_reports_29_00_under_reset_ascq() {
+    OPTICAL.with(|o| o.set(true));
+    let reset_ascq = CoreQuirks {
+        reset_ascq: true,
+        ..CoreQuirks::default()
+    };
+    // `reset-ascq` alone: 29/01 at power-on.
+    let mut t = ua_target(reset_ascq);
+    tur_from(&mut t, Some(7));
+    assert_eq!(sense_from(&mut t, Some(7)), (0x06, 0x29, 0x01));
+    // With EWSD an optical memory device starts with 29/00.
+    let mut t = ua_target(CoreQuirks {
+        ewsd_unit_attention: true,
+        ..reset_ascq
+    });
+    tur_from(&mut t, Some(7));
+    assert_eq!(sense_from(&mut t, Some(7)), (0x06, 0x29, 0x00));
+    OPTICAL.with(|o| o.set(false));
+}
+
+#[test]
+fn qrk_106_tgt_127_tgt_82_sense_22_ignores_the_allocation_length() {
+    let request = |t: &mut Target<Disk>, alloc: u8| {
+        let ini = select(
+            t,
+            Initiator::default().send(Phase::Command, &[0x03, 0, 0, 0, alloc, 0]),
+        );
+        ini.sent(Phase::DataIn).concat()
+    };
+    // Standard: the allocation length bounds the fixed format.
+    let mut t = target();
+    select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &failing_read(0)),
+    );
+    let s = request(&mut t, 8);
+    assert_eq!(s.len(), 8);
+    assert_eq!(request(&mut t, 252).len(), 18);
+    // Quirk: 22 bytes, additional length 0Eh.
+    let mut t = quirk_target(CoreQuirks {
+        sense_22: true,
+        ..CoreQuirks::default()
+    });
+    select(
+        &mut t,
+        Initiator::default().send(Phase::Command, &failing_read(0)),
+    );
+    let s = request(&mut t, 8);
+    assert_eq!(s.len(), 22);
+    assert_eq!((s[2] & 0x0F, s[7], s[12]), (0x05, 0x0E, 0x21));
+    assert!(s[18..].iter().all(|&b| b == 0));
+    assert_eq!(request(&mut t, 252).len(), 22);
 }

@@ -69,7 +69,39 @@ pub struct CoreQuirks {
     /// QRK-102 `omti-sense`: REQUEST SENSE in the OMTI 5000 layout
     /// (TGT-85).
     pub omti_sense: bool,
+    /// QRK-102 `omti-status-id`: the LUN in status byte bits 6-5
+    /// (TGT-117).
+    pub omti_status_id: bool,
+    /// QRK-102 `omti-link`: a linked command that ends GOOD returns to
+    /// COMMAND without status and message (TGT-118).
+    pub omti_link: bool,
+    /// QRK-103 `xebec-status`: the Xebec completion status byte, no linked
+    /// commands (TGT-121).
+    pub xebec_status: bool,
+    /// QRK-105 `x68000-tur`: TEST UNIT READY with CDB byte 1 = 28h or 03h
+    /// (TGT-124).
+    pub x68000_tur: bool,
+    /// QRK-106 `ewsd-status-delay`: 1 ms before the status byte (TGT-125).
+    pub ewsd_status_delay: bool,
+    /// QRK-106 `ewsd-unit-attention`: one unit attention per power cycle,
+    /// reported under `no-unit-attention` too (TGT-126).
+    pub ewsd_unit_attention: bool,
+    /// QRK-106 `sense-22`: REQUEST SENSE returns 22 bytes (TGT-127).
+    pub sense_22: bool,
 }
+
+/// OMTI Define Flexible Disk Format, whose control byte `omti-link` reads
+/// as 0 (TGT-118).
+const OMTI_DEFINE_FLEXIBLE_DISK_FORMAT: u8 = 0xC0;
+
+/// Delay before the status byte under `ewsd-status-delay` (TGT-125).
+const EWSD_STATUS_DELAY_US: u32 = 1000;
+
+/// Delay between the Xebec status byte and COMMAND COMPLETE (TGT-121).
+const XEBEC_COMPLETE_DELAY_US: u32 = 10;
+
+/// Sense data length under `sense-22` (TGT-82, TGT-127).
+const SENSE_22_LEN: usize = 22;
 
 /// How a MESSAGE OUT phase ended.
 enum Flow {
@@ -182,6 +214,9 @@ pub struct Target<L> {
     as400: bool,
     /// SASI target mode (SAS-1): SCSI-1 host mode and non-extended sense.
     sasi: bool,
+    /// The one unit attention of the power cycle has been reported
+    /// (`ewsd-unit-attention`, TGT-126).
+    ewsd_reported: bool,
     /// Per initiator slot, the failing command of the current sense data
     /// for the 4-byte sense layouts (TGT-84a), packed by [`failure`].
     failure: [u32; SLOTS],
@@ -208,6 +243,7 @@ impl<L: LogicalUnit> Target<L> {
             vms: false,
             as400: false,
             sasi: false,
+            ewsd_reported: false,
             failure: [0; SLOTS],
             quirks: CoreQuirks::default(),
         }
@@ -233,11 +269,14 @@ impl<L: LogicalUnit> Target<L> {
 
     /// The unit attention for a reset whose SPC-2 code is `spc2`: `29/00`
     /// (TGT-86), the SPC-2 code with `reset-ascq` (QRK-302), `29/01` on
-    /// the AS/400 (TGT-155).
+    /// the AS/400 (TGT-155), `29/00` on an EWSD optical memory device
+    /// (TGT-126).
     fn reset_asc(&self, spc2: Asc) -> Asc {
+        let ewsd_mo = self.quirks.ewsd_unit_attention
+            && self.unit.inquiry().device_type == device_type::OPTICAL_MEMORY;
         if self.as400 {
             asc::POWER_ON_OCCURRED
-        } else if self.quirks.reset_ascq {
+        } else if self.quirks.reset_ascq && !ewsd_mo {
             spc2
         } else {
             asc::POWER_ON_RESET_OR_BUS_DEVICE_RESET
@@ -361,10 +400,18 @@ impl<L: LogicalUnit> Target<L> {
         } else {
             HostMode::Scsi1
         };
-        phy.set_delays(BusDelays::for_host(self.config.delays, self.mode));
+        let mut delays = BusDelays::for_host(self.config.delays, self.mode);
+        if self.quirks.ewsd_status_delay {
+            delays.status = EWSD_STATUS_DELAY_US;
+        }
+        if self.quirks.xebec_status {
+            delays.complete = XEBEC_COMPLETE_DELAY_US;
+        }
+        phy.set_delays(delays);
         // TGT-18: under `no-unit-attention` a selection without ATN drops
-        // the pending unit attention.
-        if !sel.atn && !self.config.report_unit_attention {
+        // the pending unit attention; EWSD keeps it for its one report
+        // (TGT-126).
+        if !sel.atn && !self.config.report_unit_attention && !self.quirks.ewsd_unit_attention {
             self.unit_attention[slot] = None;
         }
         let mut lun = None;
@@ -400,7 +447,16 @@ impl<L: LogicalUnit> Target<L> {
             );
             let cdb = Cdb::new(&buf[..len]).expect("length checked");
             let lun = lun.unwrap_or_else(|| cdb.cdb_lun());
-            let result = self.dispatch(phy, slot, lun, &cdb).await;
+            // TGT-118, TGT-121: control bytes that carry vendor options
+            // read as 0.
+            let plain = self.quirks.xebec_status
+                || self.quirks.omti_link && buf[0] == OMTI_DEFINE_FLEXIBLE_DISK_FORMAT;
+            let (link, flag) = if plain {
+                (false, false)
+            } else {
+                (cdb.link(), cdb.flag())
+            };
+            let result = self.dispatch(phy, slot, lun, &cdb, flag && !link).await;
 
             // TGT-51a: INITIATOR DETECTED ERROR during the command.
             if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
@@ -413,7 +469,15 @@ impl<L: LogicalUnit> Target<L> {
                 ))),
                 r => r,
             };
-            let linked = cdb.link() && result.is_ok();
+            let linked = link && result.is_ok();
+            // TGT-118: a successful OMTI link skips STATUS and MESSAGE IN.
+            if linked && self.quirks.omti_link {
+                let a = &mut self.activity;
+                a.commands = a.commands.wrapping_add(1);
+                a.last_opcode = buf[0];
+                self.last_in = None;
+                continue;
+            }
             let status = match result {
                 Ok(()) if linked => Status::Intermediate,
                 Ok(()) => Status::Good,
@@ -454,9 +518,10 @@ impl<L: LogicalUnit> Target<L> {
                     self.config.id, self.sense[slot]
                 );
             }
-            phy.send(Phase::Status, &[status.code()]).await?;
+            phy.send(Phase::Status, &[self.status_byte(status, lun, &cdb)])
+                .await?;
 
-            let complete = match (linked, cdb.flag()) {
+            let complete = match (linked, flag) {
                 (false, _) => code::COMMAND_COMPLETE,
                 (true, false) => code::LINKED_COMMAND_COMPLETE,
                 (true, true) => code::LINKED_COMMAND_COMPLETE_WITH_FLAG,
@@ -474,6 +539,20 @@ impl<L: LogicalUnit> Target<L> {
             if !linked {
                 return Ok(());
             }
+        }
+    }
+
+    /// The status byte for `status`: the standard code, with the LUN in
+    /// bits 6-5 under `omti-status-id` (TGT-117), or the Xebec completion
+    /// status under `xebec-status` (TGT-121).
+    fn status_byte(&self, status: Status, lun: u8, cdb: &Cdb<'_>) -> u8 {
+        if self.quirks.xebec_status {
+            let error = if status == Status::Good { 0 } else { 0x02 };
+            cdb.field(1, 1) as u8 & 0x60 | error
+        } else if self.quirks.omti_status_id {
+            status.code() | (lun & 0x03) << 5
+        } else {
+            status.code()
         }
     }
 
@@ -662,12 +741,15 @@ impl<L: LogicalUnit> Target<L> {
     }
 
     /// Dispatch order of TGT-73 for the rules implemented so far.
+    /// `flag_without_link` is the condition of TGT-69 as the control byte
+    /// reads under the quirks.
     async fn dispatch<P: TargetPhy>(
         &mut self,
         phy: &mut P,
         slot: usize,
         lun: u8,
         cdb: &Cdb<'_>,
+        flag_without_link: bool,
     ) -> Result<(), CommandError> {
         let op = cdb.opcode();
         if let Some(a) = self.unit.take_unit_attention() {
@@ -676,7 +758,15 @@ impl<L: LogicalUnit> Target<L> {
         if op != opcode::REQUEST_SENSE {
             self.sense[slot] = None;
         }
-        if cdb.flag() && !cdb.link() {
+        // TGT-73 rule 2, TGT-124.
+        if op == opcode::TEST_UNIT_READY && self.quirks.x68000_tur {
+            match cdb.field(1, 1) {
+                0x28 => return Err(Sense::NO_SENSE.into()),
+                0x03 => return Ok(()),
+                _ => {}
+            }
+        }
+        if flag_without_link {
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));
         }
         match op {
@@ -690,7 +780,17 @@ impl<L: LogicalUnit> Target<L> {
         if lun != 0 {
             return Err(illegal(asc::LOGICAL_UNIT_NOT_SUPPORTED));
         }
-        if self.config.report_unit_attention {
+        if self.quirks.ewsd_unit_attention {
+            // TGT-126: the first unit attention of the power cycle, to
+            // whichever initiator meets it first; none after it.
+            if !self.ewsd_reported {
+                if let Some(a) = self.unit_attention[slot].take() {
+                    self.ewsd_reported = true;
+                    self.unit_attention = [None; SLOTS];
+                    return Err(Sense::new(SenseKey::UnitAttention, a).into());
+                }
+            }
+        } else if self.config.report_unit_attention {
             if let Some(a) = self.unit_attention[slot].take() {
                 return Err(Sense::new(SenseKey::UnitAttention, a).into());
             }
@@ -1066,6 +1166,12 @@ impl<L: LogicalUnit> Target<L> {
             } else {
                 4
             }
+        } else if self.quirks.sense_22 {
+            // TGT-82, TGT-127: 22 bytes, additional length 0Eh, whatever
+            // the allocation length.
+            data[len.min(SENSE_22_LEN)..SENSE_22_LEN].fill(0);
+            data[7] = (SENSE_22_LEN - 8) as u8;
+            SENSE_22_LEN
         } else if self.sasi {
             // SAS-1: the 4-byte non-extended sense.
             data[..4].copy_from_slice(&sense.to_sasi(cdb1, address));

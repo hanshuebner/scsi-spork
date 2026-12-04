@@ -497,6 +497,7 @@ impl<'d> V2TargetPhy<'d> {
         delay_us: u32,
         target: u8,
         late: bool,
+        xebec: bool,
     ) -> Result<Option<bool>, BusError> {
         let filter = self.cycles_100ns * 5;
         if delay_us > 0 {
@@ -525,16 +526,24 @@ impl<'d> V2TargetPhy<'d> {
         asm::delay(self.cycles_100ns);
         let atn = self.atn.is_low();
 
+        // TGT-14: SEL released, or under `xebec-selection` 10 ms after BSY
+        // (TGT-120).
         let cd = &self.cd;
+        let hold = if xebec {
+            Duration::from_millis(u64::from(scsi_target::XEBEC_SEL_HOLD_MS))
+        } else {
+            SEL_RELEASE_TIMEOUT
+        };
         let released = select3(
             until(|| cd.is_high()),
             rst_asserted(&mut self.rst, false, filter),
-            Timer::after(SEL_RELEASE_TIMEOUT),
+            Timer::after(hold),
         )
         .await;
         match released {
             Either3::First(()) => {}
             Either3::Second(()) => return self.fail(BusError::Reset),
+            Either3::Third(()) if xebec => {}
             Either3::Third(()) => {
                 warn!("SEL held {} ms after BSY", SEL_RELEASE_TIMEOUT.as_millis());
                 return self.fail(BusError::Reset);
@@ -599,6 +608,7 @@ impl<'d> V2TargetPhy<'d> {
         }
         self.out_expected = 0;
         self.rx_count = 0;
+        let after_status = self.phase == Some(Phase::Status);
         let was_in = self.phase.is_some_and(to_initiator);
         let is_in = to_initiator(phase);
         if was_in && !is_in {
@@ -617,8 +627,13 @@ impl<'d> V2TargetPhy<'d> {
         // TGT-23, TGT-24: host delays before the first REQ, counted from
         // the end of the previous phase.
         let mut delay = self.delays.phase_change;
-        if matches!(phase, Phase::DataIn | Phase::DataOut) {
-            delay += self.delays.data_phase;
+        match phase {
+            Phase::DataIn | Phase::DataOut => delay += self.delays.data_phase,
+            // TGT-125: the EWSD status delay.
+            Phase::Status => delay += self.delays.status,
+            // TGT-121: the Xebec gap before COMMAND COMPLETE.
+            Phase::MessageIn if after_status => delay += self.delays.complete,
+            _ => {}
         }
         let ready = self.phase_end + Duration::from_micros(u64::from(delay));
         if Instant::now() < ready {

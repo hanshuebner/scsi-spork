@@ -545,8 +545,9 @@ async fn main(_spawner: Spawner) {
         };
         let bus = targets.bus;
         phy.set_parity_check(bus.parity);
-        let delay = selection_delay_us(bus.selection_delay, last_mode, bus.scsi1_delay);
-        let atn = match phy.respond(delay, sel.target, bus.late_selection).await {
+        let delay = selection_delay_us(bus.selection_delay, last_mode, bus.scsi1_delay, bus.xebec);
+        let late = bus.late_selection || bus.xebec;
+        let atn = match phy.respond(delay, sel.target, late, bus.xebec).await {
             Ok(Some(atn)) => {
                 mark = phy.prof.add(Stage::Respond, mark, 0);
                 atn

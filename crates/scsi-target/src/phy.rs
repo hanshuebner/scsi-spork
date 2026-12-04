@@ -72,6 +72,12 @@ pub struct BusDelays {
     pub phase_change: u32,
     /// Additionally before the first REQ of DATA IN and DATA OUT (TGT-24).
     pub data_phase: u32,
+    /// Additionally before the REQ of the status byte: 1 ms under the
+    /// quirk `ewsd-status-delay` (TGT-125).
+    pub status: u32,
+    /// Additionally before the REQ of a MESSAGE IN that follows the status
+    /// byte: 10 µs under the quirk `xebec-status` (TGT-121).
+    pub complete: u32,
 }
 
 impl BusDelays {
@@ -88,6 +94,8 @@ impl BusDelays {
             bus_free: pick(configured.bus_free, 2),
             phase_change: pick(configured.phase_change, 100),
             data_phase: pick(configured.data_phase, 400),
+            status: configured.status,
+            complete: configured.complete,
         }
     }
 }
@@ -108,16 +116,29 @@ pub fn selection_valid(sel: bool, levels: u16, target: u8, check_parity: bool) -
 /// `SelectionDelay` value that selects the automatic delay (TGT-13).
 pub const SELECTION_DELAY_AUTO: u8 = 255;
 
+/// Selection delay under the quirk `xebec-selection` (TGT-120).
+pub const XEBEC_SELECTION_DELAY_US: u32 = 1000;
+
+/// How long after BSY the target waits for SEL to be released before it
+/// proceeds anyway under the quirk `xebec-selection` (TGT-14, TGT-120),
+/// in milliseconds.
+pub const XEBEC_SEL_HOLD_MS: u32 = 10;
+
 /// Time from detecting a selection to asserting BSY (TGT-13), in
 /// microseconds. `last_mode` is the host mode of the previous selection,
 /// `None` after power-on and bus reset. The automatic value is 0, or with
 /// `scsi1_delay` (quirk `scsi1-selection-delay`, QRK-202) 1 ms unless the
-/// last host was a SCSI-2 one.
+/// last host was a SCSI-2 one. `xebec` (quirk `xebec-selection`,
+/// TGT-120) makes it 1 ms whatever the setting.
 pub fn selection_delay_us(
     setting: u8,
     last_mode: Option<crate::HostMode>,
     scsi1_delay: bool,
+    xebec: bool,
 ) -> u32 {
+    if xebec {
+        return XEBEC_SELECTION_DELAY_US;
+    }
     match (setting, last_mode) {
         (SELECTION_DELAY_AUTO, Some(crate::HostMode::Scsi2)) => 0,
         (SELECTION_DELAY_AUTO, _) if scsi1_delay => 1000,

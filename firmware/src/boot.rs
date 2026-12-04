@@ -70,6 +70,7 @@ pub fn target_config(id: u8, settings: &Settings<'_>) -> TargetConfig {
             bus_free: system.bus_free_delay_us,
             phase_change: system.phase_change_delay_us,
             data_phase: system.data_phase_delay_us,
+            ..BusDelays::default()
         },
     }
 }
@@ -96,6 +97,13 @@ pub fn core_quirks(q: QuirkSet) -> CoreQuirks {
         icd_prefix: q.contains(Quirk::IcdPrefix),
         xebec_sense: q.contains(Quirk::XebecSense),
         omti_sense: q.contains(Quirk::OmtiSense),
+        omti_status_id: q.contains(Quirk::OmtiStatusId),
+        omti_link: q.contains(Quirk::OmtiLink),
+        xebec_status: q.contains(Quirk::XebecStatus),
+        x68000_tur: q.contains(Quirk::X68000Tur),
+        ewsd_status_delay: q.contains(Quirk::EwsdStatusDelay),
+        ewsd_unit_attention: q.contains(Quirk::EwsdUnitAttention),
+        sense_22: q.contains(Quirk::Sense22),
     }
 }
 
@@ -109,6 +117,9 @@ pub struct BusQuirks {
     pub scsi1_delay: bool,
     /// Quirk `late-selection` (QRK-201).
     pub late_selection: bool,
+    /// Quirk `xebec-selection` (QRK-103, TGT-120): 1 ms selection delay,
+    /// late selection, SEL held up to 10 ms after BSY.
+    pub xebec: bool,
     /// `EnableParity`: selections with bad parity get no answer.
     pub parity: bool,
 }
@@ -119,6 +130,7 @@ impl BusQuirks {
             selection_delay: system.selection_delay,
             scsi1_delay: system.quirk_set.contains(Quirk::Scsi1SelectionDelay),
             late_selection: system.quirk_set.contains(Quirk::LateSelection),
+            xebec: system.quirk_set.contains(Quirk::XebecSelection),
             parity: system.enable_parity,
         }
     }
@@ -393,6 +405,7 @@ pub async fn start(
             selection_delay: 255,
             scsi1_delay: false,
             late_selection: false,
+            xebec: false,
             parity: true,
         },
         core: [CoreQuirks::default(); 16],
