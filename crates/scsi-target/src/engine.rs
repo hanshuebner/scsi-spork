@@ -630,17 +630,20 @@ impl<L: LogicalUnit> Target<L> {
         if evpd || page != 0 {
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));
         }
-        let alloc = match (cdb.field(4, 1) as usize, self.mode) {
-            (0, HostMode::Scsi1) => 256,
-            (255, _) if self.vms => 254,
-            (n, _) => n,
+        // Allocation length 0 transfers nothing in every host mode
+        // (X3.131-1986 7.1.3, SCSI-2 7.2.6).
+        let alloc = match cdb.field(4, 1) as usize {
+            255 if self.vms => 254,
+            n => n,
         };
-        let mut buf = [0u8; 256];
+        let mut buf = [0u8; 255];
         let n = self.unit.inquiry_for(self.mode).encode(&mut buf[..alloc]);
-        if lun != 0 {
-            buf[0] = UNSUPPORTED_LUN;
+        if n > 0 {
+            if lun != 0 {
+                buf[0] = UNSUPPORTED_LUN;
+            }
+            phy.send(Phase::DataIn, &buf[..n]).await?;
         }
-        phy.send(Phase::DataIn, &buf[..n]).await?;
         self.unit.after_inquiry();
         Ok(())
     }
@@ -694,7 +697,7 @@ impl<L: LogicalUnit> Target<L> {
             &list[..]
         );
         let unit = &self.unit;
-        let select = mode::mode_select(req.ten, list, params.variable_blocks, |page| {
+        let select = mode::mode_select(req.ten, req.pf, list, params.variable_blocks, |page| {
             unit.check_mode_page(page)
         })?;
         self.unit.check_mode_select(&select)?;
@@ -717,6 +720,8 @@ impl<L: LogicalUnit> Target<L> {
             }
             None => Sense::NO_SENSE,
         };
+        // Allocation length 0: 4 bytes in SCSI-1 mode (X3.131-1986 7.1.2),
+        // nothing in SCSI-2 mode (TGT-78).
         let alloc = match (cdb.field(4, 1) as usize, self.mode) {
             (0, HostMode::Scsi1) => 4,
             (n, _) => n,

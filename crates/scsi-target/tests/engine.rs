@@ -253,6 +253,46 @@ fn tgt_97_inquiry_standard_data() {
 }
 
 #[test]
+fn tgt_95_inquiry_allocation_zero_transfers_nothing_in_scsi1_mode() {
+    let ini = select(
+        &mut target(),
+        Initiator::default().send(Phase::Command, &[0x12, 0, 0, 0, 0, 0]),
+    );
+    assert!(ini.sent(Phase::DataIn).is_empty());
+    assert_eq!(ini.status(), [0x00]);
+    // SCSI-2-disabled mode (selection with ATN, EnableSCSI2 = No).
+    let mut c = config();
+    c.scsi2 = false;
+    let ini = select(
+        &mut Target::new(
+            c,
+            Disk {
+                ready: true,
+                resets: 0,
+            },
+        ),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, false)])
+            .send(Phase::Command, &[0x12, 0, 0, 0, 0, 0]),
+    );
+    assert!(ini.sent(Phase::DataIn).is_empty());
+    assert_eq!(ini.status(), [0x00]);
+}
+
+#[test]
+fn tgt_95_inquiry_allocation_zero_transfers_nothing_in_scsi2_mode() {
+    let ini = select(
+        &mut target(),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, false)])
+            .send(Phase::Command, &[0x12, 0, 0, 0, 0, 0]),
+    );
+    assert!(ini.sent(Phase::DataIn).is_empty());
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.sent(Phase::MessageIn), vec![vec![0x00]]);
+}
+
+#[test]
 fn tgt_101_inquiry_unsupported_lun() {
     let ini = select(
         &mut target(),
@@ -347,6 +387,22 @@ fn tgt_78_request_sense_allocation_zero() {
     let ini = select(
         &mut target(),
         Initiator::default().send(Phase::Command, &[0x03, 0, 0, 0, 0, 0]),
+    );
+    assert_eq!(ini.sent(Phase::DataIn)[0].len(), 4);
+    // SCSI-2-disabled mode (ATN, EnableSCSI2 = No) is SCSI-1 mode: 4 bytes.
+    let mut c = config();
+    c.scsi2 = false;
+    let ini = select(
+        &mut Target::new(
+            c,
+            Disk {
+                ready: true,
+                resets: 0,
+            },
+        ),
+        Initiator::default()
+            .send(Phase::MessageOut, &[message::identify(0, true)])
+            .send(Phase::Command, &[0x03, 0, 0, 0, 0, 0]),
     );
     assert_eq!(ini.sent(Phase::DataIn)[0].len(), 4);
     // SCSI-2 host (selection with ATN): 0 means no data.

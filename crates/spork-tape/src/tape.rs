@@ -1575,8 +1575,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
         }
     }
 
-    /// Tape sense data: VALID always set (TAP-18), or the 30-byte layout of
-    /// the TDC 3820 (TAP-104).
+    /// Tape sense data: VALID set when the information field holds a
+    /// residue or block address (TAP-18), or the 30-byte layout of the
+    /// TDC 3820 (TAP-104).
     fn sense_data(
         &mut self,
         ctx: &Context,
@@ -1586,9 +1587,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
         let len = if self.config.tdc() {
             self.tdc_sense(ctx, sense, out)
         } else {
-            let mut s = *sense;
-            s.information = Some(s.information.unwrap_or(0));
-            out[..Sense::FIXED_LEN].copy_from_slice(&s.to_fixed());
+            out[..Sense::FIXED_LEN].copy_from_slice(&sense.to_fixed());
             Sense::FIXED_LEN
         };
         if self.detail.is_some_and(|d| d.initiator == ctx.initiator) {

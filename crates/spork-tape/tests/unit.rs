@@ -128,14 +128,48 @@ fn tap_15_record_image_defaults_to_variable() {
 }
 
 #[test]
-fn tap_18_tgt_81_sense_always_valid() {
-    let (mut t, _) = raw(&[]);
+fn tap_18_tgt_81_valid_only_with_information() {
+    let (mut t, _) = raw(&[0; 512]);
+    // ILLEGAL REQUEST carries no information: VALID clear.
     let s = check(&mut t, &[0x5F, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-    assert_eq!((s.byte0, s.byte2, s.asc, s.info), (0xF0, 0x05, 0x20, 0));
-    // Cleared after reporting; still VALID.
+    assert_eq!((s.byte0, s.byte2, s.asc, s.info), (0x70, 0x05, 0x20, 0));
+    // Cleared after reporting.
     let s = sense(&mut t);
-    assert_eq!((s.byte0, s.byte2, s.asc), (0xF0, 0x00, 0x00));
+    assert_eq!((s.byte0, s.byte2, s.asc), (0x70, 0x00, 0x00));
     assert_eq!(sense_bytes(&mut t).len(), 18);
+    // Reading past the data reports the residue: VALID set.
+    let ini = run(&mut t, &read6(true, false, 2));
+    assert_eq!(ini.status(), [0x02]);
+    let s = sense(&mut t);
+    assert_eq!((s.byte0, s.info), (0xF0, 1));
+}
+
+#[test]
+fn tap_18_no_error_four_byte_sense_is_70() {
+    let (mut t, _) = raw(&[]);
+    let d = good(&mut t, &[0x03, 0, 0, 0, 4, 0]);
+    assert_eq!(d, [0x70, 0, 0, 0]);
+}
+
+#[test]
+fn tgt_143_tap_13_pf0_trailing_vendor_byte_after_descriptor_accepted() {
+    let (mut t, _) = raw(&[0; 2048]);
+    // Fixed 1024-byte blocks first.
+    assert_eq!(
+        mode_select(&mut t, &[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]),
+        [0x00]
+    );
+    // PF = 0: buffered mode 1, density 0, block length 0, one vendor byte.
+    let list = [0, 0, 0x10, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0x01];
+    let ini = run_out(&mut t, &[0x15, 0x00, 0, 0, list.len() as u8, 0], &list);
+    assert_eq!(ini.status(), [0x00]);
+    let d = mode_sense(&mut t, 0x10, 0);
+    assert_eq!(d[2], 0x10);
+    assert_eq!(&d[9..12], &[0, 0, 0]);
+    // PF = 1: the same byte is an incomplete page header.
+    let ini = run_out(&mut t, &[0x15, 0x10, 0, 0, list.len() as u8, 0], &list);
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense(&mut t).asc, 0x1A);
 }
 
 #[test]

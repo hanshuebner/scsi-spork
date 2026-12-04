@@ -104,6 +104,12 @@ fn tap_103_block_length_fixed_at_512() {
         let s = sense(&mut t);
         assert_eq!((s.byte2, s.asc), (0x05, 0x26));
     }
+    // PF = 0 with a trailing vendor byte: block length 0 stays rejected.
+    let mut list = descriptor(0, 0);
+    list.push(0x01);
+    let ini = run_out(&mut t, &[0x15, 0x00, 0, 0, list.len() as u8, 0], &list);
+    assert_eq!(ini.status(), [0x02]);
+    assert_eq!(sense(&mut t).asc, 0x26);
     assert_eq!(
         good(&mut t, &READ_BLOCK_LIMITS),
         [0, 0, 0x02, 0x00, 0x02, 0x00]

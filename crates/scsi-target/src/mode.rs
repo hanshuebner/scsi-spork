@@ -330,6 +330,9 @@ fn common_page(
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SelectRequest {
     pub ten: bool,
+    /// Page format (CDB byte 1 bit 4): the parameters after the block
+    /// descriptors are mode pages (TGT-143).
+    pub pf: bool,
     pub length: usize,
 }
 
@@ -338,6 +341,7 @@ impl SelectRequest {
         let ten = cdb.opcode() == scsi_core::opcode::MODE_SELECT_10;
         Self {
             ten,
+            pf: cdb.field(1, 1) & 0x10 != 0,
             length: if ten {
                 cdb.field(7, 2) as usize
             } else {
@@ -350,8 +354,12 @@ impl SelectRequest {
 /// Validates a received MODE SELECT parameter list completely (TGT-139 to
 /// TGT-143). `check_page` validates the pages the unit owns (CD audio
 /// control 0Eh and others); every other page is accepted and ignored.
+/// With `pf` clear the bytes after the block descriptors are vendor-specific
+/// (X3.131-1986 9.11, SCSI-2 8.2.8): complete pages are parsed and trailing
+/// bytes that form no complete page are ignored.
 pub fn mode_select<'a>(
     ten: bool,
+    pf: bool,
     list: &'a [u8],
     variable_blocks: bool,
     mut check_page: impl FnMut(&[u8]) -> Result<(), Sense>,
@@ -393,14 +401,18 @@ pub fn mode_select<'a>(
         if code == 0 {
             break;
         }
-        if i + 2 > list.len() {
-            return Err(length_error());
-        }
-        let len = usize::from(list[i + 1]);
-        let end = i + 2 + len;
-        if end > list.len() {
-            return Err(length_error());
-        }
+        let end = if i + 2 > list.len() {
+            None
+        } else {
+            Some(i + 2 + usize::from(list[i + 1])).filter(|&e| e <= list.len())
+        };
+        let Some(end) = end else {
+            if pf {
+                return Err(length_error());
+            }
+            break;
+        };
+        let len = end - i - 2;
         let page = &list[i..end];
         if code == 0x03 {
             if len != 0x16 {
@@ -465,6 +477,33 @@ mod tests {
     }
 
     #[test]
+    fn tgt_143_pf0_ignores_trailing_bytes_that_form_no_page() {
+        // A block descriptor of 512-byte blocks, then one vendor byte.
+        let mut list = vec![0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x02, 0x00];
+        assert_eq!(
+            mode_select(false, false, &list, false, |_| Ok(()))
+                .unwrap()
+                .block_size,
+            Some(512)
+        );
+        list.push(0x01);
+        let sel = mode_select(false, false, &list, false, |_| Ok(())).unwrap();
+        assert_eq!(sel.block_size, Some(512));
+        assert!(sel.pages.is_empty());
+        let e = mode_select(false, true, &list, false, |_| Ok(())).unwrap_err();
+        assert_eq!(e.asc, asc::PARAMETER_LIST_LENGTH_ERROR);
+        // A page whose body runs past the data.
+        list.truncate(12);
+        list.extend_from_slice(&[0x0A, 0x0A, 0, 0]);
+        assert!(mode_select(false, false, &list, false, |_| Ok(())).is_ok());
+        // Complete pages are still checked with PF = 0.
+        list.truncate(12);
+        list.extend_from_slice(&[0x03, 0x02, 0, 0]);
+        let e = mode_select(false, false, &list, false, |_| Ok(())).unwrap_err();
+        assert_eq!(e.asc, asc::INVALID_FIELD_IN_PARAMETER_LIST);
+    }
+
+    #[test]
     fn tgt_136_page_04_cylinders() {
         let d = sense(0x04, 0, &disk(), HostMode::Scsi2).unwrap();
         assert_eq!(&d[4..10], &[0x04, 0x16, 0, 0, 4, 16]);
@@ -483,7 +522,7 @@ mod tests {
     #[test]
     fn tgt_143_pages_iterator_and_terminator() {
         let list = [0, 0, 0, 0, 0x01, 0x02, 0xAA, 0xBB, 0x00, 0x05];
-        let sel = mode_select(false, &list, false, |_| Ok(())).unwrap();
+        let sel = mode_select(false, true, &list, false, |_| Ok(())).unwrap();
         let pages: Vec<&[u8]> = sel.pages().collect();
         assert_eq!(pages, vec![&[0x01, 0x02, 0xAA, 0xBB][..]]);
     }
