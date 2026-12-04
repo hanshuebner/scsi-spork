@@ -150,7 +150,7 @@ pub fn config() -> CdConfig {
             version: *b"2.3A",
             serial: None,
         },
-        firmware_id: b"scsi-spork Picov2026.12.01",
+        firmware_id: b"spork Pico2W 261204",
         scsi2: true,
         quirks: Quirks::None,
         eject_overrides_lock: false,

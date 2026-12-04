@@ -101,9 +101,10 @@ fn config(device_type: DeviceType) -> DiskConfig {
             version: *b"2026",
             serial: None,
         },
-        firmware_id: b"scsi-spork Picov2026.12.01",
+        firmware_id: b"spork Pico2W 261204",
         scsi2: true,
         quirks: Quirks::Apple,
+        omti_commands: false,
         eject_overrides_lock: false,
         stopped_unit_serves_media: false,
         original_mode_pages: false,
@@ -204,7 +205,7 @@ const CHECK: [u8; 1] = [0x02];
 fn dsk_2_dsk_10_tgt_97_inquiry_of_a_fixed_disk() {
     let ini = select(&mut fixed(), cmd(&[0x12, 0, 0, 0, 255, 0]));
     let d = ini.data_in();
-    let tail = b"scsi-spork Picov2026.12.01\0";
+    let tail = b"spork Pico2W 261204\0";
     assert_eq!(d.len(), 36 + tail.len());
     assert_eq!(&d[..4], &[0x00, 0x00, 0x02, 0x02]);
     assert_eq!(usize::from(d[4]), d.len() - 5);
@@ -1205,8 +1206,15 @@ fn dsk_96_iomega_non_sense() {
 }
 
 #[test]
-fn dsk_98_omti_commands() {
+fn dsk_98_qrk_802_omti_commands() {
+    // Standard: unknown vendor commands.
     let mut t = fixed();
+    let ini = select(&mut t, cmd(&[0xC0, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.status(), CHECK);
+    // Quirk: C0h ends GOOD, C2h takes 10 bytes.
+    let mut c = config(DeviceType::Fixed);
+    c.omti_commands = true;
+    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
     assert_eq!(select(&mut t, cmd(&[0xC0, 0, 0, 0, 0, 0])).status(), GOOD);
     let ini = select(&mut t, cmd(&[0xC2, 0, 0, 0, 0, 0]).data(&[1; 10]));
     assert_eq!(ini.status(), GOOD);

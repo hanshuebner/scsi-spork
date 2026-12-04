@@ -43,9 +43,9 @@ pub const PREFETCH_MAX: u32 = 8192;
 /// answer a selection between the pieces.
 const PREFETCH_PIECE: usize = 4096;
 
-/// Room for `<platform name>v<firmware version>` and the 00h byte after
-/// it (DSK-10).
-const FIRMWARE_ID_MAX: usize = 63;
+/// The firmware identification `spork <board> <yymmdd>`, padded with
+/// 00h bytes to INQUIRY byte 55, at least one (TGT-97, DSK-10).
+const FIRMWARE_ID_MAX: usize = 19;
 
 /// Vendor-specific INQUIRY bytes of the Zip 100, offsets 36–121 (DSK-11).
 const ZIP_INQUIRY_TAIL: [u8; 86] = {
@@ -76,7 +76,7 @@ pub struct DiskConfig {
     pub type_modifier: u8,
     /// Vendor, product and revision for INQUIRY (CFG-031, CFG-050, DSK-8).
     pub identity: Identity,
-    /// `<platform name>v<firmware version>` appended to INQUIRY (DSK-10).
+    /// `spork <board> <yymmdd>` appended to INQUIRY (TGT-97, DSK-10).
     pub firmware_id: &'static [u8],
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
@@ -88,6 +88,8 @@ pub struct DiskConfig {
     pub stopped_unit_serves_media: bool,
     /// Quirk QRK-503: the original mode page layout (DSK-95a).
     pub original_mode_pages: bool,
+    /// Quirk QRK-802: the OMTI commands C0h and C2h (DSK-98, TGT-111).
+    pub omti_commands: bool,
     /// Geometry from `SectorsPerTrack`/`HeadsPerCylinder` (DSK-48) or the
     /// VHD footer (DSK-38); `None` derives it from the capacity (DSK-49).
     pub geometry: Option<Geometry>,
@@ -124,6 +126,7 @@ impl DiskConfig {
             eject_overrides_lock: device.quirks.contains(Quirk::EjectOverridesLock),
             stopped_unit_serves_media: device.quirks.contains(Quirk::StoppedUnitServesMedia),
             original_mode_pages: device.quirks.contains(Quirk::OriginalModePages),
+            omti_commands: device.quirks.contains(Quirk::OmtiCommands),
             geometry: Geometry::configured(device.sectors_per_track, device.heads_per_cylinder),
             reinsert_after_eject: device.reinsert_after_eject,
             reinsert_on_inquiry: device.reinsert_cd_on_inquiry,
@@ -446,7 +449,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             geometry_checked: false,
             firmware_tail,
             // A 00h byte follows the string.
-            firmware_tail_len: len + 1,
+            firmware_tail_len: FIRMWARE_ID_MAX + 1,
             ahead: None,
             buf,
         }
@@ -1158,8 +1161,10 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
                 self.check_geometry();
                 Err(CommandError::Unsupported)
             }
-            OMTI_DEFINE_FLEXIBLE_DISK_FORMAT => Ok(()),
-            OMTI_ASSIGN_DISK_PARAMETERS => Ok(self.discard(10, data).await?),
+            OMTI_DEFINE_FLEXIBLE_DISK_FORMAT if self.config.omti_commands => Ok(()),
+            OMTI_ASSIGN_DISK_PARAMETERS if self.config.omti_commands => {
+                Ok(self.discard(10, data).await?)
+            }
             XEBEC_INITIALIZE_DRIVE if self.config.quirks == Quirks::Xebec => {
                 Ok(self.discard(8, data).await?)
             }

@@ -47,6 +47,10 @@ fn main() {
         .filter(|d| d.len() == 6)
         .unwrap_or_else(|| "000000".into());
     println!("cargo:rustc-env=SPORK_BUILD_DATE={date}");
+    // The same date as YYMMDD: the INQUIRY firmware identification
+    // (TGT-97).
+    let yymmdd = format!("{}{}", &date[4..6], &date[0..4]);
+    println!("cargo:rustc-env=SPORK_BUILD_YYMMDD={yymmdd}");
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
 

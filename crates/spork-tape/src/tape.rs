@@ -25,9 +25,9 @@ pub const REWIND: u8 = 0x01;
 /// Delay of LOCATE on a raw tape (TAP-54).
 const LOCATE_DELAY_US: u32 = 10_000;
 
-/// Room for `<platform name>v<firmware version>` and the 00h byte after
-/// it (TAP-3).
-const FIRMWARE_ID_MAX: usize = 63;
+/// The firmware identification `spork <board> <yymmdd>`, padded with
+/// 00h bytes to INQUIRY byte 55, at least one (TGT-97, TAP-3).
+const FIRMWARE_ID_MAX: usize = 19;
 
 /// Block length of the TDC 3820 (TAP-103).
 pub const TDC3820_BLOCK: u32 = 512;
@@ -71,7 +71,7 @@ pub struct TapeConfig {
     pub type_modifier: u8,
     /// Vendor, product and revision (TAP-2, TAP-101).
     pub identity: Identity,
-    /// `<platform name>v<firmware version>` appended to INQUIRY (TAP-3).
+    /// `spork <board> <yymmdd>` appended to INQUIRY (TGT-97, TAP-3).
     pub firmware_id: &'static [u8],
     /// Firmware build date as `MMDDYY`, INQUIRY bytes 45–50 of the TDC 3820
     /// (TAP-101).
@@ -410,7 +410,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
             detail: None,
             firmware_tail,
             // A 00h byte follows the string.
-            firmware_tail_len: len + 1,
+            firmware_tail_len: FIRMWARE_ID_MAX + 1,
             tdc_tail,
             buf,
         }

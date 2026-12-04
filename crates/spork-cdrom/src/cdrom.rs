@@ -51,9 +51,9 @@ const READ_CD_DA_MSF: u8 = 0xD9;
 const SLOW_DELAY_US: u32 = 10_000;
 const SEEK_DELAY_US: u32 = 10;
 
-/// Room for `<platform name>v<firmware version>` and the 00h byte after
-/// it (DSK-10).
-const FIRMWARE_ID_MAX: usize = 63;
+/// The firmware identification `spork <board> <yymmdd>`, padded with
+/// 00h bytes to INQUIRY byte 55, at least one (TGT-97, DSK-10).
+const FIRMWARE_ID_MAX: usize = 19;
 
 /// Configuration of one CD-ROM target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +64,7 @@ pub struct CdConfig {
     pub type_modifier: u8,
     /// Vendor, product and revision for INQUIRY (CFG-031, CFG-050, DSK-8).
     pub identity: Identity,
-    /// `<platform name>v<firmware version>` appended to INQUIRY (DSK-10).
+    /// `spork <board> <yymmdd>` appended to INQUIRY (TGT-97, DSK-10).
     pub firmware_id: &'static [u8],
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
@@ -634,7 +634,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
             events: Events::default(),
             firmware_tail,
             // A 00h byte follows the string.
-            firmware_tail_len: len + 1,
+            firmware_tail_len: FIRMWARE_ID_MAX + 1,
             buf,
             config,
         }

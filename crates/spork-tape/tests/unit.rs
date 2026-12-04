@@ -23,7 +23,8 @@ fn tap_1_tap_3_inquiry() {
     assert_eq!((d[0], d[1], d[2], d[3], d[7]), (0x01, 0x80, 2, 2, 0x08));
     assert_eq!(&d[8..16], b"SPORK   ");
     assert_eq!(&d[16..32], b"TAPE            ");
-    assert_eq!(&d[36..], b"Spork Pico v2026.12.01\0");
+    // TGT-97: the identification padded to byte 55.
+    assert_eq!(&d[36..], b"spork Pico 261204\0\0\0");
     assert_eq!(usize::from(d[4]) + 5, d.len());
 }
 

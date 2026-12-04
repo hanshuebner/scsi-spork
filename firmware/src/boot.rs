@@ -796,7 +796,7 @@ fn plan(
             t,
             ram.block_size,
             identity(device, t, device.profile(), crate::PLATFORM, b"RAMDISK"),
-            crate::FIRMWARE_ID,
+            crate::firmware_id(),
         );
         plan.ram = Some((ram, config, target_config(ram.id, &settings)));
     }
@@ -865,7 +865,7 @@ fn plan(
                 device,
                 slot.block_size,
                 ident,
-                crate::FIRMWARE_ID,
+                crate::firmware_id(),
             );
             if device.preset == Some(DevicePreset::Tdc3820) {
                 config = config.tdc3820(device.tape_density, BUILD_DATE);
@@ -890,7 +890,7 @@ fn plan(
             slot.device_type,
             slot.block_size,
             ident,
-            crate::FIRMWARE_ID,
+            crate::firmware_id(),
         );
         let _ = plan
             .images

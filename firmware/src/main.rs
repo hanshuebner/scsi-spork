@@ -96,7 +96,26 @@ const PLATFORM: Platform<'static> = Platform {
     apple_disk_product: b"scsi-spork Pico",
     revision: b"2026",
 };
-const FIRMWARE_ID: &[u8] = concat!("scsi-spork", "v", env!("CARGO_PKG_VERSION")).as_bytes();
+/// The INQUIRY firmware identification `spork <board> <yymmdd>` (TGT-97)
+/// of the module without and with Wi-Fi.
+#[cfg(feature = "rp2040")]
+const FIRMWARE_IDS: [&[u8]; 2] = [
+    concat!("spork Pico ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
+    concat!("spork PicoW ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
+];
+#[cfg(feature = "rp2350")]
+const FIRMWARE_IDS: [&[u8]; 2] = [
+    concat!("spork Pico2 ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
+    concat!("spork Pico2W ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
+];
+
+/// A Wi-Fi module was detected at start-up.
+static WIRELESS: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// The firmware identification for the detected module (TGT-97).
+fn firmware_id() -> &'static [u8] {
+    FIRMWARE_IDS[usize::from(WIRELESS.load(core::sync::atomic::Ordering::Relaxed))]
+}
 
 /// Pins the first 2 KiB of the XIP cache's lines as SRAM at `FAST_RAM`
 /// (memory/rp2350.x) and copies the `.fast_text` section there. The other 14 KiB keep caching the flash, where start-up
@@ -204,6 +223,7 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "diag-bootsel")]
     diag::stage(20);
     let wireless = wifi::detect(p.ADC, pin29.reborrow());
+    WIRELESS.store(wireless, core::sync::atomic::Ordering::Relaxed);
     // The board configuration comes first: it decides the bus reset
     // sensing, the RAM disk, passthrough (BCF-90) and the use of the RAM
     // region (BCF-48), and with it the USB device's functions.

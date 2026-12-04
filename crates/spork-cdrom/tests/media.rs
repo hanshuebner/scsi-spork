@@ -37,8 +37,8 @@ fn dsk_2_dsk_10_inquiry() {
     assert_eq!(&d[..2], &[0x05, 0x80]);
     assert_eq!(d[2], 0x02);
     assert_eq!(&d[8..16], b"SPORK   ");
-    assert_eq!(&d[36..36 + 26], b"scsi-spork Picov2026.12.01");
-    assert_eq!(d[36 + 26], 0);
+    assert_eq!(&d[36..56], b"spork Pico2W 261204\0");
+    assert_eq!(d.len(), 56);
     assert_eq!(usize::from(d[4]) + 5, d.len());
 }
 

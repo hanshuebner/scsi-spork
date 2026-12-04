@@ -258,7 +258,7 @@ pub fn config() -> TapeConfig {
             version: *b"2026",
             serial: None,
         },
-        firmware_id: b"Spork Pico v2026.12.01",
+        firmware_id: b"spork Pico 261204",
         build_date: *b"120126",
         scsi2: true,
         quirks: Quirks::None,

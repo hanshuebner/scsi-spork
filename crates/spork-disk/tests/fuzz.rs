@@ -168,7 +168,7 @@ fn random_config(rng: &mut Rng) -> (DiskConfig, Quirks) {
         device_type,
         block_size,
         identity,
-        b"Spork Pico v2026.12.01",
+        b"spork Pico 261204",
     );
     (c, quirks)
 }
