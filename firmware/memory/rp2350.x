@@ -1,8 +1,10 @@
 MEMORY {
     FLASH : ORIGIN = 0x10000000, LENGTH = 1024K
-    /* Up to the last 8 KiB of the 4 MiB flash, which hold the board
-     * configuration (PLT-120, src/bcf.rs); nothing is linked there. */
-    RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 3072K - 8K
+    /* Up to the end of the 3 MiB main firmware region (PLT-120,
+     * OQ-PLT-16): the ROM drive (src/romdrive.rs) and the board
+     * configuration in the last 8 KiB (src/bcf) follow; the link fails
+     * when the image outgrows the region. */
+    RAM_TEXT_LOAD : ORIGIN = 0x10100000, LENGTH = 2048K
     /* 2 KiB of the XIP cache pinned as SRAM at the top of the XIP
      * address space, outside the QMI windows; code here is fetched over
      * the core's code bus, separate from data on the system bus. The

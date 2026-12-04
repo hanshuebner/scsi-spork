@@ -115,3 +115,4 @@ brings the code and the tests named after them to this text.
 | PLT-083 | Blink code 2 (board configuration reset); blink code 3 covers both outcomes of CFG-110 |
 | PLT-102 | Console keys `c`, `i` and line commands (BCF-80) |
 | PLT-120 | The board configuration region at the end of the flash |
+| PLT-120, PLT-121, PLT-122 | The main firmware region has a fixed size per chip; ROM drive header validity and programming in sector steps (OQ-PLT-16) |

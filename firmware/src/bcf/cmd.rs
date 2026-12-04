@@ -345,41 +345,70 @@ fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed:
     };
 }
 
-/// `:rom <path>`: the file, its size and the ROM drive's content (SCF-63,
-/// CFG-077).
+/// `:rom <path>`: the file, its size and the ROM drive's content and
+/// capacity; with `confirmed` the programming starts (SCF-90, PLT-122).
 async fn rom(out: &mut Reply, path: &[u8], confirmed: bool) {
-    let size = match super::card_handle() {
-        Some(shared) => {
-            let mut dev = crate::storage::SdHandle(shared);
-            match spork_fs::Volume::mount(&mut dev).await {
-                Ok(vol) => match vol.lookup(&mut dev, path).await {
-                    Ok(Some(e)) if !e.attributes.is_dir() => Some(e.size),
-                    _ => None,
-                },
-                Err(_) => None,
-            }
-        }
-        None => None,
-    };
-    let Some(size) = size else {
-        let _ = write!(
-            out,
-            "{}: no such file on the SD card\r\n",
-            spork_log::Text(path)
-        );
+    let Some(shared) = super::card_handle() else {
+        let _ = out.write_str("no SD card\r\n");
         return;
     };
-    let _ = write!(
-        out,
-        "{}: {} bytes; ROM drive: this firmware has no ROM drive, nothing {}\r\n",
-        spork_log::Text(path),
-        size,
-        if confirmed {
-            "programmed"
-        } else {
-            "to program"
+    let mut p: heapless::Vec<u8, { spork_config::discovery::PATH_MAX }> = heapless::Vec::new();
+    if path.first() != Some(&b'/') {
+        let _ = p.push(b'/');
+    }
+    let _ = p.extend_from_slice(path);
+    let mut dev = crate::storage::SdHandle(shared);
+    let Ok(vol) = spork_fs::Volume::mount(&mut dev).await else {
+        let _ = out.write_str("the SD card has no file system\r\n");
+        return;
+    };
+    if !confirmed {
+        let size = match vol.lookup(&mut dev, &p).await {
+            Ok(Some(e)) if !e.attributes.is_dir() => e.size,
+            _ => {
+                let _ = write!(
+                    out,
+                    "{}: no such file on the SD card\r\n",
+                    spork_log::Text(&p)
+                );
+                return;
+            }
+        };
+        let _ = write!(out, "{}: {} bytes; ROM drive: ", spork_log::Text(&p), size);
+        let _ = crate::romdrive::describe(out);
+        let _ = out.write_str("\r\npress y to program, any other key cancels\r\n");
+        return;
+    }
+    let rename = !crate::convert::mode().is_native();
+    match crate::romdrive::start(vol, dev, &p, crate::romdrive::header_for, rename).await {
+        Ok(h) => {
+            let _ = write!(
+                out,
+                "programming {} into the ROM drive: {}; the log shows the progress\r\n",
+                spork_log::Text(&p),
+                h
+            );
+            ROM_ANSWER.store(true, Ordering::Relaxed);
         }
-    );
+        Err(e) => {
+            let _ = write!(out, "not programmed: {e}\r\n");
+        }
+    }
+}
+
+/// A console `:rom` waits for the end of its programming.
+static ROM_ANSWER: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// After a programming ended: answers the console `:rom` that started
+/// it with the ROM drive's content (SCF-90).
+pub fn rom_ended() {
+    if !ROM_ANSWER.swap(false, Ordering::Relaxed) {
+        return;
+    }
+    let mut out = Reply::new();
+    let _ = out.write_str("ROM drive programming ended; ROM drive: ");
+    let _ = crate::romdrive::describe(&mut out);
+    let _ = out.write_str("\r\n");
 }
 
 /// A console change waits for its save, which answers "saved".

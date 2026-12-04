@@ -162,6 +162,9 @@ fn busy() -> Option<&'static str> {
     if crate::bcf::raw_active() {
         return Some("a RAW mapping of the card is presented (CFG-111)");
     }
+    if crate::romdrive::busy() {
+        return Some("the ROM drive is being programmed from the card");
+    }
     None
 }
 
@@ -417,22 +420,32 @@ fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     }
 }
 
-fn rom(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
-    let path = path_of(q, b"path").unwrap_or_default();
-    let size = block_on(vol.lookup(&mut dev, &path))
-        .ok()
-        .flatten()
-        .filter(|e| !e.attributes.is_dir())
-        .map(|e| e.size);
-    match size {
-        Some(s) => fail(
+/// `POST /api/rom?path=…` (WEB-166, SCF-63): starts programming the
+/// file into the ROM drive (PLT-122); the status shows the progress.
+fn rom(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
+    let Some(path) = path_of(q, b"path") else {
+        return fail(mb, format_args!("path= names the file"));
+    };
+    let rename = !crate::convert::mode().is_native();
+    match block_on(crate::romdrive::start(
+        vol,
+        dev,
+        &path,
+        crate::romdrive::header_for,
+        rename,
+    )) {
+        Ok(h) => ok(
             mb,
             format_args!(
-                "{} has {s} bytes; this firmware has no ROM drive, nothing is programmed",
-                mode_convert::Shown(&path)
+                "{{\"started\":true,\"bytes\":{},\"id\":{},\"block_size\":{},\"device\":\"{}\",\"renamed\":{}}}",
+                h.size,
+                h.id,
+                h.block_size,
+                spork_config::rom_drive::type_name(h.device_type),
+                rename
             ),
         ),
-        None => fail(mb, format_args!("no such file")),
+        Err(e) => fail(mb, format_args!("{e}")),
     }
 }
 

@@ -66,6 +66,17 @@ test("web_104_image_source_is_one_choice", () => {
   assert.doesNotMatch(h, /\[images\]/);
   const raw = page.imageSource(fs, one, {image: v('"RAW:100:2047"')}, t, "", {prefix: "c1"});
   assert.match(raw, /value="100"[^]*value="2047"/);
+  // WEB-104b: the ROM drive as the source, `image = "ROM:"` (SCF-60).
+  assert.strictEqual(page.sourceOf({image: v('"ROM:"')}), "rom");
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"'), images: v('["b.hda"]')}, "rom")],
+    ["unset device.1 images", 'set device.1 image "ROM:"']);
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"ROM:"')}, "image")], ["unset device.1 image"]);
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"ROM:"')}, "images")], ["unset device.1 image"]);
+  const rom = page.imageSource(fs, one, {image: v('"ROM:"')}, t, "", {prefix: "c1"});
+  assert.match(rom, /<option selected value="rom">ROM drive/);
+  assert.match(text(rom), /The ROM drive in the board's flash, read-only/);
+  assert.doesNotMatch(rom, /\[image\]/);
+  assert.doesNotMatch(page.imageSource(fs, one, {}, t, "", {prefix: "c1"}), /ROM drive/);
 });
 
 test("web_80_board_at_a_glance", () => {
@@ -77,6 +88,15 @@ test("web_80_board_at_a_glance", () => {
   assert.doesNotMatch(t, /spork\.toml/);
   assert.match(t, /RAM diskon · ID 5 · 256 KiBPassthrough/);
   assert.match(t, /PassthroughoffBoard settings/);
+  // WEB-80, PLT-121: the ROM drive with its content and capacity.
+  const r = Object.assign({}, data("status.json"), {rom: {capacity: 380928, content: null, active: null, programming: null}});
+  assert.match(text(page.boardRows(r)), /ROM driveempty · holds up to 372 KiBBoard settings/);
+  r.rom = {capacity: 380928, content: {id: 5, bytes: 65536, block_size: 512, device: "fixed"}, active: 5,
+    programming: {path: "/roms/a&b.rom", done: 16384, total: 65536}};
+  const rt = page.boardRows(r);
+  assert.match(text(rt), /ROM drive64 KiB hard disk, 512-byte blocks, stored ID 5 · presented at ID 5 · programming \/roms\/a&b\.rom: 25 % · holds up to 372 KiB/);
+  assert.match(rt, /a&amp;b/);
+  assert.strictEqual(page.romLine({capacity: 0}), "none on this board");
   const n = text(page.boardRows(data("status-nocard.json")));
   assert.match(n, /SCSI IDsnone/);
   assert.match(n, /Hosts seennone/);
@@ -125,6 +145,8 @@ test("web_82_media_in_words", () => {
   assert.match(words(rows[2]), /No medium \(ejected\)/);
   assert.match(words(rows[3]), /RAM disk, contents lost at power-off/);
   assert.match(text(rows[4]), /SD card sectors 2,048 to 4,095/);
+  // DSK-45: the ROM drive, read-only.
+  assert.match(words(page.medium({kind: "rom", ro: true}, "defaults")), /^ROM drive in the board's flash read-only programmed from a \.rom file/);
   assert.match(
     text(page.medium({kind: "passthrough", ro: false}, "defaults")),
     /Whole SD card \(passthrough, no image files found\)/,

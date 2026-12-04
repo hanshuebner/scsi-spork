@@ -294,6 +294,59 @@ test("web_104c_web_145_native_card", ["--scenario", "native"], async (base) => {
   assert.match((await api(base, "/api/rom?path=HD6.img", {method: "POST"})).error, /ROM drive/);
 });
 
+test("dsk_44_dsk_45_plt_122_rom_drive_native", ["--scenario", "native"], async (base) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let s = await api(base, "/api/status");
+  assert.deepStrictEqual(s.rom, {capacity: 1016 * 1024 - 4096, content: null, active: null, programming: null});
+  assert.match(text(page.boardRows(s)), /ROM driveempty · holds up to 1012 KiB/);
+  // A .rom file on the card, programmed by the explicit action (SCF-63).
+  const body = "r".repeat(10000);
+  assert.strictEqual((await api(base, `/api/files/upload?path=boot.rom&offset=0&size=${body.length}`, {method: "POST", body})).done, true);
+  const j = await api(base, "/api/rom?path=boot.rom", {method: "POST"});
+  assert.deepStrictEqual(j, {started: true, bytes: 10000, id: -1, block_size: 512, device: "fixed", renamed: false});
+  for (let i = 0; i < 30 && (s = await api(base, "/api/status")).rom.programming; i++) await sleep(100);
+  assert.deepStrictEqual(s.rom.content, {id: null, bytes: 10000, block_size: 512, device: "fixed"});
+  // Native mode: the file keeps its name, and no table names ROM: yet.
+  assert.strictEqual(s.rom.active, null);
+  const list = await api(base, "/api/files?dir=&from=0");
+  assert.ok(list.entries.some((e) => e.n === "boot.rom"), JSON.stringify(list.entries.map((e) => e.n)));
+  // image = "ROM:" at ID 6 presents it there, read-only (DSK-45, WEB-82).
+  const c = await cardModel(base);
+  const saved = await api(base, `/api/config?rev=${c.rev}&apply=1`, {method: "PUT", body: 'set device.6 image "ROM:"\n\n' + c.text});
+  assert.ok(!saved.error, saved.error);
+  await sleep(300);
+  s = await api(base, "/api/status");
+  assert.strictEqual(s.rom.active, 6);
+  const row = page.deviceRows(s).split("<tr>").slice(1).map(text).find((r) => r.startsWith("6 "));
+  assert.match(row, /Hard disk .*ROM drive in the board's flash read-only/);
+  assert.match(row, /9\.50 KiB/);
+  // A file larger than the drive is refused with both sizes.
+  assert.match((await api(base, "/api/rom?path=HD6.img", {method: "POST"})).error, /20971520 bytes, the ROM drive holds at most 1036288 bytes/);
+});
+
+test("dsk_44_cfg_077_cfg_071_rom_drive_by_name", ["--chip", "rp2040", "--scenario", "disks"], async (base) => {
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const body = "r".repeat(8192);
+  assert.strictEqual((await api(base, `/api/files/upload?path=HD5_1024.rom&offset=0&size=${body.length}`, {method: "POST", body})).done, true);
+  await api(base, "/api/reload", {method: "POST"});
+  let s;
+  for (let i = 0; i < 30 && ((s = await api(base, "/api/status")).rom.programming || !s.rom.content); i++) await sleep(100);
+  assert.strictEqual(s.rom.capacity, 372 * 1024);
+  assert.deepStrictEqual(s.rom.content, {id: 5, bytes: 8192, block_size: 1024, device: "fixed"});
+  assert.strictEqual(s.rom.active, 5);
+  const list = await api(base, "/api/files?dir=&from=0");
+  assert.ok(list.entries.some((e) => e.n === "HD5_1024.rom_loaded"), JSON.stringify(list.entries.map((e) => e.n)));
+  const row = page.deviceRows(s).split("<tr>").slice(1).map(text).find((r) => r.startsWith("5 "));
+  assert.match(row, /ROM drive in the board's flash/);
+  // CLEAR_ROM erases it (CFG-071).
+  assert.strictEqual((await api(base, "/api/files/upload?path=CLEAR_ROM&offset=0&size=1", {method: "POST", body: "x"})).done, true);
+  await api(base, "/api/reload", {method: "POST"});
+  s = await api(base, "/api/status");
+  assert.strictEqual(s.rom.content, null);
+  assert.strictEqual(s.rom.active, null);
+  assert.ok(!(await api(base, "/api/files?dir=&from=0")).entries.some((e) => e.n === "CLEAR_ROM"));
+});
+
 test("web_164_web_170_web_171_images_sub_tab", ["--scenario", "disks"], async (base) => {
   const list = await api(base, "/api/files?dir=&from=0");
   const h = page.filesHtml(Object.assign({}, list, {dir: ""}), {mode: "compatible", base: ""});

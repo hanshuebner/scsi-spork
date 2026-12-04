@@ -67,6 +67,8 @@ pub enum Medium<'a> {
     Passthrough { read_only: bool },
     /// The RAM disk of the board configuration (BCF-40).
     Ram,
+    /// The ROM drive in the board's flash, read-only (DSK-45).
+    Rom,
     /// A removable device without medium.
     Ejected,
 }
@@ -149,6 +151,61 @@ pub struct RamDiskInfo {
     pub bytes: u32,
     pub block_size: u32,
     pub removable: bool,
+}
+
+/// The content of the ROM drive (PLT-121, WEB-80).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RomInfo {
+    /// The stored ID; `None` when programmed without one.
+    pub id: Option<u8>,
+    pub bytes: u32,
+    pub block_size: u32,
+    pub device: Device,
+}
+
+/// The ROM drive of the board (WEB-80): its capacity, its content and a
+/// programming in progress (PLT-122).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RomDrive {
+    /// The largest image the region holds; 0 without a ROM drive region.
+    pub capacity: u32,
+    pub content: Option<RomInfo>,
+    /// The ID it is presented at now.
+    pub active: Option<u8>,
+    /// Programming: bytes done and the file's size.
+    pub programming: Option<(u32, u32)>,
+}
+
+/// The ROM drive as a JSON object (WEB-80); `path` is the file being
+/// programmed.
+pub fn rom_drive(out: &mut impl Write, r: &RomDrive, path: &[u8]) {
+    let _ = write!(out, "{{\"capacity\":{},\"content\":", r.capacity);
+    let _ = match r.content {
+        Some(c) => {
+            let _ = out.write_str("{\"id\":");
+            json::opt(out, c.id);
+            write!(
+                out,
+                ",\"bytes\":{},\"block_size\":{},\"device\":\"{}\"}}",
+                c.bytes,
+                c.block_size,
+                c.device.code()
+            )
+        }
+        None => out.write_str("null"),
+    };
+    let _ = out.write_str(",\"active\":");
+    json::opt(out, r.active);
+    let _ = out.write_str(",\"programming\":");
+    let _ = match r.programming {
+        Some((done, total)) => {
+            let _ = out.write_str("{\"path\":");
+            json::string(out, path);
+            write!(out, ",\"done\":{done},\"total\":{total}}}")
+        }
+        None => out.write_str("null"),
+    };
+    let _ = out.write_str("}");
 }
 
 /// The board configuration in effect (WEB-80, BCF-91, WEB-86).
@@ -256,6 +313,7 @@ fn medium(out: &mut impl Write, m: &Medium<'_>) {
             write!(out, "{{\"kind\":\"passthrough\",\"ro\":{read_only}}}")
         }
         Medium::Ram => out.write_str("{\"kind\":\"ram\"}"),
+        Medium::Rom => out.write_str("{\"kind\":\"rom\",\"ro\":true}"),
         Medium::Ejected => out.write_str("{\"kind\":\"ejected\"}"),
     };
 }
@@ -389,7 +447,7 @@ mod tests {
 
     #[test]
     fn web_82_special_media() {
-        let cases: [(Medium<'_>, &str); 5] = [
+        let cases: [(Medium<'_>, &str); 6] = [
             (
                 Medium::Passthrough { read_only: false },
                 "{\"kind\":\"passthrough\",\"ro\":false}",
@@ -403,6 +461,7 @@ mod tests {
                 "{\"kind\":\"sectors\",\"first\":2048,\"last\":4095,\"ro\":false}",
             ),
             (Medium::Ram, "{\"kind\":\"ram\"}"),
+            (Medium::Rom, "{\"kind\":\"rom\",\"ro\":true}"),
             (Medium::Ejected, "{\"kind\":\"ejected\"}"),
             (
                 Medium::File {
@@ -477,6 +536,37 @@ mod tests {
              \"ramdisk\":{\"id\":5,\"bytes\":262144,\"block_size\":512,\"removable\":false},\
              \"ramdisk_src\":\"board\",\"passthrough\":{\"on\":false,\"id\":1,\"ro\":false},\
              \"passthrough_src\":\"default\",\"sca\":false}"
+        );
+    }
+
+    #[test]
+    fn web_80_rom_drive() {
+        let mut s = String::new();
+        rom_drive(&mut s, &RomDrive::default(), b"");
+        assert_eq!(
+            s,
+            "{\"capacity\":0,\"content\":null,\"active\":null,\"programming\":null}"
+        );
+        s.clear();
+        rom_drive(
+            &mut s,
+            &RomDrive {
+                capacity: 380_928,
+                content: Some(RomInfo {
+                    id: None,
+                    bytes: 65536,
+                    block_size: 512,
+                    device: Device::Fixed,
+                }),
+                active: Some(5),
+                programming: Some((8192, 65536)),
+            },
+            b"/roms/HD5.rom",
+        );
+        assert_eq!(
+            s,
+            "{\"capacity\":380928,\"content\":{\"id\":null,\"bytes\":65536,\"block_size\":512,\"device\":\"fixed\"},\
+             \"active\":5,\"programming\":{\"path\":\"/roms/HD5.rom\",\"done\":8192,\"total\":65536}}"
         );
     }
 

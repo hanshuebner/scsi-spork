@@ -17,6 +17,7 @@ pub mod image_name;
 pub mod ini;
 pub mod mode_convert;
 pub mod quirks;
+pub mod rom_drive;
 pub mod scf;
 pub mod schema;
 pub mod settings;

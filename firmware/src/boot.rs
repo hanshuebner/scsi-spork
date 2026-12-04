@@ -13,10 +13,11 @@ use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
 use spork_config::ini::Ini;
 use spork_config::quirks::{Quirk, QuirkSet};
+use spork_config::rom_drive::{self, Activation, Header};
 use spork_config::settings::{DevicePreset, SystemPreset};
 use spork_config::toml::Document;
 use spork_config::{Board, DeviceType, Diagnostic, Settings};
-use spork_disk::{Disk, DiskConfig};
+use spork_disk::{Disk, DiskConfig, ImageStore as _};
 use spork_fs::{BlockDevice, CardFs, FileStore, RawStore, Volume};
 use spork_log::Text;
 use spork_tape::TapeConfig;
@@ -160,6 +161,8 @@ pub struct Targets {
     /// Per ID the CRC-32 of the image path of its target, so an apply
     /// keeps the targets whose image and settings stay (WEB-132).
     images: [u32; 8],
+    /// The ID of the ROM drive being served (DSK-45).
+    rom: Option<u8>,
 }
 
 impl Targets {
@@ -252,6 +255,44 @@ impl Targets {
         self.push_disk(target, config, Image::Ram(RamImage::new(data)));
     }
 
+    /// Serves the ROM drive (DSK-45, DSK-46): the target keeps running
+    /// while its ID and configuration stay.
+    fn set_rom(&mut self, plan: Option<(u8, DiskConfig, TargetConfig)>) {
+        let same = match (&plan, self.rom) {
+            (Some((id, config, target)), Some(cur)) if *id == cur => {
+                self.ids.iter().position(|&x| x == cur).is_some_and(|i| {
+                    self.targets[i].config() == target
+                        && matches!(self.targets[i].unit(), Unit::Disk(d) if d.config() == config)
+                })
+            }
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.drop_rom();
+        let Some((id, config, target)) = plan else {
+            return;
+        };
+        let Some(img) = crate::romdrive::image() else {
+            return;
+        };
+        self.remove(id);
+        log_info!("SCSI ID {}: ROM drive, {} bytes, read-only", id, img.size());
+        self.rom = Some(id);
+        crate::romdrive::note_active(Some(id));
+        self.push_disk(target, config, Image::Rom(img));
+    }
+
+    /// Takes the ROM drive off the bus (PLT-122).
+    pub fn drop_rom(&mut self) {
+        if let Some(old) = self.rom.take() {
+            self.remove(old);
+            crate::romdrive::note_active(None);
+            log_info!("SCSI ID {}: ROM drive removed", old);
+        }
+    }
+
     /// Keeps the card targets whose settings stay in the plan `images`
     /// and removes the others (WEB-132): a disk or tape whose unit and
     /// target configuration and image are the same keeps running; a
@@ -264,6 +305,7 @@ impl Targets {
         while i < self.ids.len() {
             let id = self.ids[i];
             let same = Some(id) == ram
+                || Some(id) == self.rom
                 || images.iter().any(|(nid, slot, config, target)| {
                     *nid == id
                         && self.targets[i].config() == target
@@ -281,7 +323,7 @@ impl Targets {
                         }
                 });
             if same {
-                if Some(id) != ram {
+                if Some(id) != ram && Some(id) != self.rom {
                     kept |= 1 << id;
                 }
                 i += 1;
@@ -314,12 +356,13 @@ impl Targets {
         }
     }
 
-    /// Drops the targets of images on the card; the RAM disk stays.
+    /// Drops the targets of images on the card; the RAM disk and the ROM
+    /// drive stay (PLT-058, DSK-46).
     fn drop_card_targets(&mut self) {
         let ram = self.ram_id();
         let mut i = 0;
         while i < self.ids.len() {
-            if Some(self.ids[i]) == ram {
+            if Some(self.ids[i]) == ram || Some(self.ids[i]) == self.rom {
                 i += 1;
             } else {
                 self.ids.remove(i);
@@ -417,6 +460,7 @@ pub async fn start(
         ram: None,
         ram_buf: core::ptr::null_mut(),
         images: [0; 8],
+        rom: None,
     };
     let spare = if ramdisk {
         targets.ram_buf = image.as_mut_ptr();
@@ -551,6 +595,10 @@ struct Plan {
     no_images: bool,
     ram: Option<(RamDisk, DiskConfig, TargetConfig)>,
     images: heapless::Vec<(u8, Slot, UnitConfig, TargetConfig), 8>,
+    /// The ROM drive to serve (DSK-45).
+    rom: Option<(u8, DiskConfig, TargetConfig)>,
+    /// A `.rom` file to program, with its header (CFG-077, DSK-44).
+    rom_program: Option<(discovery::Path, Header)>,
 }
 
 /// Mounts the card, reads the configuration (SCF-2), runs discovery and
@@ -629,6 +677,15 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         plan.no_images,
     );
     targets.set_ramdisk(plan.ram);
+    // CFG-077: a `.rom` file found by its name is programmed, one sector
+    // per step between commands (PLT-122).
+    if let (Some((path, h)), Some(vol)) = (&plan.rom_program, vol)
+        && !crate::romdrive::busy()
+        && let Err(e) =
+            crate::romdrive::start(vol, handle, path, |_, size| Header { size, ..*h }, true).await
+    {
+        log_warn!("ROM drive: {}", e);
+    }
     if let Some(vol) = vol {
         textlog::attach(vol, handle, plan.raw);
     }
@@ -637,6 +694,11 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     } else {
         0
     };
+    targets.set_rom(if crate::romdrive::busy() {
+        None
+    } else {
+        plan.rom
+    });
     // The page shows the images of this load only (WEB-104).
     crate::web::keep_images(plan.images.iter().fold(0, |m, i| m | 1 << i.0));
     for (id, slot, config, target) in plan.images {
@@ -822,6 +884,8 @@ fn plan(
         no_images: false,
         ram: None,
         images: heapless::Vec::new(),
+        rom: None,
+        rom_program: None,
     };
     let board = crate::bcf::board();
     if let Some(ram) = board.ramdisk(crate::HW) {
@@ -873,8 +937,16 @@ fn plan(
             }
             found
         }
-        None => return plan,
+        None => Discovery::default(),
     };
+    // IDs the card's images take, for the ROM drive (DSK-45).
+    let taken = found
+        .slots
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.rom))
+        .fold(0u16, |m, (id, _)| m | 1 << id);
+    let mut rom_table = None;
     plan.raw = found
         .slots
         .iter()
@@ -889,7 +961,17 @@ fn plan(
         let Some(slot) = slot else { continue };
         let id = id as u8;
         if slot.rom {
-            log_info!("SCSI ID {}: the ROM drive is not in this firmware", id);
+            if slot.path.as_slice() == b"ROM:" {
+                rom_table = Some((id, slot.device_type, slot.block_size));
+            } else if plan.rom_program.is_none() {
+                let header = Header {
+                    id: i32::from(id),
+                    size: 0,
+                    block_size: slot.block_size,
+                    device_type: slot.device_type,
+                };
+                plan.rom_program = Some((slot.path.clone(), header));
+            }
             continue;
         }
         let device = &settings.devices[usize::from(id)];
@@ -941,7 +1023,82 @@ fn plan(
             .images
             .push((id, slot, UnitConfig::Disk(config), target));
     }
+    crate::romdrive::note_table(rom_table);
+    if plan.rom_program.is_none() {
+        let card = vol.is_some() || card_ready;
+        plan.rom = rom_plan(&settings, taken, ram_id, rom_table, card);
+    }
     plan
+}
+
+/// Where and how the programmed ROM drive is served (CFG-060 step 3,
+/// DSK-45, DSK-46): at the ID of a device table naming `ROM:` with its
+/// type and block size, else, in compatible mode or without a card, at
+/// `ROMDriveSCSIID` or the stored ID when that is free.
+fn rom_plan(
+    settings: &Settings<'_>,
+    taken: u16,
+    ram_id: Option<u8>,
+    table: Option<(u8, DeviceType, u32)>,
+    card: bool,
+) -> Option<(u8, DiskConfig, TargetConfig)> {
+    let system = &settings.system;
+    let Some(h) = crate::romdrive::content() else {
+        if let Some((id, ..)) = table {
+            log_info!("SCSI ID {}: ROM: names the ROM drive, which is empty", id);
+        }
+        return None;
+    };
+    let native = system.card_mode.is_native() && card;
+    let (id, t, block_size) = match table {
+        Some(_) if system.disable_rom_drive => {
+            log_info!("ROM drive off (DisableROMDrive)");
+            return None;
+        }
+        Some(t) => t,
+        None if native => return None,
+        None => {
+            let in_use = |id: u8| taken & 1 << id != 0 || ram_id == Some(id);
+            match rom_drive::activation(
+                &h,
+                crate::BOARD.ids,
+                system.rom_drive_scsi_id,
+                system.disable_rom_drive,
+                in_use,
+            ) {
+                Activation::Active(id) => (id, h.device_type, h.block_size),
+                Activation::Disabled => {
+                    log_info!("ROM drive off (DisableROMDrive)");
+                    return None;
+                }
+                Activation::NoId => {
+                    log_info!("ROM drive not activated: no SCSI ID; set ROMDriveSCSIID");
+                    return None;
+                }
+                Activation::InUse(id) => {
+                    log_info!("ROM drive not activated: SCSI ID {} is already in use", id);
+                    return None;
+                }
+            }
+        }
+    };
+    if !rom_drive::servable(t) {
+        log_info!("SCSI ID {}: a {:?} device cannot be the ROM drive", id, t);
+        return None;
+    }
+    if !card {
+        log_info!("Enabled ROM drive without SD card");
+    }
+    let device = &settings.devices[usize::from(id)];
+    let config = DiskConfig::from_settings(
+        system,
+        device,
+        t,
+        block_size,
+        identity(device, t, device.profile(), crate::PLATFORM, b"ROMDRIVE"),
+        crate::firmware_id(),
+    );
+    Some((id, config, target_config(id, settings)))
 }
 
 /// Bytes of `spork.toml` read (SCF-5).
@@ -1067,7 +1224,7 @@ pub fn discover(
     hw: Hardware,
     opts: discovery::Options,
 ) -> (Discovery, bool) {
-    let mut fs = CardFs::new(card, vol);
+    let mut fs = CardFs::new(card, vol).with_hooks(crate::romdrive::ClearHooks);
     let mut no_images = false;
     let found = discovery::discover(&mut fs, settings, hw, opts, |e| {
         no_images |= e == Event::NoImages;

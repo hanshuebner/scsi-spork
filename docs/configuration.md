@@ -143,8 +143,17 @@ is removed at the next start-up. Every board completes a journal at
 start-up.
 
 Console: `:mode` names the card mode and the configuration source;
-`:rom <path>` names the file and its size (this firmware has no ROM
-drive yet).
+`:rom <path>` names the file, its size and the ROM drive's content and
+capacity, and programs the file after `y` (in native mode it keeps its
+name; in compatible mode it becomes `<name>_loaded`).
+
+The ROM drive sits in the board's flash between the firmware and the board
+configuration: 372 KiB of image on a Pico or Pico W, 1,012 KiB on a
+Pico 2. In compatible mode a `.rom` file named like an image
+(`HD5_1024.rom`) is programmed at the next load, one 4 KiB sector at a
+time between SCSI commands, and the drive then answers read-only at the
+name's ID, also without a card. In native mode a device table with
+`image = "ROM:"` presents it. `CLEAR_ROM` in the root empties it.
 
 ## Keys without a bluescsi.ini equivalent
 

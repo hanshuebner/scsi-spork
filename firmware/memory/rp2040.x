@@ -1,8 +1,10 @@
 MEMORY {
     BOOT2 : ORIGIN = 0x10000000, LENGTH = 0x100
-    /* The last 8 KiB of the 2 MiB flash hold the board configuration
-     * (PLT-120, src/bcf.rs); nothing is linked there. */
-    FLASH : ORIGIN = 0x10000100, LENGTH = 2048K - 0x100 - 8K
+    /* The main firmware region ends at 1,664 KiB (PLT-120, OQ-PLT-16):
+     * the ROM drive (src/romdrive.rs) and the board configuration in the
+     * last 8 KiB (src/bcf) follow; the link fails when the image outgrows
+     * the region. */
+    FLASH : ORIGIN = 0x10000100, LENGTH = 1664K - 0x100
     RAM   : ORIGIN = 0x20000000, LENGTH = 256K
     /* The scratch banks SCRATCH_A and SCRATCH_B, contiguous. */
     SCRATCH : ORIGIN = 0x20040000, LENGTH = 8K

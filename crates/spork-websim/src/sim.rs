@@ -231,6 +231,8 @@ pub enum OwnedMedium {
         read_only: bool,
     },
     Ram,
+    /// The ROM drive in the flash (DSK-45).
+    Rom,
     Ejected,
 }
 
@@ -259,6 +261,7 @@ impl OwnedMedium {
                 read_only: *read_only,
             },
             OwnedMedium::Ram => Medium::Ram,
+            OwnedMedium::Rom => Medium::Rom,
             OwnedMedium::Ejected => Medium::Ejected,
         }
     }
@@ -435,6 +438,8 @@ pub struct Sim {
     /// Bytes received of each unfinished upload, until a restart or a
     /// card change (WEB-170, OQ-WEB-20).
     pub uploads: std::collections::BTreeMap<String, (u64, u64)>,
+    /// The ROM drive in the board's flash (DSK-44).
+    pub rom: crate::rom::RomSim,
 }
 
 /// Paths the card model refers to live as long as the program: each one
@@ -633,6 +638,7 @@ impl Sim {
             slots: vec![None; 16],
             conv: Default::default(),
             uploads: Default::default(),
+            rom: Default::default(),
             opts,
         };
         if let Some(t) = board_text {
@@ -1340,7 +1346,9 @@ impl Sim {
         self.slot[1] += 1;
         self.log("SD card removed, trying to reinit");
         self.card_info = None;
-        self.targets.retain(|t| t.medium == OwnedMedium::Ram);
+        // The RAM disk and the ROM drive stay (PLT-058, DSK-46).
+        self.targets
+            .retain(|t| matches!(t.medium, OwnedMedium::Ram | OwnedMedium::Rom));
         self.card_changed();
         self.publish();
     }
@@ -1543,7 +1551,11 @@ impl Sim {
                 .and_then(|c| c.volume.as_mut())
                 .expect("a volume");
             let mut events = Vec::new();
-            let found = discovery::discover(&mut card::DiscoveryFs(v), &settings, dhw, opts, |e| {
+            let mut fs = crate::rom::LoadFs {
+                fs: card::DiscoveryFs(v),
+                cleared: false,
+            };
+            let found = discovery::discover(&mut fs, &settings, dhw, opts, |e| {
                 if e == Event::NoImages {
                     no_images = true;
                 }
@@ -1552,6 +1564,9 @@ impl Sim {
                 }
             });
             lines.extend(events);
+            if fs.cleared {
+                self.rom_clear();
+            }
             if no_images {
                 lines.push(
                     "No images found on the SD card, the card is not presented on the SCSI bus"
@@ -1600,6 +1615,16 @@ impl Sim {
         self.mode = settings.system.card_mode;
         lines.push(format!("Card mode: {}", self.mode.toml_name()));
         self.slots = found.slots.to_vec();
+        // IDs the card's images and the RAM disk take, for the ROM drive
+        // (DSK-45).
+        let taken = found
+            .slots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.rom))
+            .fold(ram_id.map_or(0u16, |id| 1 << id), |m, (id, _)| m | 1 << id);
+        let mut rom_table = None;
+        let mut rom_program: Option<(String, spork_config::rom_drive::Header)> = None;
         for (id, slot) in found
             .slots
             .into_iter()
@@ -1618,6 +1643,20 @@ impl Sim {
                 Source::Scan => Some(Origin::Name),
                 Source::RawFallback => None,
             };
+            if slot.rom {
+                if slot.path.as_slice() == b"ROM:" {
+                    rom_table = Some((id, slot.device_type, slot.block_size));
+                } else if rom_program.is_none() {
+                    let header = spork_config::rom_drive::Header {
+                        id: i32::from(id),
+                        size: 0,
+                        block_size: slot.block_size,
+                        device_type: slot.device_type,
+                    };
+                    rom_program = Some((path, header));
+                }
+                continue;
+            }
             let serve_cd = self.opts.all_devices && slot.device_type == DeviceType::Optical;
             if slot.device_type != DeviceType::Tape && !is_disk(slot.device_type) && !serve_cd {
                 lines.push(format!(
@@ -1727,6 +1766,27 @@ impl Sim {
                 removable: removable(slot.device_type),
                 ejected: None,
             });
+        }
+        // CFG-077: a `.rom` file found by its name is programmed (PLT-122);
+        // else the programmed ROM drive is served (DSK-45).
+        self.rom.table = rom_table;
+        for l in lines.drain(..) {
+            self.log(&l);
+        }
+        if let Some((path, h)) = rom_program
+            && self.rom.job.is_none()
+            && let Err(e) = self.rom_start(
+                &path,
+                |_, _, size| spork_config::rom_drive::Header { size, ..h },
+                true,
+            )
+        {
+            self.log(&format!("ROM drive: {e}"));
+        }
+        let card_present = self.card.is_some();
+        if let Some(t) = self.rom_target(&settings, taken, card_present, &mut lines) {
+            targets.retain(|x| x.id != t.id);
+            targets.push(t);
         }
         // Targets whose device, identity and medium stayed keep their
         // counters and agreements (WEB-132).
@@ -1843,6 +1903,7 @@ impl Sim {
                 sca: self.opts.sca,
             },
         );
+        self.rom_part(out);
     }
 
     /// The blank image being written: `{"path","size","done","state",
@@ -2075,6 +2136,7 @@ impl Sim {
             self.tick_activity();
         }
         self.tick_convert();
+        self.tick_rom();
         if self.ctl.chatter && now - self.last_chatter >= Duration::from_millis(1500) {
             self.last_chatter = now;
             self.chatter();

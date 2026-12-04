@@ -221,6 +221,17 @@ impl Sim {
         Ok(())
     }
 
+    /// Refuses the file operations of the Images sub-tab (WEB-167) as
+    /// [`Sim::files_busy`] and while the ROM drive is programmed from the
+    /// card (PLT-122).
+    fn file_ops_busy(&self) -> Result<(), String> {
+        self.files_busy()?;
+        if self.rom.job.is_some() {
+            return Err("the ROM drive is being programmed from the card".into());
+        }
+        Ok(())
+    }
+
     /// Computes the plan of the query `to`, `keep-protocol`, `keep`
     /// (SCF-81) and keeps it.
     fn make_plan(&mut self, q: &str) -> Result<(), String> {
@@ -602,7 +613,7 @@ impl Sim {
     /// reserved at its full size, renamed to `<name>` when complete
     /// (WEB-170).
     pub fn upload(&mut self, q: &str, body: &[u8]) -> Done {
-        if let Err(e) = self.files_busy() {
+        if let Err(e) = self.file_ops_busy() {
             return Done::failed(&e);
         }
         let (Some(path), Some(offset), Some(size)) = (
@@ -702,7 +713,7 @@ impl Sim {
     /// folder; references in the card configuration follow in one
     /// journaled run (WEB-171).
     pub fn file_rename(&mut self, q: &str) -> Done {
-        if let Err(e) = self.files_busy() {
+        if let Err(e) = self.file_ops_busy() {
             return Done::failed(&e);
         }
         let (Some(path), Some(to)) = (text_of(q, "path"), text_of(q, "to")) else {
@@ -782,7 +793,7 @@ impl Sim {
     /// renames; refused for files a target has open and the configuration
     /// files.
     pub fn file_delete(&mut self, q: &str) -> Done {
-        if let Err(e) = self.files_busy() {
+        if let Err(e) = self.file_ops_busy() {
             return Done::failed(&e);
         }
         let Some(path) = text_of(q, "path") else {
@@ -880,7 +891,7 @@ impl Sim {
 
     /// `POST /api/files/mkdir?path=…` (WEB-171).
     pub fn file_mkdir(&mut self, q: &str) -> Done {
-        if let Err(e) = self.files_busy() {
+        if let Err(e) = self.file_ops_busy() {
             return Done::failed(&e);
         }
         let Some(path) = text_of(q, "path") else {
@@ -897,18 +908,5 @@ impl Sim {
         v.mkdir(&path);
         self.files_changed();
         Done::ok("{\"made\":true}".into())
-    }
-
-    /// `POST /api/rom?path=…` (SCF-63, WEB-166): the file and the ROM
-    /// drive's content; this firmware has no ROM drive.
-    pub fn rom(&self, q: &str) -> Done {
-        let path = text_of(q, "path").unwrap_or_default();
-        match self.volume().and_then(|v| v.file(&path)) {
-            Some(e) => Done::failed(&format!(
-                "{} has {} bytes; this firmware has no ROM drive, nothing is programmed",
-                path, e.size
-            )),
-            None => Done::failed("no such file"),
-        }
     }
 }

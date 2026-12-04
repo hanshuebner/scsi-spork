@@ -1263,9 +1263,17 @@ fn web_168_171_rename_delete_and_folders() {
     let a = post(p, "/api/files/delete?path=%2Fold", "");
     assert_eq!(a.json().get("deleted").n(), 1.0, "{}", a.body);
     assert!(!names(&get(p, "/api/files?dir=/")).contains(&"old".to_string()));
-    // The ROM drive is not in this firmware.
+    // An image larger than the ROM drive is refused with both sizes
+    // (PLT-122).
     let a = post(p, "/api/rom?path=MacOS9.img", "");
-    assert!(a.json().get("error").s().contains("no ROM drive"));
+    assert!(
+        a.json()
+            .get("error")
+            .s()
+            .contains("the ROM drive holds at most"),
+        "{}",
+        a.body
+    );
 }
 
 #[test]

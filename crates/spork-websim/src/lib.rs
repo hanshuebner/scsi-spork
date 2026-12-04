@@ -16,6 +16,7 @@ pub mod files;
 pub mod http;
 pub mod jobs;
 pub mod json;
+pub mod rom;
 pub mod sim;
 
 use std::path::PathBuf;

@@ -438,9 +438,20 @@ function medium(m, cfgSource) {
     case "sectors": return `SD card sectors ${num(m.first)} to ${num(m.last)}${ro}<span class="sub2">${configured(cfgSource)}</span>`;
     case "passthrough": return `Whole SD card (passthrough, no image files found)${ro}<span class="sub2">board configuration</span>`;
     case "ram": return `RAM disk, contents lost at power-off<span class="sub2">board configuration</span>`;
+    case "rom": return `ROM drive in the board's flash${ro}<span class="sub2">programmed from a .rom file</span>`;
     case "ejected": return "No medium (ejected)";
   }
   return esc(m.kind);
+}
+// WEB-80, PLT-121: the ROM drive in words, as plain text.
+const ROM_DEVICES = {fixed: "hard disk", removable: "removable disk", floppy: "floppy", mo: "magneto-optical disk", zip: "Zip disk"};
+function romLine(r) {
+  if (!r || !r.capacity) return "none on this board";
+  const c = r.content;
+  let t = c ? `${bytes(c.bytes)} ${ROM_DEVICES[c.device] || c.device}, ${num(c.block_size)}-byte blocks${c.id != null ? `, stored ID ${c.id}` : ""}` : "empty";
+  if (r.active != null) t += ` · presented at ID ${r.active}`;
+  if (r.programming) t += ` · programming ${r.programming.path}: ${Math.floor(100 * r.programming.done / r.programming.total)} %`;
+  return t + ` · holds up to ${bytes(r.capacity)}`;
 }
 function capacity(t) {
   if (t.blocks != null) return `${bytes(t.blocks * t.block_size)}<span class="sub2">${num(t.blocks)} blocks of ${num(t.block_size)} bytes</span>`;
@@ -502,6 +513,7 @@ function boardRows(s) {
     const pt = b.passthrough.on ? `on · ID ${b.passthrough.id}${b.passthrough.ro ? " · read-only" : ""}` : "off";
     rows.push(["RAM disk", ram + badge(b.ramdisk_src)]);
     rows.push(["Passthrough", pt + badge(b.passthrough_src)]);
+    if (s.rom) rows.push(["ROM drive", esc(romLine(s.rom))]);
     const st = b.loaded ? "stored on the board" : '<span class="warn">factory defaults</span>';
     const m = b.messages ? ` <a class="warn" href="#board" title="The board configuration has ${plural(b.messages, "problem")}; the Board tab shows each at its setting">⚠ ${plural(b.messages, "problem")}</a>` : "";
     rows.push(["Board settings", `${st}${m} · <a href="#board">show</a>`]);
@@ -1777,12 +1789,14 @@ function ramHere(b, d) {
 // the fields of that source follow. A directory wins over a list, and
 // `image` names the directory's first image or a list's first entry.
 const SOURCES = [["", "None"], ["image", "One image"], ["images", "Image list"], ["image-dir", "Image directory"], ["raw", "SD card sectors"]];
+// WEB-104b: in native mode the ROM drive is a source once it is programmed.
+const romSource = (src) => src === "rom" || (cardMode(card) === "native" && !!(status && status.rom && status.rom.content));
 // The source a scope's keys set; `chosen` while none is set yet.
 function sourceOf(m, chosen) {
   const has = (k) => m[k] && m[k].v != null;
   if (has("image-dir")) return "image-dir";
   if (has("images")) return "images";
-  if (has("image")) return /^RAW:/i.test(plain(m.image.v)) ? "raw" : "image";
+  if (has("image")) return /^RAW:/i.test(plain(m.image.v)) ? "raw" : /^ROM:/i.test(plain(m.image.v)) ? "rom" : "image";
   return chosen || "";
 }
 const rawRange = (v) => /^RAW:(\d+):(\d+)$/i.exec(plain(v) || "") || [];
@@ -1790,12 +1804,13 @@ function imageSource(fs, one, m, t, chosen, opt) {
   const src = sourceOf(m, chosen), by = Object.fromEntries(fs.map((f) => [f.k, f]));
   const id = "f-" + opt.prefix + t + "-source", dis = opt.disabled ? " disabled" : "";
   const menu = fieldRow(id, "Image source", "Where the device's data comes from",
-    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
+    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(romSource(src) ? [["rom", "ROM drive"]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
   let body = "";
   if (src === "image") body = one(by.image);
   if (src === "images") body = one(by.images);
   if (src === "image-dir") body = one(by["image-dir"]) +
     one(Object.assign({}, by.image, {l: "First image", sl: "", h: "The image in the directory to start with; empty for the first by name"}));
+  if (src === "rom") body = `<p class="note">The ROM drive in the board's flash, read-only: ${esc(romLine(status && status.rom))}</p>`;
   if (src === "raw") {
     const [, a, b] = rawRange(m.image && m.image.v);
     const box = (n, v) => `<input type="text" inputmode="numeric" class="w-s" data-raw="${esc(t)}" data-part="${n}" value="${esc(v || "")}"${dis}>`;
@@ -1809,12 +1824,12 @@ function sourceOps(t, m, to) {
   const has = (k) => m[k] && m[k].v != null, ops = [];
   const unset = (...ks) => ks.forEach((k) => { if (has(k)) ops.push(`unset ${t} ${k}`); });
   const from = sourceOf(m, "");
-  const img = has("image") && from !== "raw" ? plain(m.image.v) : "";
+  const img = has("image") && from !== "raw" && from !== "rom" ? plain(m.image.v) : "";
   const list = has("images") ? shown({}, m.images.v).split(",").map((x) => x.trim()).filter(Boolean) : [];
   if (to === "") unset("image", "images", "image-dir");
   if (to === "image") {
     unset("images", "image-dir");
-    if (from === "raw" || from === "image-dir") unset("image");
+    if (from === "raw" || from === "rom" || from === "image-dir") unset("image");
     else if (!img && list.length) ops.push(`set ${t} image ${JSON.stringify(list[0])}`);
   }
   if (to === "images") {
@@ -1824,6 +1839,7 @@ function sourceOps(t, m, to) {
   }
   if (to === "image-dir") unset("images", "image");
   if (to === "raw") { unset("images", "image-dir"); if (from !== "raw") unset("image"); }
+  if (to === "rom") { unset("images", "image-dir"); ops.push(`set ${t} image "ROM:"`); }
   return ops;
 }
 function devicePanel(schema, c, d, ids, dirty, status) {
@@ -1852,7 +1868,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
     : fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, d.type, m.device) : {}));
   const images = imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt);
   const src = sourceOf(m, cSource[table]);
-  const pickBtn = c.readonly || src === "raw" ? "" : `<p><button class="link" data-pick="${d.id}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
+  const pickBtn = c.readonly || src === "raw" || src === "rom" ? "" : `<p><button class="link" data-pick="${d.id}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
   const image = d.state === "ram" ? "" : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
     : named.length ? namedImage(d)
     : images + pickBtn + (d.state === "unused" && !c.readonly ? ramHere(c.board, d) : "");
@@ -1900,7 +1916,7 @@ function lunPanel(schema, c, d, n, ids) {
     .filter((f) => fitsType(f, type) && f.k !== "quirks" && f.k !== "max-sync-speed");
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, type, m.device) : {}));
   const src = sourceOf(m, cSource[table]);
-  const pick = c.readonly || src === "raw" ? "" : `<p><button class="link" data-pick="${d.id}" data-lun="${n}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
+  const pick = c.readonly || src === "raw" || src === "rom" ? "" : `<p><button class="link" data-pick="${d.id}" data-lun="${n}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
   const written = (d.luns || []).includes(n);
   return `<div class="alert"><p>Configured, not served: this firmware serves LUN 0 only. The host sees no device at this LUN.</p>` +
     (written ? "" : `<p class="note">The table [${table}] is written with its first setting.</p>`) +
@@ -3046,9 +3062,14 @@ async function fileAction(a, p) {
   }
   if (a === "again") { files.again = p.replace(/\.part$/i, ""); $("fAgain").click(); }
   if (a === "rom") {
-    if (!confirm(`Program ${p} (${bytes(e.s)}) into the ROM drive? It replaces the drive's current content.`)) return;
+    const r = status && status.rom;
+    if (r && r.capacity && e.s > r.capacity) {
+      fileMsg(`<p class="bad">${esc(p)} has ${bytes(e.s)}; the ROM drive holds at most ${bytes(r.capacity)}.</p>`);
+      return;
+    }
+    if (!confirm(`Program ${p} (${bytes(e.s)}) into the ROM drive? It replaces the drive's content: ${romLine(r)}.`)) return;
     const j = await api("/api/rom?path=" + qp(p), {method: "POST"}, 60000).catch(() => ({error: "not connected"}));
-    fileMsg(j.error ? `<p class="bad">${esc(j.error)}</p>` : `<p class="ok">${esc(p)} is programmed into the ROM drive.</p>`);
+    fileMsg(j.error ? `<p class="bad">${esc(j.error)}</p>` : `<p class="ok">Programming ${esc(p)} into the ROM drive; the Status tab shows the progress.</p>`);
   }
 }
 // The card configuration names the file or folder, or a file in the
@@ -3253,7 +3274,7 @@ function paletteChoice() {
 if (typeof module === "object" && module.exports) {
   module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
-    plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
+    romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,

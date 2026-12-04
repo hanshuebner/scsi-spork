@@ -220,6 +220,7 @@ fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a>
                 _ if d.is_ejected() => Medium::Ejected,
                 None => Medium::Ejected,
                 Some(Image::Ram(_)) => Medium::Ram,
+                Some(Image::Rom(_)) => Medium::Rom,
                 Some(img @ Image::Raw(store, _)) if noted.source.is_some() => {
                     let (first, sectors) = store.range();
                     Medium::Sectors {
@@ -406,6 +407,25 @@ fn board_part(out: &mut String<SNAPSHOT_BYTES>) {
             sca: crate::board::v2_desktop::SCA,
         },
     );
+    rom_part(out);
+}
+
+/// The ROM drive (WEB-80, PLT-121, PLT-122).
+fn rom_part(out: &mut String<SNAPSHOT_BYTES>) {
+    let job = crate::romdrive::programming();
+    let r = status::RomDrive {
+        capacity: crate::romdrive::capacity(),
+        content: crate::romdrive::content().map(|h| status::RomInfo {
+            id: u8::try_from(h.id).ok().filter(|&id| id < crate::BOARD.ids),
+            bytes: h.size,
+            block_size: h.block_size,
+            device: device(h.device_type),
+        }),
+        active: crate::romdrive::active(),
+        programming: job.as_ref().map(|(p, _)| *p),
+    };
+    let _ = out.push_str(",\"rom\":");
+    status::rom_drive(out, &r, job.as_ref().map_or(&[][..], |(_, path)| path));
 }
 
 /// Writes the snapshot into `s`: first its state part, whose changes

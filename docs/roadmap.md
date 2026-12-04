@@ -118,8 +118,8 @@ lands.
      machine is stopped: the setup time after the launch edge is the limit,
      so the CMD/DAT launch has to move relative to the clock); reads that
      stay open across pieces (needs the clock stopped between them); blink code 5 without a card; the
-     firmware's `CardHooks` for image creation (LED, watchdog, speed log)
-     and the ROM drive header; kiosk restore (CFG-105) on top of
+     firmware's `CardHooks` for image creation (LED, watchdog, speed log);
+     kiosk restore (CFG-105) on top of
      `spork-fs`; the CFG-008 settings log, the custom timing file
      (CFG-140) and `[timing]`; format-preserving edits of `spork.toml`
      (SCF-41) and writing the conversion to the card (SCF-4, console `c`
@@ -337,10 +337,19 @@ lands.
      (WEB-104c, SCF-70), the mapping column marks the working copy's
      uses "after save" (WEB-165), and the picker offers "Assign by its
      name" in compatible mode (WEB-104a).
-   - Open: the ROM drive (CFG-077) is not built, so
-     `:rom` and "Program into ROM drive" name the file only; transfer
-     rates per link for OQ-WEB-21; all of it waits for tests on the
-     board.
+   - In place: the ROM drive (DSK-44 to DSK-46, PLT-120 to PLT-122,
+     OQ-PLT-16) between a fixed main firmware region (1,664 KiB RP2040,
+     3 MiB RP2350, enforced by the link) and the board configuration.
+     `spork-config::rom_drive` has the header, its checks, the activation
+     and the programming in sector steps (compare, erase, program, verify,
+     header erased first and written last), tested against a NOR flash
+     that loses power at every step. The firmware serves the drive
+     read-only from XIP, with and without a card, programs `.rom` files
+     found by name (compatible) and from `:rom` and "Program into ROM
+     drive" between commands, erases the header for `CLEAR_ROM`, and
+     shows content and progress in the status; the simulator mirrors it.
+   - Open: transfer rates per link for OQ-WEB-21; all of it waits for
+     tests on the board.
    - Later: firmware update, trace and initiator job control (WEB-172,
      WEB-173).
    - WiFi on the RP2040, step 1: the web interface over WiFi on the

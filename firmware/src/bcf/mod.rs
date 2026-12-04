@@ -366,9 +366,15 @@ impl Region<'_> {
 
 /// After the flash was written: the RP2350's ROM flushes the whole XIP
 /// cache, pinned lines included, so the pinned fast RAM is set up again.
-fn after_write() {
+pub(crate) fn after_write() {
     #[cfg(feature = "rp2350")]
     crate::fast_ram_init();
+}
+
+/// Runs `f` with the flash driver, for the ROM drive (PLT-122); `None`
+/// before [`init`].
+pub fn with_flash<R>(f: impl FnOnce(&mut FlashDev) -> R) -> Option<R> {
+    store().map(|s| f(&mut s.flash))
 }
 
 impl BoardFlash for Region<'_> {

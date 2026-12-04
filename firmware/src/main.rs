@@ -16,6 +16,7 @@ mod phy;
 mod profile;
 mod ram_image;
 mod region;
+mod romdrive;
 mod sd_card;
 mod sdio;
 mod stack;
@@ -231,6 +232,7 @@ async fn main(_spawner: Spawner) {
     #[cfg(feature = "diag-bootsel")]
     diag::stage(30);
     bcf::init(flash, flash_bytes);
+    romdrive::init(flash_bytes);
     let holder = region::decide(wireless, bcf::board(), HW);
     let image: &'static mut [u8] = IMAGE.take();
     // With the USB network link, core 1's stack is the end of the region
@@ -492,6 +494,26 @@ async fn main(_spawner: Spawner) {
                     }
                     web::service::card_part_changed();
                     web::publish(&card, &targets);
+                    away.done(Step::Background, t);
+                    break 'work true;
+                }
+            }
+            // PLT-122: ROM drive programming, one sector per step; at its
+            // end the targets are set up again.
+            if !phy.bus_wanted() {
+                let t = Instant::now();
+                if romdrive::busy() {
+                    // The drive leaves the bus before its flash changes.
+                    targets.drop_rom();
+                }
+                if let Some(s) = romdrive::step(card.shared()).await {
+                    if s.reload {
+                        card.reload(&mut targets).await;
+                        bcf::cmd::rom_ended();
+                    }
+                    if s.publish {
+                        web::publish(&card, &targets);
+                    }
                     away.done(Step::Background, t);
                     break 'work true;
                 }
