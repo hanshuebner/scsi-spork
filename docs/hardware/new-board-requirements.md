@@ -2,7 +2,8 @@
 
 Requirements for the scsi-spork board, an open-hardware (CERN-OHL-S v2)
 single-ended SCSI board that emulates targets, acts as initiator on a bus with
-other initiators, and traces the bus. The analysis behind the bus interface is
+other initiators, traces the bus, and runs the SCSI exerciser
+(`docs/requirements/exerciser.md`). The analysis behind the bus interface is
 in `mixed-initiator-target.md`.
 
 ## MCU and memory
@@ -129,6 +130,23 @@ in `mixed-initiator-target.md`.
 - HW-65: Expansion header with the spare GPIOs, 3.3 V, 5 V and I²C, for a
   front panel and add-ons.
 - HW-66: Test points on all bus-side receiver outputs and driver enables.
+
+## Exerciser
+
+What the SCSI exerciser (EXR-10) needs beyond target, initiator and trace
+operation.
+
+- HW-80: Two SCSI connectors wired straight through, so the board sits at
+  the end of the bus with termination on, or in the middle of a bus with
+  termination off to monitor a host and a device (EXR-121). The stub
+  limit of HW-18 holds for both connectors.
+- HW-81: Switched drive power for the device under test: a 4-pin drive
+  power output (5 V and 12 V) fed from a separate power input, through
+  firmware-controlled high-side switches with current limiting, rated for
+  the spin-up current of a 3.5" drive (12 V 2.5 A, 5 V 1.5 A). Switch
+  enables on the I/O expander; voltage and current of both rails measured
+  by an I²C power monitor. The output stays off at power-up and when the
+  firmware resets.
 
 ## Board and production
 

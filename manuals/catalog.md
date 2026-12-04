@@ -337,12 +337,14 @@ hold. They are not fetched by `fetch.sh`.
 
 ## Freely available T10 and SFF drafts outside bitsavers
 
-The T10 site no longer serves its drafts publicly. The Internet Archive holds
-copies of the public draft directory; these URLs were checked to return the
-PDF. They are not fetched by `fetch.sh`.
+The T10 site serves publicly only its old X3T9.2 directory (the SCSI-1
+draft below and document registers from 1986). The Internet Archive holds
+copies of the former public draft directory; these URLs were checked to
+return the document. They are not fetched by `fetch.sh`.
 
 | Draft | Content | URL |
 |---|---|---|
+| SCSI-1 rev 17B (X3T9.2/82-2, December 1985) | Final SCSI-1 draft (X3.131-1986) as plain text, served directly by t10.org; searchable companion to the scanned standard | https://www.t10.org/ftp/x3t9.2/drafts/s1/s1-r17b.txt |
 | SCSI-2 rev 10L | Final public SCSI-2 draft (X3.131-1994) | https://web.archive.org/web/2006id_/http://www.t10.org/ftp/t10/drafts/s2/s2-r10l.pdf |
 | SAM rev 18 | SCSI-3 Architecture Model | https://web.archive.org/web/2006id_/http://www.t10.org/ftp/t10/drafts/sam/sam-r18.pdf |
 | SAM-2 rev 24 | Architecture Model 2 (task management, tagged queuing model) | https://web.archive.org/web/2009id_/http://www.t10.org/ftp/t10/drafts/sam2/sam2r24.pdf |

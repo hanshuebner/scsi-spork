@@ -13,6 +13,7 @@
 | [initiator.md](initiator.md) | INI-, MIX- | Initiator mode, imaging, USB MSC initiator, tape and DAT imaging, mixed initiator/target |
 | [web-interface.md](web-interface.md) | WEB- | Web application, USB network link, WiFi link, status and configuration views |
 | [tracing-and-testing.md](tracing-and-testing.md) | TRC-, DIA-, TST- | Bus tracing and decoding, diagnostics, test suite |
+| [exerciser.md](exerciser.md) | EXR- | SCSI exerciser: a separate USB-controlled instrument that tests any SCSI device for SCSI-1 and SCSI-2 compliance |
 | [quirks.md](quirks.md) | QRK- | Every behaviour that departs from the SCSI standards: what it changes, what selects it, which hosts need it |
 | [open-questions.md](open-questions.md) | OQ- | Questions raised during implementation and their resolutions |
 | [traceability.md](traceability.md) | | Where each prefix lives; IDs that were merged, split or dropped |
