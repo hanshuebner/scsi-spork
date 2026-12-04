@@ -2,7 +2,7 @@
 //! SCF-10 to SCF-25).
 
 use spork_config::quirks::{Quirk, QuirkSet};
-use spork_config::settings::{DevicePreset, Quirks, SystemPreset, WifiSecurity};
+use spork_config::settings::{CardMode, DevicePreset, Quirks, SystemPreset, WifiSecurity};
 use spork_config::toml::Document;
 use spork_config::{Board, DeviceType, Diagnostic, Settings};
 
@@ -351,6 +351,7 @@ fn scf_21_scf_22_quirk_arrays_per_scope() {
     let (s, d) = settings(
         "[system]\n\
          quirks = [\"apple\", \"-apple-cd-audio\", \"vms\"]\n\
+         card-mode = \"native\"\n\
          [device.1]\n\
          quirks = [\"-apple\"]\n\
          [device.2]\n\
@@ -409,7 +410,9 @@ fn scf_22_bus_quirks_only_in_system() {
 
 #[test]
 fn scf_23_exclusive_quirks_in_one_scope() {
-    let (s, d) = settings("[system]\nquirks = [\"omti\", \"xebec-status\", \"sense-22\"]\n");
+    let (s, d) = settings(
+        "[system]\nquirks = [\"omti\", \"xebec-status\", \"sense-22\"]\ncard-mode = \"native\"\n",
+    );
     assert_eq!(
         d,
         [
@@ -419,22 +422,95 @@ fn scf_23_exclusive_quirks_in_one_scope() {
     );
     assert_eq!(
         s.system.quirk_set,
-        set(&["omti-link", "xebec-status", "sense-22"])
+        set(&["omti-link", "omti-commands", "xebec-status", "sense-22"])
     );
 }
 
 #[test]
 fn scf_24_without_quirks_the_preset_decides() {
-    let (s, _) = settings("");
-    assert_eq!(s.system.quirk_set, set(&["apple"]));
-    let (s, _) = settings("[system]\nsystem = \"x68000\"\n");
+    let native = "[system]\ncard-mode = \"native\"\n";
+    let (s, _) = settings(native);
+    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
+    let (s, _) = settings(&format!("{native}system = \"x68000\"\n"));
     assert_eq!(s.system.quirk_set, set(&["x68000"]));
     assert_eq!(s.devices[0].quirks, set(&["x68000"]));
+    let (s, _) = settings(&format!("{native}system = \"mac\"\n"));
+    assert_eq!(s.system.quirk_set, set(&["apple"]));
+    // Compatible mode: the preset's quirk mode on top of
+    // original-defaults; Apple without a preset.
+    let (s, _) = settings("");
+    assert_eq!(s.system.quirk_set, set(&["original-defaults", "apple"]));
     let (s, _) = settings("[system]\nsystem = \"generic\"\n");
-    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
+    assert_eq!(s.system.quirk_set, set(&["original-defaults"]));
     let (s, _) = settings("[system]\nsystem = \"mac\"\nquirks = []\n");
-    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
+    assert_eq!(s.system.quirk_set, set(&["original-defaults"]));
     assert_eq!(s.system.quirks, Quirks::None);
+}
+
+#[test]
+fn qrk_1_qrk_1a_card_mode_sets_the_starting_quirks() {
+    // Native mode: no quirk, unit attention reported.
+    let (s, d) = settings("[system]\ncard-mode = \"native\"\n");
+    assert_eq!(d, Vec::<String>::new());
+    assert!(s.system.quirk_set.is_empty());
+    assert!(s.system.enable_unit_attention);
+    assert_eq!(s.system.card_mode, CardMode::Native);
+    // Compatible mode, by default and by name.
+    for text in ["", "[system]\ncard-mode = \"compatible\"\n"] {
+        let (s, _) = settings(text);
+        assert_eq!(s.system.card_mode, CardMode::Compatible);
+        assert_eq!(s.system.quirk_set, set(&["original-defaults", "apple"]));
+        assert!(!s.system.enable_unit_attention);
+        assert_eq!(s.devices[3].quirks, s.system.quirk_set);
+    }
+    // An unknown mode is reported and read as compatible (SCF-51).
+    let (s, d) = settings("[system]\ncard-mode = \"nativ\"\n");
+    assert_eq!(s.system.card_mode, CardMode::Compatible);
+    assert_eq!(d.len(), 1);
+    // Native mode takes the whole set by name.
+    let (s, _) = settings("[system]\ncard-mode = \"native\"\nquirks = [\"original-defaults\"]\n");
+    assert_eq!(s.system.quirk_set, set(&["original-defaults"]));
+}
+
+#[test]
+fn qrk_1a_a_key_switches_a_member_off() {
+    // `enable-unit-attention = true` removes no-unit-attention.
+    let (s, _) = settings("[system]\nenable-unit-attention = true\n");
+    assert!(!s.system.quirk_set.contains(Quirk::NoUnitAttention));
+    assert!(s.system.enable_unit_attention);
+    assert!(s.system.quirk_set.contains(Quirk::LenientModeSelect));
+    // A removal in `quirks` does it too, for every member.
+    let (s, _) = settings("[system]\nquirks = [\"-no-unit-attention\", \"-late-selection\"]\n");
+    assert!(s.system.enable_unit_attention);
+    assert!(!s.system.quirk_set.contains(Quirk::LateSelection));
+    assert!(s.system.quirk_set.contains(Quirk::ResetAscq));
+    // In native mode the keys add them.
+    let (s, _) = settings(
+        "[system]\ncard-mode = \"native\"\nenable-unit-attention = false\nenable-sel-latch = true\n",
+    );
+    assert_eq!(
+        s.system.quirk_set,
+        set(&["no-unit-attention", "late-selection"])
+    );
+    // Per device.
+    let (s, _) = settings("[device.2]\nquirks = [\"-lenient-mode-select\"]\n");
+    assert!(!s.devices[2].quirks.contains(Quirk::LenientModeSelect));
+    assert!(s.devices[1].quirks.contains(Quirk::LenientModeSelect));
+}
+
+#[test]
+fn qrk_301_qrk_801_presets_select_quirks_in_native_mode() {
+    let native = "[system]\ncard-mode = \"native\"\n";
+    let (s, _) = settings(&format!("{native}system = \"mac-plus\"\n"));
+    assert!(s.system.quirk_set.contains(Quirk::NoUnitAttention));
+    assert!(s.system.quirk_set.contains(Quirk::LateSelection));
+    let (s, _) = settings(&format!("{native}system = \"mega-ste\"\n"));
+    assert_eq!(s.system.quirk_set, set(&["icd-prefix"]));
+    let (s, _) = settings(&format!("{native}system = \"as400\"\n"));
+    assert!(s.system.enable_unit_attention);
+    // In compatible mode the AS/400 preset turns unit attention on.
+    let (s, _) = settings("[system]\nsystem = \"as400\"\n");
+    assert!(s.system.enable_unit_attention);
 }
 
 #[test]
@@ -453,7 +529,7 @@ fn scf_21_unknown_quirk_names() {
 #[test]
 fn scf_25_effective_quirks_display() {
     let (s, _) = settings(
-        "[system]\nquirks = [\"apple\", \"vms\"]\n[device.1]\nquirks = [\"-apple-cd-audio\"]\n",
+        "[system]\nquirks = [\"apple\", \"vms\"]\ncard-mode = \"native\"\n[device.1]\nquirks = [\"-apple-cd-audio\"]\n",
     );
     assert_eq!(s.devices[0].quirks.to_string(), "apple, vms");
     assert_eq!(

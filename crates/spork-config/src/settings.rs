@@ -10,7 +10,7 @@ use core::fmt;
 
 use crate::image_name::{BLOCK_SIZES, DeviceType};
 use crate::ini::{Ini, parse_bool, parse_int};
-use crate::quirks::QuirkSet;
+use crate::quirks::{Quirk, QuirkSet};
 use crate::toml::{self, Bytes};
 
 /// The board the settings are for.
@@ -234,6 +234,35 @@ impl WifiSecurity {
         ("wpa3", WifiSecurity::Wpa3),
         ("wpa3-wpa2", WifiSecurity::Wpa3Wpa2),
     ];
+}
+
+/// How a card is read (SCF-50, SCF-51): compatible with `bluescsi.ini`
+/// cards, or native.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "defmt", derive(defmt::Format))]
+pub enum CardMode {
+    /// File names assign images and `original-defaults` applies (SCF-54).
+    #[default]
+    Compatible,
+    /// The configuration assigns every device; standard behaviour.
+    Native,
+}
+
+impl CardMode {
+    /// Every mode with its `spork.toml` name.
+    pub const TOML_NAMES: [(&'static str, CardMode); 2] = [
+        ("compatible", CardMode::Compatible),
+        ("native", CardMode::Native),
+    ];
+
+    /// The quirks the mode applies before the configuration (SCF-54,
+    /// QRK-1, QRK-1a).
+    pub fn base_quirks(self) -> QuirkSet {
+        match self {
+            CardMode::Compatible => crate::quirks::ORIGINAL_DEFAULTS,
+            CardMode::Native => QuirkSet::EMPTY,
+        }
+    }
 }
 
 /// Something worth a log line found while applying the configuration.
@@ -555,6 +584,8 @@ pub struct WebSettings<'a> {
 /// Global keys of `[SCSI]` (CFG-020).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SystemSettings<'a> {
+    /// The card mode (SCF-51).
+    pub card_mode: CardMode,
     pub preset: Option<SystemPreset>,
     /// The profile that stands for [`SystemSettings::quirk_set`]
     /// ([`QuirkSet::profile`]).
@@ -567,7 +598,14 @@ pub struct SystemSettings<'a> {
     pub max_sync_speed: u8,
     pub init_pre_delay_ms: u32,
     pub init_post_delay_ms: u32,
+    /// Unit attention is reported: the quirk `no-unit-attention` is not in
+    /// [`SystemSettings::quirk_set`] (QRK-301).
     pub enable_unit_attention: bool,
+    /// `EnableUnitAttention` as a key or a preset set it; `None` leaves
+    /// the quirk set as the card mode and `quirks` make it.
+    pub unit_attention_set: Option<bool>,
+    /// Single quirks the system preset adds (`icd-prefix` for `MegaSTE`).
+    pub preset_quirks: QuirkSet,
     pub enable_scsi2: bool,
     pub enable_sel_latch: bool,
     pub map_luns_to_ids: bool,
@@ -744,9 +782,24 @@ pub struct Settings<'a> {
 }
 
 impl<'a> SystemSettings<'a> {
+    /// Applies the keys that switch single quirks to
+    /// [`SystemSettings::quirk_set`]: `EnableUnitAttention` (QRK-301) and
+    /// `EnableSelLatch` (QRK-201); then derives `enable_unit_attention`.
+    pub fn apply_quirk_keys(&mut self) {
+        self.quirk_set = self.quirk_set.union(self.preset_quirks);
+        if let Some(on) = self.unit_attention_set {
+            self.quirk_set = self.quirk_set.with(Quirk::NoUnitAttention, !on);
+        }
+        if self.enable_sel_latch {
+            self.quirk_set = self.quirk_set.with(Quirk::LateSelection, true);
+        }
+        self.enable_unit_attention = !self.quirk_set.contains(Quirk::NoUnitAttention);
+    }
+
     /// Built-in defaults (CFG-020).
     pub fn defaults(board: Board) -> Self {
         SystemSettings {
+            card_mode: CardMode::Compatible,
             preset: None,
             quirks: Quirks::Apple,
             quirk_set: QuirkSet::of(Quirks::Apple),
@@ -755,6 +808,8 @@ impl<'a> SystemSettings<'a> {
             init_pre_delay_ms: 0,
             init_post_delay_ms: 0,
             enable_unit_attention: false,
+            unit_attention_set: None,
+            preset_quirks: QuirkSet::EMPTY,
             enable_scsi2: true,
             enable_sel_latch: false,
             map_luns_to_ids: false,
@@ -921,7 +976,8 @@ impl<'a> Settings<'a> {
             s.debug = false;
             diag(Diagnostic::MacPlusDebugForcedOff);
         }
-        s.quirk_set = QuirkSet::of(s.quirks);
+        s.quirk_set = s.card_mode.base_quirks().union(QuirkSet::of(s.quirks));
+        s.apply_quirk_keys();
         defaults.quirks = s.quirk_set;
 
         // Steps 4 to 6 per ID.
@@ -976,12 +1032,14 @@ pub(crate) fn apply_system_preset(
         MacPlus => {
             s.quirks = Quirks::Apple;
             s.enable_sel_latch = true;
+            s.unit_attention_set = Some(false);
             s.enable_scsi2 = false;
             s.selection_delay = 0;
         }
         Mpc3000 => s.init_pre_delay_ms = 700,
         MegaSte => {
             s.quirks = Quirks::None;
+            s.preset_quirks = s.preset_quirks.with(Quirk::IcdPrefix, true);
             s.map_luns_to_ids = true;
             s.enable_parity = false;
         }
@@ -1009,7 +1067,7 @@ pub(crate) fn apply_system_preset(
         Generic => s.quirks = Quirks::None,
         As400 => {
             s.quirks = Quirks::As400;
-            s.enable_unit_attention = true;
+            s.unit_attention_set = Some(true);
             s.enable_scsi2 = true;
         }
     }
@@ -1083,6 +1141,9 @@ fn read_system<'a, F: FnMut(Diagnostic<'a>)>(
     r.set_int("InitPreDelay", U32, &mut s.init_pre_delay_ms);
     r.set_int("InitPostDelay", U32, &mut s.init_post_delay_ms);
     r.bool("EnableUnitAttention", &mut s.enable_unit_attention);
+    if let Some(on) = r.raw("EnableUnitAttention").and_then(parse_bool) {
+        s.unit_attention_set = Some(on);
+    }
     r.bool("EnableSCSI2", &mut s.enable_scsi2);
     r.bool("EnableSelLatch", &mut s.enable_sel_latch);
     r.bool("MapLunsToIDs", &mut s.map_luns_to_ids);

@@ -58,10 +58,33 @@ pub enum Quirk {
     /// QRK-503: page 03h with PS and C0h, CD-ROM pages 01h and 07h of
     /// length 0Ah.
     OriginalModePages,
+    /// QRK-201: a selection aborted before BSY is completed (TGT-12);
+    /// acts on the bus.
+    LateSelection,
+    /// QRK-202: the automatic selection delay is 1 ms for SCSI-1 hosts
+    /// (TGT-13); acts on the bus.
+    Scsi1SelectionDelay,
+    /// QRK-203: SCSI-1 mode INQUIRY reports SCSI-2 version and features
+    /// (TGT-97).
+    InquiryScsi2Features,
+    /// QRK-301: unit attention is never reported (TGT-18, TGT-87).
+    NoUnitAttention,
+    /// QRK-302: reset unit attentions carry 29/01, 29/02, 29/03 (TGT-86).
+    ResetAscq,
+    /// QRK-401: MODE SELECT accepts and ignores what it cannot change
+    /// (TGT-140, TGT-143).
+    LenientModeSelect,
+    /// QRK-402: MODE SENSE PC = 2 and 3 return the current values
+    /// (TGT-135).
+    ModeSavedCurrent,
+    /// QRK-801: a first CDB byte 1Fh is the ICD prefix (TGT-63).
+    IcdPrefix,
+    /// QRK-802: OMTI C0h and C2h on every device (TGT-111).
+    OmtiCommands,
 }
 
 /// Every quirk with its name, in bit order of [`QuirkSet`].
-pub static QUIRKS: [(Quirk, &str); 23] = [
+pub static QUIRKS: [(Quirk, &str); 32] = [
     (Quirk::AppleIdentity, "apple-identity"),
     (Quirk::AppleModePage, "apple-mode-page"),
     (Quirk::AppleCdAudio, "apple-cd-audio"),
@@ -85,18 +108,27 @@ pub static QUIRKS: [(Quirk, &str); 23] = [
     (Quirk::EjectOverridesLock, "eject-overrides-lock"),
     (Quirk::StoppedUnitServesMedia, "stopped-unit-serves-media"),
     (Quirk::OriginalModePages, "original-mode-pages"),
+    (Quirk::LateSelection, "late-selection"),
+    (Quirk::Scsi1SelectionDelay, "scsi1-selection-delay"),
+    (Quirk::InquiryScsi2Features, "inquiry-scsi2-features"),
+    (Quirk::NoUnitAttention, "no-unit-attention"),
+    (Quirk::ResetAscq, "reset-ascq"),
+    (Quirk::LenientModeSelect, "lenient-mode-select"),
+    (Quirk::ModeSavedCurrent, "mode-saved-current"),
+    (Quirk::IcdPrefix, "icd-prefix"),
+    (Quirk::OmtiCommands, "omti-commands"),
 ];
 
 /// A set of quirks.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
-pub struct QuirkSet(pub u32);
+pub struct QuirkSet(pub u64);
 
 const fn bits(quirks: &[Quirk]) -> QuirkSet {
-    let mut b = 0;
+    let mut b = 0u64;
     let mut i = 0;
     while i < quirks.len() {
-        b |= 1 << quirks[i] as u32;
+        b |= 1 << quirks[i] as u64;
         i += 1;
     }
     QuirkSet(b)
@@ -117,7 +149,12 @@ pub static PROFILES: [(&str, QuirkSet, Quirks); 8] = [
     ),
     (
         "omti",
-        bits(&[Quirk::OmtiStatusId, Quirk::OmtiLink, Quirk::OmtiSense]),
+        bits(&[
+            Quirk::OmtiStatusId,
+            Quirk::OmtiLink,
+            Quirk::OmtiSense,
+            Quirk::OmtiCommands,
+        ]),
         Quirks::Omti,
     ),
     (
@@ -149,7 +186,34 @@ pub static PROFILES: [(&str, QuirkSet, Quirks); 8] = [
 ];
 
 /// Quirks that act on the bus, accepted only in `[system]` (SCF-22).
-pub const BUS: QuirkSet = bits(&[Quirk::XebecSelection, Quirk::EwsdStatusDelay]);
+pub const BUS: QuirkSet = bits(&[
+    Quirk::XebecSelection,
+    Quirk::EwsdStatusDelay,
+    Quirk::LateSelection,
+    Quirk::Scsi1SelectionDelay,
+]);
+
+/// Name of [`ORIGINAL_DEFAULTS`] in `quirks` (QRK-1a).
+pub const ORIGINAL_DEFAULTS_NAME: &str = "original-defaults";
+
+/// The quirks of `original-defaults` (QRK-1a) that compatible card mode
+/// applies to every ID (SCF-54), besides the Apple quirk mode, which
+/// applies when no quirk mode is selected (SCF-24).
+pub const ORIGINAL_DEFAULTS: QuirkSet = bits(&[
+    Quirk::LateSelection,
+    Quirk::Scsi1SelectionDelay,
+    Quirk::InquiryScsi2Features,
+    Quirk::NoUnitAttention,
+    Quirk::ResetAscq,
+    Quirk::LenientModeSelect,
+    Quirk::ModeSavedCurrent,
+    Quirk::IcdPrefix,
+    Quirk::OmtiCommands,
+    Quirk::EjectOverridesLock,
+    Quirk::StoppedUnitServesMedia,
+    Quirk::OriginalModePages,
+    Quirk::TapeRawFilemarks,
+]);
 
 /// Quirks that answer the same question differently and exclude each
 /// other in one scope (SCF-23): status byte format, sense format.
@@ -175,7 +239,16 @@ impl QuirkSet {
     pub const EMPTY: QuirkSet = QuirkSet(0);
 
     pub fn contains(self, q: Quirk) -> bool {
-        self.0 & 1 << q as u32 != 0
+        self.0 & 1 << q as u64 != 0
+    }
+
+    /// The set with `q` added (`on`) or removed.
+    pub fn with(self, q: Quirk, on: bool) -> QuirkSet {
+        if on {
+            self.union(bits(&[q]))
+        } else {
+            self.minus(bits(&[q]))
+        }
     }
 
     pub fn intersects(self, other: QuirkSet) -> bool {
@@ -208,18 +281,23 @@ impl QuirkSet {
 
     /// The profile that stands for this set where a single profile
     /// decides: the first of AS/400, PC-9801-55, EWSD, X68000, Xebec,
-    /// OMTI, Apple and VMS with a quirk in the set. `Quirks::of(p)`
-    /// gives back `p` for every profile.
+    /// OMTI, Apple and VMS with a quirk in the set, not counting the
+    /// members of `original-defaults`. `Quirks::of(p)` gives back `p` for
+    /// every profile.
     pub fn profile(self) -> Quirks {
+        let own = self.minus(ORIGINAL_DEFAULTS);
         PROFILE_ORDER
             .iter()
             .copied()
-            .find(|&p| self.intersects(QuirkSet::of(p)))
+            .find(|&p| own.intersects(QuirkSet::of(p)))
             .unwrap_or(Quirks::None)
     }
 
-    /// The set named by a profile or quirk name.
+    /// The set named by a profile or quirk name, or `original-defaults`.
     pub fn named(name: &[u8]) -> Option<QuirkSet> {
+        if name.eq_ignore_ascii_case(ORIGINAL_DEFAULTS_NAME.as_bytes()) {
+            return Some(ORIGINAL_DEFAULTS);
+        }
         PROFILES
             .iter()
             .find(|p| name.eq_ignore_ascii_case(p.0.as_bytes()))
@@ -245,6 +323,7 @@ impl QuirkSet {
         PROFILES
             .iter()
             .map(|p| p.0)
+            .chain(core::iter::once(ORIGINAL_DEFAULTS_NAME))
             .chain(QUIRKS.iter().map(|q| q.1))
     }
 }
@@ -263,8 +342,10 @@ impl fmt::Display for QuirkSet {
             first = false;
             f.write_str(s)
         };
-        for (name, set, _) in PROFILES {
-            if rest.and(set) == set {
+        let named = core::iter::once((ORIGINAL_DEFAULTS_NAME, ORIGINAL_DEFAULTS))
+            .chain(PROFILES.iter().map(|p| (p.0, p.1)));
+        for (name, set) in named {
+            if self.and(set) == set {
                 sep(f)?;
                 f.write_str(name)?;
                 rest = rest.minus(set);
@@ -305,5 +386,20 @@ mod tests {
         let mixed = apple.union(QuirkSet::of(Quirks::Vms));
         assert_eq!(format!("{mixed}"), "apple, vms");
         assert_eq!(format!("{}", QuirkSet::EMPTY), "none");
+        let compatible = ORIGINAL_DEFAULTS.union(apple);
+        assert_eq!(format!("{compatible}"), "original-defaults, apple");
+        let trimmed = compatible.minus(QuirkSet::named(b"reset-ascq").unwrap());
+        assert!(format!("{trimmed}").starts_with("apple, "));
+    }
+
+    #[test]
+    fn qrk_1a_original_defaults_leave_the_profile_alone() {
+        assert_eq!(ORIGINAL_DEFAULTS.profile(), Quirks::None);
+        let apple = QuirkSet::of(Quirks::Apple);
+        assert_eq!(ORIGINAL_DEFAULTS.union(apple).profile(), Quirks::Apple);
+        assert_eq!(
+            QuirkSet::named(b"Original-Defaults"),
+            Some(ORIGINAL_DEFAULTS)
+        );
     }
 }

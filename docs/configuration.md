@@ -51,6 +51,7 @@ preset (`device` in `[device.<id>]`, else in `[defaults]`), then
 
 | Table | Key | Value |
 |---|---|---|
+| `[system]` | `card-mode` | `"compatible"` (default) or `"native"` (SCF-51); native mode starts without the quirks of `original-defaults` |
 | `[system]` | `scan` | boolean, default `true`: find images by file name (SCF-13) |
 | `[system]` | `enable-front-panel` | boolean: drive the front panel (CFG-022) |
 | `[defaults / device.<n>]` | `image` | path, or `"RAW:<first>:<last>"`: a one-image `images` list |
@@ -103,15 +104,23 @@ keys; `[system]` holds the board defaults listed above.
 ## Quirks
 
 `quirks` is an array of profile and quirk names; `-name` removes one
-(SCF-21). `[system] quirks` sets the quirks of every device; without it
-the system preset decides, and without a preset the set is `["apple"]`
-(SCF-24). `quirks` in `[defaults]` and `[device.<id>]` add to and remove
-from that set (SCF-22).
+(SCF-21). The card mode gives the starting set (SCF-54): in compatible
+mode the quirks of `original-defaults` (`quirks.md`, QRK-1a), in native
+mode none. `[system] quirks` adds to and removes from it for every
+device; without it the system preset decides the quirk mode, and without
+a preset it is `apple` in compatible mode (SCF-24). `quirks` in
+`[defaults]` and `[device.<id>]` add to and remove from that set
+(SCF-22). `enable-unit-attention = false` adds `no-unit-attention` and
+`true` removes it; `enable-sel-latch = true` adds `late-selection`.
+
+| Set | Quirks |
+|---|---|
+| `original-defaults` | `late-selection`, `scsi1-selection-delay`, `inquiry-scsi2-features`, `no-unit-attention`, `reset-ascq`, `lenient-mode-select`, `mode-saved-current`, `icd-prefix`, `omti-commands` |
 
 | Profile | Quirks |
 |---|---|
 | `apple` | `apple-identity`, `apple-mode-page`, `apple-cd-audio`, `apple-image-check` |
-| `omti` | `omti-status-id`, `omti-link`, `omti-sense` |
+| `omti` | `omti-status-id`, `omti-link`, `omti-sense`, `omti-commands` |
 | `xebec` | `xebec-selection`, `xebec-status`, `xebec-sense` |
 | `vms` | `inquiry-254` |
 | `x68000` | `x68000-tur` |
@@ -119,8 +128,9 @@ from that set (SCF-22).
 | `pc-9801-55` | `pc98-mode-pages`, `pc98-block-count`, `pc98-format-page` |
 | `as400` | `as400` |
 
-`xebec-selection` and `ewsd-status-delay` act on the bus and are accepted
-only in `[system]`. One `quirks` array holds one status format
+`xebec-selection`, `ewsd-status-delay`, `late-selection` and
+`scsi1-selection-delay` act on the bus and are accepted only in
+`[system]`. One `quirks` array holds one status format
 (`omti-status-id`, `xebec-status`) and one sense format (`omti-sense`,
 `xebec-sense`, `sense-22`); a later one replaces an earlier one with a log
 line (SCF-23). The disk, optical and tape units act on the profile that

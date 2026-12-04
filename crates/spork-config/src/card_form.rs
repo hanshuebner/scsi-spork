@@ -35,7 +35,9 @@ pub struct Present<'a> {
     pub passthrough: bool,
 }
 
-type Val = String<96>;
+/// One value as TOML text; long enough for a quirk set of every
+/// compatible-mode quirk with a quirk mode on top.
+type Val = String<512>;
 
 fn quoted(v: &mut Val, b: &[u8]) {
     let _ = v.write_char('"');
@@ -60,14 +62,17 @@ fn list(v: &mut Val, items: impl Iterator<Item = Option<&'static str>>, nums: &[
 }
 
 fn quirks(v: &mut Val, q: QuirkSet) {
-    list(
-        v,
-        QUIRKS
-            .iter()
-            .enumerate()
-            .map(|(b, x)| (q.0 & 1 << b != 0).then_some(x.1)),
-        &[],
-    );
+    // Names that do not fit are left out, so the list stays valid TOML.
+    let _ = v.write_char('[');
+    let mut first = true;
+    for (b, x) in QUIRKS.iter().enumerate() {
+        if q.0 & 1 << b == 0 || v.len() + x.1.len() + 5 > v.capacity() {
+            continue;
+        }
+        let _ = pieces!(v, { if first { "" } else { ", " } }, "\"", { x.1 }, "\"");
+        first = false;
+    }
+    let _ = v.write_char(']');
 }
 
 fn type_name(t: DeviceType) -> &'static str {
@@ -219,6 +224,11 @@ fn system_value(key: &str, s: &SystemSettings<'_>) -> Val {
                 quoted(&mut v, p.toml_name().as_bytes());
             }
         }
+        "card-mode" => {
+            if s.card_mode == crate::settings::CardMode::Native {
+                quoted(&mut v, b"native");
+            }
+        }
         "quirks" => quirks(&mut v, s.quirk_set),
         "selection-delay" if s.selection_delay == 255 => {
             let _ = v.write_str(flash!("\"auto\""));
@@ -353,8 +363,16 @@ pub fn card_model(
         apply_system_preset(p, &mut with_preset, &mut dev_base);
     }
     let mut base = base;
-    base.quirk_set = QuirkSet::of(base.quirks);
-    with_preset.quirk_set = QuirkSet::of(with_preset.quirks);
+    base.quirk_set = base
+        .card_mode
+        .base_quirks()
+        .union(QuirkSet::of(base.quirks));
+    base.apply_quirk_keys();
+    with_preset.quirk_set = with_preset
+        .card_mode
+        .base_quirks()
+        .union(QuirkSet::of(with_preset.quirks));
+    with_preset.apply_quirk_keys();
     let preset_name = s.system.preset.map_or("", SystemPreset::toml_name);
     let mut first = true;
     for key in SYSTEM_KEYS {

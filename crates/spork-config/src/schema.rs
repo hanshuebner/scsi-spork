@@ -258,8 +258,17 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 114] = [
+pub const FIELDS: [Field; 115] = [
     // [system] (WEB-106).
+    sys(
+        "card-mode",
+        "preset",
+        "Card mode",
+        "compatible: file names assign images and the original defaults apply; native: the configuration assigns every device",
+        Ty::Name,
+    )
+    .list("card-mode")
+    .def("\"compatible\""),
     sys(
         "system",
         "preset",
@@ -1455,6 +1464,11 @@ pub fn write_json(out: &mut dyn Write) -> fmt::Result {
             .iter()
             .map(|n| n.0)
             .filter(|n| *n != "x68000-scsi"),
+    )?;
+    out.write_str(",\"card-mode\":")?;
+    strings(
+        out,
+        crate::settings::CardMode::TOML_NAMES.iter().map(|n| n.0),
     )?;
     out.write_str(",\"device\":")?;
     strings(out, DevicePreset::TOML_NAMES.iter().map(|n| n.0))?;

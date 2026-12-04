@@ -9,13 +9,14 @@ use crate::board::{BoardConfig, Hw};
 use crate::image_name::{BLOCK_SIZES, DeviceType};
 use crate::quirks::{BUS, EXCLUSIVE, QuirkSet};
 use crate::settings::{
-    Board, DevicePreset, DeviceSettings, Diagnostic, Settings, SystemPreset, SystemSettings,
-    WifiSecurity, apply_device_preset, apply_system_preset, parse_mac, same_name,
+    Board, CardMode, DevicePreset, DeviceSettings, Diagnostic, Settings, SystemPreset,
+    SystemSettings, WifiSecurity, apply_device_preset, apply_system_preset, parse_mac, same_name,
 };
 use crate::toml::{Array, Document, Entry, Value};
 
 /// Keys of `[system]`.
-pub static SYSTEM_KEYS: [&str; 35] = [
+pub static SYSTEM_KEYS: [&str; 36] = [
+    "card-mode",
     "system",
     "quirks",
     "selection-delay",
@@ -618,6 +619,21 @@ impl<'a> Settings<'a> {
             key: "system",
         };
 
+        // The card mode sets the defaults the rest builds on (SCF-51,
+        // SCF-54): native mode starts without quirks and with unit
+        // attention reported.
+        if let Some(e) = doc.get(&["system", "card-mode"]) {
+            cx.pos = e.pos;
+            cx.key = "card-mode";
+            if let Some(m) = cx.name(e.value, &CardMode::TOML_NAMES) {
+                s.card_mode = m;
+            }
+            cx.key = "system";
+        }
+        if s.card_mode == CardMode::Native {
+            s.quirks = crate::settings::Quirks::None;
+        }
+
         // Step 2: system preset.
         if let Some(e) = doc.get(&["system", "system"]) {
             cx.pos = e.pos;
@@ -750,14 +766,16 @@ impl<'a> Settings<'a> {
         }
 
         // Quirks: [system] or the preset (SCF-24), then [defaults].
+        let base = s.card_mode.base_quirks();
         s.quirk_set = match later.system_quirks {
             Some((v, pos)) => {
                 cx.pos = pos;
                 cx.key = "quirks";
-                cx.quirks(v, QuirkSet::EMPTY, false)
+                cx.quirks(v, base, false)
             }
-            None => QuirkSet::of(s.quirks),
+            None => base.union(QuirkSet::of(s.quirks)),
         };
+        s.apply_quirk_keys();
         s.quirks = s.quirk_set.profile();
         defaults.quirks = s.quirk_set;
         if let Some((v, pos)) = later.defaults_quirks {
@@ -959,7 +977,7 @@ fn system_key<'a>(
 ) {
     let ids_mask: u32 = if board.ids >= 16 { 0xFFFF } else { 0xFF };
     match key {
-        "system" => {}
+        "system" | "card-mode" => {}
         "quirks" => later.system_quirks = Some((v, cx.pos)),
         "selection-delay" => {
             if let Some(n) = cx.duration(v, 1000, Some(255), 0..=255) {
@@ -984,7 +1002,13 @@ fn system_key<'a>(
                 s.init_post_delay_ms = n as u32;
             }
         }
-        "enable-unit-attention" => cx.set_bool(v, &mut s.enable_unit_attention),
+        "enable-unit-attention" => {
+            let mut on = s.enable_unit_attention;
+            cx.set_bool(v, &mut on);
+            if matches!(v, Value::Bool(_)) {
+                s.unit_attention_set = Some(on);
+            }
+        }
         "enable-scsi2" => cx.set_bool(v, &mut s.enable_scsi2),
         "enable-sel-latch" => cx.set_bool(v, &mut s.enable_sel_latch),
         "map-luns-to-ids" => cx.set_bool(v, &mut s.map_luns_to_ids),
