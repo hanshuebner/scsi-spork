@@ -841,43 +841,66 @@ section 1 lists each mode with its quirks (QRK-101 to QRK-108).
 
 ### OMTI (2)
 
-- TGT-117: Status byte shall carry the target ID: status | ((ID & 3) << 5).
-- TGT-118: The control byte is treated as 0 for opcode C0h. If LINK is set in
-  the control byte, the target shall go straight back to COMMAND phase after
-  the command, sending neither status nor message.
+- TGT-117: With the quirk `omti-status-id` (QRK-102) the status byte shall
+  carry the LUN of the command (TGT-67) in bits 6-5: status | ((LUN & 3)
+  << 5). Source: OMTI 5000 Series Reference 7.3 and 8.2.2 ("Bits 5 and 6
+  report the LUN address of the device originating the error condition or
+  the LUN to which the command was issued").
+- TGT-118: With the quirk `omti-link` (QRK-102) the control byte of opcode
+  C0h is treated as 0. A command with LINK set in the control byte that
+  ends GOOD shall go straight back to COMMAND phase, sending neither
+  status nor message; a linked command ending in any other status sends
+  its status and COMMAND COMPLETE and goes bus free. Source: OMTI 5000
+  Series Reference 7.2.5 ("the controller will bypass the Status and
+  Message In phases, and the Selection phase of the next command").
 - TGT-119: OMTI REQUEST SENSE format (TGT-85).
 
 ### Xebec (4)
 
-- TGT-120: Selection delay 1 ms always; selection completes after 10 ms even
-  with SEL asserted (TGT-13, TGT-14).
-- TGT-121: Status phase shall send two bytes: (CDB byte 1 & 20h) | (02h if
-  status is not GOOD), then 10 µs delay, then the COMMAND COMPLETE message.
-  Linked-command handling and the FLAG-without-LINK check are disabled.
+- TGT-120: With the quirk `xebec-selection` (QRK-103) the selection delay
+  is 1 ms regardless of `SelectionDelay` (TGT-13), a latched selection is
+  completed after SEL is released as under `late-selection` (TGT-12), and
+  the target proceeds 10 ms after BSY even with SEL still asserted
+  (TGT-14).
+- TGT-121: With the quirk `xebec-status` (QRK-103) the STATUS phase shall
+  send the Xebec completion status byte: (CDB byte 1 & 60h) | (02h if the
+  status is not GOOD), the LUN bits of the command and the error bit;
+  then, 10 µs later, the COMMAND COMPLETE message (00h). LINK and FLAG
+  carry head step options: linked commands (TGT-70) and the
+  FLAG-without-LINK check (TGT-69) do not apply. Source: Xebec S1420
+  manual 4.3.4 and Figure 4-6 (next-to-last status byte: bits 6-5 the
+  LUN, bit 1 the error; last byte zero).
 - TGT-122: Xebec REQUEST SENSE format (TGT-84) and vendor commands (TGT-111).
 
 ### VMS (8)
 
-- TGT-123: INQUIRY allocation length 255 → 254 (TGT-99). The default mode
+- TGT-123: With the quirk `inquiry-254` (QRK-104) an INQUIRY allocation
+  length of 255 is served as 254 (TGT-99). The default mode
   page 01h values (`26h` = TB, PER, DTE) satisfy VMS 5.5-2 for a SCSI-2
   device without tagged queuing.
 
 ### X68000 (16)
 
-- TGT-124: For opcode 00h: if CDB byte 1 is 28h, CHECK CONDITION with sense
-  NO SENSE `0/00/00`; if CDB byte 1 is 03h, GOOD. These two cases take
+- TGT-124: With the quirk `x68000-tur` (QRK-105), for opcode 00h: if CDB
+  byte 1 is 28h, CHECK CONDITION with sense NO SENSE `0/00/00`; if CDB
+  byte 1 is 03h, GOOD. These two cases take
   precedence over parity, unit attention, LUN and reservation checks. Any
   other CDB byte 1 is an ordinary TEST UNIT READY and follows the normal
   dispatch order (TGT-73).
 
 ### EWSD (32)
 
-- TGT-125: 1 ms delay after entering STATUS phase before the status byte.
-- TGT-126: Unit attention reported also under `no-unit-attention`, at most
-  once per target per power cycle (TGT-87, TGT-88). MO devices start with
-  `29/00` (POWER ON, RESET, OR BUS DEVICE RESET OCCURRED, the SCSI-2 code)
-  also under `reset-ascq`; EWSD expects it from its MO drives.
-- TGT-127: REQUEST SENSE returns 22 bytes with additional length `0Eh`
+- TGT-125: With the quirk `ewsd-status-delay` (QRK-106) the target shall
+  wait 1 ms after entering STATUS phase before the REQ of the status byte.
+- TGT-126: With the quirk `ewsd-unit-attention` (QRK-106) a pending unit
+  attention is reported also under `no-unit-attention`, and a selection
+  without ATN keeps it (TGT-18); at most one unit attention is reported
+  per target over the power cycle, to whichever initiator gets it first
+  (TGT-87, TGT-88). Optical memory devices start with `29/00` (POWER ON,
+  RESET, OR BUS DEVICE RESET OCCURRED, the SCSI-2 code) also under
+  `reset-ascq`; EWSD expects it from its MO drives.
+- TGT-127: With the quirk `sense-22` (QRK-106) REQUEST SENSE returns 22
+  bytes with additional length `0Eh` regardless of the allocation length
   (TGT-82). READ CAPACITY PMI behavior is in the block/optical document.
   Rationale: Siemens EWSD switching systems.
 

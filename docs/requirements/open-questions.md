@@ -159,6 +159,13 @@ Questions raised while implementing, with the source that resolved them.
   more; the 254 suggests that VMS or the InfoServer mishandles odd transfer
   lengths. The TDC 3820 INQUIRY is 51 bytes. Check with a VMS host whether
   odd-length data phases (INQUIRY, REQUEST SENSE of 29 or 51 bytes) work.
+- OQ-TGT-6 (target-core TGT-117, TGT-121): which bits of the status byte
+  the OMTI and Xebec quirks set. Resolved from the controller manuals:
+  both carry the LUN of the command in bits 6-5 (OMTI 5000 Series
+  Reference 7.3 and 8.2.2; Xebec S1420 manual Figure 4-6, "d = 0 to 3"),
+  so the OMTI status takes the LUN, and the Xebec status takes CDB byte 1
+  bits 6-5, which address the two hard disks (bit 5) and the two floppy
+  drives (bit 6) of an S1420.
 
 - OQ-CFG-1 (configuration-files SCF-1): resolved: `spork.toml` is TOML v1.0
   without date and time values, for typed values, arrays for quirks and

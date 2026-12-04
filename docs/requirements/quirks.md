@@ -74,19 +74,25 @@ by one (SCF-21).
     (TGT-117); `omti-link`: LINK returns to COMMAND without status
     (TGT-118); `omti-sense`: the OMTI 5000 sense format (TGT-85, TGT-119);
     `omti-commands` (QRK-802).
-  - Standard: X3.131-1986 7.3 (status byte), 7.2.7 (linked commands),
-    7.1.2 (sense data); the OMTI 5000 manual defines the replacements.
+  - Standard: SCSI-2 7.3 (status byte bits 5-6 reserved; X3.131-1986
+    Table 14-1 leaves them vendor unique), X3.131-1986 6.2.6 (a
+    successful linked command returns INTERMEDIATE status and LINKED
+    COMMAND COMPLETE), 7.1.2 (sense data); the OMTI 5000 Series Reference
+    (7.2.5, 7.3) defines the replacements.
   - Needed by: hosts built for OMTI 5000-series controllers.
   - Original defaults: no (`omti-commands` is, QRK-802).
 - QRK-103: **xebec** (`quirks = ["xebec"]`; `Quirks = 4`).
   - Changes: `xebec-selection`: a 1 ms selection delay and SEL held up to
     10 ms (TGT-13, TGT-14, TGT-120), and completion of a selection after
-    SEL is released (TGT-12); `xebec-status`: the two-byte status, no
-    linked commands, FLAG bits as head-step options (TGT-69, TGT-121);
+    SEL is released (TGT-12); `xebec-status`: the Xebec completion
+    status byte with the LUN bits, COMMAND COMPLETE 10 µs after it, no
+    linked commands, FLAG and LINK as head-step options (TGT-69,
+    TGT-121);
     `xebec-sense`: the S1410/S1420 sense format (TGT-84, TGT-122);
     `xebec-commands`: 0Ch, 0Fh, E0h, E4h, with E0h/E4h always on LUN 0
     (TGT-67, TGT-111).
-  - Standard: X3.131-1986 5.1.3 (selection abort time), 7.3, 7.1.2; the
+  - Standard: X3.131-1986 5.1.3 (selection abort time), 6.2.6 (link and
+    flag bits), Table 14-1 (status byte codes), 7.1.2 (sense data); the
     Xebec S1410/S1420 manuals define the replacements.
   - Needed by: Philips P2000C and other hosts built for Xebec S1410
     controllers.
