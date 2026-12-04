@@ -30,3 +30,6 @@ leaves the rest of the firmware running (WEB-39):
   transmit credit it reads the frame regardless, as the credit comes
   with received frames. `RX_HELD` counts the waits, `RX_DROPPED` the
   frames dropped.
+- The queue of frames to send holds three frames instead of four, which
+  leaves the region of the RP2040 room for larger TCP receive windows
+  (WEB-170).

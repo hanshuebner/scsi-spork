@@ -7,11 +7,22 @@ use crate::reg::{self, Cid};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 pub enum BusError {
-    /// No response or data start bit in time, or busy for too long.
+    /// A command got no response in time.
     Timeout,
+    /// A read block's start bit did not come in time.
+    DataTimeout,
+    /// The command that starts a write answered with error bits in its
+    /// card status.
+    StartStatus(u32),
+    /// The data of a written block did not leave in time.
+    DmaTimeout,
+    /// No CRC status token followed a written block.
+    NoCrcStatus,
+    /// The card stayed busy past the limit after a block or a stop.
+    Busy,
     /// A data block failed its CRC.
     DataCrc,
-    /// The card refused a written block (CRC status token).
+    /// The card refused a written block: the CRC status token.
     WriteRejected(u8),
 }
 
@@ -142,6 +153,12 @@ impl<B: SdBus> Card<B> {
 
     pub fn info(&self) -> &CardInfo {
         &self.info
+    }
+
+    /// The sector the open multi-block write goes on at, if one is open:
+    /// a write there continues it without a command.
+    pub fn open_write(&self) -> Option<u64> {
+        self.write_open
     }
 
     pub fn bus(&mut self) -> &mut B {
@@ -501,6 +518,69 @@ mod tests {
         assert_eq!(log, [(25, 300), (12, 0), (25, 900), (12, 0)]);
         assert!((0..4).all(|i| sim.sectors[300 + i * 8] == [i as u8; 512]));
         assert_eq!(sim.sectors[900], [9; 512]);
+    }
+
+    #[test]
+    fn plt_060_web_170_upload_pieces_with_other_card_io_between() {
+        // Pieces of an upload continue one write; a read, a status or a
+        // write elsewhere between them ends it first, and the next piece
+        // starts a write of its own.
+        let mut sim = SimCard::new(70_000, true);
+        let mut card = block_on(Card::init(&mut sim, 25_000_000)).ok().unwrap();
+        let start = card.bus().log.len();
+        let piece = [0x5Au8; 7 * 512];
+        block_on(card.write(65500, &piece[..7 * 512])).unwrap();
+        block_on(card.write(65507, &piece)).unwrap();
+        assert_eq!(card.open_write(), Some(65514));
+        let mut buf = [0u8; 512];
+        block_on(card.read(10, &mut buf)).unwrap();
+        assert_eq!(card.open_write(), None);
+        block_on(card.write(65514, &piece)).unwrap();
+        block_on(card.status()).unwrap();
+        block_on(card.write(65521, &piece)).unwrap();
+        block_on(card.write(100, &buf)).unwrap();
+        block_on(card.write(65528, &piece)).unwrap();
+        block_on(card.flush()).unwrap();
+        let log: std::vec::Vec<_> = card.bus().log[start..].to_vec();
+        assert_eq!(
+            log,
+            [
+                (25, 65500),
+                (12, 0),
+                (17, 10),
+                (25, 65514),
+                (12, 0),
+                (13, 0x1234 << 16),
+                (25, 65521),
+                (12, 0),
+                (25, 100),
+                (12, 0),
+                (25, 65528),
+                (12, 0)
+            ]
+        );
+        assert!((65500..65535).all(|s| sim.sectors[s] == [0x5A; 512]));
+    }
+
+    #[test]
+    fn plt_060_web_170_a_failed_write_ends_it_and_the_next_starts_anew() {
+        let mut sim = SimCard::new(70_000, true);
+        let mut card = block_on(Card::init(&mut sim, 25_000_000)).ok().unwrap();
+        let piece = [0x33u8; 7 * 512];
+        block_on(card.write(65507, &piece)).unwrap();
+        card.bus().fail_next_write = Some(BusError::NoCrcStatus);
+        let start = card.bus().log.len();
+        assert_eq!(
+            block_on(card.write(65514, &piece)),
+            Err(Error::Bus(BusError::NoCrcStatus))
+        );
+        assert_eq!(card.open_write(), None);
+        // The piece written again starts its own write and lands.
+        block_on(card.write(65514, &piece)).unwrap();
+        block_on(card.flush()).unwrap();
+        let log: std::vec::Vec<_> = card.bus().log[start..].to_vec();
+        assert_eq!(log, [(12, 0), (25, 65514), (12, 0)]);
+        assert!((65507..65521).all(|s| sim.sectors[s] == [0x33; 512]));
     }
 
     #[test]

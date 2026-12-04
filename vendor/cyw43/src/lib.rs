@@ -157,7 +157,9 @@ pub struct State {
 }
 
 struct NetState {
-    ch: ch::State<MTU, 4, 4>,
+    // Three frames to send: acknowledgements and answers of at most 1 KiB
+    // per connection (WEB-170).
+    ch: ch::State<MTU, 4, 3>,
     events: Events,
     secure_network: AtomicBool,
 }

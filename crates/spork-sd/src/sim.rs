@@ -26,6 +26,9 @@ pub struct SimCard {
     app: bool,
     /// Corrupt the CRC of the next data block read.
     pub corrupt_next_block: bool,
+    /// The next written data fails with this error and leaves the card
+    /// out of its write.
+    pub fail_next_write: Option<BusError>,
     /// The sector the open multi-block write goes on at.
     writing: Option<usize>,
 }
@@ -48,6 +51,7 @@ impl SimCard {
             ready: false,
             app: false,
             corrupt_next_block: false,
+            fail_next_write: None,
             writing: None,
         }
     }
@@ -304,6 +308,10 @@ impl SdBus for &mut SimCard {
             });
         }
         if !buf.is_empty() {
+            if let Some(e) = self.fail_next_write.take() {
+                self.writing = None;
+                return Err(e);
+            }
             let lba = self.writing.expect("a write is open");
             for (i, b) in buf.chunks(512).enumerate() {
                 self.sectors[lba + i].copy_from_slice(b);

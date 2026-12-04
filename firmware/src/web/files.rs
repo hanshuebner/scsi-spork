@@ -17,7 +17,7 @@ use spork_web::{query, upload};
 use super::{Done, FORMATTED};
 use crate::bcf::SliceWriter;
 use crate::storage::{CardState, SdHandle, SharedBuffer, SharedCard};
-use crate::textlog::log_info;
+use crate::textlog::{log_info, log_warn};
 
 /// What a request asks of core 0.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -581,27 +581,20 @@ pub fn upload_piece(
     }
     let done = end == total;
     let t0 = embassy_time::Instant::now();
-    let written = block_on(async {
-        let open = part_file();
-        if open.as_ref().is_none_or(|p| p.path != path) {
-            let vol = Volume::mount(&mut dev).await.ok()?;
-            let mut part = path.clone();
-            part.extend_from_slice(b".part").ok()?;
-            let e = vol.lookup(&mut dev, &part).await.ok()??;
-            let file = File::open(&vol, &mut dev, &e).await.ok()?;
-            *open = Some(PartFile {
-                path: path.clone(),
-                vol,
-                file,
-            });
-        }
-        let p = open.as_ref()?;
-        p.file.write(&mut dev, received, body).await.ok()?;
-        if last || done {
-            dev_flush(&mut dev).await.ok()?;
-        }
-        Some(p.vol)
-    });
+    let mut written = write_part(&mut dev, &path, received, body, last || done);
+    if written.is_none() {
+        // The card's write is closed after the failure; the piece goes
+        // once more into the file mapped again.
+        forget_part();
+        let _ = block_on(dev_flush(&mut dev));
+        log_warn!(
+            "Upload of {}: writing {} bytes at {} failed; trying once more",
+            mode_convert::Shown(&path),
+            len,
+            received
+        );
+        written = write_part(&mut dev, &path, received, body, last || done);
+    }
     super::PIECE_WRITE_US.store(
         u32::try_from(t0.elapsed().as_micros()).unwrap_or(u32::MAX),
         core::sync::atomic::Ordering::Relaxed,
@@ -714,6 +707,39 @@ fn upload_start(
         started: crate::usb::now_ms(),
     });
     None
+}
+
+/// Writes `body` at `at` into the `.part` file of `path`, mapped first
+/// when it is not open; with `complete` the card's write is completed.
+/// The volume, or `None` when the card failed.
+fn write_part(
+    dev: &mut SdHandle,
+    path: &Path,
+    at: u64,
+    body: &[u8],
+    complete: bool,
+) -> Option<Volume> {
+    block_on(async {
+        let open = part_file();
+        if open.as_ref().is_none_or(|p| p.path != *path) {
+            let vol = Volume::mount(&mut *dev).await.ok()?;
+            let mut part = path.clone();
+            part.extend_from_slice(b".part").ok()?;
+            let e = vol.lookup(&mut *dev, &part).await.ok()??;
+            let file = File::open(&vol, &mut *dev, &e).await.ok()?;
+            *open = Some(PartFile {
+                path: path.clone(),
+                vol,
+                file,
+            });
+        }
+        let p = open.as_ref()?;
+        p.file.write(&mut *dev, at, body).await.ok()?;
+        if complete {
+            dev_flush(dev).await.ok()?;
+        }
+        Some(p.vol)
+    })
 }
 
 async fn dev_flush(

@@ -1127,6 +1127,22 @@ async function api(path, opts, ms, ctl) {
   return j;
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// A request that loads a view (WEB-62): a failed one is retried at once,
+// then every 2 s while `still()` says the view wants it. On the RP2040 a
+// request finds both workers busy now and then, so the first failure is
+// not a miss; `waiting()` shows the view as not connected only while the
+// header does.
+async function viewApi(path, opts, ms, still, waiting) {
+  for (let n = 0; ; n++) {
+    try { return await api(path, opts, ms); }
+    catch (e) {
+      if (n > 0) fail();
+      if (!connected && waiting) waiting();
+      if (still && !still()) throw e;
+      if (n > 0) await sleep(2000);
+    }
+  }
+}
 const hhmmss = (d) => d.toTimeString().slice(0, 8);
 
 // Connection state (WEB-62): a heartbeat every second; two misses in a
@@ -1320,7 +1336,7 @@ function show(hash) {
 }
 async function loadSchema() {
   if (schema) return;
-  const j = await api("/api/config/schema");
+  const j = await viewApi("/api/config/schema");
   if (!j.error) schema = j;
 }
 
@@ -1333,7 +1349,7 @@ const secretOps = () => Object.entries(bSecrets).map(([k, v]) => `set ${k.replac
 const boardDirty = () => !!board && !!boardSaved && (board.text !== boardSaved.text || bOps.length > 0 || Object.keys(bSecrets).length > 0);
 async function loadBoard() {
   try {
-    const b = await api("/api/board");
+    const b = await viewApi("/api/board", null, 5000, () => !boardDirty());
     if (b.error) { $("bState").textContent = b.error; return; }
     board = b; boardSaved = b; bOps = []; bSecrets = {}; bEditing = {};
     $("bResult").innerHTML = "";
@@ -2550,15 +2566,17 @@ async function loadConfig() {
   if (!hasCard()) return;
   $("cState").textContent = "Reading from the card…";
   try {
-    const j = await api("/api/config");
+    const wanted = () => hasCard() && !cardDirty();
+    const waiting = () => { $("cState").textContent = "Not connected; trying again…"; };
+    const j = await viewApi("/api/config", null, 5000, wanted, waiting);
     if (!hasCard()) { renderCard(); return; }
     if (j.error) { $("cState").textContent = j.error; return; }
     let text = j.file === "spork.toml" ? j.text : "", readonly = j.file === "bluescsi.ini";
     if (readonly) {
-      const k = await api("/api/config?file=converted");
+      const k = await viewApi("/api/config?file=converted", null, 5000, wanted, waiting);
       text = k.error ? "" : k.text;
     } else if (!j.toml) text = newFileText();
-    const c = await api("/api/config/check", {method: "POST", body: "\n" + text}, 10000);
+    const c = await viewApi("/api/config/check", {method: "POST", body: "\n" + text}, 10000, wanted, waiting);
     if (c.error) { $("cState").textContent = c.error; return; }
     c.text = text; c.rev = j.rev; c.max = j.max_bytes; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
     c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
@@ -2992,16 +3010,18 @@ const fileCtx = () => ({mode: cardMode(card), base, dir: files.dir, ids: (status
 async function loadFiles() {
   if (!hasCard()) return;
   const dir = files.dir, hidden = files.hidden, all = [];
+  const wanted = () => dir === files.dir && hidden === files.hidden && hasCard();
+  const waiting = () => { files.error = "Not connected."; renderFiles(); };
   let from = 0, j = null;
   try {
     for (let n = 0; n < 500; n++) {
-      j = await api(`/api/files?dir=${qp(dir)}&from=${from}${hidden ? "&hidden=1" : ""}`, null, 15000);
+      j = await viewApi(`/api/files?dir=${qp(dir)}&from=${from}${hidden ? "&hidden=1" : ""}`, null, 15000, wanted, waiting);
       if (j.error) break;
       all.push(...(j.entries || []));
       if (j.next == null) break;
       from = j.next;
     }
-  } catch (e) { fail(); files.error = "Not connected."; renderFiles(); return; }
+  } catch (e) { return; }
   if (dir !== files.dir || hidden !== files.hidden) return;
   if (j.error) { files.error = j.error; files.entries = null; }
   else { files.error = ""; files.entries = all; files.size = j.size; files.free = j.free; }

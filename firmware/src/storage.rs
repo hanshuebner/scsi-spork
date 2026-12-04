@@ -67,15 +67,26 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Self::Error> {
+        let mut continued = false;
         let r = match &mut *self.0.borrow_mut() {
-            CardState::Ready(card) => card.write(lba, data).await,
+            CardState::Ready(card) => {
+                continued = card.0.open_write() == Some(lba);
+                card.write(lba, data).await
+            }
             CardState::Absent(_) => Err(NO_CARD),
         };
         if let Err(e) = r {
+            // The error names the step that failed: the start command's
+            // status, the block's DMA, the CRC status token, the busy wait.
             crate::textlog::log_warn!(
-                "SD write of {} sectors at {} failed: {:?}",
+                "SD write of {} sectors at {} ({}) failed: {:?}",
                 data.len() / 512,
                 lba,
+                if continued {
+                    "continuing the open write"
+                } else {
+                    "new write"
+                },
                 e
             );
         }

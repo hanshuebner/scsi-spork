@@ -85,8 +85,9 @@ pub const WORKERS: usize = 2;
 /// Receive window of a USB-link worker.
 pub const RX_BUF: usize = 1024;
 /// Receive window of a WiFi worker: the TCP window bounds an upload at
-/// window / round-trip time, so the WiFi link gets 8 KiB (WEB-170).
-pub const WIFI_RX_BUF: usize = 8 * 1024;
+/// window / round-trip time, so the WiFi link gets as much as the region
+/// allows with 1 KiB kept free, 11 KiB (WEB-170, OQ-WEB-21).
+pub const WIFI_RX_BUF: usize = 11 * 1024;
 const TX_BUF: usize = 1024;
 const HEADER_MAX: usize = 1024;
 /// Longest wait for the request header; browsers open connections ahead

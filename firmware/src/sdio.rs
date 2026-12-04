@@ -377,7 +377,7 @@ impl<'d> Sdio<'d> {
         let deadline = Instant::now() + BUSY_TIMEOUT;
         while !dat0_high() {
             if timed_out(deadline) {
-                return Err(BusError::Timeout);
+                return Err(BusError::Busy);
             }
         }
         Ok(())
@@ -388,7 +388,7 @@ impl<'d> Sdio<'d> {
         while !dat0_high() {
             if timed_out(deadline) {
                 defmt::debug!("SD write: busy timeout");
-                return Err(BusError::Timeout);
+                return Err(BusError::Busy);
             }
             embassy_futures::yield_now().await;
         }
@@ -563,7 +563,7 @@ impl<'d> Sdio<'d> {
                     break;
                 }
                 if timed_out(deadline) {
-                    r = Err(BusError::Timeout);
+                    r = Err(BusError::DataTimeout);
                     break;
                 }
                 embassy_futures::yield_now().await;
@@ -597,7 +597,7 @@ impl<'d> Sdio<'d> {
             self.command_sync(frame, Resp::Short, out)?;
             let status = u32::from_be_bytes([out[1], out[2], out[3], out[4]]);
             if status & spork_sd::cmd::status::ERRORS != 0 {
-                return Err(BusError::Timeout);
+                return Err(BusError::StartStatus(status));
             }
         }
         // The receiver stays in status mode for the whole write: after each
@@ -635,7 +635,8 @@ impl<'d> Sdio<'d> {
     ) -> Result<u64, BusError> {
         self.wait_not_busy_yielding().await?;
         let deadline = Instant::now() + COMMAND_TIMEOUT;
-        self.push(RX_SM, 7, deadline)?;
+        self.push(RX_SM, 7, deadline)
+            .map_err(|_| BusError::NoCrcStatus)?;
         let txf = pio().txf(TX_SM).as_ptr() as u32;
         // SAFETY: DMA reads these words only during this block.
         unsafe {
@@ -686,7 +687,7 @@ impl<'d> Sdio<'d> {
         {
             if timed_out(deadline) {
                 defmt::debug!("SD write: block DMA timeout");
-                r = Err(BusError::Timeout);
+                r = Err(BusError::DmaTimeout);
                 break;
             }
             embassy_futures::yield_now().await;
@@ -701,7 +702,7 @@ impl<'d> Sdio<'d> {
                         pio().sm(TX_SM).addr().read().addr(),
                         pio().irq().read().irq()
                     );
-                    r = Err(BusError::Timeout);
+                    r = Err(BusError::NoCrcStatus);
                     break;
                 }
                 embassy_futures::yield_now().await;
