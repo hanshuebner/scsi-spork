@@ -256,7 +256,8 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 .crumbs { font-size: 15px; } .crumbs a { text-decoration: none; }
 table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; }
 .xfers { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13.5px; }
-.xfers li { padding: 2px 0; } .xfers progress { width: 8em; vertical-align: middle; }
+.xfers li { padding: 2px 0; font-variant-numeric: tabular-nums; } .xfers progress { width: 8em; vertical-align: middle; }
+.xfers .xa { display: inline-block; min-width: 23ch; } .xfers .xr { display: inline-block; min-width: 11ch; } .xfers .xl { display: inline-block; min-width: 12ch; }
 #cFiles.drop { outline: 2px dashed var(--accent); outline-offset: 6px; border-radius: 4px; }
 @media (max-width: 700px) {
   :root { --sheetpad: 16px; }
@@ -2340,8 +2341,11 @@ function transferText(t, now) {
   const pct = t.size ? Math.floor(t.received * 100 / t.size) : 100;
   const secs = Math.max(0.001, ((now || 0) - (t.t0 || 0)) / 1000), rate = (t.received - (t.b0 || 0)) / secs;
   const left = rate > 0 ? Math.ceil((t.size - t.received) / rate) : null;
-  return `${name}: ${bytes(t.received)} of ${bytes(t.size)} (${pct} %) <progress max="100" value="${pct}"></progress>` +
-    (rate > 0 ? ` ${bytes(Math.round(rate))}/s` : "") + (left != null ? ` · ${leftText(left)} left` : "");
+  // Fixed-width fields with tabular digits keep the bar and the figures in
+  // place while the values change.
+  return `${name}: <progress max="100" value="${pct}"></progress> <span class="xa">${bytes(t.received)} of ${bytes(t.size)} (${pct} %)</span>` +
+    ` <span class="xr">${rate > 0 ? `${bytes(Math.round(rate))}/s` : ""}</span>` +
+    ` <span class="xl">${left != null ? `· ${leftText(left)} left` : ""}</span>`;
 }
 // The paths of a TOML value: a string, or the strings of an array (an
 // inline table's only string is its path, SCF-61).

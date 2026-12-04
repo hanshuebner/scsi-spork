@@ -943,7 +943,7 @@ test("web_164_web_165_folder_list", () => {
 
 test("web_167_web_170_transfers_in_words", () => {
   const t = {path: "disks/HD5.img", size: 10485760, received: 2097152, b0: 0, t0: 0, state: "sending"};
-  assert.match(text(page.transferText(t, 2000)), /^HD5\.img: 2 MiB of 10 MiB \(20 %\) 1 MiB\/s · 8 s left$/);
+  assert.match(text(page.transferText(t, 2000)), /^HD5\.img: ? ?2 MiB of 10 MiB \(20 %\) 1 MiB\/s · 8 s left$/);
   assert.match(text(page.transferText(Object.assign({}, t, {state: "queued"}), 0)), /HD5\.img: waiting/);
   assert.match(text(page.transferText(Object.assign({}, t, {state: "done"}), 0)), /HD5\.img: uploaded, 10 MiB/);
   assert.match(text(page.transferText(Object.assign({}, t, {state: "failed", error: "the SD card has not enough free space"}), 0)), /not enough free space/);
