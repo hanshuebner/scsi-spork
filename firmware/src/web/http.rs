@@ -69,7 +69,7 @@ use super::{
     SNAPSHOT, mailbox,
 };
 use crate::textlog;
-use crate::usb::{USB_CONFIGURED_MS, now_ms};
+use crate::usb::{USB_CONFIGURED, now_ms};
 use crate::{say, say_debug};
 
 /// Listening sockets of the USB link; each holds one connection: four on
@@ -452,7 +452,7 @@ fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
         id.device_ip6,
         id.host_ip,
         leased,
-        USB_CONFIGURED_MS.load(Ordering::Relaxed) != 0,
+        USB_CONFIGURED.load(Ordering::Relaxed),
         HTTP_REQUESTS.load(Ordering::Relaxed),
         MDNS_ANSWERS.load(Ordering::Relaxed),
         core1_stack_unused(),

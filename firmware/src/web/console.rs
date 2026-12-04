@@ -10,7 +10,7 @@ use heapless::String;
 
 use super::Identity;
 use super::net::{DHCP_LEASED, HTTP_REQUESTS, MDNS_ANSWERS};
-use crate::usb::USB_CONFIGURED_MS;
+use crate::usb::USB_CONFIGURED;
 use crate::usb::console::{self, Acm, Keys};
 
 /// The status text's room.
@@ -49,7 +49,7 @@ fn status_text(id: &Identity) -> Text {
 /// The USB link's lines.
 fn usb_text(s: &mut Text, id: &Identity) {
     let leased = DHCP_LEASED.load(Ordering::Relaxed);
-    let configured = USB_CONFIGURED_MS.load(Ordering::Relaxed);
+    let configured = USB_CONFIGURED.load(Ordering::Relaxed);
     let _ = write!(
         s,
         "names        {}.local  {}.local\r\n\
@@ -64,10 +64,10 @@ fn usb_text(s: &mut Text, id: &Identity) {
         id.device_ip6,
         id.host_ip,
         core::net::Ipv4Addr::from(leased),
-        if configured == 0 {
-            "not configured"
-        } else {
+        if configured {
             "configured"
+        } else {
+            "not configured"
         },
         HTTP_REQUESTS.load(Ordering::Relaxed),
         MDNS_ANSWERS.load(Ordering::Relaxed),

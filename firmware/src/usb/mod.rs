@@ -9,7 +9,7 @@ pub mod console;
 #[cfg(feature = "rp2040")]
 mod core1;
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_rp::peripherals::USB;
 use embassy_rp::usb::Driver;
@@ -25,11 +25,12 @@ const USB_PID: u16 = 0xA711;
 
 pub type UsbDriver = Driver<'static, USB>;
 
-/// Milliseconds since boot when the host configured the USB device, 0 before.
-pub static USB_CONFIGURED_MS: AtomicU32 = AtomicU32::new(0);
+/// The host has configured the USB device.
+pub static USB_CONFIGURED: AtomicBool = AtomicBool::new(false);
 
-pub fn now_ms() -> u32 {
-    Instant::now().as_millis() as u32
+/// Milliseconds since boot (PLT-163).
+pub fn now_ms() -> u64 {
+    Instant::now().as_millis()
 }
 
 /// The device descriptor's settings, the same on both chips: a
@@ -58,10 +59,10 @@ impl Handler for UsbEvents {
 
     fn configured(&mut self, configured: bool) {
         if configured {
-            USB_CONFIGURED_MS.store(now_ms().max(1), Ordering::Relaxed);
+            USB_CONFIGURED.store(true, Ordering::Relaxed);
             crate::say!("USB configured by the host");
         } else {
-            USB_CONFIGURED_MS.store(0, Ordering::Relaxed);
+            USB_CONFIGURED.store(false, Ordering::Relaxed);
             crate::say!("USB deconfigured");
         }
     }

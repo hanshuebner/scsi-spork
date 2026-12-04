@@ -66,6 +66,9 @@ fn cpuid() -> u32 {
     unsafe { reg(SIO_CPUID).read_volatile() }
 }
 
+/// The low 32 bits of the milliseconds since boot, as the crash record
+/// keeps them; the watchdog compares them with `wrapping_sub`, which
+/// holds across the wrap after 49.7 days.
 fn now_ms() -> u32 {
     embassy_time::Instant::now().as_millis() as u32
 }
