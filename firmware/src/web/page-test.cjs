@@ -17,6 +17,8 @@ const data = (name) =>
 const text = (h) => h.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
 // The tooltips of a piece of HTML, which hold the detail lines.
 const tips = (h) => [...h.matchAll(/title="([^"]*)"/g)].map((m) => m[1].replace(/&quot;/g, '"').replace(/&amp;/g, "&")).join(" | ");
+// Text with a space after each cell, button, link and line, as a reader sees it.
+const words = (h) => text(h.replace(/<\/(td|th|button|a|span|li|p|h3|h4|b)>/g, "</$1> "));
 const tests = [];
 const test = (name, f) => tests.push([name, f]);
 
@@ -117,11 +119,11 @@ test("web_81_rows_in_id_order_with_words", () => {
 test("web_82_media_in_words", () => {
   const rows = page.deviceRows(data("status.json")).split("<tr>").slice(1);
   assert.match(rows[0], /<span class="dim">images\/<\/span>HD0_512\.hda/);
-  assert.match(text(rows[0]), /read-only/);
+  assert.match(words(rows[0]), /read-only/);
   assert.match(tips(rows[0]), /found by its file name/);
   assert.match(tips(rows[1]), /configured in the card configuration, image 2 of the list/);
-  assert.match(text(rows[2]), /No medium \(ejected\)/);
-  assert.match(text(rows[3]), /RAM disk, contents lost at power-off/);
+  assert.match(words(rows[2]), /No medium \(ejected\)/);
+  assert.match(words(rows[3]), /RAM disk, contents lost at power-off/);
   assert.match(text(rows[4]), /SD card sectors 2,048 to 4,095/);
   assert.match(
     text(page.medium({kind: "passthrough", ro: false}, "defaults")),
@@ -449,7 +451,8 @@ test("web_104_web_108_device_panels", () => {
   assert.match(text(p5), /The card configuration's settings for this ID apply to the RAM disk/);
   const p2 = html.slice(html.indexOf('data-id="2"'), html.indexOf('data-id="3"'));
   assert.match(p2, /data-ramhere="2">Move the RAM disk here/);
-  assert.match(t, /HD0_1024\.hda is used for ID 0 by its name\. Write it as image/);
+  // An image found by its name is read-only in compatible mode (WEB-104a).
+  assert.match(t, /HD0_1024\.hda assigned by its file name/);
   // Keys of the effective type only: CD audio for the CD-ROM, tape keys for the tape.
   const p1 = html.slice(html.indexOf('data-id="1"'), html.indexOf('data-id="2"'));
   assert.match(p1, /data-k="device\.1\.cda-volume"/);
@@ -460,7 +463,7 @@ test("web_104_web_108_device_panels", () => {
   assert.match(p3, /title="Density reported until the host selects one\nValue from preset tz30"/);
   assert.match(p1, /Value from \[defaults\]"><input type="text" class="w-s" id="f-c1device\.1-vendor" data-f="device\.1\.vendor" value="" placeholder="LAB"/);
   assert.match(html.slice(html.indexOf('data-id="0"')), /Value from the system preset"><input[^>]*placeholder="139"/);
-  assert.doesNotMatch(html, /class="src"/);
+  assert.doesNotMatch(html.slice(html.indexOf('data-id="1"')), /class="src"/);
   // No "not set" placeholders, no folds (WEB-107, WEB-63a).
   assert.doesNotMatch(html, /not set"|<details|Advanced/);
   // A value set in the scope is set, with reset (WEB-107).
@@ -709,6 +712,268 @@ test("web_75_web_103a_devices_without_card", () => {
   assert.match(text(h), /ID 4 · defined on the board \(RAM disk\) · Hard disk, SPORK RAMDISK 1/);
   const u = text(page.renderCardForm(schema, Object.assign({}, c, {board: data("board.json")}), s, "2"));
   assert.match(u, /ID 2 · not used ?Devices from the card need an SD card\. ?Move the RAM disk here/);
+});
+
+const nativePlan = {to: "native", blocked: false, fingerprint: 2773926137, ini: true,
+  renames: [["/HD0_512.hda", "/scsi0-fixed.hda"], ["/CD3_2048.iso", "/scsi3-cdrom.iso"]],
+  devices: [{id: 0, before: {path: "/HD0_512.hda", type: "fixed", bs: 512}, after: {path: "/scsi0-fixed.hda", type: "fixed", bs: 512}},
+    {id: 3, before: {path: "/CD3_2048.iso", type: "cdrom", bs: 2048}, after: {path: "/scsi3-cdrom.iso", type: "cdrom", bs: 2048}}],
+  notes: [], quirks: [[0, ["apple", "no-unit-attention"]]], config: ""};
+const compatPlan = {to: "compatible", blocked: false, fingerprint: 2266855158, ini: false,
+  renames: [["/MacOS9.img", "/HD0-MacOS9.img"], ["/HD6.img", "/_HD6.img"]],
+  devices: [{id: 0, before: {path: "/MacOS9.img", type: "fixed", bs: 512}, after: {path: "/HD0-MacOS9.img", type: "fixed", bs: 512}},
+    {id: 2, before: {path: "/discs/a.iso", type: "cdrom", bs: 2048}, after: {path: "/discs/a.iso", type: "cdrom", bs: 2048}}],
+  notes: [{w: "warning", kind: "kept-in-config", id: 2, path: "", other: "", text: "warning: ID 2: kept"},
+    {w: "warning", kind: "kept-in-config", id: 2, path: "discs/a.iso", other: "", text: "warning: ID 2: kept (discs/a.iso)"},
+    {w: "warning", kind: "hidden", id: 6, path: "/HD6.img", other: "/_HD6.img", text: "warning: ID 6: hidden"}],
+  quirks: [[0, ["no-unit-attention", "reset-ascq"]], [1, ["no-unit-attention", "reset-ascq"]]], config: ""};
+
+test("web_80_card_mode_in_the_status", () => {
+  const s = JSON.parse(JSON.stringify(data("status.json")));
+  s.config.mode = "native";
+  assert.match(text(page.boardRows(s)), /Card configurationon the SD card · native mode ⚠ 1 problem/);
+  s.config.mode = "compatible";
+  assert.match(text(page.boardRows(s)), /on the SD card · compatible mode/);
+});
+
+test("web_144_web_106_card_mode_group", () => {
+  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
+  const sys = page.renderCardForm(schema, c, null, "system");
+  assert.match(text(sys), /^Card mode ?Compatible mode\. File names assign images to SCSI IDs, as on bluescsi\.ini cards; the card configuration adds settings, and the host quirks of those cards apply\. ?Convert to native mode…/);
+  assert.match(sys, /data-convert="native"/);
+  assert.doesNotMatch(sys, /data-k="system\.card-mode"/);
+  assert.match(sys, /data-k="system\.scan"/);
+  const n = JSON.parse(JSON.stringify(c));
+  n.model.mode = "native";
+  const nsys = page.renderCardForm(schema, n, null, "system");
+  assert.match(text(nsys), /Native mode\. The card configuration assigns every device; file names carry no meaning, and the target follows the standards with the quirks chosen here\. ?Convert to compatible mode…/);
+  assert.doesNotMatch(nsys, /data-k="system\.(scan|dirs)"/);
+  // Device defaults only in compatible mode (WEB-105); Images after the IDs (WEB-164).
+  assert.deepStrictEqual([...page.cardSubList(schema, n).map(([s]) => s).slice(0, 2)], ["images", "system"]);
+  assert.deepStrictEqual([...page.cardSubList(schema, c).map(([s]) => s).slice(0, 3)], ["images", "defaults", "system"]);
+  assert.strictEqual(page.renderCardForm(schema, n, null, "defaults"), "");
+  assert.match(page.cardSubtabs(schema, c, "images"), /<span class="gap"><\/span><a href="#card\/images" data-sub="images" class="on ">Images<\/a>/);
+  // With bluescsi.ini alone, the conversion to native mode is beside Convert (WEB-140).
+  c.readonly = true;
+  assert.match(page.renderCardForm(schema, c, null, "0"), /id="cConvert">Convert<\/button> <button data-convert="native">Convert to native mode…/);
+});
+
+test("web_105_defaults_in_native_mode", () => {
+  const model = {set: [["system", "card-mode", '"native"', 2], ["defaults", "vendor", '"ACME"', 4], ["defaults", "quirks", '["apple"]', 5],
+    ["device.1", "image", '"a.img"', 7], ["device.1", "quirks", '["vms"]', 8], ["device.3", "vendor", '"X"', 9], ["device.3.lun.1", "image", '"b.img"', 11]]};
+  assert.deepStrictEqual([...page.defaultsOps(model, "copy")], ['set device.1 vendor "ACME"', 'set device.1 quirks ["apple", "vms"]',
+    'set device.3 quirks ["apple"]', "drop defaults"]);
+  assert.deepStrictEqual([...page.defaultsOps(model, "remove")], ["drop defaults"]);
+  const m = [{sev: "w", line: 4, col: 1, t: "defaults", k: "vendor", m: "line 4: [defaults]: native card mode has no device defaults; the table is ignored (copy its keys into each device)"}];
+  const h = page.messageList(m, false, true);
+  assert.match(h, /data-defaults="copy">Copy into each device<\/button> <button class="link" data-defaults="remove">Remove/);
+  // The message shows on the System sub-tab.
+  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false, messages: m});
+  c.model.mode = "native";
+  assert.strictEqual(page.cardFormWithMessages(schema, c, null, "system").loose.length, 1);
+  assert.strictEqual(page.cardFormWithMessages(schema, c, null, "0").loose.length, 0);
+});
+
+test("web_145_conversion_dialog_to_native", () => {
+  assert.strictEqual(page.convertQuery({to: "native"}), "to=native");
+  assert.strictEqual(page.convertQuery({to: "compatible", keepProtocol: true, keep: ["/HD6.img"]}), "to=compatible&keep-protocol=1&keep=%2FHD6.img");
+  const h = page.convertDialogHtml({to: "native", phase: "plan", plan: nativePlan});
+  const t = text(h);
+  assert.match(t, /^Convert to native mode ?Firmware that reads bluescsi\.ini does not find the renamed images by their names\. bluescsi\.ini stays on the card unchanged\./);
+  assert.match(t, /Renames ?ID ?Name now ?New name ?0 ?HD0_512\.hda ?scsi0-fixed\.hda ?3 ?CD3_2048\.iso ?scsi3-cdrom\.iso/);
+  assert.match(t, /Devices after the conversion ?0 ?Hard disk, scsi0-fixed\.hda, 512-byte blocks ?3 ?CD-ROM drive, scsi3-cdrom\.iso, 2,048-byte blocks/);
+  assert.match(t, /Quirks written into the card configuration ?System: apple, no-unit-attention/);
+  assert.match(h, /data-cv="run">Convert/);
+  assert.doesNotMatch(h, /data-cv="run" disabled/);
+  const blocked = Object.assign({}, nativePlan, {ini: false, blocked: true,
+    notes: [{w: "conflict", kind: "collision", id: 1, path: "/a", other: "/b", text: "conflict: ID 1: the name is too long; shorten /a"}]});
+  const b = page.convertDialogHtml({to: "native", phase: "plan", plan: blocked});
+  assert.match(b, /data-cv="run" disabled/);
+  assert.match(text(b), /Conflicts ?ID 1: the name is too long; shorten \/a/);
+  assert.doesNotMatch(text(b), /bluescsi\.ini/);
+  // Unsaved changes first (SCF-80), then the progress without cancel, then the outcome.
+  assert.match(text(page.convertDialogHtml({to: "native", phase: "unsaved", changes: 2})), /2 unsaved changes\. Save or discard them before the conversion\. Save and continue Discard and continue Cancel/);
+  const r = page.convertDialogHtml({to: "native", phase: "running", done: 3, total: 7});
+  assert.match(text(r), /Renaming files: 3 of 7 done/);
+  assert.doesNotMatch(r, /data-cv/);
+  const d = page.convertDialogHtml({to: "native", phase: "done", outcome: "Converted to native mode: 7 files renamed"});
+  assert.match(d, /<p class="ok">Converted to native mode: 7 files renamed<\/p>/);
+  assert.match(page.convertDialogHtml({to: "native", phase: "done", outcome: "Not converted: renaming /a failed"}), /class="bad"/);
+  assert.match(words(page.convertDialogHtml({to: "native", phase: "plan", plan: null, error: "a conversion journal is on the card"})), /a conversion journal is on the card Close/);
+});
+
+test("web_145_conversion_dialog_to_compatible", () => {
+  const h = page.convertDialogHtml({to: "compatible", phase: "plan", plan: compatPlan, keepProtocol: true});
+  const t = text(h);
+  assert.match(t, /Renames ?ID ?Name now ?New name ?0 ?MacOS9\.img ?HD0-MacOS9\.img ?6 ?HD6\.img ?_HD6\.img/);
+  assert.match(t, /Stays in the card configuration, file names cannot express it ?ID 2: its device table, discs\/a\.iso/);
+  assert.match(t, /Files whose names would assign them ?HD6\.img becomes _HD6\.img keep its name/);
+  assert.match(h, /data-keep="\/HD6\.img">/);
+  assert.match(t, /Quirks that apply again in compatible mode ?IDs 0, 1: no-unit-attention, reset-ascq keep the current protocol behaviour/);
+  assert.match(h, /data-keepproto="1" checked/);
+  assert.doesNotMatch(t, /Warnings/);
+  const kept = Object.assign({}, compatPlan, {notes: [{w: "warning", kind: "kept-name", id: 6, path: "/HD6.img", other: "", text: "x"}]});
+  const k = page.convertDialogHtml({to: "compatible", phase: "plan", plan: kept});
+  assert.match(text(k), /HD6\.img keeps its name and makes the device at ID 6 keep its name/);
+  assert.match(k, /data-keep="\/HD6\.img" checked/);
+  assert.deepStrictEqual([...page.quirkLines([[0, ["a"]], [3, ["a"]], [5, ["b"]], [6, []]], false)].map((x) => x[0]), ["IDs 0, 3", "ID 5"]);
+});
+
+test("web_146_journal_note", () => {
+  const s = {config: {convert: {running: false, done: 0, total: 0, outcome: "", journal: false}}};
+  assert.strictEqual(page.journalNote(s), "");
+  s.config.convert = {journal: true, outcome: "Not converted, and undoing failed: renaming /HD1.hda failed: write error"};
+  const h = page.journalNote(s);
+  assert.match(text(h), /renaming \/HD1\.hda failed: write error File operations and conversions wait until the conversion is complete\. Try again/);
+  assert.match(h, /id="cRetry"/);
+});
+
+test("web_104a_image_found_by_name_is_read_only", () => {
+  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
+  const d = Object.assign({}, c.model.devices.find((x) => x.id === 0), {named: ["image", "type", "block-size"], image: "/images/HD0_1024.hda", block_size: 1024});
+  const h = page.devicePanel(schema, c, d, 8, false, null);
+  const img = h.slice(0, h.indexOf("<h3>Device</h3>"));
+  assert.match(text(img), /Image images\/HD0_1024\.hda assigned by its file name/);
+  assert.match(text(img), /ID 0 from the file name/);
+  assert.match(text(img), /LUN 0 from the file name/);
+  assert.match(text(img), /To change the assignment, rename the file in the Images sub-tab, or convert the card to native mode/);
+  assert.match(img, /href="#card\/images\/images"/);
+  assert.doesNotMatch(img, /data-imgsrc|data-pick/);
+  assert.match(h, /data-k="device\.0\.type">[^]*?Hard disk <span class="src">from the file name/);
+  assert.match(h, /data-k="device\.0\.block-size">[^]*?1,024 <span class="unit">bytes<\/span> <span class="src">from the file name/);
+  assert.doesNotMatch(h, /data-f="device\.0\.(type|block-size)"/);
+  assert.match(h, /data-f="device\.0\.vendor"/);
+  // Native mode: the image-source menu, the type a field.
+  const n = JSON.parse(JSON.stringify(c));
+  n.model.mode = "native";
+  const nd = Object.assign({}, d, {state: "configured", named: []});
+  const nh = page.devicePanel(schema, n, nd, 8, false, null);
+  assert.match(nh, /data-imgsrc="device\.0"/);
+  assert.match(nh, /data-f="device\.0\.type"/);
+});
+
+test("web_104c_luns", () => {
+  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
+  c.model.set = c.model.set.concat([["device.1.lun.2", "image", '"cd/extra.iso"', 40]]);
+  const d = Object.assign({}, c.model.devices.find((x) => x.id === 1), {luns: [2]});
+  const row = page.lunRow(d, 0, [1]);
+  assert.match(text(row), /^LUN 0LUN 1 · not servedLUN 2 · not servedAdd LUN$/);
+  assert.match(row, /<a href="#card\/1" class="on">LUN 0<\/a>/);
+  assert.match(row, /<a href="#card\/1\/lun\/2">/);
+  assert.strictEqual(page.nextLun(d, []), 1);
+  assert.strictEqual(page.nextLun(d, [1]), 3);
+  assert.strictEqual(page.nextLun({luns: [1, 2, 3, 4, 5, 6, 7]}, []), null);
+  const h = page.devicePanel(schema, Object.assign({}, c, {lun: 2}), d, 8, false, null);
+  assert.match(text(h), /Configured, not served: this firmware serves LUN 0 only\. The host sees no device at this LUN\. ?Remove LUN 2/);
+  assert.match(h, /data-droplun="1\/2"/);
+  assert.match(h, /data-imgsrc="device\.1\.lun\.2"/);
+  assert.match(h, /data-f="device\.1\.lun\.2\.image" value="cd\/extra\.iso"/);
+  assert.match(h, /data-pick="1" data-lun="2"/);
+  assert.doesNotMatch(h, /max-sync-speed|class="quirks"/);
+  const p = page.devicePanel(schema, Object.assign({}, c, {lun: 1}), d, 8, false, null);
+  assert.match(text(p), /The table \[device\.1\.lun\.1\] is written with its first setting/);
+});
+
+const entries = [
+  {n: "TP4.tap", d: false, s: 157286400, ro: false, h: false, prot: false, part: false, resume: false, open: 4, uses: ["ID 4 · by its name · open"]},
+  {n: "images", d: true, s: 0, ro: false, h: false, prot: false, part: false, resume: false, open: null, uses: []},
+  {n: "boot.rom", d: false, s: 65536, ro: false, h: false, prot: false, part: false, resume: false, open: null, uses: []},
+  {n: "log.txt", d: false, s: 337, ro: false, h: false, prot: true, part: false, resume: false, open: null, uses: []},
+  {n: "big.img.part", d: false, s: 1024, ro: false, h: false, prot: false, part: true, resume: false, open: null, uses: []},
+  {n: "Archive", d: true, s: 0, ro: false, h: true, prot: false, part: false, resume: false, open: null, uses: ["ID 5 · image directory"]},
+  {n: "a.iso", d: false, s: 629145600, ro: true, h: false, prot: false, part: false, resume: false, open: null, uses: ["ID 2 · list, 1 of 2", "ID 3 LUN 1 · not served"]},
+];
+
+test("web_164_web_165_folder_list", () => {
+  assert.deepStrictEqual([...page.sortEntries(entries)].map((e) => e.n), ["Archive", "images", "a.iso", "big.img.part", "boot.rom", "log.txt", "TP4.tap"]);
+  const v = {dir: "discs/old", hidden: true, entries, size: 31902400512, free: 29674831872};
+  const h = page.filesHtml(v, {mode: "compatible", base: ""});
+  const t = text(h);
+  assert.match(t, /^SD card \/ discs \/ old ?27\.6 GiB free of 29\.7 GiB Upload files… New folder… Create blank image… Show hidden files/);
+  assert.match(h, /<a href="#card\/images">SD card<\/a> <span class="dim">\/<\/span> <a href="#card\/images\/discs">discs<\/a> <span class="dim">\/<\/span> <b>old<\/b>/);
+  assert.match(h, /id="fHidden" checked/);
+  const rows = h.split("<tr>").slice(2);
+  assert.match(words(rows[0]), /^Archive\/ hidden folder ID 5 · image directory Rename Delete$/);
+  assert.match(rows[0], /href="#card\/images\/discs\/old\/Archive"/);
+  assert.match(words(rows[2]), /^a\.iso read-only 600 MiB ID 2 · list, 1 of 2 ID 3 LUN 1 · not served Download Rename Delete Rename for ID…$/);
+  assert.match(words(rows[3]), /^big\.img\.part incomplete upload 1 KiB – Delete Upload again$/);
+  assert.match(words(rows[5]), /^log\.txt 337 bytes – Download$/);
+  assert.match(rows[6], /data-open="4">Download<\/a>/);
+  assert.match(rows[6], /href="\/api\/files\/download\?path=discs%2Fold%2FTP4\.tap"/);
+  assert.doesNotMatch(h, /Use at ID|Program into ROM drive/);
+  // Native mode: "Use at ID…" and the ROM drive (WEB-166).
+  const n = page.filesHtml(v, {mode: "native", base: "http://10.83.0.1"});
+  const nrows = n.split("<tr>").slice(2);
+  assert.match(words(nrows[0]), /Rename Delete Use at ID…$/);
+  assert.match(words(nrows[4]), /^boot\.rom 64 KiB – Download Rename Delete Use at ID… Program into ROM drive$/);
+  assert.match(n, /href="http:\/\/10\.83\.0\.1\/api\/files\/download/);
+  assert.doesNotMatch(n, /Rename for ID/);
+  assert.match(text(page.filesHtml({dir: "", entries: [], size: 1 << 30, free: null}, {})), /^SD card ?free space: counting… of 1 GiB.*This folder is empty\./);
+  assert.match(text(page.filesHtml({dir: "", entries: null, error: "no such folder"}, {})), /no such folder/);
+});
+
+test("web_167_web_170_transfers_in_words", () => {
+  const t = {path: "disks/HD5.img", size: 10485760, received: 2097152, b0: 0, t0: 0, state: "sending"};
+  assert.match(text(page.transferText(t, 2000)), /^HD5\.img: 2 MiB of 10 MiB \(20 %\) 1 MiB\/s · 8 s left$/);
+  assert.match(text(page.transferText(Object.assign({}, t, {state: "queued"}), 0)), /HD5\.img: waiting/);
+  assert.match(text(page.transferText(Object.assign({}, t, {state: "done"}), 0)), /HD5\.img: uploaded, 10 MiB/);
+  assert.match(text(page.transferText(Object.assign({}, t, {state: "failed", error: "the SD card has not enough free space"}), 0)), /not enough free space/);
+});
+
+test("web_166_scf_88_names_for_an_id", () => {
+  // Steps 1 and 2 of SCF-83.
+  assert.strictEqual(page.nativeBase("HD10_512"), "");
+  assert.strictEqual(page.nativeBase("HD1-MacOS9_512"), "MacOS9");
+  assert.strictEqual(page.nativeBase("HDfoo"), "foo");
+  assert.strictEqual(page.nativeBase("TP0 - tape 01"), "tape 01");
+  assert.strictEqual(page.nativeBase("scratch"), "scratch");
+  // The examples of SCF-88.
+  assert.strictEqual(page.compatName(1, "fixed", "", "MacOS9.img"), "HD1-MacOS9.img");
+  assert.strictEqual(page.compatName(1, "fixed", "", "scsi1-fixed.hda"), "HD1.hda");
+  assert.strictEqual(page.compatName(10, "cdrom", 2048, "a.iso"), "CDA-a.iso");
+  assert.strictEqual(page.compatName(3, "fixed", 1024, "HD1_512.hda"), "HD3_1024.hda");
+  assert.strictEqual(page.compatName(2, "fixed", "", "my_disk.img"), "HD2_512-my_disk.img");
+  assert.strictEqual(page.typeFor("x.iso"), "cdrom");
+  assert.strictEqual(page.typeFor("x.tap"), "tape");
+  assert.strictEqual(page.typeFor("x.img"), "fixed");
+});
+
+test("web_166_use_at_id", () => {
+  const model = {set: [["device.2", "type", '"cdrom"', 3], ["device.2", "images", '["a.iso"]', 4], ["device.4", "image", '"x.img"', 6]]};
+  assert.deepStrictEqual([...page.useOps(model, 2, 0, "discs/b.iso", "list", false)], ['set device.2 images ["a.iso", "discs/b.iso"]']);
+  assert.deepStrictEqual([...page.useOps(model, 2, 0, "discs/b.iso", "image", false)], ["unset device.2 images", 'set device.2 image "discs/b.iso"']);
+  assert.deepStrictEqual([...page.useOps(model, 4, 0, "cds", "dir", true)], ["unset device.4 image", 'set device.4 image-dir "cds"', 'set device.4 type "fixed"']);
+  assert.deepStrictEqual([...page.useOps(model, 6, 0, "a.iso", "image", false)], ['set device.6 image "a.iso"', 'set device.6 type "cdrom"']);
+  assert.deepStrictEqual([...page.useOps(model, 2, 1, "c.iso", "image", false)], ['set device.2.lun.1 image "c.iso"']);
+  const d = page.fileDialogHtml({kind: "use", p: "discs/b.iso", e: {n: "b.iso", d: false}}, {mode: "native", ids: 8});
+  assert.match(text(d), /Use b\.iso at an ID.*As the image Added to the list Cancel/);
+  assert.match(d, /<option value="7">ID 7<\/option>/);
+  assert.match(d, /LUN 1 \(not served\)/);
+  const r = page.fileDialogHtml({kind: "renameid", p: "MacOS9.img", e: {n: "MacOS9.img"}, id: 1, type: "fixed"}, {mode: "compatible", ids: 8});
+  assert.match(r, /id="fNew">HD1-MacOS9\.img<\/span> <span class="src">the name implies Hard disk, ID 1/);
+});
+
+test("web_162_web_171_rename_delete_and_folders", () => {
+  const r = page.fileDialogHtml({kind: "rename", p: "x/HD3.img", e: entries[6]}, {mode: "compatible"});
+  assert.match(r, /id="fTo" value="HD3\.img"/);
+  assert.match(r, /id="fHint">the name implies Hard disk, ID 3</);
+  assert.match(text(r), /The card configuration names it; its references follow the new name/);
+  assert.doesNotMatch(page.fileDialogHtml({kind: "rename", p: "HD3.img", e: {n: "HD3.img", uses: []}}, {mode: "native"}), /fHint|names it/);
+  assert.strictEqual(page.deleteQuestion("a.iso", entries[6], null), "Delete a.iso?\n\nIt is used: ID 2 · list, 1 of 2; ID 3 LUN 1 · not served.");
+  assert.strictEqual(page.deleteQuestion("Archive", {d: true, uses: []}, {files: 3, bytes: 3145728}), "Delete the folder Archive?\n\nIt holds 3 files, 3 MiB.");
+  assert.match(text(page.fileDialogHtml({kind: "mkdir"}, {dir: "discs"})), /New folder in \/discs ?Name ?Make folder Cancel/);
+});
+
+test("web_163_blank_image_in_the_folder_shown", () => {
+  const b = page.fileDialogHtml({kind: "blank"}, {dir: "discs", mode: "compatible", state: {free: 1 << 30}});
+  assert.match(text(b), /^New blank image in \/discs ?1 GiB free/);
+  assert.match(b, /id="nName" value=""/);
+  assert.match(b, /id="nCreate"/);
+  assert.strictEqual(page.suggestedName({id: 2, type: "cdrom", block_size: 2048}, "native"), "scsi2-cdrom.img");
+  assert.match(page.blankHtml({id: 2, type: "fixed", block_size: 512}, null, {mode: "native"}), /value="scsi2-fixed\.img"[^]*id="nHint"><\/span>/);
+  const done = page.blankHtml(null, {create: {path: "discs/new.img", size: 1000, done: 1000, state: "done"}}, {dir: "discs"});
+  assert.match(text(done), /discs\/new\.img: written/);
+  assert.doesNotMatch(done, /use for ID/);
 });
 
 let failed = 0;

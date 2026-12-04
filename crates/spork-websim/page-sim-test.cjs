@@ -58,7 +58,7 @@ test("web_80_web_81_disks_by_name", ["--scenario", "disks"], async (base) => {
   const s = await api(base, "/api/status");
   const t = text(page.boardRows(s));
   assert.match(t, /SCSI IDs0, 1, 2, 4/);
-  assert.match(t, /Card configurationbuilt-in defaults ✓/);
+  assert.match(t, /Card configurationbuilt-in defaults · compatible mode ✓/);
   const raw = page.deviceRows(s).split("<tr>").slice(1), rows = raw.map(text);
   assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "1", "2", "4"]);
   assert.match(rows[0], /Hard disk/);
@@ -215,6 +215,113 @@ test("web_161_web_163_picker", ["--scenario", "spork-toml"], async (base) => {
   const h = text(page.pickerHtml(list.images, {id: 1, type: "fixed", block_size: 512}, true, used, {free: 1 << 30}));
   assert.match(h, /System7\.hda/);
   assert.match(h, /1 GiB free/);
+});
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// Text with a space after each cell, button, link and line.
+const words = (h) => text(h.replace(/<\/(td|th|button|a|span|li|p|h3|h4|b)>/g, "</$1> "));
+// Waits for a started conversion's outcome in the status (WEB-145).
+async function converted(base) {
+  for (let i = 0; i < 100; i++) {
+    const s = await api(base, "/api/status");
+    if (!s.config.convert.running && s.config.convert.outcome) return s;
+    await sleep(100);
+  }
+  throw new Error("no outcome");
+}
+
+test("web_80_web_104a_web_144_compatible_card", ["--scenario", "disks"], async (base) => {
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  assert.match(text(page.boardRows(s)), /Card configurationbuilt-in defaults · compatible mode ✓/);
+  const c = await cardModel(base);
+  assert.strictEqual(c.model.mode, "compatible");
+  const d0 = page.renderCardForm(schema, c, s, "0");
+  assert.match(text(d0), /HD0_512\.hda assigned by its file name/);
+  assert.match(d0, /data-k="device\.0\.type">[^]*?Hard disk <span class="src">from the file name/);
+  assert.doesNotMatch(d0, /data-imgsrc="device\.0"/);
+  assert.match(page.renderCardForm(schema, c, s, "3"), /data-imgsrc="device\.3"/);
+  assert.match(text(page.renderCardForm(schema, c, s, "system")), /^Card mode ?Compatible mode\. File names assign images/);
+});
+
+test("web_145_convert_to_native", ["--scenario", "disks"], async (base) => {
+  const plan = await api(base, "/api/convert/plan?" + page.convertQuery({to: "native"}));
+  const h = words(page.convertDialogHtml({to: "native", phase: "plan", plan}));
+  assert.match(h, /Renames ID Name now New name 0 HD0_512\.hda scsi0-fixed\.hda/);
+  assert.match(h, /Quirks written into the card configuration System: apple/);
+  const run = await api(base, `/api/convert/run?${page.convertQuery({to: "native"})}&fingerprint=${plan.fingerprint}`, {method: "POST"});
+  assert.strictEqual(run.total, plan.renames.length);
+  const s = await converted(base);
+  const done = page.convertDialogHtml({to: "native", phase: "done", outcome: s.config.convert.outcome});
+  assert.match(done, /<p class="ok">Converted to native mode: 5 files renamed/);
+  assert.match(text(page.boardRows(s)), /on the SD card · native mode/);
+  const c = await cardModel(base);
+  assert.strictEqual(c.model.mode, "native");
+  const schema = await api(base, "/api/config/schema");
+  assert.deepStrictEqual([...page.cardSubList(schema, c).map(([x]) => x)].includes("defaults"), false);
+  assert.match(page.renderCardForm(schema, c, s, "0"), /data-f="device\.0\.image" value="\/scsi0-fixed\.hda"/);
+  // A stale plan is refused (SCF-81).
+  const again = await api(base, "/api/convert/run?to=compatible&fingerprint=1", {method: "POST"});
+  assert.match(again.error, /plan differs/);
+});
+
+test("web_104c_web_145_native_card", ["--scenario", "native"], async (base) => {
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  const c = await cardModel(base);
+  assert.strictEqual(c.model.mode, "native");
+  const d2 = c.model.devices.find((d) => d.id === 2);
+  assert.deepStrictEqual([...d2.luns], [1]);
+  assert.match(page.renderCardForm(schema, c, s, "2"), /<a href="#card\/2\/lun\/1">LUN 1/);
+  const l1 = page.renderCardForm(schema, Object.assign({}, c, {lun: 1}), s, "2");
+  assert.match(text(l1), /Configured, not served: this firmware serves LUN 0 only/);
+  assert.match(l1, /data-f="device\.2\.lun\.1\.image" value="discs\/extra\.iso"/);
+  // An image without type: the warning of SCF-61 at its ID.
+  assert.match(text(page.renderCardForm(schema, c, s, "5")), /an image without type is a fixed disk; set type/);
+  // To compatible: what stays configured, the file that gets "_" with its switch, the quirks.
+  const cv = {to: "compatible", keep: [], keepProtocol: false};
+  const plan = await api(base, "/api/convert/plan?" + page.convertQuery(cv));
+  const h = page.convertDialogHtml(Object.assign({phase: "plan", plan}, cv));
+  assert.match(words(h), /Stays in the card configuration, file names cannot express it ID 2/);
+  assert.match(h, /data-keep="\/HD6\.img">/);
+  assert.match(words(h), /keep the current protocol behaviour/);
+  cv.keep = ["/HD6.img"];
+  const kept = await api(base, "/api/convert/plan?" + page.convertQuery(cv));
+  assert.match(page.convertDialogHtml(Object.assign({phase: "plan", plan: kept}, cv)), /data-keep="\/HD6\.img" checked/);
+  // Use at ID (WEB-166) as edits of the working copy.
+  const ops = page.useOps(c.model, 3, 0, "HD6.img", "image", false);
+  const j = await api(base, "/api/config/check", {method: "POST", body: ops.join("\n") + "\n\n" + c.text});
+  assert.ok(j.model.set.some(([t, k, v]) => t === "device.3" && k === "image" && v === '"HD6.img"'), JSON.stringify(j.model.set));
+  // The ROM drive's answer is shown as it comes (WEB-166).
+  assert.match((await api(base, "/api/rom?path=HD6.img", {method: "POST"})).error, /ROM drive/);
+});
+
+test("web_164_web_170_web_171_images_sub_tab", ["--scenario", "disks"], async (base) => {
+  const list = await api(base, "/api/files?dir=&from=0");
+  const h = page.filesHtml(Object.assign({}, list, {dir: ""}), {mode: "compatible", base: ""});
+  assert.match(words(h), /HD0_512\.hda 1 GiB ID 0 · by its name · open Download Rename Delete Rename for ID…/);
+  assert.match(h, /data-open="0">Download/);
+  assert.match(words(h), /^SD card 27\.6 GiB free of 29\.7 GiB/);
+  assert.match(words(h), /log\.txt \d+ bytes – Download notes\.txt/);
+  // Upload in pieces; a name that exists asks to replace it.
+  const body = "x".repeat(10000), q = (o, extra) => `/api/files/upload?path=images/up.img&offset=${o}&size=${body.length}${extra || ""}`;
+  let j = await api(base, q(0), {method: "POST", body: body.slice(0, 8192)});
+  assert.strictEqual(j.received, 8192);
+  assert.deepStrictEqual(await api(base, "/api/files/upload?path=images/up.img"), {received: 8192, size: 10000});
+  j = await api(base, q(8192), {method: "POST", body: body.slice(8192)});
+  assert.strictEqual(j.done, true);
+  assert.strictEqual((await api(base, q(0), {method: "POST", body: body.slice(0, 8192)})).error, "exists");
+  // Rename for ID 3 by the name rule of SCF-88: discovery assigns it.
+  const to = page.compatName(3, "fixed", "", "up.img");
+  assert.strictEqual(to, "HD3-up.img");
+  assert.ok(!(await api(base, `/api/files/rename?path=images/up.img&to=${to}`, {method: "POST"})).error);
+  const imgs = await api(base, "/api/files?dir=images&from=0");
+  const row = page.filesHtml(Object.assign({}, imgs, {dir: "images"}), {mode: "compatible"});
+  assert.match(row, /HD3-up\.img/);
+  assert.match(words(page.filesHtml({dir: "images", entries: imgs.entries}, {})), /SD card \/ images/);
+  // A folder, then its deletion; a file a target has open is refused (WEB-168).
+  assert.ok(!(await api(base, "/api/files/mkdir?path=images/new", {method: "POST"})).error);
+  assert.ok((await api(base, "/api/files?dir=images&from=0")).entries.some((e) => e.n === "new" && e.d));
+  assert.ok(!(await api(base, "/api/files/delete?path=images/new", {method: "POST"})).error);
+  assert.match((await api(base, "/api/files/delete?path=HD0_512.hda", {method: "POST"})).error, /ID 0 has it open/);
 });
 
 (async () => {
