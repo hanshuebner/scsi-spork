@@ -336,6 +336,13 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     as a fallback.
   - SDIO shall be used for normal operation, the crash handler and the
     bootloader.
+  - On v2 boards CLK runs freely from a PWM slice, so a block's data
+    must reach the PIO FIFO without a gap: the sending state machine's
+    FIFO is joined to eight words, the SD card's DMA channels have high
+    priority, and the DMA goes first in the bus fabric, so other DMA (the
+    WiFi chip's) and the cores' accesses do not let the FIFO run dry. A
+    written block that ran dry fails its CRC at the card; a read block
+    that overran fails the CRC check of the firmware (PLT-059).
 - **PLT-051** Card initialization:
   - Begin at 400 kHz or less.
   - Retry the CMD8/ACMD41 sequence up to 5 times. Use HCS = 1, and on
@@ -441,7 +448,10 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - In MSC initiator mode, hot-plug handling is off.
 - **PLT-059** SD read/write errors shall be logged with the sector, the
   sector count and an error code. Error handling toward the SCSI host is
-  specified in DSK-.
+  specified in DSK-. After a failed write the firmware ends it (CMD12),
+  waits while the card is busy and asks its status (CMD13) until the
+  card is ready for data, and starts the next write from reset state
+  machines and empty FIFOs.
 - **PLT-060** Writes to the SD card should be issued in 32–64 KiB units,
   8 KiB for the last part, to keep SCSI and SD transfers overlapped.
 
