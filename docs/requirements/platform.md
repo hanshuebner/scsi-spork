@@ -916,6 +916,13 @@ absent is left out of the snapshot.
     any other length are not candidates, so another build's image with a
     longer prefix never matches. It logs `Bootloader version: <date> <time>
     <platform>` and `Looking for firmware: <prefix>*.bin`.
+- **PLT-113a** At start-up the firmware logs every `.bin` and `.zip`
+  file in the SD root whose name starts with `scsi-spork` and that this
+  board does not take as its firmware (PLT-111, PLT-113): `<name> is not
+  a firmware file for this board; it takes <prefix>_<date>_<commit>.bin
+  or <prefix>.bin`, with the board's own prefix (PLT-001). The web
+  interface's log shows the line, so a renamed or wrong file is found
+  without a debugger.
 - **PLT-114** Firmware image layout:
   - The `.bin` is a raw image of flash starting at flash offset 0, with
     the bootloader in the first 128 KiB.

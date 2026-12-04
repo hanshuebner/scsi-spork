@@ -915,6 +915,15 @@ This section states what the protocol keys do in the target core.
 - TGT-147: Parity checking applies to COMMAND and DATA OUT; a DATA OUT parity
   error ends the command with CHECK CONDITION `B/47/00` (device handlers
   writing media check before committing data).
+- TGT-147a: Each parity error the target detects is logged with the
+  SCSI ID, the initiator, the phase, the command and its block address,
+  and the position of the first bad byte in the transfer:
+  `Parity error at ID <n> from initiator <i>: <phase>, <command> block
+  <lba>, byte <offset> of <length>`. The target counts parity errors per
+  ID since power-up, and the web interface shows the count with the
+  other counters of WEB-84 and on the console's status view. A host
+  that does not retry loses the write, so the log and the count show
+  where cabling, termination or the host's timing need a look.
 - TGT-151: `TypeModifier` (CFG-030) is INQUIRY byte 1 (TGT-97).
 
 ## 16. IBM AS/400 support
