@@ -308,6 +308,10 @@ pub fn header_for(name: &[u8], size: u32) -> Header {
 /// Starts programming the file `path` of the card (PLT-122); `header`
 /// makes the header from the file's name and size. `rename`: the file
 /// becomes `<name>_loaded` at the end (DSK-44).
+///
+/// The refusal is a fixed-size message so the firmware needs no allocator;
+/// it is returned once per programming request.
+#[allow(clippy::result_large_err)]
 pub async fn start(
     vol: Volume,
     mut dev: SdHandle,
