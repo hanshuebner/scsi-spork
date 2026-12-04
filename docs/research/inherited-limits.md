@@ -138,7 +138,7 @@ notes say so.
 |---|---|---|---|
 | INI-010 | No arbitration; yields to any other device | b on v2 and Ultra | One direction line for all data bits (`mixed-initiator-target.md`); MIX-2 lifts it on the new board |
 | INI-011, INI-100 | No ATN, no IDENTIFY on v2 | b | GPIO29 not connected to the bus |
-| INI-017 | MESSAGE IN other than COMMAND COMPLETE ignored: no disconnect, no MESSAGE REJECT handling | a (b on v2 for MESSAGE OUT) | IDENTIFY without disconnect privilege keeps targets connected; MIX-2 lifts it |
+| INI-017, INI-021 | No disconnect privilege; on v2 no messages to the target after selection (no MESSAGE REJECT, no error messages) | a (b on v2) | IDENTIFY without disconnect privilege keeps targets connected; MIX-2 lifts it |
 | INI-018 | No bus reset on v2 | b | OQ-PLT-5 |
 | INI-030, INI-011 | Images LUN 0 of each ID only | a | Multi-LUN SASI controllers and CD changers stay partly unread |
 | INI-032 | READ CAPACITY failure assumes 1 GB of 512-byte sectors | a | Probing the end by reading would find the real size |
@@ -208,7 +208,7 @@ and a recommendation. Priority 1 is highest.
    for a host that needs it.
 6. **Synchronous initiator** (INI-034, INI-106, INI-017). Take: SDTR from
    the initiator and the target-side synchronous PIO programs mirrored for
-   the initiator role; MESSAGE IN handling per MIX-2. Brings: imaging fast
+   the initiator role; disconnect and reselection per MIX-2. Brings: imaging fast
    drives at several times the asynchronous rate. Risk: drives with broken
    sync; keep a config switch. Do it with MIX-2 on the new board.
 7. **CD details** (CDR-4, CDR-5, CDR-22/26/27, CDR-51, CDR-57).

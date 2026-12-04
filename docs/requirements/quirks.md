@@ -43,3 +43,10 @@ EWSD, PC-9801-55, AS/400) and the named quirks they consist of.
 ## 8. SASI and ACSI
 
 ## 9. Initiator mode
+
+Initiator mode follows the standards and has no quirks. The v2 board
+selects without arbitration and without ATN (INI-010, INI-100), the
+SCSI-1 single-initiator and selection-without-ATN options that SCSI-2
+6.1.3 note 21 leaves to SCSI-1 initiators; that is a limit of its
+hardware, the same on every configuration, and INI-021 states how the
+initiator handles messages without ATN.

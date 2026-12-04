@@ -44,10 +44,19 @@ requirements do not depend on them.
      yields to other initiators.
   3. It shall assert SEL, wait 5 µs, drive the target and initiator ID
      bits onto the data bus, wait 5 µs, then release BSY.
-  4. It shall wait up to 250 ms, polling every 100 µs, for the target to
-     assert BSY. With no response it releases all signals and reports "no
-     response".
-  5. On response it shall release the data bus and then SEL.
+  4. It shall wait up to 250 ms (the selection time-out delay), polling
+     every 100 µs, for the target to assert BSY. With no response it shall
+     follow the selection time-out procedure of SCSI-2 6.1.3.1 b): release
+     the data bus while keeping SEL (and ATN, where asserted) asserted,
+     wait at least a selection abort time plus two deskew delays (200 µs
+     plus 90 ns), and then, if BSY is still negated, release SEL and ATN
+     and report "no response". A target that asserts BSY within that wait
+     answered the selection, and the initiator continues with step 5.
+     Informative: a target may still assert BSY up to a selection abort
+     time after it last saw its selection valid, so releasing SEL together
+     with the data bus could leave a target connected to no initiator.
+  5. On response it shall wait at least two deskew delays, then release
+     the data bus and SEL.
 
   Selection is always done in 8-bit mode. The boards drive the data bus
   as a whole through one direction-controlled transceiver, so they cannot
@@ -61,8 +70,9 @@ requirements do not depend on them.
   - In the first MESSAGE OUT phase, the initiator shall negate ATN before
     the byte's ACK, then send IDENTIFY 0x80 (LUN 0, no disconnect
     privilege).
-  - Further MESSAGE OUT phases in the same command shall send NO OPERATION
-    (0x08).
+  - Later MESSAGE OUT phases send the message the initiator has pending
+    (INI-021). A MESSAGE OUT phase with no message pending shall send NO
+    OPERATION (0x08).
   - If the target goes straight to COMMAND, ATN shall be negated and the
     command sent.
   Informative: SCSI-3 targets reject commands selected without IDENTIFY.
@@ -109,19 +119,29 @@ requirements do not depend on them.
 - **INI-017** Command execution:
   1. Select.
   2. Loop over phases until bus free or COMMAND COMPLETE:
-     - MESSAGE IN: read one byte. COMMAND COMPLETE (0x00) ends the command;
-       other bytes are ignored.
-     - MESSAGE OUT: see INI-011.
+     - MESSAGE IN: read and handle the message (INI-021). COMMAND COMPLETE
+       (0x00) ends the command.
+     - MESSAGE OUT: see INI-011 and INI-021.
      - COMMAND: send the CDB.
-     - DATA IN / DATA OUT: transfer the buffer at the negotiated width. A
-       data phase with no buffer is an error (status −3). A short transfer
-       is an error (status −2).
+     - DATA IN / DATA OUT: transfer from the current data pointer at the
+       negotiated width. A data phase with no buffer, or one that runs past
+       the end of the buffer, is an error (status −3).
      - STATUS: read the status byte.
   3. Negate ATN and wait for bus free.
 
-  The command returns the status byte, or −1 if there was no selection
-  response. The watchdog shall be kept fed for the command's declared
-  timeout (default 30 s).
+  The command returns the status byte and the number of data bytes
+  transferred, or −1 if there was no selection response. A data phase that
+  ends before the buffer is full is a normal end: the target ends DATA IN
+  when the allocation length or all available data have been transferred,
+  whichever is less (SCSI-2 7.2.6), and a variable-block tape READ
+  transfers only the record (SCSI-2 10.2.4). The caller decides
+  from the command whether fewer bytes are an error: a command that
+  defines the exact length of its data (READ or WRITE of a number of
+  blocks, READ CAPACITY) with GOOD status and fewer bytes is an error
+  (status −2); for commands with an allocation length (INQUIRY, REQUEST
+  SENSE, MODE SENSE) and variable-block tape reads the count transferred
+  is the length of the data. The watchdog shall be kept fed for the
+  command's declared timeout (default 30 s).
 - **INI-018** Bus reset:
   1. Release all outputs.
   2. Assert RST for 2 ms.
@@ -145,6 +165,65 @@ requirements do not depend on them.
     after command complete`.
   - If BSY is held for more than 10 s, the firmware shall log `Target is
     holding BSY for unexpectedly long, running reset.` and do a bus reset.
+- **INI-020** CHECK CONDITION and sense:
+  - After CHECK CONDITION, the initiator shall send REQUEST SENSE
+    (allocation length 18) to that target before any other command. The
+    REQUEST SENSE clears the contingent allegiance condition and a pending
+    unit attention (SCSI-2 7.9).
+  - Sense data in the extended format (byte 0 response code 70h or 71h,
+    at least 8 bytes) gives sense key, FILEMARK, EOM, ILI, the information
+    field (a signed residue for tape, SCSI-2 8.2.14) and, when
+    transferred, ASC and ASCQ. Sense data in the non-extended format
+    (SCSI-1 7.1.2, often 4 bytes) carries no sense key; the command
+    counts as failed with that error class and code logged.
+  - UNIT ATTENTION means the target did not perform the command (SCSI-2
+    7.9). Unless the caller's requirement says otherwise (INI-051, INI-087,
+    INI-090), the initiator repeats the command after the REQUEST SENSE;
+    up to 4 unit attentions in a row are repeated, since a target may
+    queue several (SCSI-2 7.9, note 56).
+  - RECOVERED ERROR means the command completed: its data is valid.
+  - Every other sense key means the command failed.
+- **INI-021** Messages:
+  - MESSAGE IN:
+    - COMMAND COMPLETE (0x00) ends the command.
+    - SAVE DATA POINTER (0x02) copies the current data pointer to the
+      saved data pointer.
+    - RESTORE POINTERS (0x03) sets the current data pointer to the saved
+      data pointer, which is the start of the buffer until a SAVE DATA
+      POINTER arrives (SCSI-2 6.6.19). Bytes the target then sends again
+      overwrite the buffer from that point.
+    - MESSAGE REJECT (0x07) from the target rejects the last message the
+      initiator sent. A rejected WDTR leaves the transfer width at 8 bits
+      (INI-034); a rejected IDENTIFY or other message is logged and the
+      command continues.
+    - IGNORE WIDE RESIDUE (0x23, two bytes) after a 16-bit DATA IN on
+      Ultra Wide: the given number of bytes of the last transfer are not
+      data and are subtracted from the transferred count.
+    - Every other message, including SDTR, WDTR (outside the initiator's
+      own negotiation, INI-034), DISCONNECT, LINKED COMMAND COMPLETE and
+      reserved codes, shall be rejected: the initiator asserts ATN before
+      it releases ACK on the last byte of the message (for an extended
+      message, after reading all its bytes) and sends MESSAGE REJECT
+      (0x07) in the MESSAGE OUT phase that follows (SCSI-2 6.6.14,
+      6.6.21, 6.6.23). A rejected SDTR or WDTR leaves transfers
+      asynchronous and 8 bits wide.
+    - A parity error on a message byte: the initiator asserts ATN before
+      it releases ACK and sends MESSAGE PARITY ERROR (0x09).
+  - A parity error in DATA IN or STATUS (INI-015): the initiator asserts
+    ATN and sends INITIATOR DETECTED ERROR (0x05) at the next MESSAGE OUT
+    phase. The target may retry the transfer after RESTORE POINTERS; a
+    command that still ends with GOOD status after the error counts as
+    failed.
+  - When the target asks for a message again (REQ in MESSAGE OUT after
+    ATN was negated, with no phase change in between), the initiator
+    shall resend all bytes of the previous message, with ATN asserted
+    again for a message of more than one byte (SCSI-2 6.1.9.2).
+  - These responses need ATN. On v2 boards, which have no ATN output
+    (INI-100), the initiator acknowledges SDTR, WDTR and unknown messages
+    without answering them; a target that gets no SDTR or WDTR response
+    falls back to asynchronous 8-bit transfers (SCSI-2 6.6.21, "abnormal
+    condition"). SAVE DATA POINTER and RESTORE POINTERS are honoured on
+    every board, and a parity error fails the command.
 
 ## 3. Imaging loop
 
@@ -153,21 +232,40 @@ requirements do not depend on them.
   probe it waits 1 s (still serving USB, panel and LED) and logs `Scanning
   SCSI ID <n>`.
 - **INI-031** Probe sequence for a target:
-  1. TEST UNIT READY, up to 2 attempts.
-     - On CHECK CONDITION, the firmware shall send REQUEST SENSE.
-       - UNIT ATTENTION: send INQUIRY to clear it.
-       - NOT READY: send START STOP UNIT (start), except in MSC initiator
-         mode.
+  1. INQUIRY with allocation length 36. INQUIRY is performed even with a
+     unit attention pending (SCSI-2 7.9), so it comes first.
      - No response to selection ends the probe.
-  2. START STOP UNIT with Start = 1 and Immed = 0, timeout 60 s.
-     - If it fails with NOT READY, wait 1 s and send STOP (Immed = 1),
-       which helps drives that only start after being stopped.
-     - The probe continues only if both step 1 and step 2 succeed.
-  3. Ultra Wide only: bus width negotiation (INI-034).
-  4. READ CAPACITY(10). Sector count = last LBA + 1.
-  5. INQUIRY with allocation length 36.
+     - Fewer than 36 bytes is a normal answer (INI-017): SCSI-1 targets
+       may return as few as 5. Fields not transferred are logged as empty.
+     - Peripheral qualifier 3 or device type 1Fh (byte 0 = 7Fh): no device
+       on LUN 0 (SCSI-2 7.5.3); the ID is skipped as in INI-035.
+     - CHECK CONDITION (a target that does not implement INQUIRY): after
+       REQUEST SENSE the target is treated as a SCSI-1 direct-access
+       device.
+  2. TEST UNIT READY, repeated after each unit attention (INI-020).
+     - NOT READY on a device type whose command set defines 1Bh as START
+       STOP UNIT (0x00, 0x04, 0x05, 0x07, and a target treated as
+       direct access in step 1): go to step 3.
+     - NOT READY on any other type (a tape without a cartridge) ends the
+       probe; the ID is probed again on the next pass.
+  3. START STOP UNIT with Start = 1 and Immed = 0, timeout 60 s, only for
+     the device types of step 2 and only when TEST UNIT READY reported
+     NOT READY.
+     - ILLEGAL REQUEST means the target does not implement START STOP UNIT
+       (it is optional, SCSI-1 table 8-1 and SCSI-2 table 108); the probe
+       continues.
+     - NOT READY: wait 1 s, send START STOP UNIT with Start = 0 and
+       Immed = 1, then Start = 1 again; this helps drives that only start
+       after being stopped.
+     - TEST UNIT READY is then repeated; a target still not ready ends the
+       probe and is probed again on the next pass.
+     Opcode 1Bh is LOAD UNLOAD on sequential-access devices, STOP PRINT on
+     printers and SCAN on scanners, so it is never sent to those types.
+  4. Ultra Wide only: bus width negotiation (INI-034).
+  5. READ CAPACITY(10) for direct-access types (INI-035); READ BLOCK
+     LIMITS for tapes (INI-090). Sector count = last LBA + 1.
   The LED shall be on during the probe.
-- **INI-032** If READ CAPACITY fails but steps 1 and 2 succeeded, the
+- **INI-032** If READ CAPACITY fails on a ready direct-access target, the
   firmware shall log `Possibly SCSI-1 drive? Attempting to read up to
   1 GB.` and assume 512-byte sectors, 2,097,152 sectors, and at most 128
   sectors per transfer.
@@ -178,15 +276,18 @@ requirements do not depend on them.
   - `[SCSI<n>]` with Vendor, Product and Version from INQUIRY;
   - `SCSI Device Type = <name>`.
 - **INI-034** Bus width (Ultra Wide):
-  - After a successful start, the initiator shall send IDENTIFY plus a
-    WIDE DATA TRANSFER REQUEST for `InitiatorBusWidth` (default 1 =
-    16-bit), in a select-with-ATN message exchange.
+  - Once the target is ready (INI-031 steps 2–3), the initiator shall send
+    IDENTIFY plus a WIDE DATA TRANSFER REQUEST for `InitiatorBusWidth`
+    (default 1 = 16-bit), in a select-with-ATN message exchange.
   - If the target agrees to the same width, the initiator shall confirm it
     with an INQUIRY at that width.
   - If the target refuses, answers with another width, doesn't answer, or
-    the INQUIRY fails, the initiator shall send IDENTIFY + SDTR (offset
-    0) + WDTR (8-bit) to reset the target to 8-bit asynchronous and use
-    8 bits.
+    the INQUIRY fails, the initiator shall send IDENTIFY + WDTR (8-bit)
+    and use 8 bits. A target that accepts a WDTR also resets its
+    synchronous agreement to asynchronous (SCSI-2 6.6.23), so this one
+    exchange returns the target to 8-bit asynchronous transfers. Wide
+    negotiation always comes before any synchronous negotiation (SCSI-2
+    6.6.23).
   - If `InitiatorBusWidth` is set explicitly in the ini file and the
     requested width isn't reached, the firmware shall log `-- Refusing to
     connect at lower bus width` and not image that target.
@@ -286,16 +387,26 @@ requirements do not depend on them.
     limit exceeded, skipping one sector`), count it as bad and move the
     file position past it. The skipped sector's content in the file is
     left as zero or preallocated data.
-  - After a failed command or transfer, REQUEST SENSE shall be sent. The
-    firmware logs the 18-byte sense data, sense key, ASC and ASCQ, and a
-    line `-- <command> on target <n> failed with status <s> and sense_key
-    <k> (<name>)`.
-  - A CHECK CONDITION whose sense key is RECOVERED ERROR or UNIT ATTENTION
-    shall count as success.
+  - After a failed command or transfer, REQUEST SENSE shall be sent
+    (INI-020). The firmware logs the 18-byte sense data, sense key, ASC
+    and ASCQ, and a line `-- <command> on target <n> failed with status
+    <s> and sense_key <k> (<name>)`.
+  - A CHECK CONDITION whose sense key is RECOVERED ERROR shall count as
+    success.
+  - UNIT ATTENTION means the read was not performed: the batch is read
+    again after the REQUEST SENSE (INI-020), and that repeat does not
+    count as a retry. On a removable medium, UNIT ATTENTION with ASC 28h
+    (medium may have changed) or 29h (power on or reset) ends the image:
+    the firmware logs `Medium changed during imaging of SCSI ID <n>`,
+    closes the file and does not count the medium as imaged, since the
+    sectors already written may come from another medium.
 - **INI-052** Completion:
-  - The firmware shall send START STOP UNIT with Start = 0, Immed = 1.
-    For removable media it also sets LoEj (eject), logging `Ejecting media
-    on SCSI ID: <n>`.
+  - For the device types that take START STOP UNIT (INI-031 step 2), the
+    firmware shall send START STOP UNIT with Start = 0, Immed = 1. For
+    removable media it also sets LoEj (eject), logging `Ejecting media on
+    SCSI ID: <n>`. ILLEGAL REQUEST (command not implemented) is logged at
+    debug level and ignored. A tape is rewound (INI-090) and stays
+    loaded.
   - It shall log `Finished imaging drive with id <n>`, plus `NOTE: There
     were <n> bad sectors …` when any sector was skipped.
   - For non-removable targets it logs that the ID is marked imaged and will
@@ -328,8 +439,9 @@ requirements do not depend on them.
   - all expected bytes were received;
   - no parity error occurred (unless parity checking is off);
   - the SD write succeeded;
-  - the status was GOOD, or CHECK CONDITION with RECOVERED ERROR or UNIT
-    ATTENTION.
+  - the status was GOOD, or CHECK CONDITION with RECOVERED ERROR.
+  A CHECK CONDITION with UNIT ATTENTION transferred no data (SCSI-2 7.9);
+  the command is repeated (INI-020, INI-051).
 
 ## 5. VHD output
 
@@ -381,8 +493,9 @@ requirements do not depend on them.
   - For each ID except its own, the firmware shall send INQUIRY. A target
     that answers becomes the next LUN, in ID order. Empty removable drives
     are included.
-  - It then sends TEST UNIT READY and, if ready, READ CAPACITY and the
-    READ(10) test (INI-037).
+  - It then sends TEST UNIT READY, repeated after each unit attention
+    (INI-020), and, if ready, READ CAPACITY and the READ(10) test
+    (INI-037).
   - It logs `Found SCSI drive with ID <n>: <vendor> <product> (<DISK |
     REMOVABLE | CD-ROM | MO | OTHER>) capacity <n> MB`.
   - If the target is ready but READ CAPACITY fails, it assumes 1 GB of
@@ -398,11 +511,13 @@ requirements do not depend on them.
   - **Writability**: the firmware shall send MODE SENSE(6) with DBD and
     allocation length 4. The LUN is write-protected when header byte 2
     bit 7 is set, or when `InitiatorMSCReadOnly` is on.
-  - **TEST UNIT READY**: as INI-031 step 1, without START STOP UNIT.
-  - **READ CAPACITY**: sent to the target. On failure or a zero count, the
-    last good capacity shall be returned, so the host doesn't see the
-    device flap to 0 blocks while media loads. A successful capacity is
-    stored.
+  - **TEST UNIT READY**: passed through to the target; a unit attention is
+    handled as INI-087.
+  - **READ CAPACITY**: passed through to the target. A failure (e.g. NOT
+    READY while a medium loads) is reported to the host with the
+    target's sense data, and the host retries. A successful capacity and
+    sector size are stored for the read and write mapping below and are
+    dropped on a medium change (INI-087).
   - **START STOP UNIT**: passed through with Start, power condition and
     LoEj. LoEj shall be sent only to removable devices (CD, MO,
     direct-access with RMB), logging `Loading removable media` or
@@ -415,8 +530,9 @@ requirements do not depend on them.
     target, following the READ(10) choice. Refused when read-only,
     logging `--- Refusing host write request, InitiatorMSCReadOnly is
     set.`.
-  - A status of RECOVERED ERROR or UNIT ATTENTION shall count as success.
-    Other errors shall be logged and reported to the host as failures.
+  - A CHECK CONDITION with RECOVERED ERROR shall count as success. UNIT
+    ATTENTION is handled as INI-087. Other errors shall be logged and
+    reported to the host as failures with the target's sense data.
 - **INI-083** Read-ahead:
   - After serving a host read, the firmware shall schedule a read-ahead of
     `InitiatorMSCPrefetchSectors` (default 32) sectors following it. The
@@ -425,7 +541,8 @@ requirements do not depend on them.
   - Later host reads shall be served from the read-ahead buffer when it is
     for the same target, the same sector size and covers the LBA. The
     buffer is not re-fetched while it still covers the next LBA.
-  - A host write shall invalidate the read-ahead.
+  - A host write shall invalidate the read-ahead, and so does a medium
+    change or any unit attention from that target (INI-087).
   - If a read-ahead fails, read-ahead shall stay off for (window size +
     64) host reads, logging `Prefetch of sector <lba> + <n> failed: status
     <s>`.
@@ -446,6 +563,28 @@ requirements do not depend on them.
 - **INI-086** USB MSC initiator mode shall not need an SD card, and SD
   hot-plug handling shall be off in this mode. When it is selected by a
   hardware switch, it shall start without a card (PLT-057).
+- **INI-087** Unit attention and sense in USB MSC mode:
+  - When a command to the target ends with CHECK CONDITION, the firmware
+    reads the sense data (INI-020) and keeps it for that LUN. The host's
+    next REQUEST SENSE to the LUN is answered with the kept sense data,
+    which is then cleared; with none kept, REQUEST SENSE is passed
+    through.
+  - Any UNIT ATTENTION from a target invalidates the read-ahead buffer
+    for it (INI-083).
+  - UNIT ATTENTION with ASC 28h (medium may have changed), and on a
+    removable LUN also 29h (power on or reset), is a medium change
+    (SCSI-2 7.9 a)): the firmware drops the stored capacity and sector
+    size, reads them again with READ CAPACITY on the next access, and
+    fails the host command with CHECK CONDITION and the target's UNIT
+    ATTENTION sense data. The host command is not repeated to the target,
+    so a write the host meant for the previous medium never reaches the
+    new one, and the host learns of the change and reads the capacity
+    again.
+  - NOT READY with ASC 3Ah (medium not present) drops the stored capacity
+    and the read-ahead as well and is reported to the host.
+  - Every other UNIT ATTENTION (29h on a fixed LUN, 2Ah parameters
+    changed, 3Fh operating conditions changed) is handled as INI-020: the
+    command is repeated to the target and the host sees its result.
 
 ## 7. Tape imaging and DAT audio
 
@@ -453,31 +592,68 @@ Both are candidate features (see the introduction).
 
 - **INI-090** Tape imaging (sequential device, type 0x01):
   - The probe shall skip READ CAPACITY and send READ BLOCK LIMITS (0x05)
-    instead. Maximum = bytes 1–3, minimum = bytes 4–5. Equal values mean
-    fixed-block mode.
-  - Output name `TP<i>0_imaged.tap`, a SIMH TAP image (TAP-40): each
-    record as a 4-byte little-endian length, the data padded to an even
-    length, and the length again; each filemark as a zero length word; an
-    end-of-medium marker (`FFFFFFFF`) after end of data. No space check; no
-    preallocation.
-  - Before reading, MODE SELECT(6) shall select variable-block mode and the
+    instead. Maximum = bytes 1–3 (0 = not specified), minimum = bytes
+    4–5. Equal non-zero values mean the drive supports fixed-block mode
+    only, with that block length (SCSI-2 10.2.5).
+  - Output name `TP<i>0_imaged.tap`, a SIMH TAP image (TAP-42): each
+    record as a 4-byte little-endian marker (class and length), the data
+    padded to an even length, and the marker again; each filemark as a
+    zero marker; an end-of-medium marker (`FFFFFFFF`) after end of data.
+    No space check; no preallocation.
+  - Before reading, MODE SELECT(6) shall select the block mode and the
     density. The parameter list is 12 bytes: header `00 00 10 08`, block
-    descriptor `<density> 00 00 00 00 00 00 00` (block length 0 selects
-    variable-block mode, SCSI-2 10.3.3). The density comes from `[SCSI]
-    Density`; default 0x00 (the drive's default density).
-  - Reads shall be variable-block READ(6) commands with the transfer
-    length in bytes. On a drive reporting min = max (fixed-block only),
-    reads shall be fixed-block READ(6) commands (FIXED = 1) of whole blocks
-    of that length.
-  - Each read shall append one record (the bytes transferred) to the
-    image; a read ending with FILEMARK appends its data, then a filemark.
-  - BLANK CHECK after data has been read marks the end of data and ends
-    imaging. BLANK CHECK before any data logs `Reload Tape!` and fails.
-  - A read ending with FILEMARK set is not an error: the filemark is
-    already passed (SCSI-2 10.2.4), and reading continues with the next
-    tape file.
-  - Other errors shall log the sense key, ASC/ASCQ and the FILEMARK and EOM
-    bits, then SPACE (0x11) over one block and continue.
+    descriptor `<density> 00 00 00 00 <block length, 3 bytes>`. The
+    block length is 0 (variable-block mode, SCSI-2 10.3.3), or the READ
+    BLOCK LIMITS value on a fixed-block-only drive: such a drive needs
+    FIXED = 1 in READ, and FIXED = 1 with a block length of zero is
+    rejected with ILLEGAL REQUEST (SCSI-2 10.1.8). The density comes from
+    `[SCSI] Density`; default 0x00 (the drive's default density).
+  - Variable-block mode: reads shall be READ(6) with FIXED = 0, SILI = 0
+    and a transfer length of the READ BLOCK LIMITS maximum, capped at the
+    imaging buffer (64 KiB, INI-050); the buffer size when the maximum is
+    not specified.
+  - Fixed-block mode: reads shall be READ(6) with FIXED = 1 and a
+    transfer length of as many blocks as fit in the imaging buffer. Each
+    block is one record in the image.
+  - A read ending with GOOD status appends the bytes transferred as one
+    record (variable) or as one record per block (fixed).
+  - A read ending with CHECK CONDITION is handled by its sense data
+    (INI-020); the logical position after each case is the one SCSI-2
+    10.2.4 and 10.1.8 define, so no case needs a SPACE:
+    - FILEMARK set: append the data transferred before the filemark (in
+      fixed mode, requested blocks minus the information field), then a
+      filemark, and continue with the next tape file. The filemark has
+      already been passed (SCSI-2 10.2.4).
+    - NO SENSE with ILI, variable mode, information field ≥ 0: the record
+      was shorter than the transfer length. Append one record of
+      (transfer length − information) bytes and continue; the position is
+      after that record.
+    - NO SENSE with ILI, variable mode, information field < 0, or 0 with
+      the full transfer length received: the record was longer than the
+      transfer length. Append the bytes received as a record of class 8
+      (recorded with error, TAP-42), log `Record longer than <n> bytes
+      truncated`, and continue; the position is after that record.
+    - NO SENSE with ILI, fixed mode: append the (requested − information)
+      whole blocks read, log the incorrect-length block, append it as an
+      empty record of class 8, and continue; the position is after it.
+    - MEDIUM ERROR (unrecovered read error) without EOM: append the data
+      read before the bad block (fixed mode: requested minus information
+      blocks), then an empty record of class 8 for the bad block, log the
+      sense, and continue; the position is after the unrecovered block
+      (SCSI-2 10.1.8). After `InitiatorMaxRetry` such errors in a row,
+      imaging ends as for EOM.
+    - EOM set, with any sense key (NO SENSE, MEDIUM ERROR, VOLUME
+      OVERFLOW): append the data transferred, log `End of medium on SCSI
+      ID <n>`, and end imaging.
+    - BLANK CHECK after data has been read marks the end of data and ends
+      imaging. BLANK CHECK before any data logs `Reload Tape!` and fails.
+    - UNIT ATTENTION: the tape position is lost (the medium may have been
+      changed, or the drive was reset). The firmware logs it and ends
+      imaging with the image marked incomplete in the log.
+    - Any other sense key: log the sense key, ASC/ASCQ and the FILEMARK,
+      EOM and ILI bits, and end imaging.
+  - Imaging ends with the end-of-medium marker, then REWIND (0x01) with
+    Immed = 1. The tape is not unloaded.
 - **INI-091** DAT audio mode (`[SCSI] AudioMode = Yes`):
   - For DDS/DAT drives, the firmware shall skip READ CAPACITY. It reads
     frames of `AudioFrameSize` bytes (default 5822) with variable-length
