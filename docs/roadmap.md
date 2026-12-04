@@ -154,10 +154,14 @@ lands.
      `X68000-SASI` preset selects: SCSI-1 host mode, COMMAND COMPLETE
      after every status, the 4-byte non-extended sense (SAS-1, SAS-1a,
      SAS-6).
-   - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges) and
-     the firmware wiring of the disk (eject buttons, LED blink, next image
-     on eject, log lines for the `Events`); the AS/400 target-core
-     section (TGT-154 to TGT-170); first boot of a real host.
+   - In place (firmware): removable disks take the next image of their
+     image directory, ID prefix or `IMGn` list on eject and log their
+     `Events`; eject buttons on GPIO17 and GPIO16 with `DisableI2C`
+     (PLT-090 to PLT-093, DSK-84, DSK-85).
+   - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges); the
+     eject blink of the status LED (DSK-80; the firmware has no status
+     LED driver yet); the AS/400 target-core section (TGT-154 to
+     TGT-170); first boot of a real host.
    - In place (host-tested): the OMTI, Xebec, X68000 and EWSD quirks of
      the target core: the LUN in the status byte, OMTI links, the Xebec
      status byte and selection, TEST UNIT READY 28h/03h, the EWSD status
@@ -214,8 +218,9 @@ lands.
      information field at the end, `mt offline` creating and loading
      `TP5_001.tap`, writing on it, and the next unload wrapping to
      `TP5.tap`.
-   - Open: image cycling for `IMGn` image lists and the eject button
-     (TAP-9, TAP-11); more than one tape at a time; the first write to an
+   - In place: `IMGn` image lists cycle on unload, the eject buttons
+     unload a tape (TAP-9, TAP-11).
+   - Open: more than one tape at a time; the first write to an
      empty tape image file takes about 3 s on the card; verification with
      TAMOS on the Nixdorf 8870 (OQ-TAP-1, OQ-TAP-3), SunOS and VMS
      (TAP-91, TAP-92, a BACKUP spanning two volumes for OQ-TAP-7); the
@@ -240,11 +245,18 @@ lands.
      reset handling and media events (CDR-60 to CDR-67); mode pages 0Dh,
      0Eh and 2Ah (CDR-68 to CDR-72). The engine lets device pages report
      their own changeable and default values.
-   - Open: the firmware wiring (`CdFiles` on the SD card for cue folders
-     and `.bin`/`.cue` pairs, cue discovery and the CDR-6 name check,
-     next image on eject, first image after reset, log lines for the
-     `Events`); the audio outputs (I2S, S/PDIF) and the one-player rule
-     across targets (CDR-50); removable, MO and floppy; the SASI
+   - In place (firmware): discovery slots of type CD are served as CD-ROM
+     targets in the media slot the tapes use (one tape or CD-ROM at a
+     time): `CdFiles` on the card (`spork_fs::open_cd`) for single images,
+     `.bin`/`.cue` pairs with the CDR-6 name check, cue sheets and cue
+     folders; the next image on eject, the first after a reset, a web
+     apply mounting another image as a newly selected disc (CDR-64), the
+     eject buttons and the log lines of the `Events`. PLAY AUDIO ends with
+     `05/0000` on these boards (no audio output, CDR-42). Not yet run
+     against a host.
+   - Open: the audio outputs (I2S, S/PDIF) and the one-player rule
+     across targets (CDR-50); a CD-ROM beside a tape; removable, MO and
+     floppy; the SASI
      geometry file next to the image, read at mount and written on the
      disk's `geometry_set` event (SAS-3a); several drives as LUNs (SAS-4,
      which needs the engine to serve LUNs other than 0); the DTC 520, MD21
