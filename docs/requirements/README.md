@@ -13,6 +13,7 @@
 | [initiator.md](initiator.md) | INI-, MIX- | Initiator mode, imaging, USB MSC initiator, tape and DAT imaging, mixed initiator/target |
 | [web-interface.md](web-interface.md) | WEB- | Web application, USB network link, WiFi link, status and configuration views |
 | [tracing-and-testing.md](tracing-and-testing.md) | TRC-, DIA-, TST- | Bus tracing and decoding, diagnostics, test suite |
+| [quirks.md](quirks.md) | QRK- | Every behaviour that departs from the SCSI standards: what it changes, what selects it, which hosts need it |
 | [open-questions.md](open-questions.md) | OQ- | Questions raised during implementation and their resolutions |
 | [traceability.md](traceability.md) | | Where each prefix lives; IDs that were merged, split or dropped |
 
@@ -22,6 +23,15 @@ the research notes cite them. `tools/check-req-ids.py` checks that every
 cited ID is defined exactly once.
 
 ## Conventions
+
+- The requirements specify standard behaviour: SCSI-1 (X3.131-1986) and
+  SCSI-2 (X3.131-1994) for the protocol and the command sets, the SASI
+  specifications for SASI targets, and the device manuals for emulated
+  drives. Every departure from them is a quirk: it is off by default, a
+  configuration key, preset or device personality selects it, and
+  `quirks.md` lists it with the standard section it departs from and the
+  hosts that need it. A requirement that describes non-standard
+  behaviour names its quirk.
 
 - "Shall" marks a requirement. "Informative" marks background the
   implementer needs, but which is not itself a requirement.

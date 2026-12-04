@@ -33,6 +33,7 @@ listed here, or carries a removed prefix.
 | TRC- | [tracing-and-testing.md](tracing-and-testing.md) | §1 |
 | DIA- | [tracing-and-testing.md](tracing-and-testing.md) | §2 |
 | TST- | [tracing-and-testing.md](tracing-and-testing.md) | §3 |
+| QRK- | [quirks.md](quirks.md) | whole document |
 | OQ- | [open-questions.md](open-questions.md) | whole document |
 
 Section numbers of the former `platform-config-initiator.md` map as
