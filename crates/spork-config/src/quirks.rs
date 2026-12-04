@@ -49,10 +49,19 @@ pub enum Quirk {
     Pc98FormatPage,
     /// TGT- Section 16.
     As400,
+    /// QRK-701: filemarks a raw tape cannot hold end GOOD unstored.
+    TapeRawFilemarks,
+    /// QRK-501: a short eject-button press ejects a locked medium.
+    EjectOverridesLock,
+    /// QRK-502: a stopped unit serves medium access.
+    StoppedUnitServesMedia,
+    /// QRK-503: page 03h with PS and C0h, CD-ROM pages 01h and 07h of
+    /// length 0Ah.
+    OriginalModePages,
 }
 
 /// Every quirk with its name, in bit order of [`QuirkSet`].
-pub static QUIRKS: [(Quirk, &str); 19] = [
+pub static QUIRKS: [(Quirk, &str); 23] = [
     (Quirk::AppleIdentity, "apple-identity"),
     (Quirk::AppleModePage, "apple-mode-page"),
     (Quirk::AppleCdAudio, "apple-cd-audio"),
@@ -72,6 +81,10 @@ pub static QUIRKS: [(Quirk, &str); 19] = [
     (Quirk::Pc98BlockCount, "pc98-block-count"),
     (Quirk::Pc98FormatPage, "pc98-format-page"),
     (Quirk::As400, "as400"),
+    (Quirk::TapeRawFilemarks, "tape-raw-filemarks"),
+    (Quirk::EjectOverridesLock, "eject-overrides-lock"),
+    (Quirk::StoppedUnitServesMedia, "stopped-unit-serves-media"),
+    (Quirk::OriginalModePages, "original-mode-pages"),
 ];
 
 /// A set of quirks.

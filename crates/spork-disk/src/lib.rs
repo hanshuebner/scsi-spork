@@ -15,6 +15,6 @@ pub mod mac;
 pub mod store;
 pub mod vhd;
 
-pub use disk::{Buffer, Disk, DiskConfig, Events, PREFETCH_MAX};
+pub use disk::{Buffer, Disk, DiskConfig, Events, PREFETCH_MAX, out_of_range, rel_adr};
 pub use geometry::{FloppyFormat, Geometry};
 pub use store::{Delay, ImageStore, NoDelay, StoreError};

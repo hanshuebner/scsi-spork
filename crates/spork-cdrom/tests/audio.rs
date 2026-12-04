@@ -5,7 +5,7 @@ mod common;
 
 use common::*;
 use embassy_futures::block_on;
-use scsi_target::mock::{Initiator, select};
+use scsi_target::mock::{Initiator, select, select_from};
 use scsi_target::{BusDelays, LogicalUnit, Target, TargetConfig};
 use spork_cdrom::{AudioFrame, AudioStatus, CdFiles, CdRom, Disc, SingleImage};
 
@@ -133,10 +133,10 @@ fn cdr_44_play_checks() {
     assert_eq!(t.unit().audio_position(), 310);
     good(&mut t, &play_msf([0, 2, 0], [0, 2, 0]));
     assert_eq!(t.unit().audio_position(), 0);
-    assert_eq!(check(&mut t, &play10(10, 5)), ILLEGAL_MODE);
+    assert_eq!(check(&mut t, &play10(10, 5)), WRONG_TRACK);
     assert_eq!(check(&mut t, &play10(460, 5)), OUT_OF_RANGE);
     let mut iso = iso(config(), 64);
-    assert_eq!(check(&mut iso, &play10(10, 5)), ILLEGAL_MODE);
+    assert_eq!(check(&mut iso, &play10(10, 5)), WRONG_TRACK);
     // A new play request replaces the running one.
     good(&mut t, &play10(250, 100));
     good(&mut t, &play10(300, 1));
@@ -201,9 +201,16 @@ fn cdr_46_play_track_index() {
     good(&mut t, &play_track(3, 99));
     let (lbas, _) = drain(&mut t, 1000);
     assert_eq!((lbas[0], *lbas.last().unwrap()), (385, 459));
-    assert_eq!(check(&mut t, &play_track(1, 3)), ILLEGAL_MODE);
+    assert_eq!(check(&mut t, &play_track(1, 3)), WRONG_TRACK);
     assert_eq!(check(&mut t, &play_track(5, 6)), INVALID_FIELD);
     assert_eq!(check(&mut t, &play_track(3, 2)), INVALID_FIELD);
+    // The same track with the start index behind the end index.
+    let mut c = play_track(2, 2);
+    c[5] = 2;
+    c[8] = 1;
+    assert_eq!(check(&mut t, &c), INVALID_FIELD);
+    c[8] = 2;
+    good(&mut t, &c);
 }
 
 #[test]
@@ -286,11 +293,9 @@ fn cdr_51_cdr_53_read_sub_channel_position() {
     );
     let d = good(&mut t, &sub_channel(true, true));
     assert_eq!(&d[12..], &[0, 0, 0, 5]);
-    // Format 00 reads as 01; others fail.
+    // Format 04 and above fail.
     let mut cdb = sub_channel(false, true);
-    cdb[3] = 0;
-    assert_eq!(good(&mut t, &cdb).len(), 16);
-    cdb[3] = 2;
+    cdb[3] = 4;
     assert_eq!(check(&mut t, &cdb), INVALID_FIELD);
     // Truncated to the allocation length.
     cdb[3] = 1;
@@ -350,7 +355,7 @@ fn cdr_54_cdr_55_volume() {
     let ports = t.unit().audio_ports();
     assert_eq!((ports.0[0].channel, ports.0[0].volume), (0x01, 0x80));
     assert_eq!((ports.0[1].channel, ports.0[1].volume), (0x02, 0x80));
-    assert_eq!(ports.gains(50), [0x40, 0x40]);
+    assert_eq!(ports.mix(50, [0x7FFF, 0x7FFF]), [8223, 8223]);
 }
 
 #[test]
@@ -361,4 +366,89 @@ fn cdr_50_starting_reports_the_event() {
     assert!(!t.unit_mut().take_events().audio_started);
     t.unit_mut().stop_audio();
     assert!(!t.unit().is_playing());
+}
+
+#[test]
+fn cdr_51_read_sub_channel_formats_00_02_03() {
+    let (mut t, _) = mixed(config());
+    good(&mut t, &play10(250, 10));
+    drain(&mut t, 2);
+    let mut cdb = sub_channel(false, true);
+    cdb[8] = 0xFF;
+    let position = good(&mut t, &cdb);
+    // Format 00: the position block, then MCVal and TCVal clear.
+    cdb[3] = 0;
+    let d = good(&mut t, &cdb);
+    assert_eq!(d.len(), 48);
+    assert_eq!(&d[..4], &[0, 0x11, 0x00, 0x2C]);
+    assert_eq!(d[4], 0x00);
+    assert_eq!(&d[5..16], &position[5..16]);
+    assert!(d[16..].iter().all(|&b| b == 0));
+    // Format 02: media catalogue number, MCVal clear.
+    cdb[3] = 2;
+    let d = good(&mut t, &cdb);
+    assert_eq!(d.len(), 24);
+    assert_eq!(&d[2..5], &[0x00, 0x14, 0x02]);
+    assert!(d[5..].iter().all(|&b| b == 0));
+    // Format 03: ISRC of the track of byte 6, TCVal clear.
+    cdb[3] = 3;
+    cdb[6] = 1;
+    let d = good(&mut t, &cdb);
+    assert_eq!(d.len(), 24);
+    assert_eq!(&d[2..9], &[0x00, 0x14, 0x03, 0x14, 0x01, 0x00, 0x00]);
+    cdb[6] = 2;
+    assert_eq!(&good(&mut t, &cdb)[4..7], &[0x03, 0x10, 0x02]);
+    cdb[6] = 9;
+    assert_eq!(check(&mut t, &cdb), INVALID_FIELD);
+    // Without SubQ only the header.
+    cdb[2] = 0;
+    cdb[3] = 0;
+    assert_eq!(good(&mut t, &cdb), [0, 0x11, 0, 0]);
+}
+
+#[test]
+fn cdr_52_audio_status_only_for_the_initiator_that_played() {
+    let (mut t, _) = mixed(config());
+    good(&mut t, &play10(250, 10));
+    drain(&mut t, 1);
+    let cdb = sub_channel(false, false);
+    let ini = select_from(&mut t, 6, cmd(&cdb));
+    assert_eq!(ini.data_in()[1], 0x15);
+    assert_eq!(good(&mut t, &cdb)[1], 0x11);
+    // Completion is reported once, to the requesting initiator.
+    drain(&mut t, 100);
+    let ini = select_from(&mut t, 6, cmd(&cdb));
+    assert_eq!(ini.data_in()[1], 0x15);
+    assert_eq!(good(&mut t, &cdb)[1], 0x13);
+    assert_eq!(good(&mut t, &cdb)[1], 0x15);
+}
+
+#[test]
+fn cdr_47_repeated_pause_and_resume_are_good() {
+    let (mut t, _) = mixed(config());
+    good(&mut t, &play10(250, 10));
+    good(&mut t, &PAUSE);
+    good(&mut t, &PAUSE);
+    assert_eq!(t.unit().audio_status(), AudioStatus::Paused);
+    good(&mut t, &RESUME);
+    good(&mut t, &RESUME);
+    assert_eq!(t.unit().audio_status(), AudioStatus::Playing);
+}
+
+#[test]
+fn cdr_66_abort_leaves_audio_playing() {
+    let (mut t, _) = mixed(config());
+    good(&mut t, &play10(250, 10));
+    select(
+        &mut t,
+        Initiator::default().send(
+            scsi_target::Phase::MessageOut,
+            &[
+                scsi_core::message::identify(0, false),
+                scsi_core::message::code::ABORT,
+            ],
+        ),
+    );
+    assert_eq!(t.unit().audio_status(), AudioStatus::Playing);
+    assert!(!t.unit_mut().take_events().reset);
 }

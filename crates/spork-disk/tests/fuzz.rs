@@ -123,6 +123,17 @@ fn random_config(rng: &mut Rng) -> (DiskConfig, Quirks) {
     let mut device = s.devices[1];
     let quirks = *rng.pick(&QUIRKS);
     device.quirks = QuirkSet::of(quirks);
+    for name in [
+        "eject-overrides-lock",
+        "stopped-unit-serves-media",
+        "original-mode-pages",
+    ] {
+        if rng.bool() {
+            device.quirks = device
+                .quirks
+                .union(QuirkSet::named(name.as_bytes()).unwrap());
+        }
+    }
     system.enable_scsi2 = !rng.one_in(4);
     system.enable_unit_attention = rng.bool();
     if rng.one_in(4) {
@@ -191,7 +202,7 @@ fn dsk_random_commands_on_disks() {
                 id: 1,
                 sync: None,
                 scsi2: c.scsi2,
-                report_unit_attention: c.unit_attention,
+                report_unit_attention: rng.bool(),
                 delays: BusDelays::default(),
             },
             Disk::<Sparse, NoDelay>::new(c, image, NoDelay),
@@ -203,7 +214,7 @@ fn dsk_random_commands_on_disks() {
             match rng.below(40) {
                 0 => t.unit_mut().eject(),
                 1 => t.unit_mut().load(),
-                2 => t.unit_mut().eject_button(),
+                2 => t.unit_mut().eject_button(rng.one_in(2)),
                 3 => t.bus_reset(),
                 4 => {
                     let _ = t.unit_mut().take_events();

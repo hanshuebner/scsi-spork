@@ -154,13 +154,30 @@ fn cdr_30_read_header() {
         good(&mut t, &[0x44, 0, 0, 0, 0, 5, 0, 0, 8, 0]),
         [0x01, 0, 0, 0, 0, 0, 0, 5]
     );
+    // An audio track has no header (SCSI-2 14.1.7).
     assert_eq!(
-        good(&mut t, &[0x44, 0x02, 0, 0, 0x01, 0x2C, 0, 0, 8, 0]),
-        [0x00, 0, 0, 0, 0, 0, 6, 0]
+        check(&mut t, &[0x44, 0x02, 0, 0, 0x01, 0x2C, 0, 0, 8, 0]),
+        WRONG_TRACK
     );
     assert_eq!(
         check(&mut t, &[0x44, 0, 0, 0, 0x01, 0xCC, 0, 0, 8, 0]),
         OUT_OF_RANGE
+    );
+    // Truncated to the allocation length.
+    assert_eq!(
+        good(&mut t, &[0x44, 0, 0, 0, 0, 5, 0, 0, 3, 0]),
+        [0x01, 0, 0]
+    );
+    // A Mode 2 track reports data mode 02 (SCSI-2 Table 250).
+    let f = Files::new(&[("vcd.bin", 10 * 2352)]);
+    let mut t = cue_cd(
+        config(),
+        &f,
+        "FILE vcd.bin BINARY\nTRACK 01 MODE2/2352\nINDEX 01 00:00:00\n",
+    );
+    assert_eq!(
+        good(&mut t, &[0x44, 0x02, 0, 0, 0, 0, 0, 0, 8, 0]),
+        [0x02, 0, 0, 0, 0, 0, 2, 0]
     );
 }
 

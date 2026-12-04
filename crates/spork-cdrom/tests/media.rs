@@ -43,13 +43,10 @@ fn dsk_2_dsk_10_inquiry() {
 }
 
 #[test]
-fn dsk_75_no_disc_is_not_ready() {
+fn dsk_75_no_disc_is_not_present() {
     let mut t = target::<SingleImage<Mem>>(config(), None);
-    assert_eq!(check(&mut t, &TUR), (0x02, 0x04, 0x02));
-    assert_eq!(
-        check(&mut t, &read_toc(false, 0, 0, 100)),
-        (0x02, 0x04, 0x02)
-    );
+    assert_eq!(check(&mut t, &TUR), NOT_PRESENT);
+    assert_eq!(check(&mut t, &read_toc(false, 0, 0, 100)), NOT_PRESENT);
     // GET CONFIGURATION works without a disc.
     let d = good(&mut t, &[0x46, 0, 0, 0, 0, 0, 0, 0x01, 0, 0]);
     assert_eq!(&d[6..8], &[0, 0]);
@@ -116,9 +113,15 @@ fn cdr_60_dsk_73a_locked_eject_fails() {
     let ini = select_from(&mut t, 6, cmd(&[0x1E, 0, 0, 0, 0x00, 0]));
     assert_eq!(ini.status(), [0x00]);
     assert!(t.unit().is_locked());
-    // An eject button overrides the lock.
-    t.unit_mut().eject_button();
+    // A short eject-button press leaves the disc in; a long one ejects
+    // it and releases the lock.
+    t.unit_mut().eject_button(false);
+    assert!(!t.unit().is_ejected());
+    assert!(t.unit_mut().take_events().eject_prevented);
+    t.unit_mut().eject_button(true);
     assert!(t.unit().is_ejected());
+    assert!(!t.unit().is_locked());
+    good(&mut t, &[0x1E, 0, 0, 0, 0x01, 0]);
     // Bus reset clears the lock.
     t.bus_reset();
     assert!(!t.unit().is_locked());
@@ -126,10 +129,8 @@ fn cdr_60_dsk_73a_locked_eject_fails() {
 
 #[test]
 fn cdr_62_closing_posts_unit_attention() {
-    let mut c = config();
-    c.unit_attention = true;
     let mut t = target_ua(
-        c,
+        config(),
         Some(Disc::plain(SingleImage::new(Mem::new(0, 8 * 2048)))),
         true,
     );
@@ -246,7 +247,7 @@ fn cdr_65_start_ejected_holds_the_tray_open() {
 
     // And an eject button, which closes the tray.
     let mut t = iso(c, 8);
-    t.unit_mut().eject_button();
+    t.unit_mut().eject_button(false);
     good(&mut t, &TUR);
 }
 
@@ -261,15 +262,15 @@ fn cdr_66_reset_closes_the_tray_and_reports() {
     t.bus_reset();
     assert!(!t.unit().is_ejected());
     assert!(t.unit_mut().take_events().reset);
-    // BUS DEVICE RESET and ABORT do the same.
-    for msg in [0x0C, 0x06] {
+    // BUS DEVICE RESET does the same; ABORT leaves the tray open.
+    for (msg, ejected) in [(0x0C, false), (0x06, true)] {
         good(&mut t, &EJECT);
         let ini = select(
             &mut t,
             Initiator::default().send(scsi_target::Phase::MessageOut, &[0x80, msg]),
         );
         assert!(ini.released);
-        assert!(!t.unit().is_ejected(), "message {msg:02X}");
+        assert_eq!(t.unit().is_ejected(), ejected, "message {msg:02X}");
     }
 }
 
@@ -285,7 +286,8 @@ fn page_of<L: LogicalUnit>(t: &mut Target<L>, pc: u8, page: u8) -> Vec<u8> {
 fn cdr_68_mode_header_and_pages() {
     let mut t = iso(config(), 64);
     let d = good(&mut t, &[0x1A, 0, 0x3F, 0, 255, 0]);
-    assert_eq!(&d[1..4], &[0x02, 0x00, 0x08]);
+    // Data only (SCSI-2 Table 264).
+    assert_eq!(&d[1..4], &[0x01, 0x00, 0x08]);
     assert_eq!(&d[4..12], &[0x01, 0, 0, 0, 0, 0, 0x08, 0x00]);
     let codes: Vec<u8> = scsi_target::mock::mode_pages(false, &d)
         .iter()
@@ -296,6 +298,17 @@ fn cdr_68_mode_header_and_pages() {
         [0x01, 0x02, 0x07, 0x08, 0x0A, 0x0D, 0x0E, 0x2A, 0x00]
     );
     assert_eq!(check(&mut t, &mode_sense6(0, 0x03)), INVALID_FIELD);
+    // Data and audio combined.
+    let (mut t, _) = mixed(config());
+    assert_eq!(good(&mut t, &mode_sense6(0, 0x0D))[1], 0x03);
+    // Audio only.
+    let f = Files::new(&[("cd.bin", 100 * 2352)]);
+    let mut t = cue_cd(
+        config(),
+        &f,
+        "FILE \"cd.bin\" BINARY\nTRACK 01 AUDIO\nINDEX 01 00:00:00\n",
+    );
+    assert_eq!(good(&mut t, &mode_sense6(0, 0x0D))[1], 0x02);
 
     let mut c = config();
     c.quirks = Quirks::Apple;
@@ -348,8 +361,8 @@ fn cdr_71_mode_select_audio_control() {
     let ports = t.unit().audio_ports();
     assert_eq!((ports.0[0].channel, ports.0[0].volume), (0x02, 0x80));
     assert_eq!((ports.0[1].channel, ports.0[1].volume), (0x01, 0x10));
-    // Each port lacks its own channel: both muted.
-    assert_eq!(ports.gains(100), [0, 0]);
+    // The ports swap the disc channels.
+    assert_eq!(ports.mix(100, [255, -255]), [-128, 16]);
     assert_eq!(page_of(&mut t, 0, 0x0E)[8..12], [0x02, 0x80, 0x01, 0x10]);
     // Default values stay.
     assert_eq!(page_of(&mut t, 2, 0x0E)[8..12], [0x01, 0x3F, 0x02, 0x3F]);
@@ -444,4 +457,57 @@ fn tgt_172_cd_mode_pages_round_trip() {
             round_trips(&mut t, host);
         }
     }
+}
+
+#[test]
+fn qrk_503_dsk_92_cd_pages_01_and_07_lengths() {
+    let mut t = iso(config(), 8);
+    assert_eq!(page_of(&mut t, 0, 0x01), [0x01, 0x06, 0x26, 0, 0, 0, 0, 0]);
+    assert_eq!(page_of(&mut t, 0, 0x07), [0x07, 0x06, 0, 0x01, 0, 0, 0, 0]);
+    let mut c = config();
+    c.original_mode_pages = true;
+    let mut t = iso(c, 8);
+    assert_eq!(page_of(&mut t, 0, 0x01)[..2], [0x01, 0x0A]);
+    assert_eq!(page_of(&mut t, 0, 0x07)[..2], [0x07, 0x0A]);
+}
+
+#[test]
+fn qrk_502_cdr_60_start_stop_without_loej() {
+    for quirk in [false, true] {
+        let mut c = config();
+        c.stopped_unit_serves_media = quirk;
+        let mut t = iso(c, 8);
+        good(&mut t, &[0x1B, 0, 0, 0, 0x00, 0]);
+        if quirk {
+            good(&mut t, &TUR);
+            assert_eq!(good(&mut t, &read10(0, 1)).len(), 2048);
+        } else {
+            assert_eq!(check(&mut t, &TUR), (0x02, 0x04, 0x02));
+            assert_eq!(check(&mut t, &read10(0, 1)), (0x02, 0x04, 0x02));
+            good(&mut t, &[0x1B, 0, 0, 0, 0x01, 0]);
+            good(&mut t, &TUR);
+        }
+    }
+}
+
+#[test]
+fn qrk_501_dsk_84_short_press_on_a_locked_cd() {
+    for quirk in [false, true] {
+        let mut c = config();
+        c.eject_overrides_lock = quirk;
+        let mut t = iso(c, 8);
+        good(&mut t, &[0x1E, 0, 0, 0, 0x01, 0]);
+        t.unit_mut().eject_button(false);
+        assert_eq!(t.unit().is_ejected(), quirk);
+        assert_eq!(t.unit_mut().take_events().eject_prevented, !quirk);
+    }
+}
+
+#[test]
+fn cdr_40_dsk_53a_format_unit_and_rel_adr() {
+    let mut t = iso(config(), 8);
+    assert_eq!(check(&mut t, &[0x04, 0, 0, 0, 0, 0]), (0x05, 0x20, 0x00));
+    let mut c = read10(0, 1);
+    c[1] = 0x01;
+    assert_eq!(check(&mut t, &c), INVALID_FIELD);
 }

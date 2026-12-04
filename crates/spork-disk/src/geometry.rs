@@ -83,6 +83,9 @@ pub struct FloppyFormat {
 }
 
 /// (blocks, block size, cylinders, heads, sectors, rate, medium type).
+/// Medium types are those of SCSI-2 Table 153: 1Eh for the 3.5"
+/// double-density disk, 02h (double-sided, unspecified) for the formats
+/// the table has no code for.
 const FLOPPY_FORMATS: [(u64, u32, u32, u32, u32, u16, u8); 9] = [
     (800, 512, 80, 1, 10, 250, 0x01),
     (720, 512, 40, 2, 9, 250, 0x12),
@@ -90,9 +93,9 @@ const FLOPPY_FORMATS: [(u64, u32, u32, u32, u32, u16, u8); 9] = [
     (1440, 512, 80, 2, 9, 250, 0x1E),
     (1600, 512, 80, 2, 10, 250, 0x1E),
     (2400, 512, 80, 2, 15, 500, 0x1A),
-    (2880, 512, 80, 2, 18, 500, 0x1E),
-    (5760, 512, 80, 2, 36, 1000, 0x1E),
-    (1232, 1024, 77, 2, 8, 500, 0x1E),
+    (2880, 512, 80, 2, 18, 500, 0x02),
+    (5760, 512, 80, 2, 36, 1000, 0x02),
+    (1232, 1024, 77, 2, 8, 500, 0x02),
 ];
 
 impl FloppyFormat {
@@ -173,8 +176,11 @@ mod tests {
         let f = FloppyFormat::of(2880, 512, None);
         assert_eq!(
             (f.geometry, f.rate_kbit, f.medium_type),
-            (g(2, 18), 500, 0x1E)
+            (g(2, 18), 500, 0x02)
         );
+        assert_eq!(FloppyFormat::of(1440, 512, None).medium_type, 0x1E);
+        assert_eq!(FloppyFormat::of(5760, 512, None).medium_type, 0x02);
+        assert_eq!(FloppyFormat::of(1232, 1024, None).medium_type, 0x02);
         let f = FloppyFormat::of(1232, 1024, None);
         assert_eq!(f.geometry.cylinders(1232), 77);
         let f = FloppyFormat::of(800, 512, None);

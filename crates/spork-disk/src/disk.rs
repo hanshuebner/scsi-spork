@@ -8,6 +8,7 @@ use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters, ModeSelect};
 use scsi_target::{BusError, CommandError, Context, DataPhase, HostMode, LogicalUnit};
 use spork_config::DeviceType;
 use spork_config::identity::Identity;
+use spork_config::quirks::Quirk;
 use spork_config::settings::{DeviceSettings, Quirks, SystemSettings};
 
 use crate::geometry::{FloppyFormat, Geometry};
@@ -80,8 +81,13 @@ pub struct DiskConfig {
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
     pub quirks: Quirks,
-    /// `EnableUnitAttention`: medium changes post a unit attention (DSK-81).
-    pub unit_attention: bool,
+    /// Quirk QRK-501: a short eject-button press ejects a locked medium
+    /// (DSK-84).
+    pub eject_overrides_lock: bool,
+    /// Quirk QRK-502: a stopped unit serves medium access (DSK-79).
+    pub stopped_unit_serves_media: bool,
+    /// Quirk QRK-503: the original mode page layout (DSK-95a).
+    pub original_mode_pages: bool,
     /// Geometry from `SectorsPerTrack`/`HeadsPerCylinder` (DSK-48) or the
     /// VHD footer (DSK-38); `None` derives it from the capacity (DSK-49).
     pub geometry: Option<Geometry>,
@@ -115,7 +121,9 @@ impl DiskConfig {
             firmware_id,
             scsi2: system.enable_scsi2,
             quirks: device.profile(),
-            unit_attention: system.enable_unit_attention,
+            eject_overrides_lock: device.quirks.contains(Quirk::EjectOverridesLock),
+            stopped_unit_serves_media: device.quirks.contains(Quirk::StoppedUnitServesMedia),
+            original_mode_pages: device.quirks.contains(Quirk::OriginalModePages),
             geometry: Geometry::configured(device.sectors_per_track, device.heads_per_cylinder),
             reinsert_after_eject: device.reinsert_after_eject,
             reinsert_on_inquiry: device.reinsert_cd_on_inquiry,
@@ -133,6 +141,9 @@ pub struct Events {
     /// image of the target's image set with [`Disk::replace_image`]
     /// (DSK-80).
     pub ejected: bool,
+    /// A short eject-button press found the medium locked by PREVENT
+    /// MEDIUM REMOVAL and left it in; log it (DSK-84).
+    pub eject_prevented: bool,
     /// A host read the geometry pages and the capacity is not a whole
     /// number of cylinders; log the warning once (DSK-52).
     pub geometry_mismatch: bool,
@@ -309,6 +320,45 @@ fn illegal(a: Asc) -> CommandError {
     sense(SenseKey::IllegalRequest, a)
 }
 
+/// LOGICAL UNIT NOT READY, INITIALIZING COMMAND REQUIRED (DSK-75).
+fn not_ready_stopped() -> Sense {
+    Sense::new(
+        SenseKey::NotReady,
+        asc::LUN_NOT_READY_INITIALIZING_COMMAND_REQUIRED,
+    )
+}
+
+/// LOGICAL BLOCK ADDRESS OUT OF RANGE with the first invalid address in
+/// the information field: `lba` when it lies beyond the capacity, else
+/// the capacity (DSK-56, SCSI-2 9.1.4).
+pub fn out_of_range(lba: u64, capacity: u64) -> CommandError {
+    sense_at(
+        SenseKey::IllegalRequest,
+        asc::LBA_OUT_OF_RANGE,
+        lba.max(capacity),
+    )
+}
+
+/// RelAdr (CDB byte 1 bit 0) of the commands that define it; the target
+/// does not support relative addressing (DSK-53a).
+pub fn rel_adr(cdb: &Cdb<'_>) -> bool {
+    matches!(
+        cdb.opcode(),
+        opcode::READ_10
+            | opcode::READ_12
+            | opcode::WRITE_10
+            | opcode::WRITE_12
+            | opcode::WRITE_AND_VERIFY_10
+            | opcode::WRITE_AND_VERIFY_12
+            | opcode::VERIFY_10
+            | opcode::VERIFY_12
+            | opcode::READ_CAPACITY_10
+            | opcode::PRE_FETCH
+            | opcode::SYNCHRONIZE_CACHE_10
+            | opcode::LOCK_UNLOCK_CACHE
+    ) && cdb.field(1, 1) & 0x01 != 0
+}
+
 /// Sense for a failed image read at `lba` (DSK-58).
 fn read_error(e: StoreError, lba: u64) -> CommandError {
     match e {
@@ -465,23 +515,31 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         }
     }
 
-    /// Closes the tray of an ejected medium; posts unit attention
-    /// `06/28/00` when `EnableUnitAttention` is set (DSK-81).
+    /// Closes the tray of an ejected medium, starts the unit and posts
+    /// unit attention `06/28/00` for every initiator (DSK-81).
     pub fn load(&mut self) {
         if self.ejected {
             self.ejected = false;
-            if self.config.unit_attention {
-                self.unit_attention = Some(asc::NOT_READY_TO_READY_CHANGE);
-            }
+            self.started = true;
+            self.unit_attention = Some(asc::NOT_READY_TO_READY_CHANGE);
         }
     }
 
-    /// An eject button press: toggles the medium of a removable type;
-    /// fixed disks ignore it (DSK-84).
-    pub fn eject_button(&mut self) {
+    /// An eject button press toggles the medium of a removable type;
+    /// fixed disks ignore it (DSK-84). A short press leaves a medium that
+    /// a host locked with PREVENT MEDIUM REMOVAL in and reports
+    /// [`Events::eject_prevented`], unless quirk QRK-501 is in effect; a
+    /// long press ejects it and releases the lock (DSK-73a).
+    pub fn eject_button(&mut self, long: bool) {
+        if !self.is_removable() {
+            return;
+        }
         if self.ejected {
             self.load();
+        } else if self.is_locked() && !long && !self.config.eject_overrides_lock {
+            self.events.eject_prevented = true;
         } else {
+            self.prevent = 0;
             self.eject();
         }
     }
@@ -491,14 +549,35 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         core::mem::take(&mut self.events)
     }
 
-    /// The readiness check of TEST UNIT READY and medium access (DSK-75,
-    /// DSK-82, DSK-86).
+    /// The readiness check of TEST UNIT READY (DSK-75, DSK-82).
+    fn unit_readiness(&mut self) -> Result<(), Sense> {
+        self.medium_present()?;
+        if !self.started {
+            return Err(not_ready_stopped());
+        }
+        Ok(())
+    }
+
+    /// The readiness check of medium access (DSK-79, DSK-86): a stopped
+    /// unit fails unless quirk QRK-502 is in effect.
     fn readiness(&mut self) -> Result<(), Sense> {
-        if !self.started || self.image.is_none() {
-            return Err(Sense::new(
-                SenseKey::NotReady,
-                asc::LUN_NOT_READY_INITIALIZING_COMMAND_REQUIRED,
-            ));
+        self.medium_present()?;
+        if !self.started && !self.config.stopped_unit_serves_media {
+            return Err(not_ready_stopped());
+        }
+        Ok(())
+    }
+
+    /// `02/3A00` for a removable type without an image or with the medium
+    /// ejected, then closes the tray with `ReinsertAfterEject` (DSK-82);
+    /// `02/0402` for a fixed disk without an image (DSK-75).
+    fn medium_present(&mut self) -> Result<(), Sense> {
+        if self.image.is_none() {
+            return Err(if self.is_removable() {
+                Sense::new(SenseKey::NotReady, asc::MEDIUM_NOT_PRESENT)
+            } else {
+                not_ready_stopped()
+            });
         }
         if self.ejected {
             if self.config.reinsert_after_eject {
@@ -512,9 +591,10 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     /// Fails with LOGICAL BLOCK ADDRESS OUT OF RANGE when the range ends
     /// beyond the capacity, without wrap-around (DSK-55, DSK-56).
     fn check_range(&self, r: BlockRange) -> Result<(), CommandError> {
+        let capacity = self.capacity();
         match r.lba.checked_add(u64::from(r.blocks)) {
-            Some(end) if end <= self.capacity() => Ok(()),
-            _ => Err(illegal(asc::LBA_OUT_OF_RANGE)),
+            Some(end) if end <= capacity => Ok(()),
+            _ => Err(out_of_range(r.lba, capacity)),
         }
     }
 
@@ -805,14 +885,15 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         Ok(())
     }
 
-    /// FORMAT UNIT (DSK-71): parameter lists are received and discarded,
-    /// the image stays unchanged.
+    /// FORMAT UNIT (DSK-71): fails on a write-protected image; parameter
+    /// lists are received and discarded, the image stays unchanged.
     async fn format_unit<D: DataPhase>(
         &mut self,
         cdb: &Cdb<'_>,
         data: &mut D,
     ) -> Result<(), CommandError> {
         self.readiness()?;
+        self.check_writable()?;
         if cdb.field(1, 1) & 0x10 == 0 {
             return Ok(());
         }
@@ -831,14 +912,24 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     /// SEEK(6) and SEEK(10) (DSK-72).
     async fn seek(&mut self, ctx: &Context, lba: u64) -> Result<(), CommandError> {
         self.readiness()?;
-        if lba >= self.capacity() {
-            return Err(illegal(asc::LBA_OUT_OF_RANGE));
+        let capacity = self.capacity();
+        if lba >= capacity {
+            return Err(out_of_range(lba, capacity));
         }
         let slow = self.config.device_type == DeviceType::Floppy || ctx.mode == HostMode::Scsi1;
         self.delay
             .delay_us(if slow { SLOW_DELAY_US } else { SEEK_DELAY_US })
             .await;
         Ok(())
+    }
+
+    /// ERASE(10) and ERASE(12) on a magneto-optical device (DSK-77):
+    /// checked like a write, without effect.
+    fn erase(&mut self, r: BlockRange) -> Result<(), CommandError> {
+        self.drop_read_ahead();
+        self.readiness()?;
+        self.check_writable()?;
+        self.check_range(r)
     }
 
     /// START STOP UNIT (DSK-79).
@@ -1004,7 +1095,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
     }
 
     fn ready(&mut self) -> Result<(), Sense> {
-        self.readiness()
+        self.unit_readiness()
     }
 
     async fn execute<D: DataPhase>(
@@ -1015,6 +1106,9 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
     ) -> Result<(), CommandError> {
         use DeviceType::*;
         let byte_check = cdb.field(1, 1) & 0x02 != 0;
+        if rel_adr(cdb) {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
         match cdb.opcode() {
             opcode::READ_6 => self.read(cdb.rw6(), data).await,
             opcode::READ_10 => self.read(cdb.rw10(), data).await,
@@ -1049,9 +1143,8 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
             }
             opcode::READ_DEFECT_DATA_10 => self.read_defect_data(cdb, data).await,
             opcode::START_STOP_UNIT => self.start_stop(cdb),
-            opcode::ERASE_10 | opcode::ERASE_12 if self.config.device_type == MagnetoOptical => {
-                Ok(())
-            }
+            opcode::ERASE_10 if self.config.device_type == MagnetoOptical => self.erase(cdb.rw10()),
+            opcode::ERASE_12 if self.config.device_type == MagnetoOptical => self.erase(cdb.rw12()),
             IOMEGA_NON_SENSE if self.config.device_type == Zip100 => {
                 self.iomega_non_sense(cdb, data).await
             }
@@ -1118,6 +1211,9 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
             options: ModeOptions {
                 apple: self.config.quirks == Quirks::Apple,
                 pc98: self.config.quirks == Quirks::Pc9801,
+                removable: self.is_removable(),
+                cd: false,
+                original_pages: self.config.original_mode_pages,
             },
         })
     }

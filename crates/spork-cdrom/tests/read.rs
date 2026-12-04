@@ -60,8 +60,8 @@ fn cdr_12_mode2_form1_data_at_offset_24() {
 #[test]
 fn cdr_12_reading_an_audio_track_fails() {
     let (mut t, _) = mixed(config());
-    assert_eq!(check(&mut t, &read10(99, 2)), ILLEGAL_MODE);
-    assert_eq!(check(&mut t, &read10(260, 1)), ILLEGAL_MODE);
+    assert_eq!(check(&mut t, &read10(99, 2)), WRONG_TRACK);
+    assert_eq!(check(&mut t, &read10(260, 1)), WRONG_TRACK);
 }
 
 #[test]

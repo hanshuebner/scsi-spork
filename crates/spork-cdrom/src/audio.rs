@@ -1,7 +1,7 @@
 //! CD audio playback state (CDR-41 to CDR-55): what the host sees of a
 //! play operation. The firmware's audio output pulls the sectors with
-//! [`CdRom::next_audio_sector`](crate::CdRom::next_audio_sector) and scales
-//! them with [`Ports::gains`].
+//! [`CdRom::next_audio_sector`](crate::CdRom::next_audio_sector) and routes
+//! them with [`Ports::mix`].
 
 /// Audio status of READ SUB-CHANNEL (CDR-52).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,20 +61,31 @@ impl Ports {
         ])
     }
 
-    /// Gains of the left and right output (0–255): each port's volume
-    /// scaled by `max_volume` percent, 0 for a port whose channel selection
-    /// lacks its own channel (CDR-55).
-    pub fn gains(&self, max_volume: u8) -> [u8; 2] {
-        let max = u32::from(max_volume.min(100));
-        let gain = |i: usize| {
-            let p = self.0[i];
-            if p.channel & (1 << i) == 0 {
-                0
-            } else {
-                (u32::from(p.volume) * max / 100) as u8
+    /// The output gain (0–255) of each port: its volume scaled by
+    /// `max_volume` percent (CDR-55).
+    fn gain(&self, port: usize, max_volume: u8) -> i32 {
+        i32::from(self.0[port].volume) * i32::from(max_volume.min(100)) / 100
+    }
+
+    /// One stereo sample of the disc routed to the outputs (CDR-55): port
+    /// 0 drives the left output and port 1 the right. Each port outputs
+    /// the disc channels its channel selection names (bit 0 the left disc
+    /// channel, bit 1 the right), the mean of both when it names both,
+    /// silence when it names none, scaled by its gain.
+    pub fn mix(&self, max_volume: u8, sample: [i16; 2]) -> [i16; 2] {
+        let mut out = [0i16; 2];
+        for (port, o) in out.iter_mut().enumerate() {
+            let channels = self.0[port].channel & 0x03;
+            let (sum, n) = (0..2)
+                .filter(|c| channels & (1 << c) != 0)
+                .fold((0i32, 0i32), |(sum, n), c| {
+                    (sum + i32::from(sample[c]), n + 1)
+                });
+            if n > 0 {
+                *o = (sum / n * self.gain(port, max_volume) / 255) as i16;
             }
-        };
-        [gain(0), gain(1)]
+        }
+        out
     }
 }
 
@@ -149,13 +160,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cdr_55_gains() {
+    fn cdr_55_channel_selection_routes_disc_channels() {
         let mut p = Ports::new(0xFF);
-        assert_eq!(p.gains(100), [0xFF, 0xFF]);
-        assert_eq!(p.gains(50), [0x7F, 0x7F]);
+        let s = [1000, -2000];
+        assert_eq!(p.mix(100, s), [1000, -2000]);
+        assert_eq!(p.mix(50, s), [498, -996]);
+        // Swapped channels.
+        p.0[0].channel = 0x02;
         p.0[1].channel = 0x01;
-        p.0[0].volume = 0x40;
-        assert_eq!(p.gains(100), [0x40, 0]);
+        assert_eq!(p.mix(100, s), [-2000, 1000]);
+        // Mono: both ports play the mean of both channels.
+        p.0[0].channel = 0x03;
+        p.0[1].channel = 0x03;
+        assert_eq!(p.mix(100, s), [-500, -500]);
+        // Left channel on both outputs, right port muted by volume.
+        p.0[0].channel = 0x01;
+        p.0[1].channel = 0x01;
+        p.0[1].volume = 0;
+        assert_eq!(p.mix(100, s), [1000, 0]);
+        // No channel selected: silence.
+        p.0[0].channel = 0x00;
+        assert_eq!(p.mix(100, s), [0, 0]);
     }
 
     #[test]

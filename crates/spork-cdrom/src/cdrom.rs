@@ -7,8 +7,9 @@ use scsi_core::{Asc, BlockRange, Cdb, Sense, SenseKey, opcode};
 use scsi_target::mode::{ModeOptions, ModeParameters, ModeSelect};
 use scsi_target::{BusError, CommandError, Context, DataPhase, HostMode, LogicalUnit};
 use spork_config::identity::Identity;
+use spork_config::quirks::Quirk;
 use spork_config::settings::{DeviceSettings, Quirks, SystemSettings};
-use spork_disk::{Buffer, Delay, StoreError};
+use spork_disk::{Buffer, Delay, StoreError, out_of_range, rel_adr};
 
 use crate::audio::{Audio, AudioFrame, AudioStatus, Ports};
 use crate::cue::{Track, TrackMode, track_index};
@@ -26,6 +27,8 @@ const Q_LEN: usize = 16;
 
 /// ILLEGAL MODE FOR THIS TRACK (CDR-12).
 const ILLEGAL_MODE_FOR_THIS_TRACK: Asc = Asc::new(0x64, 0x00);
+/// Initiator slot of an unidentified initiator (TGT-16).
+const NO_ID: u8 = 16;
 /// COMMAND SEQUENCE ERROR (CDR-47).
 const COMMAND_SEQUENCE_ERROR: Asc = Asc::new(0x2C, 0x00);
 /// CIRC UNRECOVERED ERROR (CDR-14).
@@ -66,9 +69,14 @@ pub struct CdConfig {
     /// `EnableSCSI2`: INQUIRY version 2, else 1 (TGT-97).
     pub scsi2: bool,
     pub quirks: Quirks,
-    /// `EnableUnitAttention`: closing the tray posts a unit attention
-    /// (CDR-62).
-    pub unit_attention: bool,
+    /// Quirk QRK-501: a short eject-button press ejects a locked disc
+    /// (DSK-84).
+    pub eject_overrides_lock: bool,
+    /// Quirk QRK-502: START STOP UNIT without LoEj leaves the unit started
+    /// (CDR-60).
+    pub stopped_unit_serves_media: bool,
+    /// Quirk QRK-503: pages 01h and 07h with the disk length (DSK-95a).
+    pub original_mode_pages: bool,
     /// `ReinsertAfterEject` (DSK-82, CDR-63).
     pub reinsert_after_eject: bool,
     /// `ReinsertCDOnInquiry` (DSK-83, CDR-63).
@@ -102,7 +110,9 @@ impl CdConfig {
             firmware_id,
             scsi2: system.enable_scsi2,
             quirks: device.profile(),
-            unit_attention: system.enable_unit_attention,
+            eject_overrides_lock: device.quirks.contains(Quirk::EjectOverridesLock),
+            stopped_unit_serves_media: device.quirks.contains(Quirk::StoppedUnitServesMedia),
+            original_mode_pages: device.quirks.contains(Quirk::OriginalModePages),
             reinsert_after_eject: device.reinsert_after_eject,
             reinsert_on_inquiry: device.reinsert_cd_on_inquiry,
             start_ejected: device.start_ejected,
@@ -120,7 +130,10 @@ pub struct Events {
     /// The disc was ejected: blink the status LED and mount the next image
     /// of the target's image set with [`CdRom::replace_disc`] (CDR-61).
     pub ejected: bool,
-    /// Bus reset, BUS DEVICE RESET or ABORT: mount the first image of the
+    /// A short eject-button press found the disc locked by PREVENT
+    /// MEDIUM REMOVAL and left it in; log it (DSK-84).
+    pub eject_prevented: bool,
+    /// Bus reset or BUS DEVICE RESET: mount the first image of the
     /// target's set when another one is mounted (CDR-66). The tray is
     /// already closed unless `StartEjected` holds it open.
     pub reset: bool,
@@ -194,6 +207,7 @@ fn main_for(mode: TrackMode, req: Request) -> Result<Main, CommandError> {
             Mode1_2048 => slice(0, USER_DATA),
             Mode1_2352 => slice(16, USER_DATA),
             Mode2_2352 => slice(24, USER_DATA),
+            _ if mode.is_audio() => Err(wrong_track_type()),
             _ => Err(illegal_mode()),
         },
         Request::Raw if mode.sector_size() == 2352 || mode == Cdg => Ok(RAW),
@@ -247,6 +261,21 @@ fn illegal(a: Asc) -> CommandError {
 
 fn illegal_mode() -> CommandError {
     illegal(ILLEGAL_MODE_FOR_THIS_TRACK)
+}
+
+/// A data access in an audio track, or a play in a data track: BLANK
+/// CHECK, ILLEGAL MODE FOR THIS TRACK (CDR-12, CDR-44, SCSI-2 14.1.7).
+fn wrong_track_type() -> CommandError {
+    sense(SenseKey::BlankCheck, ILLEGAL_MODE_FOR_THIS_TRACK)
+}
+
+/// LOGICAL UNIT NOT READY, INITIALIZING COMMAND REQUIRED: the unit is
+/// stopped (DSK-79, CDR-60).
+fn not_ready_stopped() -> Sense {
+    Sense::new(
+        SenseKey::NotReady,
+        asc::LUN_NOT_READY_INITIALIZING_COMMAND_REQUIRED,
+    )
 }
 
 fn not_present() -> Sense {
@@ -404,9 +433,10 @@ impl<F: CdFiles> Medium<F> {
         req: Request,
         expected: u8,
     ) -> Result<(), CommandError> {
+        let lead_out = u64::from(self.lead_out());
         let end = match lba.checked_add(count) {
-            Some(end) if end <= u64::from(self.lead_out()) => end,
-            _ => return Err(illegal(asc::LBA_OUT_OF_RANGE)),
+            Some(end) if end <= lead_out => end,
+            _ => return Err(out_of_range(lba, lead_out)),
         };
         if count == 0 {
             return Ok(());
@@ -550,6 +580,11 @@ pub struct CdRom<F: CdFiles, T, B = [u8; 8192]> {
     delay: T,
     block_size: u32,
     ejected: bool,
+    /// START STOP UNIT started or stopped the unit (CDR-60).
+    started: bool,
+    /// Initiator slot that requested the last play operation; only it
+    /// sees audio status 11h to 14h (CDR-52).
+    audio_owner: u8,
     /// `StartEjected` holds the tray open against automatic reinsertion
     /// (CDR-65).
     held_open: bool,
@@ -588,6 +623,8 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
             medium: disc.map(|d| Medium::new(d, config.block_size)),
             delay,
             ejected: config.start_ejected,
+            started: true,
+            audio_owner: NO_ID,
             held_open: config.start_ejected,
             force_reinsert: false,
             prevent: 0,
@@ -677,14 +714,18 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         }
     }
 
-    /// Closes the tray of an ejected drive (CDR-62).
+    /// Closes the tray of an ejected drive, starts the unit and posts
+    /// unit attention `06/28/00` for every initiator (CDR-62, DSK-81).
     pub fn load(&mut self) {
-        self.close_tray(self.config.unit_attention);
+        self.close_tray(true);
     }
 
+    /// Closes the tray; a bus reset closes it without a unit attention of
+    /// its own, since the reset reports one (CDR-66).
     fn close_tray(&mut self, unit_attention: bool) {
         if self.ejected {
             self.ejected = false;
+            self.started = true;
             self.force_reinsert = false;
             self.media_event = Some(NEW_MEDIA);
             if unit_attention {
@@ -694,12 +735,18 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     }
 
     /// An eject button press toggles the tray (DSK-84, CDR-67) and clears
-    /// `StartEjected` (CDR-65).
-    pub fn eject_button(&mut self) {
+    /// `StartEjected` (CDR-65). A short press leaves a disc that a host
+    /// locked with PREVENT MEDIUM REMOVAL in and reports
+    /// [`Events::eject_prevented`], unless quirk QRK-501 is in effect; a
+    /// long press ejects it and releases the lock (DSK-73a).
+    pub fn eject_button(&mut self, long: bool) {
         self.held_open = false;
         if self.ejected {
             self.load();
+        } else if self.is_locked() && !long && !self.config.eject_overrides_lock {
+            self.events.eject_prevented = true;
         } else {
+            self.prevent = 0;
             self.eject();
         }
     }
@@ -790,17 +837,18 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     }
 
     /// The readiness check of TEST UNIT READY and medium access (DSK-75,
-    /// DSK-82, DSK-86, CDR-63).
+    /// DSK-79, DSK-82, DSK-86, CDR-63): no disc or an open tray reports
+    /// `02/3A00`, a stopped unit `02/0402`.
     fn readiness(&mut self) -> Result<(), Sense> {
         if self.medium.is_none() {
-            return Err(Sense::new(
-                SenseKey::NotReady,
-                asc::LUN_NOT_READY_INITIALIZING_COMMAND_REQUIRED,
-            ));
+            return Err(not_present());
         }
         if self.ejected {
             self.reinsert();
             return Err(not_present());
+        }
+        if !self.started {
+            return Err(not_ready_stopped());
         }
         Ok(())
     }
@@ -1113,57 +1161,98 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         cdb: &Cdb<'_>,
         data: &mut D,
     ) -> Result<(), CommandError> {
+        use TrackMode::*;
         self.readiness()?;
         self.audio.stop();
         let lba = cdb.field(2, 4);
+        let lead_out = u64::from(self.medium().lead_out());
         let t = u32::try_from(lba)
             .ok()
             .and_then(|lba| self.medium().track_at(lba))
-            .ok_or_else(|| illegal(asc::LBA_OUT_OF_RANGE))?;
+            .ok_or_else(|| out_of_range(lba, lead_out))?;
         let mut out = [0u8; 8];
-        out[0] = if t.mode.is_audio() { 0x00 } else { 0x01 };
+        out[0] = match t.mode {
+            Audio | Cdg => return Err(wrong_track_type()),
+            Mode2_2048 | Mode2_2324 | Mode2_2336 | Mode2_2352 | Cdi2336 | Cdi2352 => 0x02,
+            Mode1_2048 | Mode1_2352 => 0x01,
+        };
         out[4..8].copy_from_slice(&address(lba as u32, cdb.field(1, 1) & 0x02 != 0));
         self.buf.bytes()[..8].copy_from_slice(&out);
         self.send(8, cdb.field(7, 2) as usize, data).await
     }
 
-    /// READ SUB-CHANNEL (CDR-51 to CDR-53).
+    /// READ SUB-CHANNEL (CDR-51 to CDR-53): formats 00h (sub-Q channel
+    /// data), 01h (current position), 02h (media catalogue number) and 03h
+    /// (track ISRC). The images carry no catalogue number and no ISRC, so
+    /// MCVal and TCVal are clear.
     async fn read_sub_channel<D: DataPhase>(
         &mut self,
+        slot: u8,
         cdb: &Cdb<'_>,
         data: &mut D,
     ) -> Result<(), CommandError> {
         self.readiness()?;
         let msf_form = cdb.field(1, 1) & 0x02 != 0;
         let sub_q = cdb.field(2, 1) & 0x40 != 0;
-        if cdb.field(3, 1) > 1 {
+        let format = cdb.field(3, 1) as u8;
+        if format > 3 {
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));
         }
-        let mut out = [0u8; 16];
-        out[1] = status_code(self.config.audio, &mut self.audio);
-        let len = if sub_q {
-            let pos = self.audio.position;
-            let m = self.medium();
-            let tracks = m.tracks();
-            let t = m.track_at(pos).unwrap_or(&tracks[tracks.len() - 1]);
-            out[3] = 0x0C;
-            out[4] = 0x01;
-            out[5] = t.mode.control();
-            out[6] = t.number;
-            out[7] = u8::from(pos >= t.data);
-            out[8..12].copy_from_slice(&address(pos, msf_form));
-            let relative = if msf_form {
-                let [mm, ss, ff] = msf(pos.abs_diff(t.data));
-                [0, mm, ss, ff]
-            } else {
-                let diff = i64::from(pos) - i64::from(t.data);
-                (diff.clamp(i32::MIN.into(), i32::MAX.into()) as i32).to_be_bytes()
-            };
-            out[12..16].copy_from_slice(&relative);
-            16
+        let isrc_track = if sub_q && format == 3 {
+            let number = cdb.field(6, 1) as u8;
+            let t = self
+                .medium()
+                .tracks()
+                .iter()
+                .find(|t| t.number == number)
+                .copied()
+                .ok_or_else(|| illegal(asc::INVALID_FIELD_IN_CDB))?;
+            Some(t)
         } else {
-            4
+            None
         };
+        let mut out = [0u8; 48];
+        out[1] = if !self.config.audio {
+            0x00
+        } else if slot == self.audio_owner {
+            status_code(true, &mut self.audio)
+        } else {
+            AudioStatus::None.code()
+        };
+        let len = match (sub_q, format) {
+            (false, _) => 4,
+            (true, 0 | 1) => {
+                let pos = self.audio.position;
+                let m = self.medium();
+                let tracks = m.tracks();
+                let t = m.track_at(pos).unwrap_or(&tracks[tracks.len() - 1]);
+                out[4] = format;
+                out[5] = t.mode.control();
+                out[6] = t.number;
+                out[7] = u8::from(pos >= t.data);
+                out[8..12].copy_from_slice(&address(pos, msf_form));
+                let relative = if msf_form {
+                    let [mm, ss, ff] = msf(pos.abs_diff(t.data));
+                    [0, mm, ss, ff]
+                } else {
+                    let diff = i64::from(pos) - i64::from(t.data);
+                    (diff.clamp(i32::MIN.into(), i32::MAX.into()) as i32).to_be_bytes()
+                };
+                out[12..16].copy_from_slice(&relative);
+                // Format 00h adds the catalogue number and ISRC fields,
+                // MCVal and TCVal clear.
+                if format == 0 { 48 } else { 16 }
+            }
+            (true, _) => {
+                out[4] = format;
+                if let Some(t) = isrc_track {
+                    out[5] = t.mode.control();
+                    out[6] = t.number;
+                }
+                24
+            }
+        };
+        out[2..4].copy_from_slice(&((len - 4) as u16).to_be_bytes());
         self.buf.bytes()[..len].copy_from_slice(&out[..len]);
         self.send(len, cdb.field(7, 2) as usize, data).await
     }
@@ -1373,8 +1462,9 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     async fn seek(&mut self, ctx: &Context, lba: u64) -> Result<(), CommandError> {
         self.audio.stop();
         self.readiness()?;
-        if lba >= u64::from(self.capacity()) {
-            return Err(illegal(asc::LBA_OUT_OF_RANGE));
+        let capacity = u64::from(self.capacity());
+        if lba >= capacity {
+            return Err(out_of_range(lba, capacity));
         }
         if self.config.audio && self.medium().is_cue() {
             self.audio.position = lba as u32;
@@ -1387,16 +1477,21 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         Ok(())
     }
 
-    /// START STOP UNIT (CDR-60, CDR-65).
+    /// START STOP UNIT (CDR-60, CDR-65, DSK-79).
     fn start_stop(&mut self, cdb: &Cdb<'_>) -> Result<(), CommandError> {
         self.audio.stop();
         let b4 = cdb.field(4, 1);
+        let start = b4 & 0x01 != 0;
         if b4 & 0x02 == 0 {
+            if !self.config.stopped_unit_serves_media {
+                self.started = start;
+            }
             return Ok(());
         }
         self.held_open = false;
-        if b4 & 0x01 != 0 {
+        if start {
             self.load();
+            self.started = true;
         } else if !self.ejected {
             if self.is_locked() {
                 return Err(illegal(asc::MEDIUM_REMOVAL_PREVENTED));
@@ -1427,7 +1522,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
 
     /// Starts playback of `length` sectors from `start` (`None`: the
     /// current position) (CDR-43, CDR-44, OQ-CDR-7).
-    fn play(&mut self, start: Option<u64>, length: u64) -> Result<(), CommandError> {
+    fn play(&mut self, slot: u8, start: Option<u64>, length: u64) -> Result<(), CommandError> {
         self.check_audio()?;
         self.readiness()?;
         self.audio.stop();
@@ -1440,28 +1535,28 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
             self.audio.next = start;
             return Ok(());
         }
-        if !m.is_cue() {
-            return Err(illegal_mode());
-        }
         if start >= u64::from(lead_out) {
-            return Err(illegal(asc::LBA_OUT_OF_RANGE));
+            return Err(out_of_range(start, u64::from(lead_out)));
         }
         let start = start as u32;
-        if !m.track_at(start).is_some_and(|t| t.mode.is_audio()) {
-            return Err(illegal_mode());
+        if !m.is_cue() || !m.track_at(start).is_some_and(|t| t.mode.is_audio()) {
+            return Err(wrong_track_type());
         }
         let end = (u64::from(start) + length).min(u64::from(lead_out)) as u32;
-        self.start_playing(start, end);
+        self.start_playing(slot, start, end);
         Ok(())
     }
 
-    fn start_playing(&mut self, start: u32, end: u32) {
+    /// Starts a play operation that `slot` requested; READ SUB-CHANNEL
+    /// reports its status to that initiator only (CDR-52).
+    fn start_playing(&mut self, slot: u8, start: u32, end: u32) {
         self.audio.play(start, end);
+        self.audio_owner = slot;
         self.events.audio_started = true;
     }
 
     /// PLAY AUDIO MSF (CDR-43).
-    fn play_msf(&mut self, cdb: &Cdb<'_>) -> Result<(), CommandError> {
+    fn play_msf(&mut self, slot: u8, cdb: &Cdb<'_>) -> Result<(), CommandError> {
         let b = |i| cdb.field(i, 1) as u8;
         let current = b(3) == 0xFF && b(4) == 0xFF && b(5) == 0xFF;
         let start = if current {
@@ -1474,33 +1569,36 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
             self.check_audio()?;
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));
         }
-        self.play((!current).then_some(start as u64), (end - start) as u64)
+        self.play(
+            slot,
+            (!current).then_some(start as u64),
+            (end - start) as u64,
+        )
     }
 
     /// PLAY AUDIO TRACK/INDEX (CDR-46).
-    fn play_track(&mut self, cdb: &Cdb<'_>) -> Result<(), CommandError> {
+    fn play_track(&mut self, slot: u8, cdb: &Cdb<'_>) -> Result<(), CommandError> {
         self.check_audio()?;
         self.readiness()?;
         self.audio.stop();
         let m = self.medium();
-        if !m.is_cue() {
-            return Err(illegal_mode());
-        }
         let tracks = m.tracks();
-        let (from, to) = (cdb.field(4, 1) as u8, cdb.field(7, 1) as u8);
+        let b = |i| cdb.field(i, 1) as u8;
+        let (from, to) = (b(4), b(7));
         let s = tracks
             .iter()
             .position(|t| t.number == from)
             .ok_or_else(|| illegal(asc::INVALID_FIELD_IN_CDB))?;
-        if to < from {
+        // A start behind the end fails (SCSI-2 14.2.5).
+        if to < from || to == from && b(5) > b(8) {
             return Err(illegal(asc::INVALID_FIELD_IN_CDB));
         }
         let e = tracks.iter().rposition(|t| t.number <= to).unwrap_or(s);
-        if !tracks[s].mode.is_audio() {
-            return Err(illegal_mode());
+        if !m.is_cue() || !tracks[s].mode.is_audio() {
+            return Err(wrong_track_type());
         }
         let (start, end) = (tracks[s].data, m.track_end(e));
-        self.start_playing(start, end);
+        self.start_playing(slot, start, end);
         Ok(())
     }
 
@@ -1518,41 +1616,6 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
         Ok(())
     }
 
-    /// Receives and discards `len` bytes of DATA OUT.
-    async fn discard<D: DataPhase>(
-        &mut self,
-        mut len: usize,
-        data: &mut D,
-    ) -> Result<(), BusError> {
-        while len > 0 {
-            let n = len.min(self.buf.bytes().len());
-            data.data_out(&mut self.buf.bytes()[..n]).await?;
-            len -= n;
-        }
-        Ok(())
-    }
-
-    /// FORMAT UNIT (DSK-71): parameter lists are received and discarded.
-    async fn format_unit<D: DataPhase>(
-        &mut self,
-        cdb: &Cdb<'_>,
-        data: &mut D,
-    ) -> Result<(), CommandError> {
-        self.readiness()?;
-        if cdb.field(1, 1) & 0x10 == 0 {
-            return Ok(());
-        }
-        let mut header = [0u8; 4];
-        data.data_out(&mut header).await?;
-        let mut len = usize::from(u16::from_be_bytes([header[2], header[3]]));
-        if header[1] & 0x08 != 0 {
-            let mut pattern = [0u8; 4];
-            data.data_out(&mut pattern).await?;
-            len += usize::from(u16::from_be_bytes([pattern[2], pattern[3]]));
-        }
-        Ok(self.discard(len, data).await?)
-    }
-
     /// READ DEFECT DATA(10) (DSK-74).
     async fn read_defect_data<D: DataPhase>(
         &mut self,
@@ -1566,6 +1629,21 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
             data.data_in(&header[..n]).await?;
         }
         Ok(())
+    }
+
+    /// Medium type of SCSI-2 Table 264 for the mounted disc (CDR-68): 01h
+    /// data only, 02h audio only, 03h data and audio, 00h without a disc.
+    fn medium_type(&self) -> u8 {
+        let Some(m) = self.medium.as_ref() else {
+            return 0x00;
+        };
+        let audio = m.tracks().iter().any(|t| t.mode.is_audio());
+        let data = m.tracks().iter().any(|t| !t.mode.is_audio());
+        match (data, audio) {
+            (true, true) => 0x03,
+            (false, true) => 0x02,
+            _ => 0x01,
+        }
     }
 
     /// Mode page 0Eh (CDR-70) for page control `pc`.
@@ -1679,6 +1757,10 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
         data: &mut D,
     ) -> Result<(), CommandError> {
         let byte_check = cdb.field(1, 1) & 0x02 != 0;
+        let slot = ctx.initiator.map_or(NO_ID, |i| i & 0x0F);
+        if rel_adr(cdb) {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
         match cdb.opcode() {
             opcode::READ_6 => self.read(cdb.rw6(), data).await,
             opcode::READ_10 => self.read(cdb.rw10(), data).await,
@@ -1709,7 +1791,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
             opcode::READ_CD | opcode::READ_CD_MSF => self.read_cd(cdb, data).await,
             opcode::READ_TOC => self.read_toc(cdb, data).await,
             opcode::READ_HEADER => self.read_header(cdb, data).await,
-            opcode::READ_SUB_CHANNEL => self.read_sub_channel(cdb, data).await,
+            opcode::READ_SUB_CHANNEL => self.read_sub_channel(slot, cdb, data).await,
             opcode::READ_DISC_INFORMATION => self.read_disc_information(cdb, data).await,
             opcode::READ_TRACK_INFORMATION => self.read_track_information(cdb, data).await,
             opcode::GET_CONFIGURATION => self.get_configuration(cdb, data).await,
@@ -1719,21 +1801,23 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
             opcode::PLAY_AUDIO_10 => {
                 let lba = cdb.field(2, 4);
                 let start = (lba != 0xFFFF_FFFF).then_some(lba);
-                self.play(start, cdb.field(7, 2))
+                self.play(slot, start, cdb.field(7, 2))
             }
             opcode::PLAY_AUDIO_12 => {
                 let lba = cdb.field(2, 4);
                 let start = (lba != 0xFFFF_FFFF).then_some(lba);
-                self.play(start, cdb.field(6, 4))
+                self.play(slot, start, cdb.field(6, 4))
             }
-            opcode::PLAY_AUDIO_MSF => self.play_msf(cdb),
-            PLAY_AUDIO_TRACK_INDEX => self.play_track(cdb),
+            opcode::PLAY_AUDIO_MSF => self.play_msf(slot, cdb),
+            PLAY_AUDIO_TRACK_INDEX => self.play_track(slot, cdb),
             opcode::PAUSE_RESUME => self.pause_resume(cdb),
             opcode::STOP_PLAY_SCAN => {
                 self.audio.stop();
                 Ok(())
             }
-            opcode::FORMAT_UNIT => self.format_unit(cdb, data).await,
+            // FORMAT UNIT is not a CD-ROM command (CDR-40, SCSI-2 Table
+            // 238).
+            opcode::FORMAT_UNIT => Err(illegal(asc::INVALID_COMMAND_OPERATION_CODE)),
             opcode::SEEK_6 => self.seek(ctx, cdb.field(1, 3) & 0x1F_FFFF).await,
             opcode::SEEK_10 => self.seek(ctx, cdb.field(2, 4)).await,
             opcode::REZERO_UNIT => {
@@ -1755,18 +1839,15 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
         }
     }
 
-    /// Bus reset, BUS DEVICE RESET and ABORT stop playback and close an
-    /// ejected tray unless `StartEjected` holds it open (CDR-66).
-    fn reset(&mut self) {
+    /// Bus reset and BUS DEVICE RESET stop playback, close an ejected tray
+    /// unless `StartEjected` holds it open (CDR-66) and release all removal
+    /// locks (DSK-73a). An ABORT message leaves them as they are.
+    fn device_reset(&mut self) {
         self.audio.stop();
         if !self.held_open {
             self.close_tray(false);
             self.events.reset = true;
         }
-    }
-
-    /// Bus reset and BUS DEVICE RESET release all removal locks (DSK-73a).
-    fn device_reset(&mut self) {
         self.prevent = 0;
     }
 
@@ -1775,7 +1856,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
         let apple = self.apple();
         Some(ModeParameters {
             peripheral_type: device_type::CD_ROM,
-            medium_type: if apple { 0x00 } else { 0x02 },
+            medium_type: if apple { 0x00 } else { self.medium_type() },
             device_specific: 0x00,
             density: if apple { 0x00 } else { 0x01 },
             block_size: self.block_size,
@@ -1786,6 +1867,9 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
             options: ModeOptions {
                 apple,
                 pc98: self.config.quirks == Quirks::Pc9801,
+                removable: true,
+                cd: true,
+                original_pages: self.config.original_mode_pages,
             },
         })
     }

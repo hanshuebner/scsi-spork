@@ -7,6 +7,7 @@
 //! ([`LogicalUnit::mode_page`](crate::LogicalUnit::mode_page)), and applies
 //! the validated result of a MODE SELECT.
 
+use scsi_core::inquiry::device_type;
 use scsi_core::sense::asc;
 use scsi_core::{Asc, Cdb, Sense, SenseKey};
 
@@ -52,6 +53,14 @@ pub struct ModeOptions {
     /// PC-9801-55 quirk: reduced page set, block count in the descriptor,
     /// page 03h variations.
     pub pc98: bool,
+    /// Removable medium: page 03h reports RMB as INQUIRY does (DSK-92).
+    pub removable: bool,
+    /// CD-ROM: pages 01h and 07h have the CD-ROM length 06h in SCSI-2
+    /// mode (DSK-92).
+    pub cd: bool,
+    /// Quirk QRK-503: page 03h with PS and byte 20 = C0h, CD-ROM pages 01h
+    /// and 07h with the disk length 0Ah (DSK-95a).
+    pub original_pages: bool,
 }
 
 /// Device-specific values of the mode parameters, as the unit reports them
@@ -246,7 +255,9 @@ fn common_page(
         out[..bytes.len()].copy_from_slice(bytes);
         bytes.len()
     };
+    let cd_pages = p.options.cd && !p.options.original_pages;
     let len = match code {
+        0x01 if scsi2 && cd_pages => put(out, &[0x01, 0x06, 0x26, 0, 0, 0, 0, 0]),
         0x01 if scsi2 => put(out, &[0x01, 0x0A, 0x26, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         0x01 => put(out, &[0x01, 0x06, 0x26, 0, 0, 0, 0, 0xFF]),
         0x02 if p.options.pc98 => 0,
@@ -259,7 +270,8 @@ fn common_page(
             Some(g) => {
                 let b = &mut out[..24];
                 b.fill(0);
-                b[0] = 0x83;
+                // No page is savable (PS = 0, DSK-90); QRK-503 sets it.
+                b[0] = if p.options.original_pages { 0x83 } else { 0x03 };
                 b[1] = 0x16;
                 if p.options.pc98 {
                     b[3] = g.heads;
@@ -267,7 +279,15 @@ fn common_page(
                 b[10..12].copy_from_slice(&g.sectors_per_track.to_be_bytes());
                 b[12..14].copy_from_slice(&(p.block_size.min(0xFFFF) as u16).to_be_bytes());
                 b[15] = if p.options.pc98 { 0 } else { 1 };
-                b[20] = 0xC0;
+                // SSEC: soft sectors; RMB mirrors the INQUIRY RMB bit
+                // (DSK-92, SCSI-2 8.3.3.3).
+                b[20] = if p.options.original_pages {
+                    0xC0
+                } else if p.options.removable {
+                    0xA0
+                } else {
+                    0x80
+                };
                 24
             }
             None => 0,
@@ -293,6 +313,9 @@ fn common_page(
             }
             None => 0,
         },
+        0x07 if scsi2 && cd_pages => put(out, &[0x07, 0x06, 0, 0x01, 0, 0, 0, 0]),
+        // SCSI-2 table 199 reserves 07h and 08h for tapes (TAP-17).
+        0x07 | 0x08 if p.peripheral_type == device_type::SEQUENTIAL_ACCESS => 0,
         0x07 if scsi2 => put(out, &[0x07, 0x0A, 0, 0x01, 0, 0, 0, 0, 0, 0, 0, 0]),
         0x08 if scsi2 => put(out, &[0x08, 0x0A, 0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
         0x0A if scsi2 => put(out, &[0x0A, 0x06, 0, 0x01, 0, 0, 0, 0]),
@@ -513,7 +536,7 @@ mod tests {
     #[test]
     fn tgt_135_changeable_page_03() {
         let d = sense(0x03, 1, &disk(), HostMode::Scsi2).unwrap();
-        assert_eq!(&d[4..6], &[0x83, 0x16]);
+        assert_eq!(&d[4..6], &[0x03, 0x16]);
         assert!(d[6..16].iter().all(|&b| b == 0));
         assert_eq!(&d[16..18], &[0xFF, 0xFF]);
         assert!(d[18..].iter().all(|&b| b == 0));

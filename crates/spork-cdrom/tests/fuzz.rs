@@ -277,7 +277,9 @@ fn random_config(rng: &mut Rng) -> CdConfig {
         Quirks::As400,
     ]);
     c.scsi2 = !rng.one_in(4);
-    c.unit_attention = rng.bool();
+    c.eject_overrides_lock = rng.bool();
+    c.stopped_unit_serves_media = rng.bool();
+    c.original_mode_pages = rng.bool();
     c.reinsert_after_eject = rng.bool();
     c.reinsert_on_inquiry = rng.bool();
     c.start_ejected = rng.one_in(4);
@@ -323,7 +325,7 @@ fn session_on<F: spork_cdrom::CdFiles>(
         match rng.below(40) {
             0 => t.unit_mut().eject(),
             1 => t.unit_mut().load(),
-            2 => t.unit_mut().eject_button(),
+            2 => t.unit_mut().eject_button(rng.bool()),
             3 => t.unit_mut().stop_audio(),
             4 => t.bus_reset(),
             5 => {

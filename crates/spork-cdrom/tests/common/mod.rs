@@ -153,7 +153,9 @@ pub fn config() -> CdConfig {
         firmware_id: b"scsi-spork Picov2026.12.01",
         scsi2: true,
         quirks: Quirks::None,
-        unit_attention: false,
+        eject_overrides_lock: false,
+        stopped_unit_serves_media: false,
+        original_mode_pages: false,
         reinsert_after_eject: true,
         reinsert_on_inquiry: true,
         start_ejected: false,
@@ -289,6 +291,9 @@ pub fn read_toc(msf: bool, format: u8, track: u8, alloc: u16) -> [u8; 10] {
 pub const TUR: [u8; 6] = [0; 6];
 pub const NOT_PRESENT: (u8, u8, u8) = (0x02, 0x3A, 0x00);
 pub const ILLEGAL_MODE: (u8, u8, u8) = (0x05, 0x64, 0x00);
+/// BLANK CHECK, ILLEGAL MODE FOR THIS TRACK: the wrong track type for
+/// the command (CDR-12, CDR-44).
+pub const WRONG_TRACK: (u8, u8, u8) = (0x08, 0x64, 0x00);
 pub const INVALID_FIELD: (u8, u8, u8) = (0x05, 0x24, 0x00);
 pub const OUT_OF_RANGE: (u8, u8, u8) = (0x05, 0x21, 0x00);
 

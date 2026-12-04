@@ -207,6 +207,7 @@ fn tgt_136_dsk_91_all_pages_order_scsi2() {
     u.options = ModeOptions {
         apple: true,
         pc98: false,
+        ..ModeOptions::default()
     };
     let ini = select(
         &mut target(u),
@@ -252,9 +253,9 @@ fn tgt_136_dsk_92_page_03_and_04_content() {
     );
     let p = &ini.data_in()[4..];
     assert_eq!(p.len(), 24);
-    assert_eq!(&p[..2], &[0x83, 0x16]);
+    assert_eq!(&p[..2], &[0x03, 0x16]);
     assert_eq!(&p[10..16], &[0, 63, 0x02, 0x00, 0x00, 0x01]);
-    assert_eq!(p[20], 0xC0);
+    assert_eq!(p[20], 0x80);
 
     let ini = select(
         &mut target(unit()),
@@ -364,6 +365,7 @@ fn tgt_128_tgt_129_tgt_130_pc9801_55() {
     u.options = ModeOptions {
         apple: false,
         pc98: true,
+        ..ModeOptions::default()
     };
     let mut t = target(u);
     let ini = select(
@@ -592,6 +594,7 @@ fn variants() -> Vec<Unit> {
         u.options = ModeOptions {
             apple: bits & 1 != 0,
             pc98: bits & 2 != 0,
+            ..ModeOptions::default()
         };
         u.device_page = bits & 4 != 0;
         if bits & 8 != 0 {

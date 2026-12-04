@@ -104,7 +104,9 @@ fn config(device_type: DeviceType) -> DiskConfig {
         firmware_id: b"scsi-spork Picov2026.12.01",
         scsi2: true,
         quirks: Quirks::Apple,
-        unit_attention: false,
+        eject_overrides_lock: false,
+        stopped_unit_serves_media: false,
+        original_mode_pages: false,
         geometry: None,
         reinsert_after_eject: true,
         reinsert_on_inquiry: true,
@@ -283,7 +285,41 @@ fn dsk_56_read_beyond_capacity_fails_before_data() {
     let ini = select(&mut t, cmd(&read10(63, 2)));
     assert_eq!(ini.status(), CHECK);
     assert!(ini.data_in().is_empty());
-    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, None));
+    // The information field holds the first invalid address.
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, Some(64)));
+    select(&mut t, cmd(&read10(100, 1)));
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, Some(100)));
+    select(&mut t, cmd(&[0x2B, 0, 0, 0, 0, 70, 0, 0, 0, 0]));
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, Some(70)));
+}
+
+#[test]
+fn dsk_53a_relative_addressing_is_rejected() {
+    let mut t = fixed();
+    let mut c = read10(0, 1);
+    c[1] = 0x01;
+    let ini = select(&mut t, cmd(&c));
+    assert_eq!(ini.status(), CHECK);
+    assert!(ini.data_in().is_empty());
+    assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00, None));
+    let mut c = write10(0, 1);
+    c[1] = 0x01;
+    let ini = select(&mut t, cmd(&c).data(&[0; 512]));
+    assert_eq!(ini.status(), CHECK);
+    assert!(ini.to_target.len() == 512);
+    assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+    for c in [
+        vec![0x25, 0x01, 0, 0, 0, 0, 0, 0, 0, 0],
+        vec![0x35, 0x01, 0, 0, 0, 0, 0, 0, 0, 0],
+        cdb12(0xA8, 0, 1).to_vec(),
+    ] {
+        let mut c = c;
+        c[1] |= 0x01;
+        assert_eq!(select(&mut t, cmd(&c)).status(), CHECK);
+        assert_eq!(sense_of(&mut t).1, 0x24);
+    }
+    // READ(6) has no RelAdr: byte 1 holds LBA bits.
+    assert_eq!(select(&mut t, cmd(&[0x08, 0, 0, 0, 1, 0])).status(), GOOD);
 }
 
 #[test]
@@ -591,6 +627,14 @@ fn dsk_71_format_unit() {
     );
     assert_eq!(ini.status(), GOOD);
     assert!(ini.to_target.is_empty());
+    // A write-protected image refuses FORMAT UNIT before the data phase.
+    let mut m = Mem::new(BLOCKS * 512);
+    m.read_only = true;
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&[0x04, 0x10, 0, 0, 0, 0]).data(&[0, 0, 0, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(ini.to_target.len(), 4);
+    assert_eq!(sense_of(&mut t), (0x07, 0x27, 0x00, None));
 }
 
 #[test]
@@ -600,7 +644,7 @@ fn dsk_72_seek() {
     assert_eq!(ini.status(), GOOD);
     let ini = select(&mut t, cmd(&[0x2B, 0, 0, 0, 0, 64, 0, 0, 0, 0]));
     assert_eq!(ini.status(), CHECK);
-    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, None));
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, Some(64)));
 }
 
 #[test]
@@ -698,8 +742,9 @@ fn dsk_73a_lock_cleared_by_resets_and_overridden_by_button() {
     );
     assert!(!t.unit().is_locked());
     select(&mut t, cmd(&PREVENT));
-    t.unit_mut().eject_button();
+    t.unit_mut().eject_button(true);
     assert!(t.unit().is_ejected());
+    assert!(!t.unit().is_locked());
     // A fixed disk accepts PREVENT without effect.
     let mut t = fixed();
     let ini = select(&mut t, cmd(&PREVENT));
@@ -739,6 +784,38 @@ fn dsk_75_no_image_is_not_ready() {
     t.unit_mut().replace_image(None);
     assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
     assert_eq!(sense_of(&mut t), (0x02, 0x04, 0x02, None));
+    // A removable type without an image has no medium.
+    let mut t = disk(DeviceType::Removable);
+    t.unit_mut().replace_image(None);
+    assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x3A, 0x00, None));
+    assert_eq!(select(&mut t, cmd(&read10(0, 1))).status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x02, 0x3A, 0x00, None));
+}
+
+#[test]
+fn qrk_502_dsk_79_stopped_unit_and_media_access() {
+    for quirk in [false, true] {
+        let mut c = config(DeviceType::Removable);
+        c.stopped_unit_serves_media = quirk;
+        let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+        select(&mut t, cmd(&[0x1B, 0, 0, 0, 0, 0]));
+        let ini = select(&mut t, cmd(&read10(0, 1)));
+        if quirk {
+            assert_eq!(ini.data_in(), expected(0, 512));
+        } else {
+            assert_eq!(ini.status(), CHECK);
+            assert!(ini.data_in().is_empty());
+            assert_eq!(sense_of(&mut t), (0x02, 0x04, 0x02, None));
+        }
+        // TEST UNIT READY reports the stopped unit either way.
+        assert_eq!(select(&mut t, cmd(&TUR)).status(), CHECK);
+        assert_eq!(sense_of(&mut t), (0x02, 0x04, 0x02, None));
+        // Loading a medium starts the unit (DSK-81).
+        select(&mut t, cmd(&EJECT));
+        t.unit_mut().load();
+        assert!(t.unit().is_started());
+    }
 }
 
 #[test]
@@ -769,6 +846,16 @@ fn dsk_77_mo_erase() {
     let ini = select(&mut t, cmd(&cdb12(0xAC, 0, 1)));
     assert_eq!(ini.status(), GOOD);
     assert_eq!(image(&t), &expected(0, BLOCKS * 512)[..]);
+    let ini = select(&mut t, cmd(&[0x2C, 0, 0, 0, 0, 63, 0, 0, 2, 0]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x05, 0x21, 0x00, Some(64)));
+    // A read-only MO image refuses ERASE.
+    let mut m = Mem::new(BLOCKS * 512);
+    m.read_only = true;
+    let mut t = target_with::<8192>(config(DeviceType::MagnetoOptical), m, false);
+    let ini = select(&mut t, cmd(&cdb12(0xAC, 0, 1)));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x07, 0x27, 0x00, None));
 }
 
 // Removable media (DSK-79 to DSK-86).
@@ -784,7 +871,7 @@ fn dsk_79_dsk_80_eject_and_load() {
         t.unit_mut().take_events(),
         Events {
             ejected: true,
-            geometry_mismatch: false
+            ..Events::default()
         }
     );
     // Ejecting again is GOOD without a new event.
@@ -808,9 +895,7 @@ fn dsk_79_dsk_80_eject_and_load() {
 
 #[test]
 fn dsk_81_dsk_82_reinsert_after_eject_with_unit_attention() {
-    let mut c = config(DeviceType::Removable);
-    c.unit_attention = true;
-    let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), true);
+    let mut t = target_with::<8192>(config(DeviceType::Removable), Mem::new(BLOCKS * 512), true);
     // Consume the power-on unit attention.
     select(&mut t, cmd(&TUR));
     select(&mut t, cmd(&EJECT));
@@ -824,7 +909,7 @@ fn dsk_81_dsk_82_reinsert_after_eject_with_unit_attention() {
 }
 
 #[test]
-fn dsk_81_no_unit_attention_when_disabled() {
+fn dsk_81_tgt_87_engine_suppression_hides_the_medium_change() {
     let mut t = disk(DeviceType::Removable);
     select(&mut t, cmd(&EJECT));
     select(&mut t, cmd(&TUR));
@@ -848,14 +933,42 @@ fn dsk_83_inquiry_closes_the_tray() {
 #[test]
 fn dsk_84_eject_button() {
     let mut t = disk(DeviceType::Zip100);
-    t.unit_mut().eject_button();
+    t.unit_mut().eject_button(false);
     assert!(t.unit().is_ejected());
-    t.unit_mut().eject_button();
+    t.unit_mut().eject_button(false);
     assert!(!t.unit().is_ejected());
     let mut t = fixed();
-    t.unit_mut().eject_button();
+    t.unit_mut().eject_button(true);
     assert!(!t.unit().is_ejected());
     assert_eq!(t.unit_mut().take_events(), Events::default());
+}
+
+#[test]
+fn qrk_501_dsk_73a_dsk_84_short_press_honours_prevent() {
+    for quirk in [false, true] {
+        let mut c = config(DeviceType::Removable);
+        c.eject_overrides_lock = quirk;
+        let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+        select(&mut t, cmd(&PREVENT));
+        t.unit_mut().eject_button(false);
+        let events = t.unit_mut().take_events();
+        if quirk {
+            assert!(t.unit().is_ejected());
+            assert!(events.ejected && !events.eject_prevented);
+        } else {
+            assert!(!t.unit().is_ejected());
+            assert!(t.unit().is_locked());
+            assert!(events.eject_prevented && !events.ejected);
+            // A long press ejects and releases the lock.
+            t.unit_mut().eject_button(true);
+            assert!(t.unit().is_ejected());
+            assert!(!t.unit().is_locked());
+        }
+        // Loading is never prevented.
+        select(&mut t, cmd(&PREVENT));
+        t.unit_mut().eject_button(false);
+        assert!(!t.unit().is_ejected());
+    }
 }
 
 #[test]
@@ -937,6 +1050,33 @@ fn dsk_48_dsk_49_dsk_92_geometry_pages() {
     assert_eq!(&ini.data_in()[14..16], &[0, 8]);
     let ini = select(&mut t, cmd(&[0x1A, 0x08, 0x04, 0, 255, 0]));
     assert_eq!(&ini.data_in()[4..10], &[0x04, 0x16, 0, 0, 2, 4]);
+}
+
+#[test]
+fn qrk_503_dsk_92_page_03_ps_and_rmb() {
+    let page_03 = |t: &mut Target<TestDisk>| {
+        let ini = select(t, cmd(&[0x1A, 0x08, 0x03, 0, 255, 0]));
+        let d = ini.data_in();
+        (d[4], d[24])
+    };
+    assert_eq!(page_03(&mut fixed()), (0x03, 0x80));
+    for ty in [
+        DeviceType::Removable,
+        DeviceType::Zip100,
+        DeviceType::Floppy,
+        DeviceType::MagnetoOptical,
+    ] {
+        assert_eq!(page_03(&mut disk(ty)), (0x03, 0xA0), "{ty:?}");
+    }
+    for ty in [DeviceType::Fixed, DeviceType::Removable] {
+        let mut c = config(ty);
+        c.original_mode_pages = true;
+        let mut t = target_with::<8192>(c, Mem::new(BLOCKS * 512), false);
+        assert_eq!(page_03(&mut t), (0x83, 0xC0));
+    }
+    // Page 04h rotation rate 1518h = 5400 rpm.
+    let ini = select(&mut fixed(), cmd(&[0x1A, 0x08, 0x04, 0, 255, 0]));
+    assert_eq!(&ini.data_in()[24..26], &[0x15, 0x18]);
 }
 
 #[test]
