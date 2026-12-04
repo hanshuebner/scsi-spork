@@ -133,11 +133,13 @@ Conventions:
 
 ### 1.3 Sense data
 
-- TAP-18: Standard (fixed-format) sense data for a tape shall always have the
-  VALID bit set (byte 0 = F0h), byte 2 = sense key | FILEMARK (80h) | EOM
-  (40h) | ILI (20h), bytes 3–6 = 32-bit information field (two's complement
-  for negative residues), byte 7 = 10 (additional length), bytes 12–13 =
-  ASC/ASCQ. Sense data, including the FILEMARK, EOM and ILI flags and the
+- TAP-18: Standard (fixed-format) sense data for a tape: byte 0 = F0h (VALID
+  set) when the information field holds a residue or a block address
+  (filemark, EOM, ILI, read, write and positioning errors), else 70h
+  (X3.131-1986 7.1.2, SCSI-2 8.2.14); byte 2 = sense key | FILEMARK (80h) |
+  EOM (40h) | ILI (20h), bytes 3–6 = 32-bit information field (two's
+  complement for negative residues; 0 when VALID is clear), byte 7 = 10
+  (additional length), bytes 12–13 = ASC/ASCQ. Sense data, including the FILEMARK, EOM and ILI flags and the
   information field, shall be cleared after it is reported by REQUEST SENSE
   and at the start of every other command (TGT-77), for raw and record images
   alike.

@@ -110,8 +110,7 @@ Conventions:
   Yes, and "SCSI-2 disabled" mode when `EnableSCSI2` is No.
 - TGT-20: Where this document says "SCSI-1 mode", it means the modes unknown,
   SCSI-1 and SCSI-2-disabled. "SCSI-2 mode" means a selection with ATN while
-  `EnableSCSI2` = Yes. Exception: the INQUIRY allocation length rule
-  (TGT-95) treats SCSI-2-disabled as SCSI-2.
+  `EnableSCSI2` = Yes.
 
 ## 5. Phases, handshake and timing
 
@@ -453,9 +452,10 @@ Conventions:
 
 ### REQUEST SENSE (03h), standard format
 
-- TGT-78: Allocation length is CDB byte 4. In unknown and SCSI-1 mode, 0
-  means 4 bytes (SASI/SCSI-1); in SCSI-2 and SCSI-2-disabled mode, 0 means
-  no data. The target shall return min(allocation length, sense data
+- TGT-78: Allocation length is CDB byte 4. In SCSI-1 mode (TGT-20: unknown,
+  SCSI-1 and SCSI-2-disabled), 0 means 4 bytes (X3.131-1986 7.1.2); in
+  SCSI-2 mode, 0 means no data and the command ends with GOOD (SCSI-2
+  7.2.6). Otherwise the target shall return min(allocation length, sense data
   length) bytes, where the sense data length is 8 + additional length
   (SCSI-2 8.2.14); exceptions are the quirk formats below.
 - TGT-79: If the LUN is non-zero and the previous status from this device was
@@ -468,9 +468,10 @@ Conventions:
   and bytes 3-6 the LBA of the first block that failed (the block being
   read, written or compared when the error occurred; SCSI-2 8.2.14,
   information field).
-  For sequential (tape) devices byte 0 is always `F0h`, byte 2 carries
-  FILEMARK (bit 7), EOM (bit 6) and ILI (bit 5), and bytes 3-6 the
-  information field (tape document).
+  For sequential (tape) devices byte 2 carries FILEMARK (bit 7), EOM
+  (bit 6) and ILI (bit 5); byte 0 is `F0h` (Valid) when bytes 3-6 hold a
+  residue or block address, else `70h` (X3.131-1986 7.1.2, SCSI-2 8.2.14;
+  tape document TAP-18).
 - TGT-82: EWSD quirk: additional length (byte 7) shall be `0Eh` and exactly
   22 bytes shall be returned regardless of allocation length.
 - TGT-83: After building the response the target's sense data shall be
@@ -549,9 +550,10 @@ Conventions:
 
 ### INQUIRY (12h)
 
-- TGT-95: Allocation length is CDB byte 4. In unknown and SCSI-1 mode a value
-  of 0 means 256 (SASI X3T9.3/185). In SCSI-2 and SCSI-2-disabled mode, 0
-  means 0.
+- TGT-95: Allocation length is CDB byte 4. A value of 0 transfers no data
+  and ends with GOOD in every host mode (X3.131-1986 7.1.3, SCSI-2 7.2.6).
+  Otherwise the target returns min(allocation length, INQUIRY data length)
+  bytes (TGT-98).
 - TGT-96: EVPD = 0 with a non-zero page code: CHECK CONDITION `5/24/00`.
 - TGT-97: Standard data (EVPD = 0):
 
@@ -585,10 +587,8 @@ Conventions:
   Printer: bytes 2 and 3 = 0, and 8 more bytes `00 00 00 FE 20 27 20 FF`
   appended; byte 4 = 39 (27h) so that the additional length covers them
   (SCSI-2 8.2.5.1).
-- TGT-98: The response shall be zero-padded to the allocation length and
-  exactly allocation-length bytes returned (truncated if shorter); whether
-  this padding is kept is open question OQ-TGT-1. Exception (AS/400 fixed
-  disk): no padding; return min(data length, allocation length).
+- TGT-98: The data phase ends at min(allocation length, INQUIRY data
+  length) bytes for every device type (SCSI-2 8.2.5, OQ-TGT-1).
 - TGT-99: VMS quirk: an allocation length of 255 shall be treated as 254.
   Rationale: VAX/VMS workaround.
 - TGT-100: Byte 0 (peripheral device type) shall be: fixed, removable,
@@ -866,6 +866,11 @@ be selected on its own and per device (SCF-20 to SCF-25).
   values outside 64..8192: `5/26/00`; otherwise set the live block size. Page 0Eh:
   CD audio control (block/optical document), invalid → `5/26/00`. All other
   pages are accepted and ignored.
+  With PF = 0 (CDB byte 1 bit 4) the parameters after the block descriptors
+  are vendor-specific (X3.131-1986 9.11, SCSI-2 8.2.8): complete pages are
+  parsed as above, and trailing bytes that do not form a complete page
+  (header or body beyond the received data) are accepted and ignored. With
+  PF = 1 such bytes are `5/1A/00` as above.
 - TGT-144: Block size changes are not persisted across power cycles (the SP
   bit has no effect). The live block size persists across bus reset.
 
@@ -947,8 +952,8 @@ types under the AS/400 preset behave as standard (except where noted).
 
 ### INQUIRY and VPD
 
-- TGT-157: Standard INQUIRY and VPD responses for AS/400 fixed disks are not
-  zero-padded (TGT-98).
+- TGT-157: Standard INQUIRY and VPD responses for AS/400 fixed disks end at
+  min(allocation length, data length), as for every device type (TGT-98).
 - TGT-158: Custom INQUIRY data (all device types): `[SCSIn]
   spd = <hex bytes>` (space- or comma-separated, up to 192 bytes) replaces
   the standard INQUIRY response; `[SCSIn] vpdXX = <hex bytes>` (XX = page
