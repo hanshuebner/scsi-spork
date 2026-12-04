@@ -976,27 +976,64 @@ absent is left out of the snapshot.
 | Region | Range |
 |---|---|
 | Bootloader | 0 – 128 KiB |
-| Main firmware | up to 1,273,856 bytes from offset 0 on Pico / Pico 2 builds; up to 4 MiB on Ultra builds |
-| ROM drive (DSK-) | from the end of the main firmware region to the start of the board configuration region |
+| Main firmware | from offset 0: 1,664 KiB on RP2040 builds, 3 MiB on RP2350 builds (Pico, Pico W, Pico 2, Pico 2 W); up to 4 MiB on Ultra builds |
+| ROM drive (DSK-44) | from the end of the main firmware region to the start of the board configuration region |
 | Board configuration (BCF-1) | the last 8 KiB (two 4 KiB sectors) of the flash chip |
 
   The flash size comes from the JEDEC ID and is assumed 2 MiB if that
   can't be read.
+
+  The main firmware region has a fixed size per build, and the link of
+  the firmware fails when the image outgrows it, so a firmware update
+  leaves the ROM drive in place. On a 2 MiB flash (Pico, Pico W) the ROM
+  drive region holds 376 KiB, on the 4 MiB flash of a Pico 2 1,016 KiB
+  (OQ-PLT-16).
 
 - **PLT-121** ROM drive storage format:
   - A 4 KiB header page followed by the image data.
   - The header starts with the 8-byte magic `ROMDRIVE`, then:
     - SCSI ID (int32, valid 0 to N−1 of the board; another value makes
     the ROM drive use ID from `ROMDriveSCSIID` or, without it, fail to
-    activate with a log line);
+    activate with a log line); −1 when the drive was programmed without
+    an ID;
     - image size in bytes (uint32);
     - block size (uint32);
     - device type (uint32, CFG-030 numbering);
-    - 128 reserved bytes.
-  - All values are little-endian.
+    - 128 reserved bytes, zero.
+  - All values are little-endian. The rest of the header page stays
+    erased (FFh).
   - Maximum image size is region size minus 4 KiB.
+  - A header is valid when the magic matches, the image size lies from
+    1 byte to the maximum, the block size lies in the supported range
+    (OQ-DSK-1) and the device type is one served by the direct-access
+    personality (fixed, removable, floppy, magneto-optical, Zip). An
+    invalid header leaves the ROM drive empty; an erased header page is
+    an empty ROM drive without a log line, any other invalid header is
+    logged once at start-up.
   - After programming, the source file shall be renamed to
-    `<name>_loaded`.
+    `<name>_loaded` in compatible card mode (SCF-63, OQ-CFG-7).
+- **PLT-122** ROM drive programming (DSK-44):
+  - Programming checks the image size against the maximum of PLT-121
+    before it touches the flash, and refuses a larger file with a log
+    line naming both sizes.
+  - It runs in steps of one 4 KiB sector, each while the bus is free
+    between SCSI commands (PLT-161): read the sector's data from the
+    file, compare it with the flash, and only where they differ erase
+    the sector, program it and read it back. The last sector is padded
+    with FFh.
+  - Before the first sector changes, the header page is erased, so an
+    interrupted programming leaves an empty ROM drive; the header is
+    programmed after the last data sector. A file whose data and header
+    equal the drive's content writes nothing.
+  - While it runs, the ROM drive is not presented. The log names the
+    file, its size, ID, device type and block size at the start, the
+    progress every 64 KiB, and the outcome; a read, erase or verify
+    failure ends the programming with a log line and an empty ROM
+    drive.
+  - Afterwards the targets are set up again (CFG-060), which activates
+    the ROM drive (DSK-45).
+  - Card file operations of the web interface (WEB-167) wait while it
+    runs.
 
 ## 12. Watchdog and crash handling (PLT-WDG)
 
@@ -1117,7 +1154,8 @@ absent is left out of the snapshot.
   for a selection after each piece of work it does on its own or for the
   web interface and the console: a slot check, a log write, a board
   configuration save or export, a web job, a line command with the reload
-  of the targets it causes, read-ahead. No piece takes longer than 100 ms
+  of the targets it causes, read-ahead, a sector of ROM drive
+  programming (PLT-122). No piece takes longer than 100 ms
   on a card whose directories hold a few hundred entries, so a selection
   waits well inside the initiator's 250 ms selection timeout. The work
   scales with the card's contents, not with the number of SCSI IDs:

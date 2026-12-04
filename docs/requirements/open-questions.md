@@ -200,7 +200,9 @@ Questions raised while implementing, with the source that resolved them.
   does not set from `[device.<id>]`, its image source excepted (SCF-70).
 - OQ-CFG-7 (configuration-files SCF-63, CFG-077): resolved: in native mode the ROM drive is programmed by
   an explicit, confirmed action on a chosen file, in the web interface
-  and on the console (SCF-63); programming flash is a one-off act.
+  and on the console (SCF-63); programming flash is a one-off act. The
+  file keeps its name: the rename of DSK-44 stops a name from programming
+  again at the next load, and in native mode names program nothing.
 - OQ-CFG-8 (configuration-files SCF-63, CFG-071, CFG-122): resolved: `[device.sca]` configures the SCA drive and
   takes the ID the SCA connector gives, so the drive keeps working in
   any backplane slot (SCF-63).
@@ -578,6 +580,20 @@ Questions raised while implementing, with the source that resolved them.
   571,736 before, which leaves 29,156 bytes of the 1,273,856-byte main
   firmware region. One image it is; the margin is small, so further
   RP2040 features count against it.
+
+- OQ-PLT-16 (platform PLT-120, PLT-121, PLT-122, DSK-44): where the ROM
+  drive region starts. PLT-120 gave the main firmware 1,273,856 bytes;
+  the RP2040 image now takes about 1,525 KiB (the WiFi driver and its
+  firmware, the page, conversions), the RP2350 image about 2,480 KiB
+  (its code is loaded 1 MiB into the flash). A region that starts at the
+  end of the running image would move with every update, and an update
+  that grows would overwrite the drive's data under a valid header.
+  Resolved: the main firmware region has a fixed size per chip, which
+  the link enforces: 1,664 KiB on the RP2040 (376 KiB of ROM drive on a
+  2 MiB flash, 139 KiB of growth for the firmware), 3 MiB on the RP2350
+  (1,016 KiB on the 4 MiB flash of a Pico 2). The header carries no
+  checksum: programming writes it last (PLT-122), and the fixed region
+  keeps firmware updates out of the data.
 
 ## Product decisions
 

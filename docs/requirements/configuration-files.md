@@ -846,7 +846,9 @@ writes it.
   drive by an explicit action: "Program into ROM drive" on the file in
   the Images sub-tab (WEB-164) and the console command `:rom <path>`,
   both confirmed; the name of a `.rom` file alone programs nothing
-  (OQ-CFG-7). The table `[device.sca]` configures the SCA drive of the
+  and the file keeps its name (OQ-CFG-7). The header (PLT-121) takes the
+  ID, type and block size of the device table that names `image =
+  "ROM:"`, else ID −1, a fixed disk and 512-byte blocks. The table `[device.sca]` configures the SCA drive of the
   Ultra Wide SCA model: it takes the ID the SCA connector gives (CFG-122)
   and holds the device keys of a device table; the compatible-to-native
   conversion writes `SCA_HD.hda` there (OQ-CFG-8). With no device
@@ -1056,8 +1058,11 @@ writes it.
     cancels. The console prints each rename as it is done and the
     outcome.
   - `:rom <path>` names the file, its size and the ROM drive's current
-    content, and waits for `y` to program the file into the ROM drive
-    (SCF-63, CFG-077).
+    content and capacity, and waits for `y` to program the file into the
+    ROM drive (SCF-63, CFG-077, PLT-122); the console prints the start
+    and the outcome. In compatible mode the header takes the ID, type
+    and block size from the file's name (CFG-073, CFG-075), ID −1 when
+    the name has none, and the file is renamed as DSK-44 says.
 - SCF-91: Working memory. A conversion runs on every board, whatever
   holds the region of BCF-48, within a fixed budget:
   - the plan, each step of the run, the completion and each page of the

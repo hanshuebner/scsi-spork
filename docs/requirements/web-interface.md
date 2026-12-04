@@ -413,6 +413,9 @@ Hence:
   - RAM disk and Passthrough: on with ID and size, or off; "set by
     the card configuration" when the card overrides the board's value
     (BCF-34);
+  - ROM drive (PLT-121): "empty", or its size, device type, block size
+    and stored ID, with the region's capacity; while it is programmed,
+    the file and the progress (PLT-122);
   - Board settings: stored or factory defaults, the problems of the load
     (BCF-91) linking to the Board tab, and a link to the Board tab
     (`#board`).
@@ -442,6 +445,8 @@ Hence:
     found)";
   - `RAW:` range: "SD card sectors A to B";
   - RAM disk (BCF-40): "RAM disk, contents lost at power-off";
+  - ROM drive (DSK-45): "ROM drive in the board's flash" with the
+    "read-only" tag;
   - image list or image directory: the current file and "2 of 3";
   - removable device without medium: "No medium (ejected)";
   - a read-only image file: a "read-only" tag.
@@ -1071,9 +1076,12 @@ Hence:
   renames the file by the name rule of SCF-88 as WEB-171 does, with what
   the new name implies shown (WEB-162). The ID sub-tab assigns through
   the picker (WEB-161, WEB-104a, WEB-104b). In native mode a `.rom` file
-  has the action "Program into ROM drive", which shows the file's size
-  and the drive's current content and programs it after confirmation
-  (SCF-63, CFG-077).
+  has the action "Program into ROM drive", which shows the file's size,
+  the drive's current content and capacity, and programs it after
+  confirmation (SCF-63, CFG-077); a file larger than the capacity is
+  refused with both sizes. The request answers once the programming has
+  started; the Status tab shows its progress (WEB-80) and the log its
+  lines (PLT-122).
 - WEB-167: Transfers and file operations run on core 0 between SCSI
   commands: the data moves through the mailbox (WEB-56) in pieces of at
   most 5 ms of card time (WEB-163), each piece while the bus is free and

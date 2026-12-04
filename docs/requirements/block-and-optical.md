@@ -108,17 +108,28 @@ block devices.
 
 - DSK-44: On boards with a ROM drive, an image file with extension `.rom`
   and a valid prefix (CFG-077) shall be programmed into the ROM drive region
-  of the flash (PLT-120, format PLT-121) with its ID, block size and type,
-  then renamed to `<name>_loaded`. An image larger than the region minus
-  its 4 KiB header page shall be refused with a log line.
+  of the flash (PLT-120, format PLT-121, procedure PLT-122) with its ID,
+  block size and type, then renamed to `<name>_loaded`. An image larger
+  than the region minus its 4 KiB header page shall be refused with a log
+  line. In native card mode the console command `:rom` and the web
+  action "Program into ROM drive" program a chosen file (SCF-63).
 - DSK-45: After the SD scan, a programmed ROM drive shall be activated as a
   read-only image unless `[SCSI] DisableROMDrive=1`, or its ID is already in
   use. `[SCSI] ROMDriveSCSIID` shall override the stored ID. Both the stored
   ID and `ROMDriveSCSIID` are valid only within the board's ID range (0–7,
   or 0–15 on wide boards); an out-of-range `ROMDriveSCSIID` is ignored with
   a log message, and a ROM drive with no valid ID from either source is not
-  activated (log message).
-- DSK-46: The ROM drive shall be available without an SD card inserted.
+  activated (log message). In native card mode the ROM drive is presented
+  at the ID whose device table names `image = "ROM:"`, with that table's
+  type and block size (SCF-60, SCF-61); the stored ID applies only without
+  a card.
+- DSK-45a: The ROM drive answers as a read-only medium: commands that
+  write fail with `07/2700` (DATA PROTECT, WRITE PROTECTED, SCSI-2 8.3.3
+  WP bit) and MODE SENSE reports WP (DSK-88). Its INQUIRY identity is the
+  default of its device type (CFG-050) with the card configuration's keys
+  for its ID (CFG-010, CFG-013).
+- DSK-46: The ROM drive shall be available without an SD card inserted,
+  and it stays on the bus when the card is removed (PLT-055, PLT-058).
 
 ### 2.3 Mac image checks
 
