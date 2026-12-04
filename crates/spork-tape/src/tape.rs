@@ -1566,6 +1566,11 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
         }
     }
 
+    /// The transfer buffer (TGT-107).
+    fn data_buffer(&mut self) -> Option<&mut [u8]> {
+        Some(self.buf.bytes())
+    }
+
     /// TAP-14, TGT-133, TGT-134; no geometry, since pages 03h and 04h are
     /// reserved for tapes (TAP-17).
     fn mode_parameters(&self) -> Option<ModeParameters> {

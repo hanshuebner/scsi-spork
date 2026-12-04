@@ -173,6 +173,14 @@ pub trait LogicalUnit {
         None
     }
 
+    /// The data buffer of READ BUFFER and WRITE BUFFER (TGT-107): the
+    /// transfer buffer the unit moves its data through. A unit that keeps
+    /// data in it between commands drops that data here. `None` leaves
+    /// both commands to the unsupported-command rule.
+    fn data_buffer(&mut self) -> Option<&mut [u8]> {
+        None
+    }
+
     /// Applies a validated MODE SELECT parameter list (TGT-139): a new
     /// block size, tape buffered mode and density, device pages.
     fn apply_mode_select(&mut self, _select: &ModeSelect<'_>) {}

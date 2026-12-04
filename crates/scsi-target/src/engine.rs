@@ -1,9 +1,9 @@
 //! Selection handling, messages and generic command dispatch.
 
 use scsi_core::cdb::standard_length;
-use scsi_core::inquiry::UNSUPPORTED_LUN;
+use scsi_core::inquiry::{UNSUPPORTED_LUN, device_type};
 use scsi_core::message::{self, Length, Message, code};
-use scsi_core::sense::asc;
+use scsi_core::sense::{OMTI_TAPE_LEN, asc};
 use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 
 use crate::diag::{self, TRANSLATE_LEN};
@@ -63,6 +63,12 @@ pub struct CoreQuirks {
     pub mode_saved_current: bool,
     /// QRK-801: a first CDB byte 1Fh is the ICD prefix.
     pub icd_prefix: bool,
+    /// QRK-103 `xebec-sense`: REQUEST SENSE in the Xebec S1420 layout
+    /// (TGT-84).
+    pub xebec_sense: bool,
+    /// QRK-102 `omti-sense`: REQUEST SENSE in the OMTI 5000 layout
+    /// (TGT-85).
+    pub omti_sense: bool,
 }
 
 /// How a MESSAGE OUT phase ended.
@@ -174,6 +180,11 @@ pub struct Target<L> {
     /// AS/400 quirk: queue tag messages are accepted and the tag discarded
     /// (TGT-55), and reset unit attentions are `29/01` (TGT-155).
     as400: bool,
+    /// SASI target mode (SAS-1): SCSI-1 host mode and non-extended sense.
+    sasi: bool,
+    /// Per initiator slot, the failing command of the current sense data
+    /// for the 4-byte sense layouts (TGT-84a), packed by [`failure`].
+    failure: [u32; SLOTS],
     quirks: CoreQuirks,
 }
 
@@ -196,6 +207,8 @@ impl<L: LogicalUnit> Target<L> {
             mode: HostMode::Scsi1,
             vms: false,
             as400: false,
+            sasi: false,
+            failure: [0; SLOTS],
             quirks: CoreQuirks::default(),
         }
     }
@@ -234,6 +247,12 @@ impl<L: LogicalUnit> Target<L> {
     /// Turns the VMS quirk on or off (TGT-99, TGT-123).
     pub fn set_vms_quirk(&mut self, on: bool) {
         self.vms = on;
+    }
+
+    /// Turns SASI target mode on or off (SAS-1, SAS-1a); configuration
+    /// alone selects it.
+    pub fn set_sasi(&mut self, on: bool) {
+        self.sasi = on;
     }
 
     /// Turns the AS/400 quirk on or off (TGT-55, TGT-155).
@@ -337,7 +356,7 @@ impl<L: LogicalUnit> Target<L> {
         if slot != UNIDENTIFIED {
             self.activity.initiators |= 1 << slot;
         }
-        self.mode = if sel.atn && self.config.scsi2 {
+        self.mode = if sel.atn && self.config.scsi2 && !self.sasi {
             HostMode::Scsi2
         } else {
             HostMode::Scsi1
@@ -398,25 +417,23 @@ impl<L: LogicalUnit> Target<L> {
             let status = match result {
                 Ok(()) if linked => Status::Intermediate,
                 Ok(()) => Status::Good,
-                Err(CommandError::Check(s)) => {
-                    self.sense[slot] = Some(s);
-                    Status::CheckCondition
-                }
+                Err(CommandError::Check(s)) => self.check(slot, s, &cdb),
                 // `dispatch` resolves Unsupported; kept total for the type.
-                Err(CommandError::Unsupported) => {
-                    self.sense[slot] = Some(Sense::new(
+                Err(CommandError::Unsupported) => self.check(
+                    slot,
+                    Sense::new(
                         SenseKey::IllegalRequest,
                         asc::INVALID_COMMAND_OPERATION_CODE,
-                    ));
-                    Status::CheckCondition
-                }
+                    ),
+                    &cdb,
+                ),
                 Err(CommandError::Status(s)) => s,
                 // TGT-147: a DATA OUT parity error ends the command.
-                Err(CommandError::Bus(BusError::Parity)) => {
-                    self.sense[slot] =
-                        Some(Sense::new(SenseKey::AbortedCommand, asc::SCSI_PARITY_ERROR));
-                    Status::CheckCondition
-                }
+                Err(CommandError::Bus(BusError::Parity)) => self.check(
+                    slot,
+                    Sense::new(SenseKey::AbortedCommand, asc::SCSI_PARITY_ERROR),
+                    &cdb,
+                ),
                 Err(CommandError::Bus(e)) => {
                     warning!(
                         "ID {}: CDB {=[u8]:02x} ended with bus error {}",
@@ -458,6 +475,21 @@ impl<L: LogicalUnit> Target<L> {
                 return Ok(());
             }
         }
+    }
+
+    /// Keeps `sense` and the failing command's LUN bits and address
+    /// (TGT-84a) for the next REQUEST SENSE of `slot`.
+    fn check(&mut self, slot: usize, sense: Sense, cdb: &Cdb<'_>) -> Status {
+        self.sense[slot] = Some(sense);
+        let address = if self.unit.inquiry().device_type == device_type::SEQUENTIAL_ACCESS {
+            None
+        } else {
+            sense
+                .information
+                .or_else(|| cdb.block_address().map(|a| a as u32))
+        };
+        self.failure[slot] = failure(cdb.field(1, 1) as u8, address);
+        Status::CheckCondition
     }
 
     /// Sends a message in MESSAGE IN and keeps it for a retransmission
@@ -691,6 +723,15 @@ impl<L: LogicalUnit> Target<L> {
             opcode::SEND_DIAGNOSTIC => return self.send_diagnostic(phy, slot, cdb).await,
             opcode::RECEIVE_DIAGNOSTIC_RESULTS => {
                 return self.receive_diagnostic(phy, slot, cdb).await;
+            }
+            opcode::READ_BUFFER | opcode::WRITE_BUFFER => {
+                if let Some(buf) = self.unit.data_buffer() {
+                    return if op == opcode::READ_BUFFER {
+                        read_buffer(phy, buf, cdb).await
+                    } else {
+                        write_buffer(phy, buf, cdb).await
+                    };
+                }
             }
             _ => {}
         }
@@ -1003,7 +1044,35 @@ impl<L: LogicalUnit> Target<L> {
                 Sense::FIXED_LEN
             }
         };
-        let n = alloc.min(len);
+        // The 4-byte layouts describe the command that failed last
+        // (TGT-84a); NO SENSE describes none.
+        let (cdb1, address) = if lun != 0 {
+            (cdb.field(1, 1) as u8, None)
+        } else if sense == Sense::NO_SENSE {
+            (0, None)
+        } else {
+            unpack_failure(self.failure[slot])
+        };
+        let n = if self.quirks.xebec_sense {
+            // TGT-84: exactly 4 bytes.
+            data[..4].copy_from_slice(&sense.to_xebec(cdb1, address));
+            4
+        } else if self.quirks.omti_sense {
+            // TGT-85: 4 to 12 bytes on a tape, 4 on other devices.
+            let tape = self.unit.inquiry().device_type == device_type::SEQUENTIAL_ACCESS;
+            data[..OMTI_TAPE_LEN].copy_from_slice(&sense.to_omti(cdb1, address, tape));
+            if tape {
+                alloc.clamp(4, OMTI_TAPE_LEN)
+            } else {
+                4
+            }
+        } else if self.sasi {
+            // SAS-1: the 4-byte non-extended sense.
+            data[..4].copy_from_slice(&sense.to_sasi(cdb1, address));
+            4
+        } else {
+            alloc.min(len)
+        };
         if n > 0 {
             phy.send(Phase::DataIn, &data[..n]).await?;
         }
@@ -1013,6 +1082,97 @@ impl<L: LogicalUnit> Target<L> {
 
 fn illegal(a: Asc) -> CommandError {
     Sense::new(SenseKey::IllegalRequest, a).into()
+}
+
+/// Packs the LUN bits (`cdb1`, CDB byte 1) and the address of a failing
+/// command (TGT-84a): bits 0-20 the address, bit 23 address valid, bits
+/// 24-31 `cdb1`.
+fn failure(cdb1: u8, address: Option<u32>) -> u32 {
+    u32::from(cdb1) << 24 | address.map_or(0, |a| a & 0x1F_FFFF | 1 << 23)
+}
+
+/// The LUN bits and the address of a [`failure`].
+fn unpack_failure(f: u32) -> (u8, Option<u32>) {
+    ((f >> 24) as u8, (f & 1 << 23 != 0).then_some(f & 0x1F_FFFF))
+}
+
+/// READ BUFFER (TGT-107, TGT-108, TGT-110) on the unit's data buffer.
+async fn read_buffer<P: TargetPhy>(
+    phy: &mut P,
+    buf: &[u8],
+    cdb: &Cdb<'_>,
+) -> Result<(), CommandError> {
+    let mode = cdb.field(1, 1) as u8 & 0x07;
+    let id = cdb.field(2, 1);
+    let offset = cdb.field(3, 3) as usize;
+    let alloc = cdb.field(6, 3) as usize;
+    let size = buf.len();
+    let capacity = (size as u32).to_be_bytes();
+    let header = [0, capacity[1], capacity[2], capacity[3]];
+    match mode {
+        0b000 => {
+            let n = alloc.min(4);
+            if n > 0 {
+                phy.send(Phase::DataIn, &header[..n]).await?;
+            }
+            let data = alloc.saturating_sub(4).min(size);
+            if data > 0 {
+                phy.send(Phase::DataIn, &buf[..data]).await?;
+            }
+        }
+        0b010 if id == 0 && offset <= size => {
+            let n = alloc.min(size - offset);
+            if n > 0 {
+                phy.send(Phase::DataIn, &buf[offset..offset + n]).await?;
+            }
+        }
+        0b011 => {
+            // Buffer ID 0 is the one buffer, offset boundary 0 (any byte);
+            // other IDs have none and report zeros (SCSI-2 8.2.12.4).
+            let descriptor = if id == 0 { header } else { [0; 4] };
+            let n = alloc.min(4);
+            if n > 0 {
+                phy.send(Phase::DataIn, &descriptor[..n]).await?;
+            }
+        }
+        _ => return Err(illegal(asc::INVALID_FIELD_IN_CDB)),
+    }
+    Ok(())
+}
+
+/// WRITE BUFFER (TGT-107, TGT-109, TGT-110) into the unit's data buffer.
+async fn write_buffer<P: TargetPhy>(
+    phy: &mut P,
+    buf: &mut [u8],
+    cdb: &Cdb<'_>,
+) -> Result<(), CommandError> {
+    let mode = cdb.field(1, 1) as u8 & 0x07;
+    let id = cdb.field(2, 1);
+    let offset = cdb.field(3, 3) as usize;
+    let len = cdb.field(6, 3) as usize;
+    let size = buf.len();
+    match mode {
+        // The 4-byte header is received and dropped; the rest is stored
+        // from offset 0 (SCSI-2 8.2.17.1).
+        0b000 if len <= size + 4 => {
+            let mut header = [0u8; 4];
+            let h = len.min(4);
+            if h > 0 {
+                phy.receive(Phase::DataOut, &mut header[..h]).await?;
+            }
+            if len > 4 {
+                phy.receive(Phase::DataOut, &mut buf[..len - 4]).await?;
+            }
+        }
+        0b010 if id == 0 && offset.checked_add(len).is_some_and(|end| end <= size) => {
+            if len > 0 {
+                phy.receive(Phase::DataOut, &mut buf[offset..offset + len])
+                    .await?;
+            }
+        }
+        _ => return Err(illegal(asc::INVALID_FIELD_IN_CDB)),
+    }
+    Ok(())
 }
 
 /// The Atari ICD extended-command prefix (TGT-63).

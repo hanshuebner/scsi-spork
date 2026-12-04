@@ -202,4 +202,8 @@ impl LogicalUnit for Unit {
     fn apply_mode_select(&mut self, select: &ModeSelect<'_>) {
         each!(self, u => u.apply_mode_select(select), tapes::apply_mode_select(u, select))
     }
+
+    fn data_buffer(&mut self) -> Option<&mut [u8]> {
+        each!(self, u => u.data_buffer(), u.data_buffer())
+    }
 }

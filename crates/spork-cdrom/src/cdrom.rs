@@ -1851,6 +1851,11 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
         self.prevent = 0;
     }
 
+    /// The transfer buffer (TGT-107).
+    fn data_buffer(&mut self) -> Option<&mut [u8]> {
+        Some(self.buf.bytes())
+    }
+
     /// CDR-68, TGT-133.
     fn mode_parameters(&self) -> Option<ModeParameters> {
         let apple = self.apple();

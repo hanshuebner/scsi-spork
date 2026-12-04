@@ -586,3 +586,53 @@ fn tap_11_tap_98_unload_then_next_volume_raises_unit_attention() {
     assert_eq!((s.byte2, s.asc), (0x06, 0x28));
     assert_eq!(good(&mut t, &read6(true, false, 1)), blocks(&[2]));
 }
+
+#[test]
+fn tap_22_tgt_85_qrk_102_omti_sense_on_a_tape() {
+    let (mut t, _) = raw(&blocks(&[1]));
+    t.set_quirks(scsi_target::CoreQuirks {
+        omti_sense: true,
+        ..Default::default()
+    });
+    // A filemark: tape exception, tape sense byte 0 = exception and file
+    // mark; no address on a tape.
+    assert_eq!(run(&mut t, &read6(true, false, 2)).status(), [0x02]);
+    let mut fm = vec![0u8; 12];
+    fm[0] = 0x10;
+    fm[4] = 0x81;
+    assert_eq!(sense_bytes(&mut t), fm);
+    // End of data: BLANK CHECK, tape sense byte 7 = exception and end of
+    // data; the allocation length 2 still gets 4 bytes.
+    assert_eq!(run(&mut t, &read6(true, false, 1)).status(), [0x02]);
+    assert_eq!(
+        run(&mut t, &[0x03, 0, 0, 0, 2, 0]).data_in(),
+        [0x10, 0, 0, 0]
+    );
+    assert_eq!(run(&mut t, &read6(true, false, 1)).status(), [0x02]);
+    let mut blank = vec![0u8; 12];
+    blank[0] = 0x10;
+    blank[11] = 0x88;
+    assert_eq!(sense_bytes(&mut t), blank);
+    // Standard: fixed-format sense.
+    let (mut t, _) = raw(&blocks(&[1]));
+    assert_eq!(run(&mut t, &read6(true, false, 2)).status(), [0x02]);
+    assert_eq!(sense_bytes(&mut t).len(), 18);
+}
+
+#[test]
+fn tgt_107_read_buffer_on_the_tape_buffer() {
+    let (mut t, _) = raw(&blocks(&[1]));
+    let ini = run(&mut t, &[0x3C, 0x03, 0, 0, 0, 0, 0, 0, 4, 0]);
+    assert_eq!(ini.status(), [0x00]);
+    let d = ini.data_in();
+    let size = u32::from_be_bytes([0, d[1], d[2], d[3]]) as usize;
+    assert!(size >= 4096);
+    let ini = run_out(
+        &mut t,
+        &[0x3B, 0x02, 0, 0, 0, 0x10, 0, 0, 2, 0],
+        &[0xAB, 0xCD],
+    );
+    assert_eq!(ini.status(), [0x00]);
+    let ini = run(&mut t, &[0x3C, 0x02, 0, 0, 0, 0x10, 0, 0, 2, 0]);
+    assert_eq!(ini.data_in(), [0xAB, 0xCD]);
+}

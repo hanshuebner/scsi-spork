@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use scsi_core::message;
 use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select, select_from};
-use scsi_target::{BusDelays, LogicalUnit, Phase, Target, TargetConfig};
+use scsi_target::{BusDelays, CoreQuirks, LogicalUnit, Phase, Target, TargetConfig};
 use spork_config::DeviceType;
 use spork_config::identity::Identity;
 use spork_config::settings::Quirks;
@@ -1604,4 +1604,273 @@ fn tgt_172_disk_mode_sense_data_round_trips_through_mode_select() {
             assert_eq!(after, before);
         }
     }
+}
+
+// WRITE SAME (TGT-167).
+
+fn write_same(flags: u8, lba: u32, blocks: u16) -> [u8; 10] {
+    let mut c = write10(lba, blocks);
+    c[0] = 0x41;
+    c[1] = flags;
+    c
+}
+
+#[test]
+fn tgt_167_write_same_repeats_one_block() {
+    let mut t = fixed();
+    let block: Vec<u8> = (0..512).map(|i| (i % 7) as u8 + 1).collect();
+    let ini = select(&mut t, cmd(&write_same(0, 3, 4)).data(&block));
+    assert_eq!(ini.status(), GOOD);
+    assert!(ini.to_target.is_empty());
+    let img = image(&t);
+    assert_eq!(&img[..3 * 512], &expected(0, 3 * 512)[..]);
+    for b in 3..7 {
+        assert_eq!(&img[b * 512..(b + 1) * 512], &block[..], "block {b}");
+    }
+    assert_eq!(&img[7 * 512..], &expected(7 * 512, (BLOCKS - 7) * 512)[..]);
+}
+
+#[test]
+fn tgt_167_write_same_count_zero_runs_to_the_end_with_lbdata() {
+    // A buffer of two blocks: the range is written in several pieces.
+    let mut t = target_with::<1024>(config(DeviceType::Fixed), Mem::new(BLOCKS * 512), false);
+    let block = vec![0xA5u8; 512];
+    let ini = select(&mut t, cmd(&write_same(0x02, 59, 0)).data(&block));
+    assert_eq!(ini.status(), GOOD);
+    let img = image(&t);
+    assert_eq!(&img[..59 * 512], &expected(0, 59 * 512)[..]);
+    for b in 59..BLOCKS {
+        let at = b * 512;
+        assert_eq!(&img[at..at + 4], &(b as u32).to_be_bytes(), "block {b}");
+        assert!(img[at + 4..at + 512].iter().all(|&x| x == 0xA5));
+    }
+}
+
+#[test]
+fn tgt_167_write_same_rejects_pbdata_reladr_ranges_and_protected_images() {
+    let mut t = fixed();
+    for flags in [0x04, 0x06, 0x01] {
+        let ini = select(&mut t, cmd(&write_same(flags, 0, 1)));
+        assert_eq!(ini.status(), CHECK, "flags {flags:02x}");
+        assert!(ini.to_target.is_empty());
+        assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00, None));
+    }
+    for (lba, blocks) in [(BLOCKS as u32 - 1, 2), (BLOCKS as u32, 0)] {
+        let ini = select(&mut t, cmd(&write_same(0, lba, blocks)));
+        assert_eq!(ini.status(), CHECK);
+        assert!(ini.to_target.is_empty());
+        assert_eq!(sense_of(&mut t).0, 0x05);
+    }
+    let mut m = Mem::new(BLOCKS * 512);
+    m.read_only = true;
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&write_same(0, 0, 1)));
+    assert_eq!(ini.status(), CHECK);
+    assert!(ini.to_target.is_empty());
+    assert_eq!(sense_of(&mut t), (0x07, 0x27, 0x00, None));
+}
+
+#[test]
+fn tgt_167_write_same_failure_reports_the_block() {
+    let mut m = Mem::new(BLOCKS * 512);
+    m.fail_at = Some((5 * 512, StoreError::Write));
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&write_same(0, 0, 8)).data(&[0; 512]));
+    assert_eq!(ini.status(), CHECK);
+    assert_eq!(sense_of(&mut t), (0x03, 0x0C, 0x02, Some(0)));
+}
+
+// READ BUFFER and WRITE BUFFER on the transfer buffer (TGT-107 to TGT-110).
+
+fn buffer_cdb(op: u8, mode: u8, id: u8, offset: u32, len: u32) -> [u8; 10] {
+    let o = offset.to_be_bytes();
+    let l = len.to_be_bytes();
+    [op, mode, id, o[1], o[2], o[3], l[1], l[2], l[3], 0]
+}
+
+#[test]
+fn tgt_108_tgt_109_buffer_round_trips_and_descriptor() {
+    let mut t = target_with::<1024>(config(DeviceType::Fixed), Mem::new(BLOCKS * 512), false);
+    // Descriptor: offset boundary 0, capacity 1024; other IDs have none.
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3C, 3, 0, 0, 255)));
+    assert_eq!(ini.data_in(), [0x00, 0x00, 0x04, 0x00]);
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3C, 3, 1, 0, 4)));
+    assert_eq!((ini.status(), ini.data_in()), (GOOD.to_vec(), vec![0; 4]));
+    // Mode 0: the header is dropped, the rest stored from offset 0.
+    let data: Vec<u8> = (1..=14).collect();
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3B, 0, 0, 0, 14)).data(&data));
+    assert_eq!(ini.status(), GOOD);
+    assert!(ini.to_target.is_empty());
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3C, 0, 0, 0, 14)));
+    assert_eq!(&ini.data_in()[..4], &[0x00, 0x00, 0x04, 0x00]);
+    assert_eq!(&ini.data_in()[4..], &data[4..]);
+    // Mode 0 returns at most header and buffer.
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3C, 0, 0, 0, 5000)));
+    assert_eq!(ini.data_in().len(), 1028);
+    // Mode 2 at an offset.
+    let ini = select(
+        &mut t,
+        cmd(&buffer_cdb(0x3B, 2, 0, 1000, 3)).data(&[7, 8, 9]),
+    );
+    assert_eq!(ini.status(), GOOD);
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3C, 2, 0, 999, 100)));
+    assert_eq!(ini.data_in().len(), 25);
+    assert_eq!(&ini.data_in()[1..4], &[7, 8, 9]);
+    // The mode is CDB byte 1 bits 2-0.
+    let ini = select(&mut t, cmd(&buffer_cdb(0x3C, 0x18 | 3, 0, 0, 4)));
+    assert_eq!(ini.data_in(), [0x00, 0x00, 0x04, 0x00]);
+}
+
+#[test]
+fn tgt_108_tgt_109_buffer_errors() {
+    let mut t = target_with::<1024>(config(DeviceType::Fixed), Mem::new(BLOCKS * 512), false);
+    for c in [
+        buffer_cdb(0x3C, 1, 0, 0, 4),
+        buffer_cdb(0x3C, 2, 1, 0, 4),
+        buffer_cdb(0x3C, 2, 0, 1025, 4),
+        buffer_cdb(0x3C, 4, 0, 0, 4),
+        buffer_cdb(0x3B, 0, 0, 0, 1029),
+        buffer_cdb(0x3B, 2, 0, 1022, 3),
+        buffer_cdb(0x3B, 2, 1, 0, 1),
+        buffer_cdb(0x3B, 4, 0, 0, 1),
+    ] {
+        let ini = select(&mut t, cmd(&c));
+        assert_eq!(ini.status(), CHECK, "{c:02x?}");
+        assert!(ini.data_in().is_empty());
+        assert_eq!(sense_of(&mut t), (0x05, 0x24, 0x00, None), "{c:02x?}");
+    }
+}
+
+// Sense formats of the Xebec and OMTI quirks and of SASI targets (TGT-84,
+// TGT-84a, TGT-85, SAS-1).
+
+fn with_core(quirks: CoreQuirks, read_only: bool) -> Target<TestDisk> {
+    let mut m = Mem::new(BLOCKS * 512);
+    m.read_only = read_only;
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    t.set_quirks(quirks);
+    t
+}
+
+/// READ(6) beyond the capacity with CDB byte 1 bits 6-5 set, WRITE(6) on
+/// a protected image, an unknown command and no error: the REQUEST SENSE
+/// data after each, with allocation length 18.
+fn sense_layouts(t: &mut Target<TestDisk>, host: fn(&[u8]) -> Initiator) -> Vec<Vec<u8>> {
+    let mut out = Vec::new();
+    for c in [
+        [0x08, 0x61, 0x00, 0x40, 1, 0],
+        [0x0A, 0x00, 0x00, 0x05, 1, 0],
+        [0x02, 0, 0, 0, 0, 0],
+        TUR,
+    ] {
+        select(t, host(&c));
+        out.push(select(t, host(&[0x03, 0, 0, 0, 18, 0])).data_in());
+    }
+    out
+}
+
+#[test]
+fn tgt_84_qrk_103_xebec_sense() {
+    // Standard: fixed-format sense of the allocation length.
+    let standard = sense_layouts(&mut with_core(CoreQuirks::default(), true), cmd);
+    assert!(
+        standard
+            .iter()
+            .all(|s| s.len() == 18 && s[0] & 0x7F == 0x70)
+    );
+    let xebec = CoreQuirks {
+        xebec_sense: true,
+        ..CoreQuirks::default()
+    };
+    let s = sense_layouts(&mut with_core(xebec, true), cmd);
+    assert_eq!(
+        s,
+        [
+            vec![0xA1, 0x61, 0x00, 0x40],
+            vec![0x93, 0x00, 0x00, 0x05],
+            vec![0x20, 0x00, 0x00, 0x00],
+            vec![0x00, 0x00, 0x00, 0x00],
+        ]
+    );
+}
+
+#[test]
+fn tgt_85_qrk_102_omti_sense() {
+    let omti = CoreQuirks {
+        omti_sense: true,
+        ..CoreQuirks::default()
+    };
+    let s = sense_layouts(&mut with_core(omti, true), cmd);
+    assert_eq!(
+        s,
+        [
+            vec![0xA1, 0x61, 0x00, 0x40],
+            vec![0x97, 0x00, 0x00, 0x05],
+            vec![0x20, 0x00, 0x00, 0x00],
+            vec![0x00, 0x00, 0x00, 0x00],
+        ]
+    );
+}
+
+#[test]
+fn tgt_84_xebec_codes_of_the_disk_errors() {
+    let xebec = CoreQuirks {
+        xebec_sense: true,
+        ..CoreQuirks::default()
+    };
+    let mut m = Mem::new(BLOCKS * 512);
+    m.fail_at = Some((8 * 512, StoreError::Read));
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    t.set_quirks(xebec);
+    select(&mut t, cmd(&read10(8, 4)));
+    // Medium error at the failing block.
+    let ini = select(&mut t, cmd(&[0x03, 0, 0, 0, 4, 0]));
+    assert_eq!(ini.data_in(), [0x91, 0x00, 0x00, 0x08]);
+    // Stopped unit: NOT READY 04/02, controller not initialized.
+    select(&mut t, cmd(&[0x1B, 0, 0, 0, 0, 0]));
+    select(&mut t, cmd(&read10(0, 1)));
+    let ini = select(&mut t, cmd(&[0x03, 0, 0, 0, 4, 0]));
+    assert_eq!(ini.data_in(), [0x8A, 0x00, 0x00, 0x00]);
+}
+
+fn sasi_host(cdb: &[u8]) -> Initiator {
+    Initiator::default().command(cdb)
+}
+
+#[test]
+fn sas_1_sasi_target_mode() {
+    let mut t = with_core(CoreQuirks::default(), true);
+    t.set_sasi(true);
+    let s = sense_layouts(&mut t, sasi_host);
+    assert_eq!(
+        s,
+        [
+            // LUN 3 (CDB byte 1 bits 7-5) is not supported; the READ has
+            // an address.
+            vec![0xA2, 0x61, 0x00, 0x40],
+            vec![0x93, 0x00, 0x00, 0x05],
+            vec![0x20, 0x00, 0x00, 0x00],
+            vec![0x00, 0x00, 0x00, 0x00],
+        ]
+    );
+    let ini = select(&mut t, sasi_host(&[0x08, 0x01, 0x00, 0x40, 1, 0]));
+    assert_eq!(ini.status(), CHECK);
+    // Status, then COMMAND COMPLETE.
+    assert_eq!(ini.sent(Phase::MessageIn), [vec![0x00]]);
+    let ini = select(&mut t, sasi_host(&[0x03, 0, 0, 0, 0, 0]));
+    assert_eq!(ini.data_in(), [0xA1, 0x01, 0x00, 0x40]);
+    // REQUEST SENSE to LUN 4 reports it in bits 7-5.
+    let ini = select(&mut t, sasi_host(&[0x03, 0x80, 0, 0, 4, 0]));
+    assert_eq!(ini.data_in(), [0x22, 0x80, 0x00, 0x00]);
+    // A host with ATN and IDENTIFY gets the SCSI-1 host mode.
+    let ini = select(&mut t, cmd(&[0x12, 0, 0, 0, 36, 0]));
+    assert_eq!(&ini.data_in()[2..4], &[0x01, 0x01]);
+}
+
+#[test]
+fn sas_1a_bus_behaviour_selects_no_sasi_mode() {
+    // A host without ATN is a SCSI-1 host with extended sense.
+    let mut t = with_core(CoreQuirks::default(), true);
+    let s = sense_layouts(&mut t, sasi_host);
+    assert!(s.iter().all(|s| s.len() == 18 && s[0] & 0x7F == 0x70));
 }

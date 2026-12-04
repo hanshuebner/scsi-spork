@@ -144,15 +144,20 @@ lands.
      eject and reinsert with medium-change unit attention, mode pages 05h
      and 2Fh, INQUIRY data, Zip, OMTI and Xebec vendor commands (DSK-1 to
      DSK-11, DSK-48 to DSK-98), read-ahead after a READ into the transfer
-     buffer (DSK-99). Geometry, VHD footer validation and the Mac image
-     check are functions over bytes.
+     buffer (DSK-99), WRITE SAME with LBdata (TGT-167). Geometry, VHD
+     footer validation and the Mac image check are functions over bytes.
+     The engine serves READ BUFFER and WRITE BUFFER on the transfer buffer
+     of the unit (TGT-107 to TGT-110), REQUEST SENSE in the Xebec S1420
+     and OMTI 5000 layouts with the address of the failing command
+     (TGT-84, TGT-84a, TGT-85, TAP-22), and SASI target mode, which the
+     `X68000-SASI` preset selects: SCSI-1 host mode, COMMAND COMPLETE
+     after every status, the 4-byte non-extended sense (SAS-1, SAS-1a,
+     SAS-6).
    - Open: an `ImageStore` on the SD card (raw, VHD, `RAW:` ranges) and
      the firmware wiring of the disk (eject buttons, LED blink, next image
-     on eject, log lines for the `Events`); READ
-     BUFFER/WRITE BUFFER (TGT-107 to TGT-110, with the firmware's shared
-     data buffer); WRITE SAME with LBdata and PBdata (TGT-167); the
-     AS/400, EWSD, Xebec and OMTI target-core quirks with the sense codes
-     of the Xebec and OMTI manuals (TGT-84, TGT-85, TGT-117 to TGT-127);
+     on eject, log lines for the `Events`); the AS/400 and EWSD
+     target-core quirks and the OMTI and Xebec status, link and selection
+     quirks (TGT-117, TGT-118, TGT-120, TGT-121, TGT-123 to TGT-127);
      first boot of a real host.
    - In place (host-tested): the target core follows SCSI-2 with the
      quirks of `quirks.md` sections 1 to 4 and 8 selectable, and the
@@ -206,8 +211,7 @@ lands.
      `TP5_001.tap`, writing on it, and the next unload wrapping to
      `TP5.tap`.
    - Open: image cycling for `IMGn` image lists and the eject button
-     (TAP-9, TAP-11); more than one tape at a time; the OMTI REQUEST SENSE
-     layout (TAP-22) with the engine's OMTI quirk; the first write to an
+     (TAP-9, TAP-11); more than one tape at a time; the first write to an
      empty tape image file takes about 3 s on the card; verification with
      TAMOS on the Nixdorf 8870 (OQ-TAP-1, OQ-TAP-3), SunOS and VMS
      (TAP-91, TAP-92, a BACKUP spanning two volumes for OQ-TAP-7); the
@@ -236,7 +240,10 @@ lands.
      and `.bin`/`.cue` pairs, cue discovery and the CDR-6 name check,
      next image on eject, first image after reset, log lines for the
      `Events`); the audio outputs (I2S, S/PDIF) and the one-player rule
-     across targets (CDR-50); removable, MO, floppy and SASI personalities.
+     across targets (CDR-50); removable, MO, floppy and the SASI
+     controller personalities: their command sets, host-set geometry
+     stored with the image, several drives as LUNs and SASI imaging as
+     initiator (SAS-2 to SAS-4, SAS-7).
 7. **USB** mass storage and console; firmware update from SD.
    - Next: the generated drive with status and configuration files on
      both chips (USB-1 to USB-51): the RP2040 gets the drive interface

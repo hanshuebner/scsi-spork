@@ -28,6 +28,9 @@ const XEBEC_WRITE_SECTOR_BUFFER: u8 = 0x0F;
 const XEBEC_RAM_DIAGNOSTIC: u8 = 0xE0;
 const XEBEC_DRIVE_DIAGNOSTIC: u8 = 0xE4;
 
+/// LBdata of WRITE SAME, CDB byte 1 bit 1 (TGT-167).
+const WRITE_SAME_LBDATA: u8 = 0x02;
+
 /// Last LBA that READ CAPACITY reports with PMI under the EWSD quirk
 /// (DSK-69).
 const EWSD_PMI_LAST_LBA: u32 = 0x1053;
@@ -782,6 +785,69 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             .map_err(|e| write_error(e, end / bs - 1))
     }
 
+    /// WRITE SAME(10) (TGT-167, SCSI-2 9.2.24): one block received and
+    /// written to every block of the range, with LBdata its logical block
+    /// address in the first four bytes of each.
+    async fn write_same<D: DataPhase>(
+        &mut self,
+        cdb: &Cdb<'_>,
+        data: &mut D,
+    ) -> Result<(), CommandError> {
+        let flags = cdb.field(1, 1) as u8 & 0x07;
+        // RelAdr and PBdata are not supported, LBdata alone is.
+        if flags & !WRITE_SAME_LBDATA != 0 {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
+        let lb_data = flags & WRITE_SAME_LBDATA != 0;
+        self.drop_read_ahead();
+        self.readiness()?;
+        self.check_writable()?;
+        let lba = cdb.field(2, 4);
+        let capacity = self.capacity();
+        let blocks = match cdb.field(7, 2) {
+            0 if lba >= capacity => return Err(out_of_range(lba, capacity)),
+            0 => capacity - lba,
+            n => n,
+        };
+        let r = BlockRange {
+            lba,
+            blocks: u32::try_from(blocks).unwrap_or(u32::MAX),
+        };
+        self.check_range(r)?;
+        self.floppy_delay().await;
+        let bs = self.block_size as usize;
+        let (image, buf) = self.image_and_buf();
+        if bs > buf.len() {
+            return Err(illegal(asc::INVALID_FIELD_IN_CDB));
+        }
+        data.expect_data_out(bs);
+        data.data_out(&mut buf[..bs])
+            .await
+            .map_err(|e| data_out_error(e, lba))?;
+        // The block repeated through the buffer, written a piece at a time.
+        let per_piece = buf.len() / bs;
+        for i in 1..per_piece {
+            buf.copy_within(..bs, i * bs);
+        }
+        let end = lba + blocks;
+        let mut at = lba;
+        while at < end {
+            let n = (end - at).min(per_piece as u64) as usize;
+            if lb_data {
+                for i in 0..n {
+                    let address = (at + i as u64) as u32;
+                    buf[i * bs..i * bs + 4].copy_from_slice(&address.to_be_bytes());
+                }
+            }
+            image
+                .write(at * bs as u64, &buf[..n * bs])
+                .await
+                .map_err(|e| write_error(e, at))?;
+            at += n as u64;
+        }
+        image.flush().await.map_err(|e| write_error(e, end - 1))
+    }
+
     /// VERIFY(10/12/16) (DSK-64, DSK-66).
     async fn verify<D: DataPhase>(
         &mut self,
@@ -1124,6 +1190,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
             opcode::WRITE_AND_VERIFY_10 => self.write(cdb.rw10(), true, data).await,
             opcode::WRITE_AND_VERIFY_12 => self.write(cdb.rw12(), true, data).await,
             opcode::WRITE_AND_VERIFY_16 => self.write(cdb.rw16(), true, data).await,
+            opcode::WRITE_SAME_10 => self.write_same(cdb, data).await,
             opcode::VERIFY_10 => self.verify(cdb.rw10(), byte_check, data).await,
             opcode::VERIFY_12 => self.verify(cdb.rw12(), byte_check, data).await,
             opcode::VERIFY_16 => self.verify(cdb.rw16(), byte_check, data).await,
@@ -1185,6 +1252,13 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
     fn device_reset(&mut self) {
         self.drop_read_ahead();
         self.prevent = 0;
+    }
+
+    /// The transfer buffer; its read-ahead data is dropped (TGT-107,
+    /// DSK-99).
+    fn data_buffer(&mut self) -> Option<&mut [u8]> {
+        self.drop_read_ahead();
+        Some(self.buf.bytes())
     }
 
     /// TGT-133, TGT-134, DSK-88, DSK-89.

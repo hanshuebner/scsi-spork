@@ -140,6 +140,98 @@ impl Sense {
     }
 }
 
+/// Length of the OMTI sense data with the tape bytes (TGT-85).
+pub const OMTI_TAPE_LEN: usize = 12;
+
+impl Sense {
+    /// The Xebec S1420 and SASI class/code error number (TGT-84).
+    pub fn xebec_code(&self) -> u8 {
+        use SenseKey::*;
+        let a = (self.asc.asc, self.asc.ascq);
+        match self.key {
+            NoSense => 0x00,
+            MediumError if a.0 == 0x02 => 0x02,
+            MediumError if a == (0x0C, 0x02) => 0x03,
+            IllegalRequest if a == (0x21, 0x00) => 0x21,
+            IllegalRequest if a == (0x20, 0x00) => 0x20,
+            IllegalRequest => 0x22,
+            DataProtect if a == (0x27, 0x00) => 0x13,
+            NotReady if a == (0x04, 0x02) => 0x0A,
+            NotReady => 0x04,
+            _ => 0x11,
+        }
+    }
+
+    /// The OMTI 5000 sense code (TGT-85); `tape` for a sequential-access
+    /// device.
+    pub fn omti_code(&self, tape: bool) -> u8 {
+        use SenseKey::*;
+        let a = (self.asc.asc, self.asc.ascq);
+        match self.key {
+            _ if tape && self.filemark => 0x10,
+            NoSense => 0x00,
+            UnitAttention if tape => 0x10,
+            IllegalRequest if a == (0x21, 0x00) => {
+                if tape {
+                    0x10
+                } else {
+                    0x21
+                }
+            }
+            IllegalRequest if a == (0x20, 0x00) => 0x20,
+            IllegalRequest => 0x21,
+            DataProtect => 0x17,
+            NotReady => 0x04,
+            BlankCheck => 0x10,
+            _ => 0x11,
+        }
+    }
+
+    /// The 4-byte Xebec S1420 layout (TGT-84): `cdb1` is byte 1 of the
+    /// failing command, `address` its address (TGT-84a).
+    pub fn to_xebec(&self, cdb1: u8, address: Option<u32>) -> [u8; 4] {
+        four_byte(self.xebec_code(), cdb1 & 0x60, address)
+    }
+
+    /// The 4-byte non-extended SASI layout (SAS-1): the class/code of
+    /// TGT-84 and the LUN in byte 1 bits 7-5.
+    pub fn to_sasi(&self, cdb1: u8, address: Option<u32>) -> [u8; 4] {
+        four_byte(self.xebec_code(), cdb1 & 0xE0, address)
+    }
+
+    /// The OMTI 5000 layout (TGT-85), with the tape bytes 4–11 on a
+    /// sequential-access device.
+    pub fn to_omti(&self, cdb1: u8, address: Option<u32>, tape: bool) -> [u8; OMTI_TAPE_LEN] {
+        let mut b = [0u8; OMTI_TAPE_LEN];
+        b[..4].copy_from_slice(&four_byte(self.omti_code(tape), cdb1 & 0x60, address));
+        if tape {
+            let a = (self.asc.asc, self.asc.ascq);
+            match self.key {
+                SenseKey::BlankCheck => b[11] = 0x88,
+                SenseKey::UnitAttention => b[5] = 0x81,
+                SenseKey::IllegalRequest if a == (0x21, 0x00) => b[4] = 0x81,
+                _ => {}
+            }
+            if self.filemark {
+                b[4] = 0x81;
+            }
+        }
+        b
+    }
+}
+
+/// Byte 0: address valid and `code`; byte 1: `unit` bits and address bits
+/// 20-16; bytes 2-3: address bits 15-0.
+fn four_byte(code: u8, unit: u8, address: Option<u32>) -> [u8; 4] {
+    let a = address.unwrap_or(0) & 0x1F_FFFF;
+    [
+        code | if address.is_some() { 0x80 } else { 0 },
+        unit | (a >> 16) as u8,
+        (a >> 8) as u8,
+        a as u8,
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -177,5 +269,68 @@ mod tests {
         s.sense_key_specific = Some([0x40, 0x00, 0x02]);
         let b = s.to_fixed();
         assert_eq!(&b[15..18], &[0xC0, 0x00, 0x02]);
+    }
+
+    #[test]
+    fn tgt_84_tgt_85_error_codes() {
+        use SenseKey::*;
+        for (key, a, xebec, omti_disk, omti_tape) in [
+            (NoSense, asc::NO_ADDITIONAL_SENSE, 0x00, 0x00, 0x00),
+            (MediumError, asc::NO_SEEK_COMPLETE, 0x02, 0x11, 0x11),
+            (
+                MediumError,
+                asc::WRITE_ERROR_AUTO_REALLOCATION_FAILED,
+                0x03,
+                0x11,
+                0x11,
+            ),
+            (MediumError, asc::UNRECOVERED_READ_ERROR, 0x11, 0x11, 0x11),
+            (IllegalRequest, asc::LBA_OUT_OF_RANGE, 0x21, 0x21, 0x10),
+            (
+                IllegalRequest,
+                asc::INVALID_COMMAND_OPERATION_CODE,
+                0x20,
+                0x20,
+                0x20,
+            ),
+            (IllegalRequest, asc::INVALID_FIELD_IN_CDB, 0x22, 0x21, 0x21),
+            (DataProtect, asc::WRITE_PROTECTED, 0x13, 0x17, 0x17),
+            (
+                NotReady,
+                asc::LUN_NOT_READY_INITIALIZING_COMMAND_REQUIRED,
+                0x0A,
+                0x04,
+                0x04,
+            ),
+            (NotReady, asc::MEDIUM_NOT_PRESENT, 0x04, 0x04, 0x04),
+            (
+                UnitAttention,
+                asc::NOT_READY_TO_READY_CHANGE,
+                0x11,
+                0x11,
+                0x10,
+            ),
+            (BlankCheck, asc::END_OF_DATA_DETECTED, 0x11, 0x10, 0x10),
+            (AbortedCommand, asc::SCSI_PARITY_ERROR, 0x11, 0x11, 0x11),
+        ] {
+            let s = Sense::new(key, a);
+            assert_eq!(s.xebec_code(), xebec, "{key:?} {a:?}");
+            assert_eq!(s.omti_code(false), omti_disk, "{key:?} {a:?}");
+            assert_eq!(s.omti_code(true), omti_tape, "{key:?} {a:?}");
+        }
+    }
+
+    #[test]
+    fn tgt_85_omti_tape_bytes() {
+        let ua = Sense::new(SenseKey::UnitAttention, asc::NOT_READY_TO_READY_CHANGE);
+        let b = ua.to_omti(0x20, None, true);
+        assert_eq!((b[0], b[1], b[5]), (0x10, 0x20, 0x81));
+        let lba = Sense::new(SenseKey::IllegalRequest, asc::LBA_OUT_OF_RANGE);
+        assert_eq!(lba.to_omti(0, None, true)[4], 0x81);
+        assert_eq!(
+            lba.to_omti(0, Some(0x12_3456), false)[..4],
+            [0xA1, 0x12, 0x34, 0x56]
+        );
+        assert!(lba.to_omti(0, None, false)[4..].iter().all(|&b| b == 0));
     }
 }

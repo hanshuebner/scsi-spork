@@ -126,11 +126,36 @@ impl<'a> Cdb<'a> {
             blocks: self.field(10, 4) as u32,
         }
     }
+
+    /// The logical block address of a direct-access command that carries
+    /// one (TGT-84a): READ, WRITE, WRITE AND VERIFY, VERIFY, SEEK,
+    /// PRE-FETCH, SYNCHRONIZE CACHE, WRITE SAME and ERASE in all their CDB
+    /// lengths.
+    pub fn block_address(&self) -> Option<u64> {
+        use crate::opcode::*;
+        match self.opcode() {
+            READ_6 | WRITE_6 | SEEK_6 => Some(self.field(1, 3) & 0x1F_FFFF),
+            READ_10 | WRITE_10 | SEEK_10 | ERASE_10 | WRITE_AND_VERIFY_10 | VERIFY_10
+            | PRE_FETCH | SYNCHRONIZE_CACHE_10 | WRITE_SAME_10 | READ_12 | WRITE_12 | ERASE_12
+            | WRITE_AND_VERIFY_12 | VERIFY_12 => Some(self.field(2, 4)),
+            READ_16 | WRITE_16 | WRITE_AND_VERIFY_16 | VERIFY_16 => Some(self.field(2, 8)),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tgt_84a_block_address() {
+        let lba = |b: &[u8]| Cdb::new(b).unwrap().block_address();
+        assert_eq!(lba(&[0x08, 0x3F, 0x12, 0x34, 1, 0]), Some(0x1F_1234));
+        assert_eq!(lba(&[0x41, 0, 0, 1, 2, 3, 0, 0, 1, 0]), Some(0x10203));
+        assert_eq!(lba(&[0x00, 0x3F, 0x12, 0x34, 1, 0]), None);
+        assert_eq!(lba(&[0x04, 0x1F, 0x12, 0x34, 1, 0]), None);
+    }
 
     #[test]
     fn group_lengths() {

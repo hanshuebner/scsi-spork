@@ -13,7 +13,7 @@ use spork_config::discovery::{self, Discovery, Event, Hardware, Slot, Source};
 use spork_config::identity::identity;
 use spork_config::ini::Ini;
 use spork_config::quirks::{Quirk, QuirkSet};
-use spork_config::settings::DevicePreset;
+use spork_config::settings::{DevicePreset, SystemPreset};
 use spork_config::toml::Document;
 use spork_config::{Board, DeviceType, Diagnostic, Settings};
 use spork_disk::{Disk, DiskConfig};
@@ -94,6 +94,8 @@ pub fn core_quirks(q: QuirkSet) -> CoreQuirks {
         lenient_mode_select: q.contains(Quirk::LenientModeSelect),
         mode_saved_current: q.contains(Quirk::ModeSavedCurrent),
         icd_prefix: q.contains(Quirk::IcdPrefix),
+        xebec_sense: q.contains(Quirk::XebecSense),
+        omti_sense: q.contains(Quirk::OmtiSense),
     }
 }
 
@@ -135,6 +137,8 @@ pub struct Targets {
     vms: u16,
     /// IDs with the AS/400 quirk (TGT-55).
     as400: u16,
+    /// SASI target mode for every ID (SAS-1, SAS-6).
+    sasi: bool,
     tapes: TapeSlots,
     /// The RAM disk being served (BCF-40).
     ram: Option<RamDisk>,
@@ -157,6 +161,7 @@ impl Targets {
         target.set_quirks(self.core[usize::from(id & 0x0F)]);
         target.set_vms_quirk(self.vms & 1 << id != 0);
         target.set_as400_quirk(self.as400 & 1 << id != 0);
+        target.set_sasi(self.sasi);
         if self.targets.push(target).is_ok() {
             let _ = self.ids.push(id);
         }
@@ -393,6 +398,7 @@ pub async fn start(
         core: [CoreQuirks::default(); 16],
         vms: 0,
         as400: 0,
+        sasi: false,
         // SAFETY: the one owner of the tape slots.
         tapes: unsafe { TapeSlots::new() },
         ram: None,
@@ -522,6 +528,8 @@ struct Plan {
     vms: u16,
     /// IDs with the AS/400 quirk.
     as400: u16,
+    /// SASI target mode (SAS-1).
+    sasi: bool,
     /// `Debug` and `DebugLogMask` (PLT-074).
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
@@ -600,6 +608,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     targets.core = plan.core;
     targets.vms = plan.vms;
     targets.as400 = plan.as400;
+    targets.sasi = plan.sasi;
     spork_log::configure(plan.debug.0, plan.debug.1);
     crate::bcf::set_raw(plan.raw);
     crate::web::note_load(
@@ -793,6 +802,8 @@ fn plan(
         core,
         vms,
         as400,
+        // SAS-1a: the X68000-SASI preset selects SASI target mode (SAS-6).
+        sasi: system.preset == Some(SystemPreset::X68000Sasi),
         debug: (system.debug, system.debug_log_mask),
         raw: false,
         no_images: false,
