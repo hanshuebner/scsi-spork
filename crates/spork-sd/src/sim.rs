@@ -29,6 +29,10 @@ pub struct SimCard {
     /// The next written data fails with this error and leaves the card
     /// out of its write.
     pub fail_next_write: Option<BusError>,
+    /// The card is programming (state prg) for this many status answers
+    /// after a failed write.
+    pub prg_after_fail: u32,
+    prg_polls: u32,
     /// The sector the open multi-block write goes on at.
     writing: Option<usize>,
 }
@@ -52,12 +56,20 @@ impl SimCard {
             app: false,
             corrupt_next_block: false,
             fail_next_write: None,
+            prg_after_fail: 0,
+            prg_polls: 0,
             writing: None,
         }
     }
 
     fn status(&self) -> u32 {
-        let state = if self.selected { 4 } else { 3 };
+        let state = if self.prg_polls > 0 {
+            7
+        } else if self.selected {
+            4
+        } else {
+            3
+        };
         (state << 9) | (1 << 8) | if self.app { 1 << 5 } else { 0 }
     }
 
@@ -178,6 +190,9 @@ impl SimCard {
                     self.high_speed = true;
                 }
                 let mut st = self.status();
+                if index == 13 {
+                    self.prg_polls = self.prg_polls.saturating_sub(1);
+                }
                 if matches!(index, 17 | 18 | 24 | 25) {
                     let lba = if self.high_capacity { arg } else { arg / 512 };
                     if lba as usize >= self.sectors.len() {
@@ -310,6 +325,7 @@ impl SdBus for &mut SimCard {
         if !buf.is_empty() {
             if let Some(e) = self.fail_next_write.take() {
                 self.writing = None;
+                self.prg_polls = self.prg_after_fail;
                 return Err(e);
             }
             let lba = self.writing.expect("a write is open");

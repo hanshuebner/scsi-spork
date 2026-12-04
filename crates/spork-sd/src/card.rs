@@ -3,6 +3,11 @@
 use crate::cmd::{self, Resp, RespError, frame, status};
 use crate::reg::{self, Cid};
 
+/// Card state `tran` in the card status: ready for a data command.
+const STATE_TRAN: u32 = 4;
+/// Status polls after a failed write until the card is ready again.
+const READY_POLLS: u32 = 250;
+
 /// Errors of the bus layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -238,9 +243,13 @@ impl<B: SdBus> Card<B> {
                 Ok(())
             }
             Err(e) => {
-                // End the transfer; the first error is the one reported.
+                // End the transfer (CMD12, then the busy wait) and wait for
+                // the card to be back in its transfer state, so the next
+                // write starts on a card ready for it; the first error is
+                // the one reported.
                 self.write_open = Some(u64::MAX);
                 let _ = self.flush().await;
+                let _ = self.ready_for_data().await;
                 Err(e)
             }
         }
@@ -259,6 +268,19 @@ impl<B: SdBus> Card<B> {
             .await;
         r?;
         check_r1(12, &stop_out).map(|_| ())
+    }
+
+    /// Asks the card status (CMD13) until the card is in its transfer
+    /// state, at most [`READY_POLLS`] times 1 ms apart.
+    async fn ready_for_data(&mut self) -> Result<(), Error> {
+        for _ in 0..READY_POLLS {
+            let st = r1(&mut self.bus, 13, u32::from(self.info.rca) << 16).await?;
+            if (st >> 9) & 0xF == STATE_TRAN {
+                return Ok(());
+            }
+            self.bus.delay_ms(1).await;
+        }
+        Err(Error::Bus(BusError::Busy))
     }
 
     /// The card status (CMD13), for presence checks (PLT-058).
@@ -569,17 +591,22 @@ mod tests {
         let piece = [0x33u8; 7 * 512];
         block_on(card.write(65507, &piece)).unwrap();
         card.bus().fail_next_write = Some(BusError::NoCrcStatus);
+        // The card stays in its programming state for two status answers.
+        card.bus().prg_after_fail = 2;
         let start = card.bus().log.len();
         assert_eq!(
             block_on(card.write(65514, &piece)),
             Err(Error::Bus(BusError::NoCrcStatus))
         );
         assert_eq!(card.open_write(), None);
-        // The piece written again starts its own write and lands.
+        // The piece written again starts its own write and lands: after
+        // the stop, the status is asked until the card is in its transfer
+        // state.
         block_on(card.write(65514, &piece)).unwrap();
         block_on(card.flush()).unwrap();
         let log: std::vec::Vec<_> = card.bus().log[start..].to_vec();
-        assert_eq!(log, [(12, 0), (25, 65514), (12, 0)]);
+        let st = (13, 0x1234 << 16);
+        assert_eq!(log, [(12, 0), st, st, st, (25, 65514), (12, 0)]);
         assert!((65507..65521).all(|s| sim.sectors[s] == [0x33; 512]));
     }
 

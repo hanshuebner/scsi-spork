@@ -17,7 +17,7 @@ use embassy_rp::peripherals::{
     DMA_CH2, DMA_CH3, DMA_CH4, PIN_10, PIN_11, PIN_12, PIN_13, PIN_14, PIN_15, PIO1, PWM_SLICE5,
 };
 use embassy_rp::pio::{
-    Common, Config, Direction, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
+    Common, Config, Direction, FifoJoin, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
 };
 use embassy_rp::pwm::{self, Pwm};
 use embassy_time::{Duration, Instant, Timer};
@@ -126,6 +126,9 @@ fn configure<'d>(
     }
     cfg.shift_in = shift(p.shift_in);
     cfg.shift_out = shift(p.shift_out);
+    if p.join_tx {
+        cfg.fifo_join = FifoJoin::TxOnly;
+    }
     (cfg, loaded.origin)
 }
 
@@ -176,6 +179,10 @@ fn dma_setup(
         w.set_incr_write(incr_write);
         w.set_bswap(bswap);
         w.set_chain_to(chain as u8);
+        // The card's clock runs on its own: a block's words go before
+        // those of other channels (WiFi on channel 5), so the FIFO does not
+        // run dry mid-block.
+        w.set_high_priority(true);
         w.set_en(true);
     };
     if start {
@@ -274,6 +281,13 @@ impl<'d> Sdio<'d> {
             divider: 1,
             _dma: dma,
         };
+        // The DMA goes first in the bus fabric, so the cores' accesses
+        // (core 1 copying WiFi data, core 0's loops) do not delay the SD
+        // card's FIFOs, which its free-running clock drains and fills.
+        pac::BUSCTRL.bus_priority().write(|w| {
+            w.set_dma_r(true);
+            w.set_dma_w(true);
+        });
         sdio.set_clock(spork_sd::card::IDENT_HZ, false);
         sdio.cmd.set_enable(true);
         sdio.tx.set_enable(true);
@@ -594,6 +608,12 @@ impl<'d> Sdio<'d> {
     ) -> Result<(), BusError> {
         assert!(block % 4 == 0 && buf.len() % block == 0);
         if let Some((frame, out)) = start {
+            // A new write starts from clean state machines and FIFOs,
+            // whatever an earlier failed block left.
+            dma_abort(1 << DATA | 1 << CRC | 1 << COUNT);
+            self.reset_tx();
+            self.stop_rx();
+            self.rx.clear_fifos();
             self.command_sync(frame, Resp::Short, out)?;
             let status = u32::from_be_bytes([out[1], out[2], out[3], out[4]]);
             if status & spork_sd::cmd::status::ERRORS != 0 {

@@ -322,6 +322,73 @@ fn plt_054_sends_a_block_and_reads_its_crc_status_default_speed() {
     send_block(3, Launch::AfterFalling(2));
 }
 
+/// Sends a block as [`send_block`] does, but the feed of the FIFO pauses
+/// for `gap` cycles after `after` words; the nibbles the card saw after
+/// the start bit.
+fn send_block_with_gap(after: usize, gap: u64) -> (Vec<u8>, Vec<u8>) {
+    let mut rig = Rig::new(1, Launch::AfterRising(2));
+    rig.start_rx(true);
+    rig.pio.push(RX_SM, 7);
+    let data = pattern(512 + 8);
+    let mut words: VecDeque<u32> = [sd::tx_count(512), sd::TX_LEAD].into_iter().collect();
+    words.extend(
+        data.chunks(4)
+            .map(|c| u32::from_be_bytes([c[0], c[1], c[2], c[3]])),
+    );
+    let mut fed = 0;
+    let mut resume = 0;
+    rig.run_until(|r| {
+        if fed == after && resume == 0 {
+            resume = r.cycle + gap;
+        }
+        if r.cycle >= resume || fed < after {
+            while words.front().is_some() && r.pio.push(TX_SM, words[0]) {
+                words.pop_front();
+                fed += 1;
+                if fed == after {
+                    break;
+                }
+            }
+        }
+        words.is_empty()
+            && r.pio.tx_level(TX_SM) == 0
+            && r.pio.pc(TX_SM) == r.pio_origin(&r.cfgs.as_ref().unwrap()[TX_SM])
+    });
+    for _ in 0..200 {
+        rig.step();
+    }
+    let start = rig.dat_seen.iter().position(|&n| n == 0).unwrap();
+    let seen = rig.dat_seen[start + 1..].to_vec();
+    (seen, nibbles_of(&data))
+}
+
+#[test]
+fn plt_050_web_170_the_data_fifo_holds_eight_words() {
+    // Joined, the FIFO of the sending state machine takes eight words:
+    // 64 clocks of a block in hand while the DMA waits for the bus.
+    let mut rig = Rig::new(1, Launch::AfterRising(2));
+    rig.pio.set_enabled(TX_SM, false);
+    let pushed = (0..9).filter(|_| rig.pio.push(TX_SM, 0)).count();
+    assert_eq!(pushed, 8);
+}
+
+#[test]
+fn plt_050_web_170_a_pause_within_the_fifo_leaves_the_block_intact() {
+    // A pause of the feed shorter than the FIFO's eight words: the card
+    // sees the block as sent.
+    let (seen, data) = send_block_with_gap(40, 6 * 40);
+    assert_eq!(seen[..1040], data[..]);
+}
+
+#[test]
+fn plt_050_web_170_a_fifo_that_runs_dry_mid_block_corrupts_the_block() {
+    // CLK runs on its own: with the FIFO empty the state machine stalls
+    // and the card samples the last nibble again, so the block it sees
+    // differs from the one sent and fails its CRC at the card.
+    let (seen, data) = send_block_with_gap(40, 6 * 200);
+    assert_ne!(seen[..1040], data[..]);
+}
+
 #[test]
 fn plt_050_programs_fit_one_pio_block() {
     let len: usize = [sd::cmd(), sd::data_rx(), sd::data_tx()]

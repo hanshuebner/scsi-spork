@@ -200,6 +200,12 @@ pub const fn tx_count(bytes: usize) -> u32 {
 /// sends that many nibbles (autopull, first in the high bits), then the end
 /// bit, raises IRQ 0 for [`data_rx`] to read the CRC status, and releases
 /// the lines one clock later.
+///
+/// CLK runs on its own, so a block's nibbles must reach the FIFO in time:
+/// with the FIFO empty, `out` stalls while the card goes on sampling the
+/// last nibble, and the card refuses the block or sends no CRC status. The
+/// FIFO is joined to eight words, 64 clocks of data (about 2.6 µs at
+/// 25 MHz), and its DMA has priority (`firmware/src/sdio.rs`).
 pub fn data_tx() -> SmProgram {
     SmProgram {
         program: pio::pio_asm!(
@@ -228,7 +234,7 @@ pub fn data_tx() -> SmProgram {
             right: false,
             auto: true,
         },
-        join_tx: false,
+        join_tx: true,
         set_pins: Some((DAT0, 4)),
     }
 }
