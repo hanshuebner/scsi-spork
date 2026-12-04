@@ -207,7 +207,7 @@ Conventions:
   The first data block, or two filemarks on a folder tape, make it
   non-blank. A blank single-file tape cannot hold a filemark, and a blank
   folder tape cannot hold a single one: WRITE FILEMARKS ends as TAP-52
-  states for filemarks a raw tape cannot hold. With quirk QRK-70, a single filemark written on a
+  states for filemarks a raw tape cannot hold. With quirk QRK-701, a single filemark written on a
   blank tape is not stored, the tape stays blank and the command ends
   GOOD.
 - TAP-33: The head position shall be a logical position from beginning of
@@ -220,7 +220,7 @@ Conventions:
   holds one tape file and its filemark, and its partition ends behind that
   filemark: WRITE behind it writes nothing and ends CHECK CONDITION
   `VOLUME OVERFLOW` / `00 02` with EOM set, information = the transfer
-  length (SCSI-2 10.2.14). With quirk QRK-70, the data extends the single
+  length (SCSI-2 10.2.14). With quirk QRK-701, the data extends the single
   file instead (a warning is logged; the filemark moves to the new end).
 - TAP-35: Writing (WRITE, WRITE FILEMARKS with count > 0, ERASE, COPY to tape)
   shall first cut the tape at the head: truncate the current image file at
@@ -303,7 +303,7 @@ Conventions:
     image as it is. SIMH TAP and TPC images (TAP-40) hold any number of
     filemarks; a host that writes several tape files uses one of them or a
     folder tape.
-  - With quirk QRK-70, filemarks a raw tape cannot hold are not stored
+  - With quirk QRK-701, filemarks a raw tape cannot hold are not stored
     (logged) and the command ends GOOD.
 - TAP-53 SPACE (11h): byte 1 bits 2–0 code, bytes 2–4 count as 24-bit two's
   complement (negative = toward beginning of tape). Codes 0 (blocks), 1
@@ -580,7 +580,9 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
   backing up a disk emulated by the same board via COPY function code
   00h (and restoring via 01h), with the PAD bit honored, shall work. TAMOS
   has been verified with `TapeDensity = 0x10` (QIC-150), plausibly because
-  a QIC-150 cartridge type was configured.
+  a QIC-150 cartridge type was configured. TAMOS writes the backup behind
+  the filemark of the label, which a single-file image holds only with
+  quirk QRK-701 (TAP-34); a folder tape holds it as a second tape file.
 - TAP-91 (SunOS 4.1.4 `st` driver, SPARCclassic): `tar` to the no-rewind
   device, REWIND, `tar` listing, `mt fsf` and `mt status` across two archives
   shall work. This depends on READ BLOCK LIMITS, MODE SENSE density/block

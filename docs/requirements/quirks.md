@@ -273,29 +273,29 @@ no READ CD. QRK-501 and QRK-502 of section 5 also act on CD-ROM.
 
 ## 7. Tape
 
-Quirk IDs of this section start at QRK-70. The unit attention a tape
-posts when the next volume is loaded after an unload (TAP-11, TAP-98) is
-reported or kept back by the unit attention quirk of section 3. The
-Tandberg TDC 3820 personality (TAP-100 to TAP-107) follows the drive's
-manual and is a device personality, not a quirk.
+A tape that loads the next volume after an unload posts its unit
+attention as every medium change does; `no-unit-attention` (QRK-301)
+keeps it from the host (TAP-11, TAP-98). The Tandberg TDC 3820
+personality (TAP-100 to TAP-107) follows the drive's manual and is a
+device personality.
 
-- QRK-70: `tape-raw-filemarks`.
-  - Selected by: `quirks = ["tape-raw-filemarks"]`; member of
-    `original-defaults` (SCF-54), so in effect in compatible card mode.
-    No `bluescsi.ini` key; a converted card lists it with the other
-    quirks of `original-defaults` (SCF-82).
+- QRK-701: **tape-raw-filemarks** (`quirks = ["tape-raw-filemarks"]`; no
+  `bluescsi.ini` key).
   - Changes: on a raw tape, filemarks the image cannot hold end GOOD
     without being stored, and are logged: a filemark behind the one
     filemark of a single-file tape, and filemarks at beginning of a
     blank tape (one on a folder tape, any on a single-file tape). Data
     written behind the filemark of a single-file tape extends the file,
-    which moves the filemark to the new end (TAP-32, TAP-34, TAP-52).
-  - Standard: SCSI-2 10.2.15, "The WRITE FILEMARKS command requests that
-    the target write the specified number of filemarks"; 10.2.14 for the
-    write behind the filemark.
+    which moves the filemark to the new end (TAP-32, TAP-34, TAP-52,
+    TAP-90).
+  - Standard: SCSI-2 10.2.15 ("The WRITE FILEMARKS command requests that
+    the target write the specified number of filemarks"); 10.2.14 for
+    the write behind the filemark.
   - Needed by: Unix tape drivers that write two filemarks when a tape
-    device opened for writing is closed (SunOS 4.1.4 `st`, TAP-91), on
-    single-file raw images.
+    device opened for writing is closed (SunOS 4.1.4 `st`, TAP-91), and
+    TAMOS, which writes its backup behind the filemark of the tape label
+    (TAP-90), on single-file raw images.
+  - Original defaults: yes.
 
 ## 8. SASI and ACSI
 
