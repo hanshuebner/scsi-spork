@@ -12,8 +12,10 @@ lists the `spork.toml` names, value types and the mapping (SCF-30).
 | Table | Content |
 |---|---|
 | `[system]` | System preset, quirks, bus settings, delays, logging, LED, USB, image directories |
-| `[defaults]` | Device keys for every ID |
+| `[defaults]` | Device keys for every ID; compatible mode only |
 | `[device.<id>]` | One SCSI ID, decimal 0–15; `[device.<id>.lun.0]` is the same table |
+| `[device.<id>.lun.<n>]` | LUN 1 to 7 of an ID: read, checked and kept; not served (SCF-70, SCF-71) |
+| `[device.sca]` | The SCA drive of an Ultra Wide SCA board, at the ID its connector gives (SCF-63) |
 | `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) |
 | `[initiator]` | Initiator mode |
 | `[timing]` | Custom speed grade: the `[settings]` keys of `bluescsi_timings.ini`, its other sections as `[timing.pll]`, `[timing.scsi]`, `[timing.scsi-20]`, `[timing.scsi-10]`, `[timing.scsi-5]`, `[timing.sdio]`, `[timing.audio]`; names in kebab case |
@@ -46,6 +48,99 @@ Settings apply in the order of CFG-010: built-in defaults, the preset of
 `[system] system`, the other `[system]` keys, `[defaults]`, the device
 preset (`device` in `[device.<id>]`, else in `[defaults]`), then
 `[device.<id>]` (SCF-14).
+
+## Card modes
+
+`[system] card-mode` chooses how the card is read (SCF-50 to SCF-63);
+every load logs `Card mode: compatible` or `Card mode: native`, and the
+status shows it.
+
+- **compatible** (the default, and every card without `spork.toml`):
+  image file names assign images to SCSI IDs as on `bluescsi.ini` cards
+  (`HD1_512.hda`, `CD3/`, prefix cycles), and the quirks of
+  `original-defaults` apply. The card configuration adds settings; for an
+  image found by its name, the ID, LUN, type and block size come from the
+  name, and the web page shows them read-only.
+- **native**: each device is a `[device.<id>]` table with one image
+  source, `image` (a file, cue folder or folder tape), `images` (a list
+  cycled on eject), `image-dir`, `image = "RAW:<first>:<last>"` or
+  `image = "ROM:"`. Names carry no meaning: no image is assigned by its
+  name, and neither type nor block size come from one. `type` sets the
+  device type (without it an image is a fixed disk, with a warning);
+  `block-size` sets the block size, else 512 or 2048 for optical drives.
+  `[defaults]`, `[system] scan` and `[system] dirs` are reported and
+  ignored. Image creation commands and `CLEAR_ROM` still run in the root;
+  a created image is assigned to no ID. No quirk applies unless a key, a
+  preset or a device personality selects it.
+
+```toml
+[system]
+card-mode = "native"
+
+[device.0]
+type = "fixed"
+image = "MacOS9.img"
+
+[device.3]
+type = "cdrom"
+images = ["discs/a.iso", { path = "discs/b.bin", block-size = 2352 }]
+```
+
+An `images` entry is a path or an inline table with its own
+`block-size` (SCF-61); the images of an `image-dir` take the device's.
+
+LUN tables `[device.<id>.lun.<n>]` (n 1 to 7) take every key they do not
+set from `[device.<id>]`, their image source excepted; `max-sync-speed`
+belongs to the ID and is ignored there. The target serves LUN 0 only:
+each load logs `SCSI ID <id> LUN <n> configured, not served: only LUN 0
+is supported` once per LUN (a notice, no problem).
+
+### Converting between the modes
+
+A conversion runs only on request: the SD card tab's System sub-tab
+("Convert to native mode…", "Convert to compatible mode…") or the console
+(`:convert native`, `:convert compatible`, confirmed with `y`). It first
+shows its plan: every rename, each ID's device afterwards, warnings and
+conflicts; a conflict blocks it.
+
+- To native mode, images found by their names are renamed without the
+  prefix, ID, LUN and block size (`HD1-MacOS9_512.img` becomes
+  `MacOS9.img`, `HD10_512.hda` becomes `scsi1-fixed.hda`, `CD3/` becomes
+  `scsi3-cdrom/`), with `-2`, `-3` on collisions; kiosk copies `.ori`
+  follow; cue sheets and the files they name keep their names. The new
+  `spork.toml` names every device explicitly, copies `[defaults]` into
+  the device tables, lists the quirks the card relied on in `[system]
+  quirks` and turns `name-from-image` into `vendor` and `product`.
+  `bluescsi.ini` stays on the card unchanged; firmware that reads it does
+  not find the renamed images.
+- To compatible mode, root images and image directories get names that
+  assign them (`MacOS9.img` at ID 1 becomes `HD1-MacOS9.img`, a 1024-byte
+  disk `HD5_1024.hda`); lists, other directories, `RAW:` ranges, the ROM
+  drive, images in folders, LUN tables and network and printer devices
+  stay in `spork.toml`. Files discovery would assign outside the mapping
+  get a leading `_` unless kept. The quirks of `original-defaults` apply
+  again; the plan lists them, and a switch keeps the current behaviour by
+  writing them as removals.
+
+The run writes the journal `spork-convert.toml` (the target mode, the
+CRCs of the old and new `spork.toml` and the renames), the new
+configuration as `spork.new`, renames one file per step between SCSI
+commands, installs `spork.new` as `spork.toml`, removes the journal and
+applies the configuration. Targets keep answering and keep their open
+images. After a power loss or card removal the next start-up completes
+the journal (`Completing card conversion to <mode>: <n> of <m> renames
+were done`), or rolls the renames back when the new configuration was
+not yet complete. A failed rename undoes the renames done; when the undo
+fails too, the journal stays and the SD card tab offers "Try again".
+
+The conversion's working memory is the RAM region of BCF-48 while
+neither the RAM disk nor WiFi holds it (OQ-CFG-13): a Pico 2 without the
+RAM disk converts; other boards say that the region is held. Every board
+completes a journal at start-up.
+
+Console: `:mode` names the card mode and the configuration source;
+`:rom <path>` names the file and its size (this firmware has no ROM
+drive yet).
 
 ## Keys without a bluescsi.ini equivalent
 

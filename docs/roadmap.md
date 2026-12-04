@@ -298,8 +298,39 @@ lands.
    - Open: eight listening sockets (WEB-16), the
      application on the card (WEB-50, OQ-WEB-11), the Linux link on the
      lab PC (`docs/testing/web-interface.md`).
-   - Later: upload, download, rename and removal of files, firmware
-     update, trace and initiator job control (WEB-170 to WEB-173).
+   - In place: card modes and the Images sub-tab (SCF-50 to SCF-90,
+     WEB-144 to WEB-146, WEB-164 to WEB-171). `spork-config` reads
+     `[system] card-mode` with the native rules (no names, `[defaults]`,
+     `scan` and `dirs` reported, `images` entries with their own block
+     size, LUN tables kept and not served, `[device.sca]`), and its
+     `mode_convert` computes conversion plans both ways (renames with
+     collisions, cue sheets, `.ori` copies, prefix cycles, `[defaults]`
+     folded, quirks by name, discovery run on the renamed card with `_`
+     for files outside the mapping), writes the journal and runs it one
+     file operation per step with undo; the completion after a power loss
+     is tested at every step. The firmware logs the mode at each load,
+     completes a journal before anything else reads the card, runs
+     conversions between SCSI commands, and has the console commands
+     `:mode`, `:convert native|compatible` and `:rom`. spork-fs renames
+     files and folders new-name-first, makes and removes folders. The
+     web API (plan, run, retry; file listing with the mapping column,
+     ranged download, resumable upload through `<name>.part`, rename with
+     the configuration's references, delete, new folder) is in the
+     firmware and the simulator. The page has the Card mode group and
+     the conversion dialog, ID sub-tabs per mode, the LUN row and the
+     Images sub-tab, tested in `page-test.cjs` and against the simulator.
+   - Open: conversions need the RAM region of BCF-48 (OQ-CFG-13), so the
+     Pico 2 W with WiFi, boards with the RAM disk and the RP2040 builds
+     answer that it is held; the ROM drive (CFG-077) is not built, so
+     `:rom` and "Program into ROM drive" name the file only; deleting a
+     file the card configuration names asks to change the configuration
+     first; folders are deleted with the files in them, one level deep;
+     transfer rates per link for OQ-WEB-21; all of it waits for tests on
+     the board; in the page, "Add LUN" writes the table with its first
+     setting, the mapping column has no "after save" marks, and the ID
+     picker has no "Assign by its name".
+   - Later: firmware update, trace and initiator job control (WEB-172,
+     WEB-173).
    - WiFi on the RP2040, step 1: the web interface over WiFi on the
      Pico W (WEB-1, WEB-34 to WEB-39), the same page and API as on the
      RP2350:
@@ -338,9 +369,8 @@ lands.
      WiFi path on the RP2350, and no Pico 1 W. A tester (Bernhard) has a
      Pico 1 W soldered to his board; RP2040 WiFi verification depends on
      him or on acquiring a Pico 1 W.
-   - Later, on the same base (not yet specified): image upload and
-     download over WiFi, the network device (NET-) on the Pico 1 W, NTP
-     time, firmware update over WiFi.
+   - Later, on the same base (not yet specified): the network device
+     (NET-) on the Pico 1 W, NTP time, firmware update over WiFi.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,
