@@ -78,7 +78,11 @@ Conventions:
   file = first, record-format detection (TAP-40) re-run.
 - TAP-11: An eject (eject button, or LOAD UNLOAD with the LOAD bit clear,
   TAP-75) shall switch to the next image in the tape image directory, as for
-  other removable devices.
+  other removable devices. From the unload until the next image is loaded,
+  medium-access commands end CHECK CONDITION `NOT READY` / `3A 00`
+  (SCSI-2 10.2.2). The firmware loads the next image when the unloading
+  command has ended, while the bus is free; the loaded image raises unit
+  attention `28 00` (TAP-98, SCSI-2 7.9 a).
 
 ### 1.2 Host-selected parameters (MODE SELECT / MODE SENSE)
 
@@ -92,7 +96,8 @@ Conventions:
     header (byte 2 for the 6-byte, byte 3 for the 10-byte form) as the
     buffered mode;
   - when a block descriptor of at least 8 bytes is present, store its density
-    code byte as the selected density;
+    code byte as the selected density; density code 7Fh (no change, SCSI-2
+    table 198) keeps the selected density;
   - when the block descriptor's block length is 0, select variable block mode
     and keep the current fixed block length unchanged;
   - when the block length is non-zero and within 64–8192, select fixed block
@@ -108,7 +113,8 @@ Conventions:
   with medium type 0, device-specific parameter = WP bit (80h, set when the
   image is not writable) ORed with the stored buffered mode bits, and (unless
   DBD) one 8-byte block descriptor containing:
-  - density code = selected density if non-zero, else `TapeDensity`;
+  - density code = selected density if non-zero, else `TapeDensity`; never
+    7Fh (SCSI-2 table 198 note 7, TAP-13);
   - number of blocks = 0;
   - block length = 0 in variable block mode, else the live block length.
 - TAP-15: "Variable block mode" is in effect when the host selected it, or
@@ -117,19 +123,22 @@ Conventions:
   block length, or when nothing was selected and the image is raw.
 - TAP-16: MODE SENSE page 10h (device configuration) shall be returned for
   page code 10h or 3Fh, 16 bytes in the field layout of SCSI-2 table 200:
-  `10 0E 00 00 00 00 00 01 00 00 18 00 00 00 00 00` (byte 2 active format 0,
+  `10 0E 00 00 00 00 00 01 40 00 18 00 00 00 00 00` (byte 2 active format 0,
   byte 3 active partition 0, bytes 4–5 buffer ratios 0, bytes 6–7 write
-  delay 1 × 100 ms, byte 8 DBR/BIS/RSmk/AVC/SOCF/RBO 0 and REW (bit 0) as
-  selected, default 0, byte 9 gap size 0, byte 10 EOD defined 0 with EEG
+  delay 1 × 100 ms, byte 8 BIS (40h) set, since READ POSITION reports block
+  locations (TAP-55, TAP-69, SCSI-2 10.2.6), DBR/RSmk/AVC/SOCF/RBO 0 and
+  REW (bit 0) as selected, default 0, byte 9 gap size 0, byte 10 EOD defined 0 with EEG
   (10h) and SEW (08h) set, since every write reaches the image before its
   status, bytes 11–13 buffer size at early warning 0, byte 14 no
   compression, byte 15 reserved). With PC=01b (changeable) all bytes after
   the header shall be zero except byte 8 = 01h: REW is changeable. MODE
   SELECT with page 10h sets REW from its byte 8 bit 0; the other fields
   are ignored. REW returns to 0 with the parameters of TAP-12.
-- TAP-17: The notch page (0Ch) shall not be returned for tapes. The other
-  generic pages (01h, 02h, 03h, 04h, 07h, 08h, 0Ah, 00h) are returned for
-  tapes as for disks.
+- TAP-17: The generic pages 01h, 02h, 0Ah and 00h are returned for tapes
+  as for disks, with page 10h of TAP-16 and the vendor-specific pages of
+  TGT-136. The direct-access pages 03h, 04h, 07h, 08h and the notch page
+  0Ch shall not be returned for tapes: SCSI-2 table 199 reserves 03h–08h
+  and 0Bh–0Fh for sequential-access devices.
 
 ### 1.3 Sense data
 
@@ -195,17 +204,24 @@ Conventions:
   the image is opened.
 - TAP-32: A tape whose only tape file is empty is **blank**: it holds no
   filemark; a read at beginning of tape reports end of data (BLANK CHECK).
-  A single filemark written on a blank tape shall not be stored (the tape stays
-  blank); the first data block or a second filemark makes it non-blank.
+  The first data block, or two filemarks on a folder tape, make it
+  non-blank. A blank single-file tape cannot hold a filemark, and a blank
+  folder tape cannot hold a single one: WRITE FILEMARKS ends as TAP-52
+  states for filemarks a raw tape cannot hold. With quirk QRK-70, a single filemark written on a
+  blank tape is not stored, the tape stays blank and the command ends
+  GOOD.
 - TAP-33: The head position shall be a logical position from beginning of
   tape across all tape files: the number of blocks and filemarks between
   beginning of tape and the head, as for record images (TAP-46). The device
   also tracks the index of the current tape file; an index equal to the
   number of tape files means "behind the last filemark".
 - TAP-34: When the host writes data behind the last filemark: on a folder tape
-  a new tape file shall be created (named per TAP-36); on a single-file tape
-  the data extends the single file (a warning is logged; the filemark moves to
-  the new end).
+  a new tape file shall be created (named per TAP-36). A single-file tape
+  holds one tape file and its filemark, and its partition ends behind that
+  filemark: WRITE behind it writes nothing and ends CHECK CONDITION
+  `VOLUME OVERFLOW` / `00 02` with EOM set, information = the transfer
+  length (SCSI-2 10.2.14). With quirk QRK-70, the data extends the single
+  file instead (a warning is logged; the filemark moves to the new end).
 - TAP-35: Writing (WRITE, WRITE FILEMARKS with count > 0, ERASE, COPY to tape)
   shall first cut the tape at the head: truncate the current image file at
   the head position and, on a folder tape, delete all following image files.
@@ -219,9 +235,12 @@ Conventions:
   before the extension (`backup.tap` → `backup_001.tap`). If the resulting
   name is too long, the write shall fail with `VOLUME OVERFLOW` / `00 02`
   with EOM set; if the file cannot be created, `MEDIUM ERROR` / `0C 02`; if it
-  cannot be opened, `MEDIUM ERROR` / `3A 00`.
+  cannot be opened, `MEDIUM ERROR` / `0C 00`.
 - TAP-37: If a folder tape's next file cannot be found or opened when needed,
-  the command shall fail with `MEDIUM ERROR` / `3A 00`.
+  the command shall fail with `MEDIUM ERROR` and ASC `11 00` (unrecovered
+  read error) when reading, spacing or locating, `0C 00` (write error) when
+  writing. `3A 00` (medium not present) is reported only with `NOT READY`
+  for a target without a tape (TAP-50, OQ-TAP-6).
 
 #### Commands on raw images
 
@@ -233,9 +252,13 @@ Conventions:
   - FIXED=1: transfer length = number of blocks.
   - FIXED=0: one block is read; min(requested length, block length) bytes are
     transferred and the head moves behind the block. If the requested length
-    differs from the block length and SILI=0, the command ends CHECK
-    CONDITION `NO SENSE` / `00 00` with ILI set and information = requested
-    length − block length as signed 32-bit (SCSI-2 10.2.4).
+    differs from the block length, the command ends CHECK CONDITION
+    `NO SENSE` / `00 00` with ILI set and information = requested length −
+    block length as signed 32-bit (SCSI-2 10.2.4), unless SILI=1 and the
+    block is shorter than requested, or SILI=1 and variable block mode is
+    in effect (MODE SENSE block length 0, TAP-14). With SILI=1 a block
+    longer than requested is reported in fixed block mode (SCSI-2 10.2.4
+    a, b).
   - If the read would pass the end of the current tape file, the blocks up to
     the end shall be transferred, then: if a filemark follows, the head moves
     behind it into the next tape file and the command ends CHECK CONDITION
@@ -264,9 +287,24 @@ Conventions:
     applies, since the medium is not modified.
   - Otherwise: cut at head (read-only → `DATA PROTECT` / `27 00`). If the head
     is inside a tape file, the end of that file is the first filemark. Each
-    further filemark creates a new empty tape file on a folder tape; on a
-    single-file tape further filemarks are not stored (logged). The head ends
-    behind the last filemark written. GOOD.
+    further filemark creates a new empty tape file on a folder tape. The head
+    ends behind the last filemark written. GOOD.
+  - A filemark is never dropped. A filemark the tape cannot hold ends the
+    command, with the filemarks before it recorded: CHECK CONDITION
+    `VOLUME OVERFLOW` / `00 02`, EOM set, information = filemarks not
+    written (SCSI-2 10.2.15). A raw tape cannot hold:
+    - a filemark behind the one filemark of a single-file tape;
+    - filemarks written at beginning of tape (the tape is blank after the
+      cut, TAP-32): none on a single-file tape, and on a folder tape a
+      single one; two or more become empty tape files.
+  - A raw image has no filemark record: converting a single-file tape
+    that holds data into a format with filemarks means rewriting the whole
+    image, so the device reports the end of the partition and keeps the
+    image as it is. SIMH TAP and TPC images (TAP-40) hold any number of
+    filemarks; a host that writes several tape files uses one of them or a
+    folder tape.
+  - With quirk QRK-70, filemarks a raw tape cannot hold are not stored
+    (logged) and the command ends GOOD.
 - TAP-53 SPACE (11h): byte 1 bits 2–0 code, bytes 2–4 count as 24-bit two's
   complement (negative = toward beginning of tape). Codes 0 (blocks), 1
   (filemarks) and 3 (end of data) shall behave as TAP-63, with the blocks of
@@ -288,15 +326,26 @@ Conventions:
   zero; bytes 4–7 first block location = logical position of the head
   (TAP-33); bytes 8–11 last block location = the same; bytes 12–19 zero.
 - TAP-56 READ BLOCK LIMITS (05h): returns 6 bytes: byte 0 = 0, bytes 1–3
-  maximum block length = live block length, bytes 4–5 minimum block length =
-  live block length.
+  maximum block length, bytes 4–5 minimum block length. The limits cover
+  every block length MODE SELECT accepts (TAP-13) and the live block
+  length: maximum = the larger of 8192 and the live block length, minimum
+  = the smaller of 64 and the live block length. Maximum ≠ minimum, since
+  the tape takes fixed and variable block mode (SCSI-2 10.2.5). In
+  variable block mode a WRITE with FIXED=0 and a length other than the
+  live block length ends `ILLEGAL REQUEST` / `24 00` (TAP-51, SCSI-2
+  10.1.8: requested block length not supported).
 - TAP-57 VERIFY (13h): BYTCMP (byte 1 bit 1) set → `ILLEGAL REQUEST` /
   `24 00`; FIXED=1 in variable block mode → `ILLEGAL REQUEST` / `24 00`;
-  length 0 → GOOD. Otherwise the head moves forward over `length` blocks
-  (FIXED=1) or one block (FIXED=0) without checking data, stopping and
-  reporting at a filemark or end of data exactly as READ does (TAP-50).
-- TAP-58 ERASE (19h): cut the tape at the head (TAP-35); read-only →
-  `DATA PROTECT` / `27 00`; GOOD. The head does not move. LONG/IMMED ignored.
+  length 0 → GOOD. Otherwise VERIFY moves the head as READ with SILI=0
+  does (TAP-50), without a data phase: over `length` blocks (FIXED=1) or
+  one block (FIXED=0), and it ends at an incorrect length block, a
+  filemark, end of data and, with REW set, early warning with the sense
+  data READ reports (SCSI-2 10.2.13).
+- TAP-58 ERASE (19h): read-only → `DATA PROTECT` / `27 00`. LONG (byte 1
+  bit 0) = 1 erases the rest of the tape: cut at the head (TAP-35). LONG
+  = 0 erases a gap (SCSI-2 10.2.1); the device-defined gap of a raw tape
+  has length 0, so the tape is unchanged. GOOD in both cases; the head
+  does not move. IMMED ignored: status follows the erase.
 - TAP-59 REWIND (01h): head to beginning of tape, first tape file; GOOD.
   IMMED ignored.
 
@@ -359,10 +408,10 @@ Conventions:
   - Variable (FIXED=0): read the next object. Data record: transfer
     min(record length, requested length) bytes; the head moves behind the
     whole record. If the record has class 8: `MEDIUM ERROR` / `11 00`,
-    information = requested − transferred. Else if record length ≠ requested
-    and SILI=0: CHECK CONDITION `NO SENSE` / `00 00`, ILI set, information =
-    requested − record length as signed 32-bit (negative for an overlength
-    record). Else GOOD.
+    information = the requested length (SCSI-2 10.1.8). Else if record
+    length ≠ requested, with SILI as TAP-50 states: CHECK CONDITION
+    `NO SENSE` / `00 00`, ILI set, information = requested − record length
+    as signed 32-bit (negative for an overlength record). Else GOOD.
   - Fixed (FIXED=1, N blocks): read up to N consecutive records, each of which
     must be good and exactly the live block length; transfer them. On the
     first other object, transfer what was read, then: wrong-length record →
@@ -413,12 +462,15 @@ Conventions:
     FILEMARK, information −5, block number 3; then SPACE blocks −5 → EOM,
     `00 04`, information −2, block number 0.
 - TAP-64 VERIFY: BYTCMP → `ILLEGAL REQUEST` / `24 00`; FIXED in variable mode
-  → `ILLEGAL REQUEST` / `24 00`; length 0 → GOOD. Otherwise space forward over
-  `length` objects (FIXED=1) or one object (FIXED=0) as SPACE code 0 does;
-  information on failure = remaining count (fixed) or the requested length
-  (variable).
-- TAP-65 ERASE: read-only → `DATA PROTECT` / `27 00`; truncate the image at
-  the head; flush; GOOD (failure → `MEDIUM ERROR` / `0C 00`).
+  → `ILLEGAL REQUEST` / `24 00`; length 0 → GOOD. Otherwise VERIFY moves the
+  head as READ with SILI=0 does (TAP-60), without a data phase, and ends
+  with the same sense data: a wrong-length record (ILI), a class-8 record
+  (`MEDIUM ERROR` / `11 00`), a filemark, end of data, damage and, with REW
+  set, early warning (SCSI-2 10.2.13).
+- TAP-65 ERASE: read-only → `DATA PROTECT` / `27 00`. LONG = 1: truncate
+  the image at the head; flush; GOOD (failure → `MEDIUM ERROR` / `0C 00`).
+  LONG = 0: the erase gap has length 0 and the image is unchanged, GOOD
+  (TAP-58).
 - TAP-66 REWIND: head to beginning of tape; GOOD.
 - TAP-67 READ BLOCK LIMITS: byte 0 = 0, bytes 1–3 = format maximum (TAP:
   FF FF FF, TPC: 00 FF FE), bytes 4–5 = 00 01; independent of block mode.
@@ -435,10 +487,18 @@ Conventions:
 
 ### 1.6 Commands common to both image kinds
 
-- TAP-75 LOAD UNLOAD (1Bh): the head shall be positioned at beginning of tape
-  (both raw and record state), then the generic START STOP UNIT medium
-  handling applies: byte 4 bit 0 (LOAD) set → load/close; clear → eject and
-  switch to the next image of the tape image directory (TAP-11).
+- TAP-75 LOAD UNLOAD (1Bh): byte 1 bit 0 IMMED, byte 4 bit 2 EOT, bit 1
+  RETEN, bit 0 LOAD (SCSI-2 10.2.2).
+  - EOT = 1 with LOAD = 1 → `ILLEGAL REQUEST` / `24 00`, nothing happens.
+  - The head shall be positioned at beginning of tape (both raw and record
+    state). RETEN needs no further action on an image; EOT = 1 with LOAD = 0
+    unloads as EOT = 0 does, since an image has no end to wind to. IMMED is
+    ignored: status follows the load or unload.
+  - LOAD = 1: load and close; a loaded tape stays loaded at beginning of
+    tape.
+  - LOAD = 0: unload and switch to the next image of the tape image
+    directory (TAP-11): `NOT READY` / `3A 00` until it is loaded, then unit
+    attention `28 00` (TAP-98).
 - TAP-76: INQUIRY, REQUEST SENSE, TEST UNIT READY, MODE SENSE/SELECT,
   RESERVE/RELEASE shall be handled by the generic layers before the tape handler.
 - TAP-77: Opcodes not listed for tapes shall fall through to the generic
@@ -476,7 +536,12 @@ TAMOS on a Nixdorf 8870 Quattro/46 backs up and restores a disk.
   the command ends with its error and earlier segments remain done. On
   success: GOOD. For every failure the information field shall hold the
   number of disk blocks of the failing segment not yet copied (initially the
-  segment's block count).
+  segment's block count), VALID is set, and sense byte 1 holds the number
+  of the segment descriptor being processed, counted from 0 (SCSI-2
+  8.2.3.1, 8.2.3.2). Bytes 8 and 9 (source and destination sense
+  pointers) are 0: no status or sense data of the source or destination
+  is returned (SCSI-2 8.2.3.2), except on the TDC 3820 (TAP-104,
+  TAP-106).
 - TAP-85: Function 00h (disk → tape): bytes = blocks × disk block size; tape
   blocks = bytes / tape block length rounded up.
   - If bytes are not a whole number of tape blocks and PAD = 0 →
@@ -618,8 +683,11 @@ labels and continue on the next one (SCSI-2 10.1.2, 10.2.14, 10.2.15).
     followed by `TP5_001.tap`, then `TP5_002.tap`, and `SAVE1.TAP` in
     an image directory by `SAVE2.TAP`.
   - The firmware logs the unload, a created volume and the image loaded.
-    When `EnableUnitAttention=1`, loading the next volume posts unit
-    attention `06/2800` (NOT READY TO READY CHANGE, DSK-81).
+    Loading the next volume posts unit attention `06/2800` (NOT READY TO
+    READY CHANGE, DSK-81, SCSI-2 7.9 a) for every initiator. The engine
+    reports it as it reports every unit attention; the unit attention
+    suppression quirk of `quirks.md` section 3 (`EnableUnitAttention`)
+    keeps it from the host.
 
 ### 1.10 Initiator-side tape imaging
 
@@ -669,12 +737,19 @@ follows the generic tape requirements of this section.
   (keep the current density), 0Fh, 10h and 11h; a non-zero code is reported
   from then on until the image is reopened (TAP-10). Any other density code
   → `ILLEGAL REQUEST` / `26 00`.
-- TAP-103: The block length is fixed at 512 bytes. MODE SELECT with a block
-  descriptor block length other than 512 (including 0, variable mode) →
-  `ILLEGAL REQUEST` / `26 00`. READ BLOCK LIMITS reports 512 / 512. Fixed
-  block mode is in effect on raw and record images alike, so MODE SENSE
-  reports block length 512 and its data is accepted back by MODE SELECT
-  (TGT-172).
+- TAP-103: Block length (manual sections 15.3.2 and 19.3). The block length
+  is 512 bytes until the host selects another one, and fixed block mode is
+  in effect on raw and record images alike, so MODE SENSE reports block
+  length 512 and its data is accepted back by MODE SELECT (TGT-172).
+  MODE SELECT accepts the block descriptor block lengths 000000h (variable
+  block mode), 000200h (512) and, with density QIC-525 (the density of the
+  same MODE SELECT if non-zero, else the current one), 000400h (1024);
+  any other block length → `ILLEGAL REQUEST` / `26 00`. READ BLOCK LIMITS
+  reports the limits of the current tape format: maximum 008000h and
+  minimum 0001h for QIC-120 and QIC-150, maximum FFFFFFh and minimum 0001h
+  for QIC-525. COPY moves 512-byte tape blocks whatever block length is
+  selected (manual section 8.5, TAP-105). This is the drive's own
+  behaviour per its manual, a device personality and not a quirk.
 - TAP-104: REQUEST SENSE (chapter 24): 30 bytes of sense data, additional
   length (byte 7) 16h. Byte 0 70h, or F0h when the information field is
   valid; byte 1 segment number after a COPY error, else 0; byte 2 FILEMARK,
@@ -684,7 +759,8 @@ follows the generic tape requirements of this section.
   failing device's status byte follows at byte 30 and its sense data from
   byte 31, and the additional length is 17h + number of those sense bytes.
   Returned length = min(allocation length, 8 + additional length);
-  allocation length 0 returns no data.
+  allocation length 0 returns 4 bytes to a SCSI-1 host and no data to a
+  SCSI-2 host, as TGT-78 states for every device (OQ-TAP-5).
 - TAP-105: COPY parameter checks (chapter 8, appendix A), in addition to
   TAP-80…83; the error codes are those of the manual's error table:
   - a parameter list shorter than the 4-byte header → `ILLEGAL REQUEST` /
