@@ -1798,6 +1798,7 @@ dependencies = [
  "embassy-futures",
  "flate2",
  "heapless",
+ "spork-cdrom",
  "spork-config",
  "spork-disk",
  "spork-fuzz",

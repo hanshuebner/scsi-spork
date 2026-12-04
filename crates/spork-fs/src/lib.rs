@@ -21,6 +21,9 @@
 //! - [`TapeFileStore`], [`CardTape`]: the adapters to the tape personality
 //!   (`spork_tape::TapeImage`, `spork_tape::TapeFolder`): tape image files
 //!   and folder tapes.
+//! - [`CardCd`], [`open_cd`]: the adapter to the CD-ROM personality
+//!   (`spork_cdrom::CdFiles`) and the disc of an image path: single
+//!   images, `.bin`/`.cue` pairs, cue sheets and cue folders.
 //!
 //! Writes through [`File`] stay within the file's size; [`Volume::set_size`]
 //! changes it. New entries
@@ -37,6 +40,7 @@
 mod adapters;
 mod alloc;
 mod block;
+mod cd;
 mod create;
 mod dir;
 mod error;
@@ -50,6 +54,7 @@ mod volume;
 
 pub use adapters::{CardFs, CardHooks, FileStore, RawStore};
 pub use block::{BlockDevice, SECTOR_SIZE};
+pub use cd::{CardCd, CdError, CdKind, CueRejected, OpenedCd, open_cd};
 pub use create::Created;
 pub use dir::{Attributes, Dir, DirEntry, DirIter, NAME_BUF_LEN};
 pub use error::Error;

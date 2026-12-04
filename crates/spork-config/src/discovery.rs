@@ -722,34 +722,243 @@ pub fn following_image<F: Fs>(fs: &mut F, slot: &Slot, wide: bool, wrap: bool) -
             join(dir, &next)
         }
         Source::Scan => {
-            let (dir, current) = split_path(&slot.path);
-            let prefix = current.get(..3)?;
-            let mut first: Option<Name> = None;
-            let mut next: Option<Name> = None;
-            let mut name = Name::new();
-            let mut i = 0;
-            while let Ok(Some(e)) = fs.entry(dir, i, &mut name) {
-                i += 1;
-                if e.hidden || e.is_dir || name.len() < 3 || !name[..3].eq_ignore_ascii_case(prefix)
-                {
-                    continue;
-                }
-                if !matches!(image_name::classify(&name, wide), NameKind::Image(_)) {
-                    continue;
-                }
-                if first.as_ref().is_none_or(|f| name_cmp(&name, f).is_lt()) {
-                    first = Some(name.clone());
-                }
-                if name_cmp(&name, current).is_gt()
-                    && next.as_ref().is_none_or(|n| name_cmp(&name, n).is_lt())
-                {
-                    next = Some(name.clone());
-                }
-            }
+            let (dir, _) = split_path(&slot.path);
+            let (first, next) = scan_set(fs, slot, wide)?;
             join(dir, &next.or(if wrap { first } else { None })?)
         }
         Source::List(_) | Source::RawFallback => None,
     }
+}
+
+/// The images of a scanned slot's ID prefix (CFG-096): the one that
+/// sorts first and the one that sorts after the slot's image, by name.
+fn scan_set<F: Fs>(fs: &mut F, slot: &Slot, wide: bool) -> Option<(Option<Name>, Option<Name>)> {
+    let (dir, current) = split_path(&slot.path);
+    let prefix = current.get(..3)?;
+    let mut first: Option<Name> = None;
+    let mut next: Option<Name> = None;
+    let mut name = Name::new();
+    let mut i = 0;
+    while let Ok(Some(e)) = fs.entry(dir, i, &mut name) {
+        i += 1;
+        if e.hidden || e.is_dir || name.len() < 3 || !name[..3].eq_ignore_ascii_case(prefix) {
+            continue;
+        }
+        if !matches!(image_name::classify(&name, wide), NameKind::Image(_)) {
+            continue;
+        }
+        if first.as_ref().is_none_or(|f| name_cmp(&name, f).is_lt()) {
+            first = Some(name.clone());
+        }
+        if name_cmp(&name, current).is_gt()
+            && next.as_ref().is_none_or(|n| name_cmp(&name, n).is_lt())
+        {
+            next = Some(name.clone());
+        }
+    }
+    Some((first, next))
+}
+
+/// The first image of a slot's set (CDR-66): the entry of its image
+/// directory or ID prefix that sorts first (CFG-091, CFG-096). `None` for
+/// image lists and the RAW fallback.
+fn first_of_set<F: Fs>(fs: &mut F, slot: &Slot, wide: bool) -> Option<Path> {
+    let mut ignore = |_: Event<'_>| {};
+    match &slot.source {
+        Source::Directory(dir) => {
+            let first = directory_image(fs, dir, slot.device_type, None, &mut ignore)?;
+            join(dir, &first)
+        }
+        Source::Scan => {
+            let (dir, _) = split_path(&slot.path);
+            join(dir, &scan_set(fs, slot, wide)?.0?)
+        }
+        Source::List(_) | Source::RawFallback => None,
+    }
+}
+
+/// Bytes of image list paths [`ImageLists`] holds for all IDs together.
+pub const LIST_BYTES: usize = 1024;
+
+/// One entry of an image list: its ID, its `IMGn` index and where its path
+/// lies in the bytes of [`ImageLists`].
+#[derive(Clone, Copy, Debug)]
+struct ListEntry {
+    id: u8,
+    index: u8,
+    start: u16,
+    len: u8,
+}
+
+/// The `IMG0` to `IMG9` lists of the IDs whose image comes from one
+/// (CFG-095), kept for moving to the next image on eject after the
+/// settings they come from are gone.
+pub struct ImageLists {
+    bytes: Vec<u8, LIST_BYTES>,
+    entries: Vec<ListEntry, 80>,
+}
+
+impl Default for ImageLists {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ImageLists {
+    pub const fn new() -> Self {
+        ImageLists {
+            bytes: Vec::new(),
+            entries: Vec::new(),
+        }
+    }
+
+    pub fn clear(&mut self) {
+        self.bytes.clear();
+        self.entries.clear();
+    }
+
+    /// Keeps the image list of `id` from `settings`, replacing the one
+    /// kept before. `false` when it does not fit; the ID then keeps no
+    /// list.
+    pub fn record(&mut self, settings: &Settings<'_>, id: u8) -> bool {
+        self.forget(id);
+        let images = &settings.devices[usize::from(id)].images;
+        let mark = (self.bytes.len(), self.entries.len());
+        for (index, path) in images.iter().enumerate() {
+            let Some(path) = path else { continue };
+            let entry = ListEntry {
+                id,
+                index: index as u8,
+                start: self.bytes.len() as u16,
+                len: path.len().min(PATH_MAX) as u8,
+            };
+            if path.len() > PATH_MAX
+                || self.bytes.extend_from_slice(path).is_err()
+                || self.entries.push(entry).is_err()
+            {
+                self.bytes.truncate(mark.0);
+                self.entries.truncate(mark.1);
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Drops the list of `id`.
+    pub fn forget(&mut self, id: u8) {
+        let mut i = 0;
+        while i < self.entries.len() {
+            let e = self.entries[i];
+            if e.id != id {
+                i += 1;
+                continue;
+            }
+            let (start, len) = (usize::from(e.start), usize::from(e.len));
+            self.bytes.copy_within(start + len.., start);
+            self.bytes.truncate(self.bytes.len() - len);
+            self.entries.remove(i);
+            for later in self.entries.iter_mut() {
+                if usize::from(later.start) > start {
+                    later.start -= len as u16;
+                }
+            }
+        }
+    }
+
+    fn path(&self, e: &ListEntry) -> &[u8] {
+        &self.bytes[usize::from(e.start)..usize::from(e.start) + usize::from(e.len)]
+    }
+
+    /// The entries of `id` in index order: index and path.
+    pub fn entries(&self, id: u8) -> impl Iterator<Item = (usize, &[u8])> {
+        self.entries
+            .iter()
+            .filter(move |e| e.id == id)
+            .map(|e| (usize::from(e.index), self.path(e)))
+    }
+
+    /// The first entry of `id`.
+    pub fn first(&self, id: u8) -> Option<(usize, &[u8])> {
+        self.entries(id).next()
+    }
+
+    /// The entry of `id` after index `index`, wrapping to the first after
+    /// the last (CFG-095).
+    pub fn after(&self, id: u8, index: usize) -> Option<(usize, &[u8])> {
+        self.entries(id)
+            .find(|&(i, _)| i > index)
+            .or_else(|| self.first(id))
+    }
+}
+
+/// The image a removable target moves to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moved {
+    pub slot: Slot,
+    /// The image is the first of the set (CDR-66): the move wrapped.
+    pub first: bool,
+}
+
+/// The image after `slot` in the set of target `id` when its medium is
+/// ejected (DSK-80, CDR-61, TAP-11): the next entry of its image directory
+/// (CFG-092), of its ID prefix (CFG-096) or of its image list (CFG-095),
+/// wrapping after the last. `None` keeps the current image: the set holds
+/// no other image.
+pub fn next_in_set<F: Fs>(
+    fs: &mut F,
+    lists: &ImageLists,
+    id: u8,
+    slot: &Slot,
+    wide: bool,
+) -> Option<Moved> {
+    let (path, source, first) = match &slot.source {
+        Source::List(index) => {
+            let (next, path) = lists.after(id, *index)?;
+            let first = lists.first(id).is_some_and(|(i, _)| i == next);
+            (path_of(path)?, Source::List(next), first)
+        }
+        source => match following_image(fs, slot, wide, false) {
+            Some(path) => (path, source.clone(), false),
+            None => (following_image(fs, slot, wide, true)?, source.clone(), true),
+        },
+    };
+    if path == slot.path && source == slot.source {
+        return None;
+    }
+    Some(Moved {
+        slot: Slot {
+            path,
+            source,
+            ..slot.clone()
+        },
+        first,
+    })
+}
+
+/// The first image of the set of target `id` when `slot` holds another
+/// one (CDR-66); `None` when it holds the first or has no set.
+pub fn first_in_set<F: Fs>(
+    fs: &mut F,
+    lists: &ImageLists,
+    id: u8,
+    slot: &Slot,
+    wide: bool,
+) -> Option<Slot> {
+    let (path, source) = match &slot.source {
+        Source::List(_) => {
+            let (index, path) = lists.first(id)?;
+            (path_of(path)?, Source::List(index))
+        }
+        source => (first_of_set(fs, slot, wide)?, source.clone()),
+    };
+    if path == slot.path && source == slot.source {
+        return None;
+    }
+    Some(Slot {
+        path,
+        source,
+        ..slot.clone()
+    })
 }
 
 /// The directory of `path` and the name in it.

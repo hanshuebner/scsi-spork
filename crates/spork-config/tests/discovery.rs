@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use spork_config::discovery::{
-    Discovery, EntryInfo, Event, Fs, Hardware, Name, NotFound, Options, Slot, Source, discover,
-    next_image, parse_raw,
+    Discovery, EntryInfo, Event, Fs, Hardware, ImageLists, Moved, Name, NotFound, Options, Slot,
+    Source, discover, first_in_set, next_image, next_in_set, parse_raw,
 };
 use spork_config::image_name::CreateCommand;
 use spork_config::{Board, DeviceType, Ini, Settings};
@@ -422,6 +422,142 @@ fn cfg_096_eject_cycles_through_names_with_the_same_three_characters() {
         &next_image(&mut card, &s, 3, &again, false).unwrap()[..],
         b"/CD3-a.iso"
     );
+}
+
+fn moved_path(m: &Moved) -> &str {
+    std::str::from_utf8(&m.slot.path).unwrap()
+}
+
+#[test]
+fn cfg_092_cdr_61_next_in_set_of_an_image_directory_wraps_to_the_first() {
+    let mut card = Card::new(&["/CD3/", "/CD3/b.iso", "/CD3/A.iso"]);
+    let lists = ImageLists::new();
+    let (d, _) = run(&mut card, "");
+    let first = slot(&d, 3).clone();
+    assert_eq!(path(&d, 3), "/CD3/A.iso");
+    let next = next_in_set(&mut card, &lists, 3, &first, false).unwrap();
+    assert_eq!((moved_path(&next), next.first), ("/CD3/b.iso", false));
+    assert_eq!(next.slot.source, first.source);
+    let wrapped = next_in_set(&mut card, &lists, 3, &next.slot, false).unwrap();
+    assert_eq!((moved_path(&wrapped), wrapped.first), ("/CD3/A.iso", true));
+}
+
+#[test]
+fn cfg_092_next_in_set_keeps_the_only_image() {
+    let mut card = Card::new(&["/CD3/", "/CD3/only.iso"]);
+    let (d, _) = run(&mut card, "");
+    let lists = ImageLists::new();
+    assert_eq!(next_in_set(&mut card, &lists, 3, slot(&d, 3), false), None);
+    assert_eq!(first_in_set(&mut card, &lists, 3, slot(&d, 3), false), None);
+}
+
+#[test]
+fn cfg_095_cdr_61_image_lists_kept_for_eject() {
+    let mut card = Card::new(&[]);
+    let ini = "[SCSI2]\nType=2\nIMG1=/a.iso\nIMG3=/c_2048.iso\nIMG4=/d.iso\n";
+    let s = settings(ini);
+    let (d, _) = run(&mut card, ini);
+    let mut lists = ImageLists::new();
+    assert!(lists.record(&s, 2));
+    let first = slot(&d, 2).clone();
+    let mut slot = first.clone();
+    let mut seen = Vec::new();
+    for _ in 0..3 {
+        let m = next_in_set(&mut card, &lists, 2, &slot, false).unwrap();
+        seen.push((moved_path(&m).to_string(), m.slot.source.clone(), m.first));
+        slot = m.slot;
+    }
+    assert_eq!(
+        seen,
+        [
+            ("/c_2048.iso".into(), Source::List(3), false),
+            ("/d.iso".into(), Source::List(4), false),
+            ("/a.iso".into(), Source::List(1), true),
+        ]
+    );
+    // The block size stays the target's.
+    assert_eq!(slot.block_size, first.block_size);
+}
+
+#[test]
+fn cfg_095_image_lists_of_several_ids_and_their_limit() {
+    let ini =
+        "[SCSI2]\nType=2\nIMG0=/a.iso\nIMG1=/b.iso\n[SCSI3]\nType=2\nIMG0=/c.iso\nIMG2=/d.iso\n";
+    let s = settings(ini);
+    let mut lists = ImageLists::new();
+    assert!(lists.record(&s, 2));
+    assert!(lists.record(&s, 3));
+    lists.forget(2);
+    let three: Vec<(usize, &[u8])> = lists.entries(3).collect();
+    assert_eq!(three, [(0, &b"/c.iso"[..]), (2, &b"/d.iso"[..])]);
+    assert_eq!(lists.entries(2).count(), 0);
+    // Recording again replaces the list.
+    assert!(lists.record(&s, 3));
+    assert_eq!(lists.entries(3).count(), 2);
+
+    // Lists longer than the kept bytes stay out whole.
+    let long: &'static str = Box::leak(
+        (0..10)
+            .map(|i| format!("IMG{i}=/{}{i}.iso\n", "x".repeat(110)))
+            .collect::<String>()
+            .into_boxed_str(),
+    );
+    let text: &'static str = Box::leak(format!("[SCSI4]\nType=2\n{long}").into_boxed_str());
+    let big = settings(text);
+    assert!(!lists.record(&big, 4));
+    assert_eq!(lists.entries(4).count(), 0);
+    assert_eq!(lists.entries(3).count(), 2);
+}
+
+#[test]
+fn cdr_66_first_in_set_for_directories_prefixes_and_lists() {
+    let mut card = Card::new(&[
+        "/CD3/",
+        "/CD3/b.iso",
+        "/CD3/A.iso",
+        "/CD4-x.iso",
+        "/cd4-a.iso",
+    ]);
+    let ini = "[SCSI5]\nType=2\nIMG2=/p.iso\nIMG5=/q.iso\n";
+    let s = settings(ini);
+    let mut lists = ImageLists::new();
+    assert!(lists.record(&s, 5));
+    let (d, _) = run(&mut card, ini);
+    let dir = slot(&d, 3).clone();
+    assert_eq!(first_in_set(&mut card, &lists, 3, &dir, false), None);
+    let on_b = Slot {
+        path: discovery_path("/CD3/b.iso"),
+        ..dir.clone()
+    };
+    let back = first_in_set(&mut card, &lists, 3, &on_b, false).unwrap();
+    assert_eq!(&back.path[..], b"/CD3/A.iso");
+
+    let scanned = Slot {
+        path: discovery_path("/CD4-x.iso"),
+        device_type: DeviceType::Optical,
+        block_size: 2048,
+        source: Source::Scan,
+        rom: false,
+    };
+    let back = first_in_set(&mut card, &lists, 4, &scanned, false).unwrap();
+    assert_eq!(&back.path[..], b"/cd4-a.iso");
+
+    let listed = slot(&d, 5).clone();
+    assert_eq!(listed.source, Source::List(2));
+    assert_eq!(first_in_set(&mut card, &lists, 5, &listed, false), None);
+    let on_q = Slot {
+        path: discovery_path("/q.iso"),
+        source: Source::List(5),
+        ..listed.clone()
+    };
+    assert_eq!(
+        first_in_set(&mut card, &lists, 5, &on_q, false),
+        Some(listed)
+    );
+}
+
+fn discovery_path(s: &str) -> spork_config::discovery::Path {
+    spork_config::discovery::Path::from_slice(s.as_bytes()).unwrap()
 }
 
 #[test]

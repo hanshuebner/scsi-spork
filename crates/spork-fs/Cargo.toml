@@ -10,6 +10,7 @@ rust-version.workspace = true
 [dependencies]
 embassy-futures.workspace = true
 heapless.workspace = true
+spork-cdrom.workspace = true
 spork-config.workspace = true
 spork-disk.workspace = true
 spork-tape.workspace = true
@@ -20,4 +21,4 @@ spork-fuzz.workspace = true
 flate2 = "1.1"
 
 [features]
-defmt = ["dep:defmt", "heapless/defmt", "spork-config/defmt", "spork-disk/defmt", "spork-tape/defmt"]
+defmt = ["dep:defmt", "heapless/defmt", "spork-cdrom/defmt", "spork-config/defmt", "spork-disk/defmt", "spork-tape/defmt"]

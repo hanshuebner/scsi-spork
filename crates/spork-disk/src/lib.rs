@@ -10,6 +10,7 @@
 #![allow(async_fn_in_trait)]
 
 pub mod disk;
+pub mod eject;
 pub mod geometry;
 pub mod mac;
 pub mod store;
