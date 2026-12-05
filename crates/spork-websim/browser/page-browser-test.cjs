@@ -405,6 +405,38 @@ test("web_61_web_64_reload_keeps_the_sub_tab", {args: ["--scenario", "spork-toml
   return problems;
 });
 
+// A status change while the board check is under way leaves the choice
+// in the form: the LED radio stays "inverted" (WEB-108a, WEB-115a).
+test("web_115a_web_108a_status_change_during_a_check_keeps_the_choice", {args: ["--scenario", "native"]}, async ({base, ctx}) => {
+  await sim(base, "/sim/board?key=system.disable-status-led&value=true");
+  const {page, problems} = await open(ctx, base, "board/settings");
+  await page.route("**/api/board/check", async (r) => { await sleep(1500); r.continue(); });
+  await waitFor(page, () => !!document.querySelector('input[data-led][value="off"]:checked'));
+  await page.click('input[data-led][value="inverted"]');
+  await sleep(200);
+  await sim(base, "/sim/passthrough?on=1");
+  await sleep(3000);
+  assert.strictEqual(await page.locator("input[data-led]:checked").getAttribute("value"), "inverted");
+  return problems;
+});
+
+// The ID page: Device, then Image with the menu of the files that fit
+// the type; choosing one writes `image` (WEB-104, WEB-104d).
+test("web_104_web_104d_image_menu", {args: ["--scenario", "native"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/0");
+  await cardLoaded(page);
+  const menu = 'select[data-f="device.0.image"]';
+  await waitFor(page, (s) => { const m = document.querySelector(s); return !!m && m.querySelectorAll("optgroup").length > 0; }, menu);
+  const heads = await page.locator("#cForm h3").allTextContents();
+  assert.deepStrictEqual(heads.slice(0, 3), ["Device", "Image", "Identity"]);
+  const options = await page.locator(menu + " option").allTextContents();
+  assert.ok(options.includes("HD6.img") && !options.some((o) => /\.iso$/.test(o)), options.join(", "));
+  await page.selectOption(menu, "HD6.img");
+  await waitFor(page, () => /1 change/.test(document.getElementById("cState").textContent));
+  assert.strictEqual(await page.locator(menu).inputValue(), "HD6.img");
+  return problems;
+});
+
 // ---- Runner ----
 
 async function run(browser, t) {

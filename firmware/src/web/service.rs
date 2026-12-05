@@ -64,6 +64,8 @@ struct Local {
     clock: ActivityClock,
     /// The answer of a job that waits for the reload it caused.
     after_reload: Option<Done>,
+    /// Sectors per track and heads of each ID's open disk image.
+    geometry: [Option<(u16, u8)>; 8],
 }
 
 static mut LOCAL: Local = Local {
@@ -82,6 +84,7 @@ static mut LOCAL: Local = Local {
     generation: Generation::new(),
     clock: ActivityClock::new(),
     after_reload: None,
+    geometry: [None; 8],
 };
 
 fn local() -> &'static mut Local {
@@ -468,6 +471,17 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
         let noted = l.images.get(usize::from(id)).unwrap_or(&NO_IMAGE);
         status::target(s, &target_info(&targets.targets[i], noted));
     }
+    // The geometry of each open disk image, for the card model (WEB-107).
+    l.geometry = [None; 8];
+    for (id, i) in order.clone() {
+        let mode = targets.targets[i].unit().mode_parameters();
+        if let (Some(g), Some(slot)) = (
+            mode.filter(|p| p.blocks > 0).and_then(|p| p.geometry),
+            l.geometry.get_mut(usize::from(id)),
+        ) {
+            *slot = Some((g.sectors_per_track, g.heads));
+        }
+    }
     let _ = s.push_str("],\"create\":");
     super::images::progress_json(s);
     let generation = l.generation.observe(s.as_bytes());
@@ -770,6 +784,7 @@ fn present(id: u8, answers: u16) -> spork_config::card_form::Present<'static> {
         // which has no source, or with no slot on a card without a file
         // system (BCF-47).
         passthrough: answers && !ram && n.source.is_none(),
+        geometry: l.geometry.get(usize::from(id)).copied().flatten(),
     }
 }
 

@@ -263,9 +263,9 @@ test("web_107_field_rows", () => {
   assert.match(set, /data-unset="device\.1\.block-size" title="Back to the default: 512">↺/);
   const up = page.fieldHtml(f, {v: "2048", e: "2048", src: "device"}, Object.assign({}, opt, {back: () => ({to: "Device defaults", v: "1024"})}));
   assert.match(up, /title="Back to Device defaults: 1024">↺/);
-  // Unset with nothing effective: empty, no "not set".
+  // Unset with no value at all: the placeholder names what applies (WEB-107).
   const none = page.fieldHtml({t: "device.1", k: "serial", l: "Serial", h: "", ty: "str", max: 32}, undefined, opt);
-  assert.match(none, /value="" placeholder=""/);
+  assert.match(none, /value="" placeholder="none"/);
   assert.doesNotMatch(text(none), /not set/);
   // Booleans: set to false differs from unset.
   const b = {t: "system", k: "debug", l: "Debug log", h: "", ty: "bool", d: "false"};
@@ -301,16 +301,15 @@ test("web_100_web_150_board_form_from_schema", () => {
   const schema = data("schema.json"), b = data("board.json");
   const html = page.renderBoardForm(schema, b, data("status.json"));
   const t = text(html);
-  for (const title of ["RAM disk", "SD card passthrough", "Web interface", "Static WiFi address", "Connection", "Board", "LED", "Export", "Import", "Reset"]) {
+  for (const title of ["SD card passthrough", "Web interface", "Static WiFi address", "Connection", "Board", "LED", "Export", "Import", "Reset"]) {
     assert.ok(t.includes(title), title);
   }
   // One sub-tab alone (WEB-64).
   const wifi = page.renderBoardForm(schema, b, data("status.json"), "wifi");
   assert.match(wifi, /data-k="wifi\.ssid"/);
   assert.doesNotMatch(wifi, /data-k="ramdisk\.id"/);
-  // The RAM disk is on the SD card tab; the Board tab points there (WEB-103).
-  assert.doesNotMatch(html, /data-k="ramdisk\./);
-  assert.match(html, /The RAM disk is a device: it is set up on the SD card tab, at its <a href="#card\/3">ID 3<\/a>/);
+  // The RAM disk is set up on the SD card tab alone (WEB-103).
+  assert.doesNotMatch(html, /data-k="ramdisk\.|<h3>RAM disk/);
   assert.ok(!page.BOARD_SUBS.some(([s]) => s === "ramdisk"));
   const ram = page.ramdiskSection(schema, b, data("status.json"));
   assert.match(ram, /^<div data-store="board">/);
@@ -861,7 +860,7 @@ test("web_104a_image_found_by_name_is_read_only", () => {
   const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
   const d = Object.assign({}, c.model.devices.find((x) => x.id === 0), {named: ["image", "type", "block-size"], image: "/images/HD0_1024.hda", block_size: 1024});
   const h = page.devicePanel(schema, c, d, 8, false, null);
-  const img = h.slice(0, h.indexOf("<h3>Device</h3>"));
+  const img = h.slice(h.indexOf("<h3>Image</h3>"), h.indexOf("<h3>Identity</h3>"));
   assert.match(text(img), /Image images\/HD0_1024\.hda assigned by its file name/);
   assert.match(text(img), /ID 0 from the file name/);
   assert.match(text(img), /LUN 0 from the file name/);
@@ -897,7 +896,7 @@ test("web_104c_luns", () => {
   assert.match(h, /data-droplun="1\/2"/);
   assert.match(h, /data-imgsrc="device\.1\.lun\.2"/);
   assert.match(h, /data-f="device\.1\.lun\.2\.image" value="cd\/extra\.iso"/);
-  assert.match(h, /data-pick="1" data-lun="2"/);
+  assert.doesNotMatch(h, /data-pick=/);
   assert.doesNotMatch(h, /max-sync-speed|class="quirks"/);
   const p = page.devicePanel(schema, Object.assign({}, c, {lun: 1}), d, 8, false, null);
   assert.match(text(p), /The table \[device\.1\.lun\.1\] is written with its first setting/);
@@ -1055,6 +1054,33 @@ test("web_163_blank_image_in_the_folder_shown", () => {
   const done = page.blankHtml(null, {create: {path: "discs/new.img", size: 1000, done: 1000, state: "done"}}, {dir: "discs"});
   assert.match(text(done), /discs\/new\.img: written/);
   assert.doesNotMatch(done, /use for ID/);
+});
+
+test("web_104_web_104d_web_107_device_first_image_menu_derived_values", () => {
+  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
+  c.images = [{p: "cd/a.iso", s: 1, d: false}, {p: "cd/b.iso", s: 1, d: false}, {p: "HD5.hda", s: 1, d: false}, {p: "x.cue", s: 1, d: false},
+    {p: "games", s: 0, d: true}, {p: "games/c.iso", s: 1, d: false}];
+  const d = c.model.devices.find((x) => x.id === 1);
+  const h = page.devicePanel(schema, c, d, 8, false, null);
+  // The Device group comes first, then the Image group (WEB-104).
+  assert.ok(h.indexOf("<h3>Device</h3>") < h.indexOf("<h3>Image</h3>") && h.indexOf("<h3>Image</h3>") < h.indexOf("<h3>Identity</h3>"));
+  // One image is a select of the files that fit a CD-ROM drive, a group per folder (WEB-104d).
+  const menu = h.slice(h.indexOf('<select class="w-l" id="f-c1device.1-image"'));
+  assert.match(menu, /^<select[^>]*data-f="device\.1\.image"><optgroup label="cd"><option selected value="cd\/a\.iso">a\.iso<\/option><option value="cd\/b\.iso">b\.iso/);
+  assert.match(menu, /<optgroup label="\/"><option value="x\.cue">x\.cue<\/option><option value="games">games\/<\/option><\/optgroup><optgroup label="games"><option value="games\/c\.iso">/);
+  assert.doesNotMatch(menu.slice(0, menu.indexOf("</select>")), /HD5/);
+  assert.doesNotMatch(h, /data-pick=|Pick an image/);
+  // Fields without a value of their own show the value in effect (WEB-107).
+  assert.match(h, /data-f="device\.1\.vendor" value="" placeholder="LAB"/);
+  assert.match(h, /data-f="device\.1\.product" value="" placeholder="CDROM"/);
+  assert.match(h, /data-f="device\.1\.max-sync-speed" value="" placeholder="20"/);
+  assert.match(h, /data-f="device\.1\.serial" value="" placeholder="none"/);
+  // A hard disk lists no CD images; its geometry comes from the model.
+  const d0 = Object.assign({}, c.model.devices.find((x) => x.id === 2), {eff: [["sectors-per-track", "32", "image"]]});
+  const h0 = page.devicePanel(schema, c, d0, 8, false, null);
+  assert.match(h0, /data-f="device\.2\.sectors-per-track" value="" placeholder="32"/);
+  assert.match(h0, /Value from the image/);
+  assert.match(h0, /data-f="device\.2\.heads-per-cylinder" value="" placeholder="by capacity"/);
 });
 
 let failed = 0;

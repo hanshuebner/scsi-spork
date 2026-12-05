@@ -770,11 +770,16 @@ const option = (v, text, sel) => `<option${sel ? " selected" : ""} value="${esc(
 // The messages a render placed at their fields, while a form collects
 // them (WEB-127).
 let placedMsgs = null;
+// What applies to a key without any value (WEB-107).
+const NOVAL = {"debug-ids": "all", "wifi-address": "DHCP", "wifi-netmask": "DHCP", "wifi-gateway": "DHCP", "mac-address": "the module's",
+  ssid: "none", serial: "none", "phy-mode": "none", "clk-hz": "by speed grade", vendor: "by device type", product: "by device type",
+  version: "by device type", "sectors-per-track": "by capacity", "heads-per-cylinder": "by capacity"};
 function fieldHtml(f, m, opt) {
   if (placedMsgs) for (const x of opt.msgs || []) placedMsgs.add(x);
   const key = f.t + "." + f.k, id = "f-" + opt.prefix + f.t + "-" + f.k;
   const set = !!m && m.v != null;
-  const eff = m && m.e != null ? shown(f, m.e) : f.d ? shown(f, f.d) : "";
+  // The value in effect: inherited, derived by the device (`opt.eff`), built in.
+  const eff = m && m.e != null ? shown(f, m.e) : opt.eff && opt.eff[f.k] ? String(opt.eff[f.k]) : f.d ? shown(f, f.d) : NOVAL[f.k] || "";
   let input;
   const dis = opt.disabled ? " disabled" : "", df = ` data-f="${esc(key)}"`;
   const checks = checkValues(f, opt);
@@ -811,6 +816,17 @@ function fieldHtml(f, m, opt) {
     const words = f.n === "type" || f.n === "ramdisk-type" ? DEVICE_WORDS : {};
     input = `<select id="${id}"${df}${dis}>${cur ? "" : option("", "none", true)}` +
       names.map((n) => option(n, (words[n] || n) + (marks[n] ? " (" + marks[n] + ")" : ""), n === cur)).join("") + "</select>";
+  } else if (f.menu) {
+    // The image menu (WEB-104d): an option group per folder.
+    const cur = set ? plain(m.v) : "", groups = {};
+    let found = false;
+    for (const [p, l] of f.menu) {
+      const on = normPath(p) === normPath(cur), g = dirOf(p) || "/";
+      found = found || on;
+      (groups[g] = groups[g] || []).push(option(p, l, on));
+    }
+    input = `<select class="w-l" id="${id}"${df}${dis}>${cur ? found ? "" : option(cur, cur, true) : option("", "none", true)}` +
+      Object.entries(groups).map(([g, o]) => `<optgroup label="${esc(g)}">${o.join("")}</optgroup>`).join("") + "</select>";
   } else if ((f.ty === "int" && f.n && opt.lists[f.n]) || f.ty === "boolauto") {
     // Numbers with names, and on, off or auto, as a select (WEB-107b);
     // unset, it shows the effective value.
@@ -975,10 +991,7 @@ function renderBoardForm(schema, b, status, sub) {
   }
   if (want("settings")) {
     const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
-    const rid = ramdiskId(b);
-    const ram = group("RAM disk", `<p>The RAM disk is a device: it is set up on the SD card tab, ${rid != null
-      ? `at its <a href="#card/${rid}">ID ${rid}</a>` : 'at an unused <a href="#card">ID</a>'}.</p>`);
-    html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}${ram}` +
+    html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
       '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
@@ -1494,16 +1507,19 @@ function boardEdit(op) {
   bTimer = setTimeout(() => { bBusy = bBusy.then(boardCheck); }, op ? 50 : 400);
   $("bState").innerHTML = '<span class="dim">checking…</span>';
 }
+// The operations stay in the queue until the answer replaces the working
+// copy, so the tab counts as changed meanwhile and no reload replaces it.
 async function boardCheck() {
-  const ops = bOps.splice(0);
+  const ops = bOps.slice();
   const text = boardText ? $("bTextArea").value : board.text;
   try {
     const j = await api("/api/board/check", {method: "POST", body: ops.concat(secretOps()).join("\n") + "\n\n" + text}, 10000);
+    bOps.splice(0, ops.length);
     if (j.error) { $("bState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
     j.text = applySplice(text, j.splice);
     board = j;
     renderBoard();
-  } catch (e) { bOps.unshift(...ops); fail(); }
+  } catch (e) { fail(); }
 }
 function boardInput(el, now) {
   const [t, k] = [el.dataset.f.slice(0, el.dataset.f.indexOf(".")), el.dataset.f.slice(el.dataset.f.indexOf(".") + 1)];
@@ -1788,7 +1804,7 @@ function logScrolled() {
 // ---- SD card tab (WEB-103 to WEB-143) ----
 // Sources of card values as the form names them (WEB-107).
 const CSRC = {device: "set", defaults: "from [defaults]", system: "from [system]", "system-preset": "from the system preset",
-  name: "from the file name", board: "from the board", default: "built-in default", lun0: "from LUN 0"};
+  name: "from the file name", board: "from the board", default: "built-in default", lun0: "from LUN 0", image: "from the image"};
 const DEVICE_WORDS = {fixed: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM drive", floppy: "Floppy drive",
   mo: "Magneto-optical drive", tape: "Tape drive", network: "Network adapter", zip100: "Zip 100",
   "amiga-network": "Amiga network adapter", printer: "Printer"};
@@ -1862,9 +1878,24 @@ function quirkArray(schema, chosen) {
 // The groups of device fields (WEB-104), for an ID and for [defaults].
 const DEVICE_GROUPS = [["type", "Device"], ["identity", "Identity"], ["removable", "Removable medium"], ["cdrom", "CD-ROM"],
   ["tape", "Tape"], ["geometry", "Geometry"], ["quirks", "Quirks"], ["advanced", "Other"]];
-function deviceGroups(fs, one, quirks) {
+function deviceGroups(fs, one, quirks, image) {
   return DEVICE_GROUPS.map(([g, title]) => g === "quirks" ? group(title, quirks, QUIRK_TIP)
-    : group(title, fs.filter((f) => f.g === g).map(one).join(""))).join("");
+    : group(title, fs.filter((f) => f.g === g).map(one).join("")) + (g === "type" && image || "")).join("");
+}
+// The values an ID's device derives (WEB-102), for its empty fields
+// (WEB-107); the sync rate is System's.
+function derived(c, d) {
+  const s = scopeModel(c.model, "system", c.model.system, "")["max-sync-speed"];
+  return {type: d.type, "block-size": d.block_size, vendor: d.vendor, product: d.product, version: d.revision, serial: d.serial,
+    "max-sync-speed": s ? plain(s.e) : 20};
+}
+// The image menu's entries (WEB-104d): the candidates that fit `type`,
+// folders for CD-ROM drives and tapes, each other ID's use named.
+function imageMenu(list, type, used, id) {
+  return list.filter((i) => fitsDevice(i, type) && (!i.d || type === "cdrom" || type === "tape")).map((i) => {
+    const u = used[i.p.toLowerCase()];
+    return [i.p, i.p.split("/").pop() + (i.d ? "/" : "") + (u != null && u !== id ? ` (used by ID ${u})` : "")];
+  });
 }
 // The device presets for a device type (WEB-104): those of the type, and
 // a set preset of another type marked; every preset without a type.
@@ -1909,7 +1940,7 @@ function imageSource(fs, one, m, t, chosen, opt) {
   const menu = fieldRow(id, "Image source", "Where the device's data comes from",
     `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(romSource(src) ? [["rom", "ROM drive"]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
   let body = "";
-  if (src === "image") body = one(by.image);
+  if (src === "image") body = one(opt.images ? Object.assign({}, by.image, {menu: imageMenu(opt.images, opt.type, usedPaths(card ? card.model : {}), opt.id)}) : by.image);
   if (src === "images") body = one(by.images);
   if (src === "image-dir") body = one(by["image-dir"]) +
     one(Object.assign({}, by.image, {l: "First image", sl: "", h: "The image in the directory to start with; empty for the first by name"}));
@@ -1963,7 +1994,8 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
   const dm = scopeModel(c.model, "defaults", [], "");
   const back = (f) => dm[f.k] && dm[f.k].v != null ? {to: "Device defaults", v: dm[f.k].v} : null;
-  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back};
+  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back,
+    eff: derived(c, d), images: c.images, type: d.type, id: d.id};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
   // Compatible mode: the keys an image's file name decides are read-only (WEB-104a).
   const named = cardMode(c) === "compatible" && d.state === "name" ? d.named || ["image", "type", "block-size"] : [];
@@ -1971,15 +2003,18 @@ function devicePanel(schema, c, d, ids, dirty, status) {
     : fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, d.type, m.device) : {}));
   const images = imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt);
   const src = sourceOf(m, cSource[table]);
-  const pickBtn = c.readonly || src === "raw" || src === "rom" ? "" : `<p><button class="link" data-pick="${d.id}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
+  const pickBtn = pickButton(c, src, d.id, 0);
   const image = d.state === "ram" ? "" : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
     : named.length ? namedImage(d)
     : images + pickBtn + (d.state === "unused" && !c.readonly ? ramHere(c.board, d) : "");
   const cardKeys = ram ? '<p class="note">The card configuration\'s settings for this ID apply to the RAM disk:</p>' : "";
-  return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${luns}${ram || group("Image", image)}${cardKeys}` +
+  return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${luns}${ram}${cardKeys}` +
     deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false,
-      {sys: systemQuirks(c), defaults: (scopeModel(c.model, "defaults", [], "").quirks || {}).v})) + "</div>";
+      {sys: systemQuirks(c), defaults: (scopeModel(c.model, "defaults", [], "").quirks || {}).v}), ram ? "" : group("Image", image)) + "</div>";
 }
+// The picker's button (WEB-161) for an image list or directory.
+const pickButton = (c, src, id, lun) => c.readonly || (src !== "images" && src !== "image-dir") ? ""
+  : `<p><button class="link" data-pick="${id}"${lun ? ` data-lun="${lun}"` : ""}>${src === "images" ? "Pick images…" : "Pick a directory…"}</button></p>`;
 // The card mode of a working copy (SCF-51): compatible unless it says native.
 const cardMode = (c) => (c && c.model && c.model.mode) || "compatible";
 // The folder of a path, without leading and trailing "/".
@@ -2014,18 +2049,17 @@ function lunPanel(schema, c, d, n, ids) {
   const m = scopeModel(c.model, table, up, "");
   const type = m.type && m.type.v != null ? plain(m.type.v) : d.type;
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
-  const opt = {prefix: "c" + d.id + "l" + n, ids, lists: schema.lists, disabled: c.readonly};
+  const opt = {prefix: "c" + d.id + "l" + n, ids, lists: schema.lists, disabled: c.readonly, eff: derived(c, d), images: c.images, type, id: d.id};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table}))
     .filter((f) => fitsType(f, type) && f.k !== "quirks" && f.k !== "max-sync-speed");
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, type, m.device) : {}));
   const src = sourceOf(m, cSource[table]);
-  const pick = c.readonly || src === "raw" || src === "rom" ? "" : `<p><button class="link" data-pick="${d.id}" data-lun="${n}">${src === "images" ? "Pick images…" : src === "image-dir" ? "Pick a directory…" : "Pick an image…"}</button></p>`;
+  const pick = pickButton(c, src, d.id, n);
   const written = (d.luns || []).includes(n);
   return `<div class="alert"><p>Configured, not served: this firmware serves LUN 0 only. The host sees no device at this LUN.</p>` +
     (written ? "" : `<p class="note">The table [${table}] is written with its first setting.</p>`) +
     (c.readonly ? "" : `<p><button data-droplun="${d.id}/${n}">Remove LUN ${n}</button></p>`) + "</div>" +
-    group("Image", imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt) + pick) +
-    deviceGroups(fs, one, "");
+    deviceGroups(fs, one, "", group("Image", imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt) + pick));
 }
 // The SD card tab's sub-tabs (WEB-103): "ID", one per ID, then Images and the tables.
 const CARD_SUBS = [["images", "Images"], ["defaults", "Device defaults"], ["system", "System"], ["initiator", "Initiator"], ["wifi", "WiFi"], ["timing", "Timing"]];
@@ -2069,7 +2103,8 @@ function renderCardForm(schema, c, status, sub) {
     const dm = scopeModel(c.model, "defaults", [], "");
     const dfs = deviceFields(schema).filter((f) => f.g !== "image" && f.k !== "quirks").map((f) => Object.assign({}, f, {t: "defaults"}));
     const dtype = dm.type && dm.type.v != null ? plain(dm.type.v) : null;
-    const oneDefault = (f) => fieldHtml(f, dm[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k]}, f.k === "device" ? presetOpt(schema, dtype, dm.device) : {}));
+    const oneDefault = (f) => fieldHtml(f, dm[f.k], Object.assign({}, opt, {msgs: per[f.t + "." + f.k], eff: {"max-sync-speed": derived(c, {})["max-sync-speed"]}},
+      f.k === "device" ? presetOpt(schema, dtype, dm.device) : {}));
     html.push(titled("defaults", (sub ? "" : "<h2>Device defaults</h2>") + '<p class="lead">Settings for every device; an ID\'s own settings override them.</p>' +
       deviceGroups(dfs, oneDefault, quirkEditor(schema, "defaults", dm.quirks && dm.quirks.v, defaultsEffective(schema, dm, systemQuirks(c)), false,
         {sys: systemQuirks(c), defaults: null}))));
@@ -2196,27 +2231,56 @@ function blankHtml(dev, st, opt) {
       <select id="nUnit"><option>K</option><option selected>M</option><option>G</option></select>`) +
     '<p><button id="nCreate">Create</button> <span id="nMsg"></span></p>';
 }
-let picker = null;
-async function openPicker(id, lun) {
-  const dev = Object.assign({}, card.model.devices.find((d) => d.id === id), {mode: cardMode(card)});
+// The folders of the image candidates (WEB-160): the root, the scan
+// directories and the configured image directories.
+function imageFolders() {
   const sys = Object.fromEntries((card.model.system || []).map(([k, v]) => [k, v]));
-  const dirs = new Set(["/"]);
-  for (const p of shown({}, sys.dirs || "").split(",").map((x) => x.trim()).filter(Boolean)) dirs.add(p);
-  for (const [t, k, v] of card.model.set || []) if (k === "image-dir") dirs.add(plain(v));
-  for (const [t, k, v] of card.model.set || []) if (t === "system" && k === "dirs") shown({}, v).split(",").map((x) => x.trim()).filter(Boolean).forEach((p) => dirs.add(p));
-  const imageDirs = (card.model.set || []).filter(([t, k]) => k === "image-dir").map(([t, k, v]) => plain(v));
-  picker = {dev, all: false, list: [], t: lun ? `device.${id}.lun.${lun}` : "device." + id, opt: {lun: lun || 0, imageDirs}};
-  $("imgPicker").innerHTML = '<p class="note">Reading the card…</p>';
-  let from = 0;
-  try {
-    for (let n = 0; n < 8; n++) {
-      const j = await api("/api/images?from=" + from, {method: "POST", body: [...dirs].join("\n")}, 15000);
-      if (j.error) { $("imgPicker").innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
-      picker.list.push(...j.images);
+  const dirs = new Set(["/"]), list = (v) => shown({}, v || "").split(",").map((x) => x.trim()).filter(Boolean);
+  list(sys.dirs).forEach((p) => dirs.add(p));
+  for (const [t, k, v] of card.model.set || []) {
+    if (k === "image-dir") dirs.add(plain(v));
+    if (t === "system" && k === "dirs") list(v).forEach((p) => dirs.add(p));
+  }
+  return [...dirs];
+}
+// The image candidates of `dirs` (WEB-160), with `deep` also those of the
+// folders in them, up to 16 folders in all (WEB-104d).
+async function readImages(dirs, deep) {
+  const list = [], seen = new Set(), done = new Set();
+  for (let todo = dirs; todo.length;) {
+    todo.forEach((d) => done.add(normPath(d)));
+    const next = [];
+    for (let n = 0, from = 0; n < 8; n++) {
+      const j = await api("/api/images?from=" + from, {method: "POST", body: todo.join("\n")}, 15000);
+      if (j.error) throw {msg: j.error};
+      for (const i of j.images) {
+        if (seen.has(i.p.toLowerCase())) continue;
+        seen.add(i.p.toLowerCase()); list.push(i);
+        if (deep && i.d && done.size + next.length < 16 && !done.has(normPath(i.p))) next.push(i.p);
+      }
       if (!j.next) break;
       from = j.next;
     }
-  } catch (e) { fail(); return; }
+    todo = next;
+  }
+  return list;
+}
+// The image menus' list (WEB-104d): null until read, read again after
+// each load of the card configuration and each change of the card's files.
+let imgList = null;
+async function loadImages() {
+  imgList = [];
+  try { imgList = await readImages(imageFolders(), true); } catch (e) { if (!e.msg) fail(); }
+  renderCard();
+}
+let picker = null;
+async function openPicker(id, lun) {
+  const dev = Object.assign({}, card.model.devices.find((d) => d.id === id), {mode: cardMode(card)});
+  const imageDirs = (card.model.set || []).filter(([t, k]) => k === "image-dir").map(([t, k, v]) => plain(v));
+  picker = {dev, all: false, list: [], t: lun ? `device.${id}.lun.${lun}` : "device." + id, opt: {lun: lun || 0, imageDirs}};
+  $("imgPicker").innerHTML = '<p class="note">Reading the card…</p>';
+  try { picker.list = await readImages(imageFolders(), false); }
+  catch (e) { if (e.msg) $("imgPicker").innerHTML = `<p class="bad">${esc(e.msg)}</p>`; else fail(); return; }
   renderPicker();
   $("imgPicker").scrollIntoView({block: "start"});
   pickerState();
@@ -2668,7 +2732,7 @@ async function loadConfig() {
     if (c.error) { $("cState").textContent = c.error; return; }
     c.text = text; c.rev = j.rev; c.max = j.max_bytes; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
     c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
-    card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true; cSecrets = {}; cEditing = {};
+    card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true; cSecrets = {}; cEditing = {}; imgList = null;
     for (const k of Object.keys(cLunsAdded)) delete cLunsAdded[k];
     renderCard();
   } catch (e) { fail(); }
@@ -2734,6 +2798,7 @@ function renderCard() {
   $("cText").textContent = textView ? "Back to the form" : "Edit as text";
   $("cForm").hidden = textView; $("cTextView").hidden = !textView;
   const sub = cardSub(c);
+  if (!imgList && card && !c.nocard && /^\d+$/.test(sub)) loadImages();
   $("cSubs").hidden = textView;
   $("cSubs").innerHTML = cardSubtabs(schema, c, sub);
   $("imgPicker").hidden = textView || !picker || String(picker.dev.id) !== sub || !!c.nocard;
@@ -2749,7 +2814,7 @@ function renderCard() {
   } else {
     const focus = document.activeElement && document.activeElement.id;
     const f = cardFormWithMessages(schema, Object.assign({}, c, {secrets: cSecrets, editing: cEditing, boardModel: board ? modelOf(boardSaved) : null,
-      lun: cardLun, lunsAdded: cLunsAdded}), status, sub);
+      lun: cardLun, lunsAdded: cLunsAdded, images: imgList}), status, sub);
     $("cForm").innerHTML = f.html;
     $("cMsgs").innerHTML = messageList(f.loose, false, !c.readonly);
     const target = jumpTo && document.querySelector(`#cForm [data-k="${CSS.escape(jumpTo)}"]`);
@@ -2804,15 +2869,16 @@ function cardEdit(op) {
   $("cState").innerHTML = '<span class="dim">checking…</span>';
 }
 async function cardCheck() {
-  const ops = cOps.splice(0);
+  const ops = cOps.slice();
   const text = cardTextView ? $("cTextArea").value : card.text;
   try {
     const j = await api("/api/config/check", {method: "POST", body: ops.concat(cardSecretOps()).join("\n") + "\n\n" + text}, 10000);
+    cOps.splice(0, ops.length);
     if (j.error) { $("cState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
     // A new object: cardSaved keeps the loaded state the count compares with (WEB-117).
     card = Object.assign({}, card, {text: applySplice(text, j.splice), messages: j.messages, errors: j.errors, model: j.model});
     renderCard();
-  } catch (e) { cOps.unshift(...ops); fail(); }
+  } catch (e) { fail(); }
 }
 function cardField(t, k) {
   const base = t.startsWith("device.") || t === "defaults" ? "device" : t;
@@ -3096,6 +3162,7 @@ const transfers = [];
 const qp = encodeURIComponent;
 const fileCtx = () => ({mode: cardMode(card), base, dir: files.dir, ids: (status && status.bus && status.bus.ids) || 8, state: files.state});
 async function loadFiles() {
+  imgList = null;
   if (!hasCard()) return;
   const dir = files.dir, hidden = files.hidden, all = [];
   const wanted = () => dir === files.dir && hidden === files.hidden && hasCard();

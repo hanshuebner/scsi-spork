@@ -2524,5 +2524,26 @@ pub fn present(sim: &Sim, id: u8) -> spork_config::card_form::Present<'static> {
         // which has no source, or with no slot on a card without a file
         // system (BCF-47).
         passthrough: answers && !ram && n.source.is_none(),
+        geometry: sim.targets.iter().find(|t| t.id == id).and_then(geometry),
     }
+}
+
+/// The geometry a disk target reports for its capacity (DSK-49, DSK-50).
+fn geometry(t: &Target) -> Option<(u16, u8)> {
+    let Capacity::Blocks { blocks, block_size } = t.capacity else {
+        return None;
+    };
+    let g = match t.device {
+        Device::Floppy => spork_disk::FloppyFormat::of(blocks, block_size, None).geometry,
+        Device::Fixed | Device::Removable | Device::MagnetoOptical | Device::Zip100
+            if blocks > 0 =>
+        {
+            spork_disk::Geometry::derive(blocks)
+        }
+        _ => return None,
+    };
+    Some((
+        g.sectors_per_track.min(0xFFFF) as u16,
+        g.heads.min(255) as u8,
+    ))
 }

@@ -1857,6 +1857,7 @@ version = "0.1.0"
 dependencies = [
  "heapless",
  "spork-config",
+ "spork-disk",
  "spork-log",
  "spork-web",
 ]

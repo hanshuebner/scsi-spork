@@ -554,6 +554,11 @@ Hence:
   `[system]`, `[defaults]`, `[device.<id>]`, image file name, image
   content (VHD footer, cue sheet), the card mode's quirk set
   (`original-defaults`, SCF-54), or a `bluescsi.ini` line (BCF-34).
+  Each SCSI ID also carries the values its device derives: its effective
+  type, block size and identity (vendor, product, revision, and the
+  serial where the identity has one), the geometry of its open disk image
+  (DSK-48 to DSK-50; source: the image) and a tape's early-warning zone
+  from its capacity.
   Image file names are a source in compatible mode only (SCF-62). Sources
   from image names and contents refer to the files on the card at the
   time of the request.
@@ -581,8 +586,8 @@ Hence:
     The tab alone opens the lowest ID with a device.
   - "Board": Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
     as a group), WiFi (WEB-154), Board settings (`[board]` and the board
-    defaults of BCF-22, grouped as in WEB-106, and a pointer to the RAM
-    disk's ID on the SD card tab), and Import, export, reset (WEB-152).
+    defaults of BCF-22, grouped as in WEB-106), and Import, export, reset
+    (WEB-152).
     The Board tab holds the settings of the board itself; devices,
     including the RAM disk the board defines, are on the SD card tab.
 
@@ -601,15 +606,15 @@ Hence:
   found by file name in compatible mode) or "not used", and the
   effective device (WEB-108). Below it the LUN row of WEB-104c. Its
   fields, in groups:
-  - image source, by the card mode: WEB-104a (compatible), WEB-104b
-    (native). At the RAM disk's ID the image source is the RAM disk
-    section (WEB-150), and the card's device keys for the ID follow,
-    since they apply to the RAM disk (BCF-33);
   - device: device type and device preset, block size,
     `max-sync-speed`. The schema names each preset's device type; the
     preset list holds the presets of the ID's effective type (in Device
     defaults those of its `type`, all without one), and a set preset of
     another type stays selected, marked "not for a <type>";
+  - image, by the card mode: WEB-104a (compatible), WEB-104b (native),
+    with the image menu of WEB-104d. At the RAM disk's ID the RAM disk
+    section (WEB-150) comes first, then the card's device keys for the
+    ID, since they apply to the RAM disk (BCF-33);
   - identity: vendor (8 characters), product (16), revision (4), serial;
   - the keys of the effective device type only: eject and reinsert keys
     for removable media, audio keys for CD-ROM, capacity, early warning,
@@ -631,7 +636,9 @@ Hence:
     last sector). The fields of the chosen source follow. Choosing
     another source removes the keys of the previous one and carries its
     image over where it fits (one image to a list's first entry and
-    back); picking a file or directory sets the source too.
+    back); picking a file or directory sets the source too. One image
+    is chosen in the image menu (WEB-104d), a list and a directory with
+    the picker (WEB-161).
   - Picking a file for the ID also offers "Assign by its name": the file
     is renamed so its name assigns it to this ID (the name rule of
     SCF-88, with the ID's device type and block size), shown before and
@@ -643,8 +650,20 @@ Hence:
   sectors) and, where a ROM drive is programmed, the ROM drive. The
   device type is the first field of the device group; an ID with an
   image and no `type` shows the warning of SCF-61. Type and block size
-  come from the device table alone; the picker (WEB-161) and the
-  Images sub-tab (WEB-166) set the image.
+  come from the device table alone; the image menu (WEB-104d), the
+  picker (WEB-161) and the Images sub-tab (WEB-166) set the image.
+- WEB-104d: Image menu. With the image source "one image" the image is a
+  select of the image candidates (WEB-160) that fit the ID's effective
+  device type by the rule of WEB-161, one option group per folder, the
+  card root first. The folders read are the card root, the scan
+  directories, the configured image directories and the folders in them,
+  up to 16 folders. Folders are entries for CD-ROM drives and tapes (cue
+  folders, folder tapes, CFG-090). An entry another ID uses says so
+  ("used by ID 3"). A set image that the list lacks stays listed and
+  selected; unset, the menu selects "none". Choosing an entry writes
+  `image`, "↺" removes it. The page reads the list when an ID sub-tab
+  shows the menu and again after each load of the card configuration and
+  each change of the card's files.
 - WEB-104c: LUNs (SCF-70, SCF-71): below the status line each ID sub-tab
   has a row "LUN 0" followed by each configured LUN from 1 to 7 and "Add
   LUN", which writes the empty table `[device.<id>.lun.<n>]` of the
@@ -673,8 +692,15 @@ Hence:
   needs (narrow for numbers and sizes, wide for paths), and its unit.
   Every field shows its effective value plainly: a checkbox is checked
   when the value is on, a select shows the effective entry, a text field
-  shows the value set in the scope as its value and an inherited value as
-  its placeholder. The one-line help is the tooltip of the label and the
+  shows the value set in the scope as its value and the value in effect
+  in grey as its placeholder. No field without a value of its own is
+  blank: it shows the inherited or built-in value, at an ID the value
+  the device derives (WEB-102: identity, type, block size, geometry) and
+  for `max-sync-speed` the System value; a key without any value names
+  what applies: "all" (`debug-ids`), "DHCP" (static WiFi address fields),
+  "the module's" (MAC address), "by device type" (identity keys in
+  Device defaults), "by capacity" (geometry of an ID without an image),
+  "none" (serial without one, WiFi network). The one-line help is the tooltip of the label and the
   input; for an inherited value from elsewhere than the built-in default
   the tooltip also names its source ("Value from preset mac-plus", "Value
   from [defaults]", "Value from the file name", "Value from the board").
@@ -770,6 +796,10 @@ Hence:
     `[device.<id>]`; adding a table that exists changes nothing;
   - values are written as strings in quotes, names in lower case, sizes
     and durations as strings with the unit the user chose.
+- WEB-115a: Operations sent and not yet answered count as unsaved
+  changes of their tab: a reload of a configuration (after a status
+  change, WEB-70, or a reconnection) leaves the working copy as it is
+  while operations wait, so the field keeps the value the user chose.
 - WEB-116: Every read and write of `spork.toml` carries the file's
   revision (CRC-32 of its content); every read and write of the board
   configuration carries its revision, a number the firmware advances on
@@ -1053,7 +1083,8 @@ Hence:
   CFG-081), and the IDs and LUNs that use each one now (WEB-165). Configuration, log and `.ori` files, hidden and
   system files are left out. Listing runs on core 0 in pieces between
   SCSI commands and is paged at 128 entries per response.
-- WEB-161: The image picker of an ID sub-tab lists the files that fit the
+- WEB-161: The image picker of an ID sub-tab ("Pick images…" for an
+  image list, "Pick a directory…" for an image directory) lists the files that fit the
   device type (in compatible mode by the name's prefix, in native mode by
   the extensions the schema lists per device type), with a "show all"
   switch, their size, and a mark on files

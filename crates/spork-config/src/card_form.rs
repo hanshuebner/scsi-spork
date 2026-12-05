@@ -33,6 +33,9 @@ pub struct Present<'a> {
     pub ram: bool,
     /// The whole card is presented at this ID (CFG-110).
     pub passthrough: bool,
+    /// Sectors per track and heads of the open disk image (DSK-48 to
+    /// DSK-50).
+    pub geometry: Option<(u16, u8)>,
 }
 
 /// One value as TOML text; long enough for a quirk set of every
@@ -465,6 +468,10 @@ pub fn card_model(
         json_bytes(out, crate::form::trim_end(&ident.product))?;
         out.write_str(flash!(",\"revision\":"))?;
         json_bytes(out, crate::form::trim_end(&ident.version))?;
+        if let Some(serial) = ident.serial {
+            out.write_str(flash!(",\"serial\":"))?;
+            json_bytes(out, serial.trim_ascii())?;
+        }
         // The whole card has no image path; the state names it.
         out.write_str(flash!(",\"image\":"))?;
         json_bytes(out, if here.passthrough { b"" } else { here.path })?;
@@ -520,7 +527,26 @@ pub fn card_model(
                 entry(out, &mut first, key, &nv, flash!("name"))?;
                 continue;
             } else {
+                // Values the device derives: the geometry of its open
+                // image, the tape's early-warning zone from its capacity.
                 // The effective quirks come with the ID's `quirks`.
+                let mut nv = Val::new();
+                let src = match (*key, here.geometry) {
+                    ("sectors-per-track", Some((n, _))) => {
+                        let _ = write!(nv, "{n}");
+                        flash!("image")
+                    }
+                    ("heads-per-cylinder", Some((_, n))) => {
+                        let _ = write!(nv, "{n}");
+                        flash!("image")
+                    }
+                    ("tape-early-warning", _) if t == DeviceType::Tape => {
+                        let _ = pieces!(&mut nv, "\"", { d.tape_early_warning_kb() }, "K\"");
+                        flash!("default")
+                    }
+                    _ => continue,
+                };
+                entry(out, &mut first, key, &nv, src)?;
                 continue;
             };
             entry(out, &mut first, key, &v, src)?;
@@ -561,6 +587,7 @@ mod tests {
                 answers: true,
                 path: b"HD0_1024.hda",
                 by_name: true,
+                geometry: Some((32, 4)),
                 ..Present::default()
             },
             5 => Present {
@@ -655,6 +682,40 @@ mod tests {
             std::fs::write(path, format!("{a}\n")).unwrap();
             panic!("crates/spork-web/testdata/card.json was out of date and is rewritten");
         }
+    }
+
+    #[test]
+    fn web_107_model_carries_derived_values() {
+        let text = "[device.0]\ntype = \"fixed\"\n\n[device.1]\ntype = \"tape\"\ntape-capacity = \"200M\"\n";
+        let mut buf = text.as_bytes().to_vec();
+        let doc = Document::parse(&mut buf, |_| {});
+        let bcf = BoardConfig::default();
+        let s = check_card(&doc, text.as_bytes(), BOARD, &bcf, HW, |_| {});
+        let mut out = String::new();
+        card_model(
+            &mut out,
+            text.as_bytes(),
+            &s,
+            BOARD,
+            PLATFORM,
+            &present,
+            &|_| false,
+        )
+        .unwrap();
+        // The geometry of the open image, the tape's early-warning zone
+        // and an identity's serial (WEB-107, WEB-108).
+        assert!(
+            out.contains(
+                "[\"sectors-per-track\",\"32\",\"image\"],[\"heads-per-cylinder\",\"4\",\"image\"]"
+            ),
+            "{out}"
+        );
+        assert!(
+            out.contains("[\"tape-early-warning\",\"\\\"2048K\\\"\",\"default\"]"),
+            "{out}"
+        );
+        assert!(out.contains("\"vendor\":\"QUANTUM\""), "{out}");
+        assert!(out.contains("\"serial\":\"1.0\""), "{out}");
     }
 
     #[test]
