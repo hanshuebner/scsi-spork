@@ -40,6 +40,8 @@ pub trait SdBus {
     /// outputs after the rising edge.
     fn set_clock(&mut self, hz: u32, high_speed: bool) -> u32;
     async fn delay_ms(&mut self, ms: u32);
+    /// A 48-bit answer to command `index` failed its checks (PLT-057).
+    fn wrong_answer(&mut self, _index: u8, _resp: &[u8; 6]) {}
     /// Sends `frame` and receives `resp.bits()` bits into `out`, first bit
     /// in the MSB of `out[0]`.
     async fn command(
@@ -321,7 +323,11 @@ fn check_r1(index: u8, out: &[u8; 17]) -> Result<u32, Error> {
 async fn short<B: SdBus>(bus: &mut B, index: u8, arg: u32, kind: Resp) -> Result<u32, Error> {
     let mut out = [0u8; 17];
     bus.command(&frame(index, arg), kind, &mut out).await?;
-    cmd::short(&short_of(&out), index, kind).map_err(|e| Error::Response(index, e))
+    let resp = short_of(&out);
+    cmd::short(&resp, index, kind).map_err(|e| {
+        bus.wrong_answer(index, &resp);
+        Error::Response(index, e)
+    })
 }
 
 async fn r1<B: SdBus>(bus: &mut B, index: u8, arg: u32) -> Result<u32, Error> {
@@ -527,6 +533,9 @@ mod tests {
         assert!(init_sim(&mut sim, 25_000_000).is_ok());
         let order: std::vec::Vec<u8> = sim.log.iter().take(6).map(|&(i, _)| i).collect();
         assert_eq!(order, [0, 8, 55, 0, 8, 55]);
+        assert_eq!(sim.wrong.len(), 1);
+        assert_eq!(sim.wrong[0].0, 55);
+        assert_eq!(sim.wrong[0].1[0], 56);
         let mut sim = SimCard::new(4096, true);
         sim.cmd55_wrong_index = 8;
         assert_eq!(

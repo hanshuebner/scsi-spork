@@ -22,6 +22,8 @@ pub struct SimCard {
     pub log: Vec<(u8, u32)>,
     /// Waits: the number of commands before each and its milliseconds.
     pub delays: Vec<(usize, u32)>,
+    /// Answers that failed their checks, with their command index.
+    pub wrong: Vec<(u8, [u8; 6])>,
     pub clock: u32,
     pub high_speed: bool,
     pub wide: bool,
@@ -54,6 +56,7 @@ impl SimCard {
             cmd55_wrong_index: 0,
             log: Vec::new(),
             delays: Vec::new(),
+            wrong: Vec::new(),
             clock: 0,
             high_speed: false,
             wide: false,
@@ -273,6 +276,10 @@ impl SdBus for &mut SimCard {
 
     async fn delay_ms(&mut self, ms: u32) {
         self.delays.push((self.log.len(), ms));
+    }
+
+    fn wrong_answer(&mut self, index: u8, resp: &[u8; 6]) {
+        self.wrong.push((index, *resp));
     }
 
     async fn command(

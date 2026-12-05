@@ -447,6 +447,14 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     mode, initiator mode and MSC initiator mode from the hardware switches
     (CFG-121); without a card the ini file is not available. MSC initiator
     mode then starts without a card (INI-086).
+  - At start-up, while the card answers but its initialization fails,
+    the firmware tries it again at once, until 2 s after reset; a card
+    that gives no answer is taken as absent after one initialization
+    (PLT-051). The card, the board and the host may power up together
+    from TERMPWR, and the host scans the bus seconds later.
+  - The first answer of the start-up that fails its checks is logged once
+    with the command index, the 48 response bits in hex and the time from
+    reset: `SD card: CMD<n> answered <bytes> at <t> ms`.
   - The firmware shall log `No SD card detected, please check SD card slot
     to make sure it is in correctly`. In initiator mode it logs `... imaging
     to SD card not possible` instead.

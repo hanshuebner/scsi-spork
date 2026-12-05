@@ -90,6 +90,9 @@ pub struct Sdio<'d> {
     divider: u32,
     /// System clock cycles per CLK period.
     period: u32,
+    /// The first answer that failed its checks: command index, the 48
+    /// bits and the milliseconds since reset (PLT-057).
+    pub wrong: Option<(u8, [u8; 6], u32)>,
     _dma: (Peri<'d, DMA_CH2>, Peri<'d, DMA_CH3>, Peri<'d, DMA_CH4>),
 }
 
@@ -285,6 +288,7 @@ impl<'d> Sdio<'d> {
             sys_hz: embassy_rp::clocks::clk_sys_freq(),
             divider: 1,
             period: 1,
+            wrong: None,
             _dma: dma,
         };
         // The DMA goes first in the bus fabric, so the cores' accesses
@@ -797,6 +801,12 @@ impl SdBus for Sdio<'_> {
 
     async fn delay_ms(&mut self, ms: u32) {
         Timer::after_millis(u64::from(ms)).await;
+    }
+
+    fn wrong_answer(&mut self, index: u8, resp: &[u8; 6]) {
+        if self.wrong.is_none() {
+            self.wrong = Some((index, *resp, Instant::now().as_millis() as u32));
+        }
     }
 
     async fn command(

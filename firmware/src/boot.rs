@@ -482,8 +482,34 @@ pub async fn start(
     image: &'static mut [u8],
     ramdisk: bool,
 ) -> (Card, Targets, Option<&'static mut [u8]>) {
-    let sdio = Sdio::new(pio::Pio::new(sd.pio, Irqs), sd.pwm, sd.pins, sd.dma);
-    let state = match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
+    let mut sdio = Sdio::new(pio::Pio::new(sd.pio, Irqs), sd.pwm, sd.pins, sd.dma);
+    // While the card answers, it is tried again until 2 s after reset
+    // (PLT-057): it may power up with the board.
+    let mut init = loop {
+        match spork_sd::Card::init(sdio, crate::SD_MAX_HZ).await {
+            Err((s, e))
+                if (s.wrong.is_some()
+                    || e != spork_sd::card::Error::Bus(spork_sd::card::BusError::Timeout))
+                    && embassy_time::Instant::now().as_millis() < 2000 =>
+            {
+                sdio = s;
+            }
+            r => break r,
+        }
+    };
+    let wrong = match &mut init {
+        Ok(card) => card.bus().wrong,
+        Err((s, _)) => s.wrong,
+    };
+    if let Some((index, resp, ms)) = wrong {
+        log_warn!(
+            "SD card: CMD{} answered {} at {} ms",
+            index,
+            spork_log::Bytes(&resp),
+            ms
+        );
+    }
+    let state = match init {
         Ok(card) => {
             sd_card::log_card(&card);
             let mut card = sd_card::SdCard(card);
