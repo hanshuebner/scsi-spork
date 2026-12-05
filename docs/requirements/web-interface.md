@@ -526,10 +526,12 @@ Hence:
     addresses, and for a link that is off the reason in words: on the
     RP2040 the use that holds the region of BCF-48 or the key that turns
     the link off (WEB-25), with "after a restart" when the saved board
-    configuration gives the region to another use; the names
-    (`<host>.local`, the unique name of WEB-41), the IPv6 address, the
-    computer's address on the USB link, and the counts of HTTP requests
-    and mDNS answers.
+    configuration gives the region to another use; the reasons speak of
+    what the user set or uses ("WiFi is in use", "no WiFi network is
+    set"), never of RAM or requirement IDs; the names
+    (`<host>.local`, the unique name of WEB-41), while the USB link
+    serves its IPv6 address and the computer's address on it when they
+    are known, and the counts of HTTP requests and mDNS answers.
   A collapsed "Diagnostics" section for developers holds the free stack
   of both cores, the slot check counters, the state generation and the
   boot identifier (WEB-71).
@@ -778,7 +780,9 @@ Hence:
   on a board with an SCA connector.
 - WEB-110: Quirks:
   - The quirks form a grid: one row per profile of SCF-20, its name in
-    the first column, its quirks in aligned columns after it.
+    the first column, its quirks in aligned columns after it, and a last
+    row "other" with the quirks of no profile, so every quirk has its
+    checkbox and the grid itself shows the effective set.
   - In `[system]` each quirk is a checkbox. Ticking a profile writes the profile name; unticking one quirk
     of a profile writes `-quirk`. Status-format and sense-format quirks
     are one choice each (SCF-23).
@@ -789,11 +793,12 @@ Hence:
     value ("System: on", "Device defaults: off"). Clicking a grey
     checkbox writes the opposite state into this scope (`quirk` or
     `-quirk`); clicking it back to the inherited state removes the entry,
-    and an empty array removes the key. Bus quirks (SCF-22) show the
-    System value as text, "bus-wide, set in System", with a link to the
-    System sub-tab.
+    and an empty array removes the key. Bus quirks (SCF-22) act before a
+    device is selected, so only the System sub-tab shows them; a profile
+    row whose quirks are all bus quirks is left out of the other scopes.
   - The Quirks heading's tooltip explains the three levels.
-  - Each ID sub-tab shows its effective quirk set (SCF-25).
+  - Each ID sub-tab shows its effective quirk set (SCF-25) in the
+    states of its checkboxes.
   - The page writes the shortest `quirks` array that gives the chosen set.
 - WEB-111: Passwords (`[wifi] password`, `[web] password` of the board,
   `[wifi] password` of `spork.toml`, `WiFiPassword` of `bluescsi.ini`) are

@@ -218,8 +218,8 @@ impl Use {
 
 const OFF: [&str; 4] = [
     "",
-    "[web] usb = false",
-    "[web] enabled = false",
+    "turned off in the board settings",
+    "the web interface is turned off",
     "this module has no WiFi chip",
 ];
 
@@ -936,8 +936,8 @@ impl Sim {
         }
         match self.region.now {
             Use::Usb => None,
-            Use::RamDisk => Some("the RAM disk holds the 64 KiB of RAM it needs (BCF-48)"),
-            Use::Wifi => Some("WiFi holds the 64 KiB of RAM it needs (BCF-48)"),
+            Use::RamDisk => Some("the RAM disk is in use"),
+            Use::Wifi => Some("WiFi is in use"),
             Use::Unused => Some(OFF[self.region.off]),
         }
     }
@@ -949,11 +949,9 @@ impl Sim {
         }
         match self.region.now {
             Use::Wifi => None,
-            Use::RamDisk => Some("the RAM disk holds the RAM WiFi needs (BCF-48)"),
-            Use::Usb => Some(
-                "no [wifi] ssid on the board; the USB network link holds the 64 KiB of RAM WiFi needs",
-            ),
-            Use::Unused => Some("no [wifi] ssid on the board"),
+            Use::RamDisk => Some("the RAM disk is in use"),
+            Use::Usb => Some("no WiFi network is set; the USB link is in use"),
+            Use::Unused => Some("no WiFi network is set"),
         }
     }
 

@@ -109,17 +109,19 @@ test("web_80_board_at_a_glance", () => {
 test("web_25_web_80_network_links_and_region", () => {
   const s = data("status.json");
   s.network = Object.assign({}, s.network, {ip: "10.83.0.1"});
-  s.region = {now: "usb", next: "usb", usb_off: null, wifi_off: "no [wifi] ssid on the board"};
+  s.region = {now: "usb", next: "usb", usb_off: null, wifi_off: "no WiFi network is set"};
   // The links are in the Network group (WEB-86), not in "This board".
   assert.doesNotMatch(text(page.boardRows(s)), /Network|USB/);
   const t = text(page.netRows(s));
-  assert.match(t, /LinksUSB 10\.83\.0\.1WiFi off \(no \[wifi\] ssid on the board\)Names/);
+  assert.match(t, /LinksUSB 10\.83\.0\.1WiFi off \(no WiFi network is set\)Names/);
   assert.doesNotMatch(t, /After a restart/);
   s.region = {now: "usb", next: "wifi", usb_off: null, wifi_off: "x"};
-  assert.match(text(page.netRows(s)), /After a restart the RAM region goes to WiFi/);
-  s.region = {now: "wifi", next: "wifi", usb_off: "WiFi holds the 64 KiB of RAM it needs (BCF-48)", wifi_off: null};
+  assert.match(text(page.netRows(s)), /After a restart the board switches to WiFi/);
+  s.region = {now: "wifi", next: "wifi", usb_off: "WiFi is in use", wifi_off: null};
   s.wifi = {state: 2, ip: "192.168.1.9"};
-  assert.match(text(page.netRows(s)), /USB off \(WiFi holds the 64 KiB of RAM it needs \(BCF-48\)\)WiFi 192\.168\.1\.9/);
+  assert.match(text(page.netRows(s)), /USB off \(WiFi is in use\)WiFi 192\.168\.1\.9/);
+  // The USB link's addresses show only while it serves (WEB-80).
+  assert.doesNotMatch(text(page.netRows(s)), /IPv6|Computer/);
   const w = text(page.wifiSetup({module: true, ready: false}, {}, null, {now: "usb"}));
   assert.strictEqual(w, "Other network…");
 });
@@ -514,8 +516,9 @@ test("web_110_quirks", () => {
   assert.match(dev, /<label class="q chk set" title="System: off"><input type="checkbox" data-quirk="inquiry-254" data-inh="0" data-set="1" checked>/);
   assert.match(dev, /<label class="q chk inh" title="System: on"><input type="checkbox" data-quirk="apple-identity" data-inh="1" checked>/);
   assert.doesNotMatch(dev, /<select/);
-  // A bus quirk shows System's value with a link there.
-  assert.match(dev, /xebec-selection\s*<span class="qbus">off · bus-wide, set in <a href="#card\/system">System<\/a>/);
+  // Bus quirks show on System only.
+  assert.doesNotMatch(dev, /xebec-selection|ewsd-status-delay/);
+  assert.match(dev, /data-quirk="xebec-status"/);
   const dev2 = page.quirkEditor(schema, "device.3", '["-omti-sense"]', [], false, {sys: [], defaults: '["omti-sense"]'});
   assert.match(dev2, /title="Device defaults: on"><input type="checkbox" data-quirk="omti-sense" data-inh="1" data-set="1">/);
 });

@@ -187,10 +187,10 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 #ask > div { max-width: min(30em, 90vw); padding: 16px 18px 12px; border-radius: 8px; background: var(--bg); box-shadow: 0 4px 20px rgba(0,0,0,.3); }
 #ask p { white-space: pre-wrap; } #ask .acts { text-align: right; }
 .qrow > b { font-weight: 600; font-size: 14px; }
+.qrow > .q:nth-child(4n+2) { grid-column: 2; }
 .qrow .q { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: 13.5px; }
 .q.inh { color: var(--muted); } .q.inh input { opacity: .55; } .q.set { position: relative; }
 .q.set::before { content: ""; position: absolute; left: -7px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--accent); }
-.qbus { font-size: 12.5px; color: var(--muted); }
 .editor { display: grid; grid-template-columns: max-content minmax(0, 1fr); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .editor pre { margin: 0; padding: 12px 6px 12px 10px; text-align: right; color: var(--muted);
   user-select: none; overflow: hidden; line-height: 1.45; }
@@ -544,7 +544,7 @@ function networkText(s) {
   parts.push(r.usb_off ? `USB off <span class="dim">(${esc(r.usb_off)})</span>` : `USB <span class="mono">${esc((s.network || {}).ip)}</span>`);
   if (r.wifi_off) parts.push(`WiFi off <span class="dim">(${esc(r.wifi_off)})</span>`);
   else parts.push(w.state === 2 && w.ip && w.ip !== "0.0.0.0" ? `WiFi <span class="mono">${esc(w.ip)}</span>` : "WiFi not joined");
-  if (r.next && r.next !== r.now) parts.push(`<span class="warn">After a restart the RAM region goes to ${esc(USES[r.next] || r.next)}</span>`);
+  if (r.next && r.next !== r.now) parts.push(`<span class="warn">After a restart the board switches to ${esc(USES[r.next] || r.next)}</span>`);
   return lines(parts);
 }
 function cardText(s) {
@@ -611,8 +611,11 @@ function netRows(s) {
   if (links) rows.push(["Links", links]);
   rows.push(["Names", lines([`${esc(n.hostname)}.local`, `${esc(n.unique_name)}.local`])]);
   if (!links) rows.push(["Address", `<span class="mono">${esc(n.ip)}</span>`]);
-  rows.push(["IPv6", `<span class="mono">${esc(n.ipv6)}</span>`]);
-  rows.push(["Computer", `<span class="mono">${esc(n.leased && n.leased !== "0.0.0.0" ? n.leased : n.host_ip)}</span>`]);
+  // The USB link's own addresses, while it serves (WEB-80).
+  const usb = !(s.region && s.region.usb_off), set = (a) => a && a !== "::" && a !== "0.0.0.0";
+  if (usb && set(n.ipv6)) rows.push(["IPv6", `<span class="mono">${esc(n.ipv6)}</span>`]);
+  const host = set(n.leased) ? n.leased : n.host_ip;
+  if (usb && set(host)) rows.push(["Computer on USB", `<span class="mono">${esc(host)}</span>`]);
   rows.push(["Requests", lines([`${num(n.http_requests || 0)} HTTP`, `${num(n.mdns_answers || 0)} mDNS answers`])]);
   return dl(rows);
 }
@@ -1019,7 +1022,7 @@ function wifiState(w, model, region) {
     if (!ssid) return "WiFi is off: no network set." + (region && region.now === "usb"
       ? " This board runs either WiFi or the USB link; WiFi takes over after a restart once a network is set." : "");
     if (!pw) return "WiFi is off: the web interface over WiFi needs a web password (Web interface section).";
-    if (model["ramdisk.id"] && model["ramdisk.id"].v != null) return "WiFi is off: the RAM disk holds the buffer WiFi needs.";
+    if (model["ramdisk.id"] && model["ramdisk.id"].v != null) return "WiFi is off while the RAM disk is in use.";
     return "WiFi is off; saved changes take effect after a restart.";
   }
   if (w.state === 5) return `<span class="bad">WiFi is off</span>: ${esc(WHYS[w.why] || "the WiFi chip failed")}; it stays off until the board restarts.`;
@@ -1049,7 +1052,7 @@ function wifiSetup(w, model, scan, region) {
       : `<p>${other}</p>`;
   }
   if (w && !w.ready) {
-    return ramdisk ? `<p class="warn">The RAM disk holds the buffer WiFi needs (BCF-48).
+    return ramdisk ? `<p class="warn">WiFi is off while the RAM disk is in use.
       <button id="wifiSwitch">Switch the board to WiFi</button></p><p class="note">This removes the RAM disk, saves and restarts.</p>`
       : '<p class="note">WiFi starts after a restart.</p>';
   }
@@ -1864,17 +1867,19 @@ function quirkEditor(schema, scope, setValue, effective, isSystem, up) {
   const eff = new Set(expand(effective || []));
   const sys = new Set(expand((up && up.sys) || []));
   const dflt = split(up && up.defaults);
-  const rows = schema.profiles.map(([p, qs]) => `<div class="qrow"><b>${esc(p)}</b>` + qs.map((q) => {
+  // Bus-wide quirks act before a device is selected: only System sets them.
+  const inProfile = new Set(schema.profiles.flatMap(([, qs]) => qs));
+  const groups = schema.profiles.concat([["other", schema.quirks.filter((q) => !inProfile.has(q))]]);
+  const rows = groups.map(([p, all]) => [p, isSystem ? all : all.filter((q) => !schema.bus.includes(q))])
+    .filter(([, qs]) => qs.length).map(([p, qs]) => `<div class="qrow"><b>${esc(p)}</b>` + qs.map((q) => {
     if (isSystem) return `<label class="q chk"><input type="checkbox" data-quirk="${esc(q)}"${eff.has(q) ? " checked" : ""}> ${esc(q)}</label>`;
-    if (schema.bus.includes(q)) return `<span class="q" title="Acts on the bus before a device is selected, so it is set for the whole bus">${esc(q)}
-      <span class="qbus">${sys.has(q) ? "on" : "off"} · bus-wide, set in <a href="#card/system">System</a></span></span>`;
     // The state set here, else the inherited one in grey; `inh` is the
     // level above's state, which a click back to it restores.
     const st = on.has(q) || off.has(q), fromDef = dflt.on.has(q) || dflt.off.has(q);
     const inh = st ? (fromDef ? dflt.on.has(q) : sys.has(q)) : eff.has(q);
     return `<label class="q chk${st ? " set" : " inh"}" title="${fromDef ? "Device defaults" : "System"}: ${inh ? "on" : "off"}"><input type="checkbox" data-quirk="${esc(q)}" data-inh="${+inh}"${st ? " data-set=\"1\"" : ""}${(st ? on.has(q) : inh) ? " checked" : ""}> ${esc(q)}</label>`;
   }).join("") + "</div>").join("");
-  return `<div class="quirks" data-scope="${esc(scope)}"><p class="note">Effective: ${esc([...eff].join(", ") || "none")}</p>${rows}</div>`;
+  return `<div class="quirks" data-scope="${esc(scope)}">${rows}</div>`;
 }
 // The quirk set of [defaults]: System's set with its own changes.
 function defaultsEffective(schema, dm, sys) {
