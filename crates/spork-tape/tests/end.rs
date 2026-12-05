@@ -385,52 +385,88 @@ fn tap_11_tap_98_next_volume() {
     // The next image of the directory comes first, full or not.
     for create in [false, true] {
         assert_eq!(
-            next_volume(&mut card, &dir_slot("/TP2/vol1.tap"), false, create),
+            next_volume(&mut card, &dir_slot("/TP2/vol1.tap"), false, create, false),
             NextVolume::Load(path("/TP2/vol2.tap"))
         );
     }
     // After the last one: a new volume for a full tape, else the first.
     assert_eq!(
-        next_volume(&mut card, &dir_slot("/TP2/vol2.tap"), false, true),
+        next_volume(&mut card, &dir_slot("/TP2/vol2.tap"), false, true, false),
         NextVolume::Create(path("/TP2/vol3.tap"))
     );
     assert_eq!(
-        next_volume(&mut card, &dir_slot("/TP2/vol2.tap"), false, false),
+        next_volume(&mut card, &dir_slot("/TP2/vol2.tap"), false, false, false),
         NextVolume::Load(path("/TP2/vol1.tap"))
     );
     // TAP-36 naming.
     let mut card = Card::with(&[("/TP2", "backup.tap")]);
     assert_eq!(
-        next_volume(&mut card, &dir_slot("/TP2/backup.tap"), false, true),
+        next_volume(&mut card, &dir_slot("/TP2/backup.tap"), false, true, false),
         NextVolume::Create(path("/TP2/backup_001.tap"))
     );
     // A scanned image keeps its ID prefix.
     let mut card = Card::with(&[("/", "TP2.tap"), ("/", "HD4.hda")]);
     assert_eq!(
-        next_volume(&mut card, &slot("/TP2.tap", Source::Scan), false, true),
+        next_volume(
+            &mut card,
+            &slot("/TP2.tap", Source::Scan),
+            false,
+            true,
+            false
+        ),
         NextVolume::Create(path("/TP2_001.tap"))
     );
     card.add("/", "TP2_001.tap");
     assert_eq!(
-        next_volume(&mut card, &slot("/TP2.tap", Source::Scan), false, true),
+        next_volume(
+            &mut card,
+            &slot("/TP2.tap", Source::Scan),
+            false,
+            true,
+            false
+        ),
         NextVolume::Load(path("/TP2_001.tap"))
     );
     assert_eq!(
-        next_volume(&mut card, &slot("/TP2_001.tap", Source::Scan), false, true),
+        next_volume(
+            &mut card,
+            &slot("/TP2_001.tap", Source::Scan),
+            false,
+            true,
+            false
+        ),
         NextVolume::Create(path("/TP2_002.tap"))
     );
     assert_eq!(
-        next_volume(&mut card, &slot("/TP2_001.tap", Source::Scan), false, false),
+        next_volume(
+            &mut card,
+            &slot("/TP2_001.tap", Source::Scan),
+            false,
+            false,
+            false
+        ),
         NextVolume::Load(path("/TP2.tap"))
     );
     let mut card = Card::with(&[("/", "TP25.tap")]);
     assert_eq!(
-        next_volume(&mut card, &slot("/TP25.tap", Source::Scan), false, true),
+        next_volume(
+            &mut card,
+            &slot("/TP25.tap", Source::Scan),
+            false,
+            true,
+            false
+        ),
         NextVolume::Create(path("/TP25_001.tap"))
     );
     // Image lists keep their image.
     assert_eq!(
-        next_volume(&mut card, &slot("/a.tap", Source::List(0)), false, true),
+        next_volume(
+            &mut card,
+            &slot("/a.tap", Source::List(0)),
+            false,
+            true,
+            false
+        ),
         NextVolume::Keep
     );
     assert_eq!(
@@ -451,13 +487,16 @@ fn write_record(t: &mut Target<TestTape>, data: &[u8]) -> u8 {
 }
 
 /// The firmware's part of an unload: the next volume, created if needed,
-/// loaded into the tape.
+/// loaded into the tape; after the last image a tape the host unloaded
+/// keeps its image and stays unloaded (TAP-99).
 fn change_volume(t: &mut Target<TestTape>, card: &mut Card, slot: &mut Slot, files: &Files) {
     let unit = t.unit_mut();
-    assert!(unit.take_events().ejected);
-    let create = unit.config().create_volumes && unit.is_full() && !unit.is_folder();
-    embassy_futures::block_on(unit.remove());
-    let next = match next_volume(card, slot, false, create) {
+    let events = unit.take_events();
+    assert!(events.ejected);
+    let create =
+        unit.config().create_volumes && unit.is_full() && unit.is_written() && !unit.is_folder();
+    let next = match next_volume(card, slot, false, create, events.unloaded) {
+        NextVolume::Stay => return,
         NextVolume::Create(p) => {
             let name = String::from_utf8(p.rsplit(|&b| b == b'/').next().unwrap().to_vec());
             card.add("/TP2", &name.unwrap());
@@ -466,6 +505,7 @@ fn change_volume(t: &mut Target<TestTape>, card: &mut Card, slot: &mut Slot, fil
         NextVolume::Load(p) => p,
         NextVolume::Keep => slot.path.clone(),
     };
+    embassy_futures::block_on(unit.remove());
     let name = next.rsplit(|&b| b == b'/').next().unwrap().to_vec();
     let mem = {
         let mut f = files.borrow_mut();
@@ -579,10 +619,213 @@ fn tap_98_vms_backup_continues_on_a_new_volume() {
     let mut t2 = target_with(config(), Folder::single(&v2), Extension::Tap);
     assert_eq!(good(&mut t2, &read6(false, false, 80)), label(b"VOL1SAVE2"));
 
-    // Unloading the partly filled last volume wraps to the first one.
+    // The host unloads the partly filled last volume: the tape stays
+    // unloaded with it (TAP-99). The eject button loads it again, and a
+    // second press wraps to the first volume.
     good(&mut t, &[0x1B, 0, 0, 0, 0, 0]);
     assert!(!t.unit().is_full());
     change_volume(&mut t, &mut card_fs, &mut slot, &files);
+    assert_eq!(&slot.path[..], b"/TP2/SAVE2.TAP");
+    let s = check(&mut t, &[0x00, 0, 0, 0, 0, 0]);
+    assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+    t.unit_mut().load();
+    t.unit_mut().eject();
+    change_volume(&mut t, &mut card_fs, &mut slot, &files);
     assert_eq!(&slot.path[..], b"/TP2/SAVE1.TAP");
     assert_eq!(card.0.borrow().len(), 2);
+}
+
+#[test]
+fn tap_99_host_unload_after_the_last_image_stays_unloaded() {
+    // A single image: an unload by the host stays, the eject button
+    // reloads it.
+    let mut card = Card::with(&[("/TP2", "vol1.tpc")]);
+    let one = dir_slot("/TP2/vol1.tpc");
+    assert_eq!(
+        next_volume(&mut card, &one, false, false, true),
+        NextVolume::Stay
+    );
+    assert_eq!(
+        next_volume(&mut card, &one, false, false, false),
+        NextVolume::Load(path("/TP2/vol1.tpc"))
+    );
+    // A full volume the host wrote is followed by a new one (TAP-98).
+    assert_eq!(
+        next_volume(&mut card, &one, false, true, true),
+        NextVolume::Create(path("/TP2/vol2.tpc"))
+    );
+    // Two images: the second follows the first; the host's unload of the
+    // second stays, the eject button wraps.
+    card.add("/TP2", "vol2.tpc");
+    assert_eq!(
+        next_volume(&mut card, &one, false, false, true),
+        NextVolume::Load(path("/TP2/vol2.tpc"))
+    );
+    let two = dir_slot("/TP2/vol2.tpc");
+    assert_eq!(
+        next_volume(&mut card, &two, false, false, true),
+        NextVolume::Stay
+    );
+    assert_eq!(
+        next_volume(&mut card, &two, false, false, false),
+        NextVolume::Load(path("/TP2/vol1.tpc"))
+    );
+    // An image found by its prefix, and an image list.
+    let mut card = Card::with(&[("/", "TP2.tpc"), ("/", "HD4.hda")]);
+    assert_eq!(
+        next_volume(
+            &mut card,
+            &slot("/TP2.tpc", Source::Scan),
+            false,
+            false,
+            true
+        ),
+        NextVolume::Stay
+    );
+    assert_eq!(
+        next_volume(
+            &mut card,
+            &slot("/a.tap", Source::List(0)),
+            false,
+            true,
+            true
+        ),
+        NextVolume::Stay
+    );
+}
+
+/// VMS BACKUP volume 1 of a set as a TPC image: labels, save set records,
+/// end-of-volume labels.
+fn tpc_volume1(records: u8) -> Vec<u8> {
+    let mut image = Vec::new();
+    for l in [&b"VOL1SAVE1"[..], b"HDR1SAVE.BCK", b"HDR2F08192"] {
+        image.extend(tpc_record(&label(l), true));
+    }
+    image.extend(TPC_FM);
+    for r in 0..records {
+        image.extend(tpc_record(&block(r, 8192), true));
+    }
+    image.extend(TPC_FM);
+    for l in [&b"EOV1SAVE.BCK"[..], b"EOV2F08192"] {
+        image.extend(tpc_record(&label(l), true));
+    }
+    image.extend(TPC_FM);
+    image.extend(TPC_FM);
+    image
+}
+
+/// READ(6) as VMS issues it: FIXED=0, transfer length 65535; returns the
+/// data and the sense of the CHECK CONDITION that a shorter record ends
+/// with (TAP-94).
+fn vms_read(t: &mut Target<TestTape>) -> (Vec<u8>, Sense) {
+    let ini = run(t, &read6(false, false, 65535));
+    assert_eq!(ini.status(), [0x02]);
+    (ini.data_in(), sense(t))
+}
+
+#[test]
+fn tap_99_tap_94_vms_reading_volume_1_of_2_waits_for_the_next_volume() {
+    let card = Card::with(&[("/TP2", "SAVE1.TPC")]);
+    let mut card_fs = card.clone();
+    let mut slot = dir_slot("/TP2/SAVE1.TPC");
+    let image = tpc_volume1(5);
+    let files: Files = Rc::new(RefCell::new(vec![(
+        b"SAVE1.TPC".to_vec(),
+        Mem::new(&image),
+    )]));
+    // A capacity the volume fills: reading it creates no volume (TAP-98).
+    let mut c = config();
+    c.capacity_mb = 1;
+    c.early_warning_kb = 1000;
+    let volume1 = Folder {
+        files: Rc::new(RefCell::new(vec![files.borrow()[0].clone()])),
+        folder: false,
+        fail_open: Rc::default(),
+    };
+    let mut t = target_with(c, volume1, Extension::Tpc);
+    assert!(t.unit().is_full());
+
+    // Every record is shorter than 65535: ILI and the residue (TAP-94).
+    let (d, s) = vms_read(&mut t);
+    assert_eq!(&d[..9], b"VOL1SAVE1");
+    assert_eq!((s.byte0, s.byte2, s.info), (0xF0, ILI, 65535 - 80));
+    vms_read(&mut t);
+    vms_read(&mut t);
+    let s = check(&mut t, &read6(false, false, 65535));
+    assert_eq!((s.byte2, s.ascq), (FILEMARK, 1));
+    for r in 0..5 {
+        let (d, s) = vms_read(&mut t);
+        assert_eq!(d, block(r, 8192));
+        assert_eq!((s.byte0, s.byte2, s.info), (0xF0, ILI, 65535 - 8192));
+    }
+    let s = check(&mut t, &read6(false, false, 65535));
+    assert_eq!((s.byte2, s.ascq), (FILEMARK, 1));
+    let (d, _) = vms_read(&mut t);
+    assert_eq!(&d[..4], b"EOV1");
+
+    // End of volume: VMS unloads and asks for volume 2. None follows: the
+    // tape stays unloaded, nothing is created, no unit attention.
+    good(&mut t, &[0x01, 0, 0, 0, 0, 0]);
+    good(&mut t, &[0x1B, 0, 0, 0, 0, 0]);
+    assert!(!t.unit().is_written());
+    change_volume(&mut t, &mut card_fs, &mut slot, &files);
+    assert_eq!(&slot.path[..], b"/TP2/SAVE1.TPC");
+    assert_eq!(card.0.borrow().len(), 1);
+    assert_eq!(t.unit_mut().take_unit_attention(), None);
+    for _ in 0..3 {
+        let s = check(&mut t, &[0x00, 0, 0, 0, 0, 0]);
+        assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+        let s = check(&mut t, &read6(false, false, 65535));
+        assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+    }
+    // A second unload changes nothing.
+    good(&mut t, &[0x1B, 0, 0, 0, 0, 0]);
+    assert!(!t.unit_mut().take_events().ejected);
+
+    // Volume 2 copied into the directory; the eject button loads it.
+    card.add("/TP2", "SAVE2.TPC");
+    files.borrow_mut().push((
+        b"SAVE2.TPC".to_vec(),
+        Mem::new(&tpc_record(&label(b"VOL1SAVE2"), true)),
+    ));
+    t.unit_mut().load();
+    assert_eq!(
+        t.unit_mut().take_unit_attention(),
+        Some(scsi_core::sense::asc::NOT_READY_TO_READY_CHANGE)
+    );
+    t.unit_mut().eject();
+    change_volume(&mut t, &mut card_fs, &mut slot, &files);
+    assert_eq!(&slot.path[..], b"/TP2/SAVE2.TPC");
+    let (d, _) = vms_read(&mut t);
+    assert_eq!(&d[..9], b"VOL1SAVE2");
+}
+
+#[test]
+fn tap_99_tap_75_load_after_the_host_unload_reloads_the_volume() {
+    let card = Card::with(&[("/TP2", "SAVE1.TPC")]);
+    let mut card_fs = card.clone();
+    let mut slot = dir_slot("/TP2/SAVE1.TPC");
+    let image = tpc_volume1(2);
+    let files: Files = Rc::new(RefCell::new(vec![(
+        b"SAVE1.TPC".to_vec(),
+        Mem::new(&image),
+    )]));
+    let volume1 = Folder {
+        files: Rc::new(RefCell::new(vec![files.borrow()[0].clone()])),
+        folder: false,
+        fail_open: Rc::default(),
+    };
+    let mut t = target_with(config(), volume1, Extension::Tpc);
+    good(&mut t, &space(1, 2));
+    good(&mut t, &[0x1B, 0, 0, 0, 0, 0]);
+    change_volume(&mut t, &mut card_fs, &mut slot, &files);
+    let s = check(&mut t, &[0x00, 0, 0, 0, 0, 0]);
+    assert_eq!((s.byte2, s.asc), (0x02, 0x3A));
+    // LOAD: the same volume at beginning of tape, no unit attention.
+    good(&mut t, &[0x1B, 0, 0, 0, 1, 0]);
+    assert_eq!(t.unit_mut().take_unit_attention(), None);
+    good(&mut t, &[0x00, 0, 0, 0, 0, 0]);
+    assert_eq!(position(&mut t).1, 0);
+    let (d, _) = vms_read(&mut t);
+    assert_eq!(&d[..9], b"VOL1SAVE1");
 }

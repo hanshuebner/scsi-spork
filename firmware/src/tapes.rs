@@ -170,21 +170,30 @@ fn load(vol: &Volume, mut card: SdHandle, path: &[u8], tape: &mut TapeUnit) -> b
     true
 }
 
-/// Unloads the tape of `id` and chooses the next volume (TAP-11, TAP-98):
-/// the next image of its directory or image list (CFG-095), or a new empty
-/// image named after a full last volume, or the first image again. `None`
-/// without a loaded image on record.
+/// Unloads the tape of `id` and chooses the next volume (TAP-11, TAP-98,
+/// TAP-99): the next image of its directory or image list (CFG-095), or
+/// a new empty image named after a full last volume the host wrote. After
+/// the last image, a tape the host unloaded (`by_host`) stays unloaded
+/// with its image, and the eject button wraps to the first image. `None`
+/// keeps the tape as it is: unloaded, or without a loaded image on
+/// record.
 #[inline(never)]
-fn next_tape(t: &mut TapeUnit, id: u8) -> Option<Slot> {
+fn next_tape(t: &mut TapeUnit, id: u8, by_host: bool) -> Option<Slot> {
     let slot = crate::media::slot(id)?;
     let (vol, mut card) = crate::media::card()?;
-    let create = t.config().create_volumes && t.is_full() && !t.is_folder();
-    embassy_futures::block_on(t.remove());
+    let create = t.config().create_volumes && t.is_full() && t.is_written() && !t.is_folder();
     if let Source::List(_) = slot.source {
-        return Some(crate::media::next(id).map_or(slot, |m| m.slot));
+        let next = match crate::media::next(id) {
+            Some(m) if !(by_host && m.first) => m.slot,
+            _ if by_host => return stay(id),
+            _ => slot,
+        };
+        embassy_futures::block_on(t.remove());
+        return Some(next);
     }
     let mut fs = CardFs::new(card, vol);
-    let path = match next_volume(&mut fs, &slot, false, create) {
+    let path = match next_volume(&mut fs, &slot, false, create, by_host) {
+        NextVolume::Stay => return stay(id),
         NextVolume::Load(path) => path,
         NextVolume::Keep => slot.path.clone(),
         NextVolume::Create(path) => {
@@ -207,7 +216,18 @@ fn next_tape(t: &mut TapeUnit, id: u8) -> Option<Slot> {
             }
         }
     };
+    embassy_futures::block_on(t.remove());
     Some(Slot { path, ..slot })
+}
+
+/// The host unloaded the last image of the set: the tape keeps it and
+/// stays unloaded until a load (TAP-99).
+fn stay(id: u8) -> Option<Slot> {
+    log_info!(
+        "SCSI ID {}: no further tape volume, the tape stays unloaded until it is loaded",
+        id
+    );
+    None
 }
 
 /// Loads the volume of `slot` into the tape of `id`.
@@ -243,7 +263,9 @@ pub fn after_command(t: &mut TapeUnit, id: u8) {
     if events.ejected {
         log_info!("SCSI ID {}: tape unloaded", id);
         // Each step gets the whole idle stack.
-        let next = crate::boot::on_idle_stack(Some("Choosing the next tape"), || next_tape(t, id));
+        let next = crate::boot::on_idle_stack(Some("Choosing the next tape"), || {
+            next_tape(t, id, events.unloaded)
+        });
         if let Some(slot) = next {
             crate::boot::on_idle_stack(Some("Loading the next tape"), || load_next(t, id, slot));
         }

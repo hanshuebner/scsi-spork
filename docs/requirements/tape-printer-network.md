@@ -83,7 +83,8 @@ Conventions:
   medium-access commands end CHECK CONDITION `NOT READY` / `3A 00`
   (SCSI-2 10.2.2). The firmware loads the next image when the unloading
   command has ended, while the bus is free; the loaded image raises unit
-  attention `28 00` (TAP-98, SCSI-2 7.9 a).
+  attention `28 00` (TAP-98, SCSI-2 7.9 a). After the last image of the
+  set, an unload by the host leaves the tape unloaded (TAP-99).
 
 ### 1.2 Host-selected parameters (MODE SELECT / MODE SENSE)
 
@@ -496,10 +497,14 @@ Conventions:
     unloads as EOT = 0 does, since an image has no end to wind to. IMMED is
     ignored: status follows the load or unload.
   - LOAD = 1: load and close; a loaded tape stays loaded at beginning of
-    tape.
+    tape. A tape that stays unloaded (TAP-99) is loaded again with its
+    image at beginning of tape; the command ends GOOD and raises no unit
+    attention.
   - LOAD = 0: unload and switch to the next image of the tape image
     directory (TAP-11): `NOT READY` / `3A 00` until it is loaded, then unit
-    attention `28 00` (TAP-98).
+    attention `28 00` (TAP-98). After the last image of the set the tape
+    stays unloaded (TAP-99). An unloaded tape takes a further unload as
+    GOOD and stays as it is.
 - TAP-76: INQUIRY, REQUEST SENSE, TEST UNIT READY, MODE SENSE/SELECT,
   RESERVE/RELEASE shall be handled by the generic layers before the tape handler.
 - TAP-77: Opcodes not listed for tapes shall fall through to the generic
@@ -679,8 +684,9 @@ labels and continue on the next one (SCSI-2 10.1.2, 10.2.14, 10.2.15).
   - A new volume is created when the current image is the last, is a
     file (not a folder tape), comes from an image directory or a prefix
     scan, is recorded up to early warning or beyond (a full volume,
-    TAP-96), and `TapeCreateVolumes` is Yes. Otherwise the directory
-    wraps to its first image (CFG-092).
+    TAP-96), the host wrote to it since it was loaded (WRITE or WRITE
+    FILEMARKS with a non-zero count, ERASE or COPY on a writable image),
+    and `TapeCreateVolumes` is Yes. Otherwise TAP-99 applies.
   - The new name follows TAP-36 from the current name; an image found by
     prefix keeps its `TP`, ID character and LUN digit, so `TP5.tap` is
     followed by `TP5_001.tap`, then `TP5_002.tap`, and `SAVE1.TAP` in
@@ -691,6 +697,29 @@ labels and continue on the next one (SCSI-2 10.1.2, 10.2.14, 10.2.15).
     reports it as it reports every unit attention; the unit attention
     suppression quirk of `quirks.md` section 3 (`EnableUnitAttention`)
     keeps it from the host.
+- TAP-99: Unload after the last volume. When the host unloads the tape
+  (LOAD UNLOAD with LOAD clear, TAP-75) and no image follows the current
+  one in its set (image directory CFG-092, ID prefix CFG-096, image list
+  CFG-095, or the RAW mapping) and TAP-98 creates none, the tape shall
+  keep its image and stay unloaded, as a drive does after an unload until
+  the operator inserts a cartridge (SCSI-2 10.2.2: NOT READY "until a new
+  volume is mounted or a load operation is successfully completed"; Tx85
+  Owner's Manual EK-OTF85-OM-002, Unload button; TF/TZ 800-series loader,
+  EK-TF857-SM-004 chapter 2, Automatic mode: "Operations stop if ... no
+  cartridge is in the next sequential slot"):
+  - TEST UNIT READY and medium-access commands end CHECK CONDITION
+    `NOT READY` / `3A 00`. A host that waits for the next volume of a
+    multi-volume set, such as VMS BACKUP at the end-of-volume labels of
+    a save set, keeps waiting for it.
+  - LOAD UNLOAD with LOAD set loads the image again at beginning of tape
+    (TAP-75), GOOD, without unit attention.
+  - The eject button loads the image again at beginning of tape and
+    raises unit attention `28 00` (DSK-81); pressed again on the loaded
+    tape, it moves to the next image of the set and wraps after the last
+    (TAP-11, CFG-092).
+  - Selecting an image for the target (web interface) loads that image
+    (TAP-10).
+  - The firmware logs that the tape stays unloaded.
 
 ### 1.10 Initiator-side tape imaging
 

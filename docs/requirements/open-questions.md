@@ -152,7 +152,23 @@ Questions raised while implementing, with the source that resolved them.
   image follows it, which is the multi-volume case and leaves ordinary
   unloads to cycle through the directory (CFG-092). It is on by default;
   `TapeCreateVolumes = No` turns it off for users who keep a fixed set of
-  prepared images, and the directory then wraps to its first image.
+  prepared images, and the tape then stays unloaded after the last one
+  (TAP-99). Only a volume the host wrote counts as full: reading the
+  last volume of a set that ends early creates nothing.
+- OQ-TAP-10 (tape TAP-99, TAP-94): what VMS and the InfoServer send while
+  they wait for the next volume of a save set. Observed on another
+  firmware with a VMS host reading volume 1 of a two-volume BACKUP save
+  set from a TPC image through an InfoServer: after the end-of-volume
+  labels the host unloaded the tape; the emulated drive reported
+  `NOT READY` / `3A 00` for about 0.6 s and then presented the same image
+  again, and the host went into a loop of several hundred mount attempts
+  in three minutes (REWIND, MODE SELECT, label reads at block 0, LOAD
+  UNLOAD), with MODE SENSE and TEST UNIT READY polls about once per
+  second in between, until it was cancelled. TAP-99 keeps the tape
+  unloaded instead. Open: whether VMS or the InfoServer sends LOAD UNLOAD
+  with LOAD set by itself while it waits (which loads the same volume
+  again, TAP-75, as on a drive that holds the unloaded cartridge), and
+  which operator request VMS shows; check on the VMS host.
 - OQ-TGT-5 (target-core TGT-99): the VMS quirk serves an INQUIRY allocation
   length of 255 as 254. The firmware returns min(data, allocation length)
   bytes (OQ-TGT-1), so the cut applies only to responses of 255 bytes or

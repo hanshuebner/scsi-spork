@@ -149,6 +149,9 @@ pub struct Events {
     /// The tape was ejected (LOAD UNLOAD, eject button): mount the next
     /// image of the tape image directory with [`Tape::insert`] (TAP-11).
     pub ejected: bool,
+    /// The host unloaded the tape with LOAD UNLOAD: after the last image
+    /// of its set it stays unloaded (TAP-99).
+    pub unloaded: bool,
     /// Data was written behind the last filemark of a single-file tape;
     /// log a warning (TAP-34).
     pub single_file_extended: bool,
@@ -366,6 +369,9 @@ pub struct Tape<F: TapeFolder, P, T, B = [u8; 8192]> {
     delay: T,
     live: Live,
     ejected: bool,
+    /// The host wrote to the loaded tape: an unload of a full volume
+    /// creates the next one (TAP-98).
+    written: bool,
     /// A new tape replaced an ejected one: NOT READY TO READY CHANGE for
     /// the engine (TAP-98, DSK-81).
     attention: Option<Asc>,
@@ -405,6 +411,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
             peers,
             delay,
             ejected: false,
+            written: false,
             attention: None,
             events: Events::default(),
             detail: None,
@@ -480,6 +487,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
 
     fn loaded(&mut self) {
         self.ejected = false;
+        self.written = false;
         if self.config.tdc() {
             self.live.density = 0;
         }
@@ -541,8 +549,13 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         }
     }
 
-    /// Closes the tray of an ejected tape.
+    /// Loads an unloaded tape again (eject button, TAP-99): the medium
+    /// it holds is ready, which raises NOT READY TO READY CHANGE
+    /// (DSK-81).
     pub fn load(&mut self) {
+        if self.ejected && self.medium.is_some() {
+            self.attention = Some(asc::NOT_READY_TO_READY_CHANGE);
+        }
         self.ejected = false;
     }
 
@@ -636,6 +649,23 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
     /// volume (TAP-98).
     pub fn is_full(&self) -> bool {
         self.early_warning().is_some_and(|ew| self.recorded() >= ew)
+    }
+
+    /// The host wrote data or filemarks to the loaded tape, erased it or
+    /// copied to it (TAP-98).
+    pub fn is_written(&self) -> bool {
+        self.written
+    }
+
+    /// The command writes to a loaded, writable tape: WRITE and WRITE
+    /// FILEMARKS with a non-zero count, ERASE, COPY (TAP-98).
+    fn writes(&self, cdb: &Cdb<'_>) -> bool {
+        let modifies = match cdb.opcode() {
+            opcode::WRITE_6 | opcode::WRITE_FILEMARKS => cdb.field(2, 3) != 0,
+            opcode::ERASE | opcode::COPY | opcode::COPY_AND_VERIFY => true,
+            _ => false,
+        };
+        modifies && self.readiness().is_ok() && !self.read_only()
     }
 
     /// The loaded tape is a folder tape.
@@ -1146,9 +1176,11 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
         }
         self.rewind();
         if load {
-            self.load();
-        } else {
+            // The host's own load: no unit attention (TAP-99).
+            self.ejected = false;
+        } else if !self.ejected {
             self.eject();
+            self.events.unloaded = true;
         }
         Ok(())
     }
@@ -1524,6 +1556,9 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
     ) -> Result<(), CommandError> {
         if self.detail.is_some_and(|d| d.initiator == ctx.initiator) {
             self.detail = None;
+        }
+        if self.writes(cdb) {
+            self.written = true;
         }
         match cdb.opcode() {
             opcode::READ_6 => self.read(cdb, data).await,

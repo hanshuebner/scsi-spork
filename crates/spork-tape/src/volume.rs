@@ -1,6 +1,7 @@
 //! The tape after an unload (TAP-11, TAP-98): the next image of the
 //! tape's image directory, or a new empty volume when a full volume was
-//! the last one.
+//! the last one; after the last image of its set a tape the host
+//! unloaded stays unloaded (TAP-99).
 
 use spork_config::discovery::{Fs, Path, Slot, Source, following_image, join, split_path};
 
@@ -17,14 +18,25 @@ pub enum NextVolume {
     Create(Path),
     /// Load the current image again: an image list or the RAW mapping.
     Keep,
+    /// Leave the tape unloaded: the host unloaded the last image of its
+    /// set (TAP-99).
+    Stay,
 }
 
 /// The tape that follows the image of `slot` on an unload. The image that
 /// sorts next in its directory comes first (TAP-11, CFG-092, CFG-096);
-/// after the last one, `create` (a full volume on a file image with
-/// `TapeCreateVolumes` set) names a new volume after the current one
-/// (TAP-36, TAP-98), and otherwise the directory wraps to its first image.
-pub fn next_volume<F: Fs>(fs: &mut F, slot: &Slot, wide: bool, create: bool) -> NextVolume {
+/// after the last one, `create` (a full volume the host wrote, on a file
+/// image with `TapeCreateVolumes` set) names a new volume after the
+/// current one (TAP-36, TAP-98). Otherwise an unload by the host
+/// (`by_host`, LOAD UNLOAD) leaves the tape unloaded (TAP-99), and the
+/// eject button wraps the directory to its first image.
+pub fn next_volume<F: Fs>(
+    fs: &mut F,
+    slot: &Slot,
+    wide: bool,
+    create: bool,
+    by_host: bool,
+) -> NextVolume {
     if let Some(next) = following_image(fs, slot, wide, false) {
         return NextVolume::Load(next);
     }
@@ -32,6 +44,9 @@ pub fn next_volume<F: Fs>(fs: &mut F, slot: &Slot, wide: bool, create: bool) -> 
         if let Some(path) = new_volume(slot) {
             return NextVolume::Create(path);
         }
+    }
+    if by_host {
+        return NextVolume::Stay;
     }
     match following_image(fs, slot, wide, true) {
         Some(first) => NextVolume::Load(first),
