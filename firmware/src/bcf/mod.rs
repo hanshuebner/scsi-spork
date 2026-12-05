@@ -554,25 +554,35 @@ pub fn save_if_due(bus_idle_since: Instant) -> bool {
     }
     crate::boot::on_idle_stack(Some("Board configuration save"), || {
         if save_now() && board().export_on_change(crate::HW) {
-            EXPORT_DUE.store(true, Ordering::Relaxed);
+            EXPORT_DUE.store(EXPORT_WRITE, Ordering::Relaxed);
         }
     });
     true
 }
 
 /// A save left the configuration to export (`[board] export-on-change`).
-static EXPORT_DUE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+/// The next export step: none, writing the new file, renaming it.
+static EXPORT_DUE: portable_atomic::AtomicU8 = portable_atomic::AtomicU8::new(0);
+const EXPORT_WRITE: u8 = 1;
+const EXPORT_RENAME: u8 = 2;
 
 /// Writes the saved configuration to `spork-board.toml` on the card,
 /// without secrets (BCF-61), when a save left it due: a step of the main
 /// loop of its own, while the bus is free. `true` when it ran.
 #[inline(never)]
 pub fn export_if_due() -> bool {
-    if !EXPORT_DUE.swap(false, Ordering::Relaxed) {
-        return false;
-    }
+    let step = match EXPORT_DUE.swap(0, Ordering::Relaxed) {
+        EXPORT_WRITE => files::ExportStep::Write,
+        EXPORT_RENAME => files::ExportStep::Rename,
+        _ => return false,
+    };
     crate::boot::on_idle_stack(Some("Board configuration export"), || {
-        let _ = embassy_futures::block_on(files::export(false, true));
+        // PLT-161: writing and renaming are steps of their own; a save in
+        // between starts the export again with writing.
+        if embassy_futures::block_on(files::export_step(step)) == Ok(true) {
+            let _ =
+                EXPORT_DUE.compare_exchange(0, EXPORT_RENAME, Ordering::Relaxed, Ordering::Relaxed);
+        }
     });
     true
 }

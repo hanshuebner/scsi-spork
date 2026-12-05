@@ -83,6 +83,51 @@ pub async fn export(secrets: bool, auto: bool) -> Result<(), &'static str> {
     }
 }
 
+/// The automatic export after a save in two steps of the main loop
+/// (PLT-161): [`ExportStep::Write`] writes `spork-board.new`,
+/// [`ExportStep::Rename`] renames it to `spork-board.toml`, so a power
+/// loss between them leaves the old file (WEB-130). `Ok(true)` when the
+/// step ran and the next one is due.
+pub async fn export_step(step: ExportStep) -> Result<bool, &'static str> {
+    if raw_active() {
+        return Err("a RAW mapping of the card is active, the card is not written");
+    }
+    let Some((vol, mut dev)) = volume().await else {
+        return Err("no SD card with a file system");
+    };
+    match step {
+        ExportStep::Write => {
+            // SAFETY: the bus is free and no disk runs a command.
+            let (a, _) = unsafe { buffers() };
+            let n = export_text(a, board(), false)?;
+            match cardfile::write(&vol, &mut dev, EXPORT_NEW, &a[..n]).await {
+                Ok(()) => Ok(true),
+                Err(e) => {
+                    log_warn!("Writing spork-board.toml failed: {:?}", e);
+                    Err("writing spork-board.toml failed")
+                }
+            }
+        }
+        ExportStep::Rename => match cardfile::rename(&vol, &mut dev, EXPORT_NEW, EXPORT).await {
+            Ok(()) => {
+                log_info!("Board configuration exported to spork-board.toml");
+                Ok(false)
+            }
+            Err(e) => {
+                log_warn!("Writing spork-board.toml failed: {:?}", e);
+                Err("writing spork-board.toml failed")
+            }
+        },
+    }
+}
+
+/// The steps of [`export_step`].
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ExportStep {
+    Write,
+    Rename,
+}
+
 /// Imports a file of the card (BCF-63 to BCF-65): `spork-board-import.toml`,
 /// or with `fallback` (a request from the console or the web interface)
 /// `spork-board.toml` when that is absent. The result is saved; an

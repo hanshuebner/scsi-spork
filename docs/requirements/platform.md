@@ -1259,7 +1259,8 @@ absent is left out of the snapshot.
 - **PLT-161** Between two connections the firmware returns to watching
   for a selection after each piece of work it does on its own or for the
   web interface and the console: a slot check, a log write, a board
-  configuration save or export, a web job, a line command with the reload
+  configuration save, the export after it in two pieces (writing
+  `spork-board.new`, then renaming it to `spork-board.toml`), a web job, a line command with the reload
   of the targets it causes, read-ahead, a sector of ROM drive
   programming (PLT-122). No piece takes longer than 100 ms
   on a card whose directories hold a few hundred entries, so a selection
