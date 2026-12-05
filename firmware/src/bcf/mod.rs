@@ -413,7 +413,12 @@ pub struct SliceWriter<'b> {
 impl core::fmt::Write for SliceWriter<'_> {
     fn write_str(&mut self, s: &str) -> core::fmt::Result {
         let end = self.len + s.len();
-        let dst = self.buf.get_mut(self.len..end).ok_or(core::fmt::Error)?;
+        let Some(dst) = self.buf.get_mut(self.len..end) else {
+            // A piece that does not fit fills the buffer, so the pieces
+            // after it fail too and the caller sees the overflow.
+            self.len = self.buf.len();
+            return Err(core::fmt::Error);
+        };
         dst.copy_from_slice(s.as_bytes());
         self.len = end;
         Ok(())

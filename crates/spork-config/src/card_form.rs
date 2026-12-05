@@ -519,9 +519,8 @@ pub fn card_model(
                 let _ = write!(nv, "{}", bs);
                 entry(out, &mut first, key, &nv, flash!("name"))?;
                 continue;
-            } else if key == &"quirks" && v != device_value(key, &none) {
-                flash!("system")
             } else {
+                // The effective quirks come with the ID's `quirks`.
                 continue;
             };
             entry(out, &mut first, key, &v, src)?;
