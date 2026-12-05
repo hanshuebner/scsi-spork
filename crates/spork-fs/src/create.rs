@@ -449,7 +449,29 @@ impl Volume {
             None => 0,
         };
         let cb = self.cluster_bytes();
-        let mut e = self.create(dev, dir, name, cb, false).await?.entry;
+        let file = self.create(dev, dir, name, cb, false).await?.entry;
+        match self.finish_dir(dev, file, parent).await {
+            Ok(e) => Ok(e),
+            Err(err) => {
+                // Until its attributes are written the folder is a file of
+                // one cluster: a failed step removes it, so a card error
+                // leaves no file in the folder's place (WEB-171).
+                let _ = self.remove_entry(dev, &file).await;
+                Err(err)
+            }
+        }
+    }
+
+    /// The steps of [`Volume::make_dir`] after its entry is made as a
+    /// file: the cluster zeroed, `.` and `..` on FAT, then the size and
+    /// the directory attribute.
+    async fn finish_dir<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        mut e: DirEntry,
+        parent: u32,
+    ) -> Result<DirEntry, Error<D::Error>> {
+        let cb = self.cluster_bytes();
         // A zeroed sector shared from flash keeps the future small.
         static ZERO: [u8; SECTOR_SIZE] = [0; SECTOR_SIZE];
         let lba = self.cluster_lba(e.first_cluster);

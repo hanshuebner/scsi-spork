@@ -1166,3 +1166,37 @@ fn web_171_tree_removal_resumes_and_keeps_bounds() {
     let mut f = RemoveTree::<96>::new(b"/plain.img").unwrap();
     assert_eq!(block_on(f.step(&vol, &mut card)), Err(Error::NotADirectory));
 }
+
+/// A card that rejects a write while a folder is made leaves the folder
+/// complete or absent, never a file in its place (WEB-171): every write
+/// of `make_dir` is made to fail in turn, once.
+#[test]
+fn web_171_failed_make_dir_leaves_no_file() {
+    for name in FIXTURES {
+        let mut n = 0;
+        loop {
+            let mut card = Card::fixture(name);
+            let vol = mount(&mut card);
+            card.writes_left = Some(n);
+            let r = block_on(vol.make_dir(&mut card, b"/", b"TP5"));
+            card.writes_left = None;
+            match lookup(&mut card, "/TP5").unwrap_or(None) {
+                Some(e) => {
+                    assert!(r.is_ok(), "{name}: write {n} failed, {e:?} left");
+                    assert!(e.attributes.is_dir(), "{name}: TP5 is not a folder");
+                }
+                None => assert!(r.is_err(), "{name}: make_dir succeeded without a folder"),
+            }
+            if r.is_ok() {
+                // A failed write may leave lost clusters, never a file on
+                // free clusters; the volume is checked after the folder is
+                // made.
+                check(&mut card);
+                break;
+            }
+            n += 1;
+            assert!(n < 200, "{name}: make_dir never succeeds");
+        }
+        assert!(n > 2, "{name}: only {n} writes");
+    }
+}

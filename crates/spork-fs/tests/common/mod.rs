@@ -23,6 +23,10 @@ pub struct Card {
     pub reads: Vec<(u64, usize)>,
     /// (lba, sectors) of each write call.
     pub writes: Vec<(u64, usize)>,
+    /// Writes before one that fails; `None` for none. The failing write
+    /// changes nothing, as a card that rejects one block; the writes after
+    /// it work.
+    pub writes_left: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,6 +39,7 @@ impl Card {
             data,
             reads: Vec::new(),
             writes: Vec::new(),
+            writes_left: None,
         }
     }
 
@@ -79,6 +84,13 @@ impl BlockDevice for Card {
 
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), OutOfCard> {
         let r = self.range(lba, data.len())?;
+        if let Some(left) = &mut self.writes_left {
+            if *left == 0 {
+                self.writes_left = None;
+                return Err(OutOfCard);
+            }
+            *left -= 1;
+        }
         self.writes.push((lba, data.len() / SECTOR_SIZE));
         self.data[r].copy_from_slice(data);
         Ok(())
