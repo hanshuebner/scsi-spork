@@ -36,6 +36,15 @@ From the Desktop 50-pin KiCad netlist:
     Asserting BSY turns on these four drivers; they drive both levels.
   - ACK: buffer input from GPIO 26, output enable from inverted `oBSY`
     (through a jumper). ACK can be driven only while BSY is released.
+    The jumper is J11 (`ACK_En`, U16 gate 4 output `ACKDr` to the bus
+    ACK). With J11 fitted, the driver drives bus ACK from GPIO 26 whenever
+    the board releases BSY; on a bus with other targets that collides
+    with the initiator's ACK, so a board used as a target has J11 open
+    (initiator mode needs it). GPIO 26 has its pull-up on (PLT-023), so a
+    fitted J11 on a bus without other targets holds ACK released. The ACK
+    receiver (U16 gate 1) feeds GPIO 26 through 1 kΩ while the board
+    asserts BSY. J10 selects the source of GPIO 18, the SEL receiver for
+    target use.
   - ATN and RST: no driver.
 - **Control receivers**: 74LVT125 buffers into the GPIOs through 1 kΩ.
   - IO, REQ, CD, MSG receivers are enabled by inverted `oBSY`, so they work

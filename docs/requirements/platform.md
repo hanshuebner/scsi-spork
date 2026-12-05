@@ -1278,6 +1278,14 @@ absent is left out of the snapshot.
   The longest time away from selection since the first connection is
   reported in `/api/status` (`selection_gap_us`) and over the debug
   probe.
+- **PLT-161a** Work between connections stops while SEL or RST is
+  asserted on the free bus, for a selection, arbitration or bus reset.
+  A line that stays asserted longer than 1 s, four times the 250 ms
+  selection time-out SCSI-2 recommends, is stuck (no terminator power,
+  an unconnected bus, a jumper that ties the receiver low): the work
+  goes on, and the firmware logs once per episode `SCSI: SEL held
+  asserted for over 1 s; work between connections goes on` (RST
+  likewise). When the line is released, the rule applies again.
 - **PLT-162** SCSI readiness comes first at start-up: the targets
   answer selections as soon after power-up as the card's start-up
   allows. Start-up work of the network links and the web interface,

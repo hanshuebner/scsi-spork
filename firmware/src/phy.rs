@@ -60,6 +60,10 @@ use spork_pio::sync::{SyncTiming, sync_timing};
 use spork_pio::{PIO_MAX_HZ, Shift, SmProgram, with_delay};
 
 use crate::board::v2_desktop as pins;
+
+/// SEL or RST asserted this long on the free bus is a stuck line: four
+/// times the 250 ms selection time-out SCSI-2 recommends (PLT-161a).
+const STUCK_LINE: Duration = Duration::from_secs(1);
 use crate::profile::{Profile, Stage};
 
 /// A phase transfer that makes no progress for this long fails (TGT-30).
@@ -213,6 +217,10 @@ pub struct V2TargetPhy<'d> {
     _sel_negated: Option<Output<'d>>,
     /// A bus reset was reported and RST has not been seen released since.
     rst_held: bool,
+    /// Since when SEL or RST has been asserted on the free bus, and
+    /// whether the stuck line was logged (PLT-161a).
+    wanted_since: core::cell::Cell<Option<Instant>>,
+    stuck_logged: core::cell::Cell<bool>,
     phase: Option<Phase>,
     /// End of the last handshake of the previous phase or of selection.
     phase_end: Instant,
@@ -270,8 +278,11 @@ impl<'d> V2TargetPhy<'d> {
             f.set_pull(Pull::None);
             f.set_as_input();
         }
-        let ack = Input::new(p.ack, Pull::None);
-        let atn = Input::new(p.atn_msg, Pull::None);
+        // PLT-023: ACK and ATN with pull-ups. GPIO 26 is also the input of
+        // the ACK driver, enabled while BSY is released when J11 is fitted;
+        // the pull-up holds ACK released then (docs/hardware).
+        let ack = Input::new(p.ack, Pull::Up);
+        let atn = Input::new(p.atn_msg, Pull::Up);
         let (rst, sel_negated) = match reset {
             ResetSense::Shared => {
                 let mut f = Flex::new(p.sel_rst);
@@ -363,6 +374,8 @@ impl<'d> V2TargetPhy<'d> {
             rst,
             _sel_negated: sel_negated,
             rst_held: false,
+            wanted_since: core::cell::Cell::new(None),
+            stuck_logged: core::cell::Cell::new(false),
             phase: None,
             phase_end: Instant::from_ticks(0),
             delays: BusDelays::default(),
@@ -480,9 +493,34 @@ impl<'d> V2TargetPhy<'d> {
     }
 
     /// SEL or RST is asserted on the free bus: a selection, arbitration or
-    /// bus reset is under way. Work between connections stops at this.
+    /// bus reset is under way. Work between connections stops at this,
+    /// unless the line has stayed asserted for over [`STUCK_LINE`]
+    /// (PLT-161a).
     pub fn bus_wanted(&self) -> bool {
-        self.cd.is_low() || self.rst.as_ref().is_some_and(|r| r.is_low())
+        let sel = self.cd.is_low();
+        if !sel && !self.rst.as_ref().is_some_and(|r| r.is_low()) {
+            self.wanted_since.set(None);
+            self.stuck_logged.set(false);
+            return false;
+        }
+        let since = match self.wanted_since.get() {
+            Some(t) => t,
+            None => {
+                let now = Instant::now();
+                self.wanted_since.set(Some(now));
+                now
+            }
+        };
+        if since.elapsed() < STUCK_LINE {
+            return true;
+        }
+        if !self.stuck_logged.replace(true) {
+            crate::textlog::log_warn!(
+                "SCSI: {} held asserted for over 1 s; work between connections goes on",
+                if sel { "SEL" } else { "RST" }
+            );
+        }
+        false
     }
 
     /// Answers a selection of `target`: waits `delay_us` (TGT-13), checks
