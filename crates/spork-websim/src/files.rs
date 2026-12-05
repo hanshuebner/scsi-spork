@@ -436,7 +436,7 @@ impl Sim {
     }
 
     /// `GET /api/files?dir=…&from=…&hidden=1`: a page of the folder's
-    /// entries, folders first, each group sorted without regard to case,
+    /// entries, folders first, each group in the name order of CFG-091,
     /// with size, attributes and uses (WEB-164, WEB-165).
     pub fn files_list(&mut self, q: &str) -> Done {
         let dir = text_of(q, "dir").unwrap_or_else(|| "/".into());
@@ -455,9 +455,7 @@ impl Sim {
             .collect();
         list.sort_by(|a, b| {
             b.dir.cmp(&a.dir).then_with(|| {
-                a.path
-                    .to_ascii_lowercase()
-                    .cmp(&b.path.to_ascii_lowercase())
+                spork_config::discovery::name_cmp(a.path.as_bytes(), b.path.as_bytes())
             })
         });
         let (bytes, free) = (v.bytes, v.free());

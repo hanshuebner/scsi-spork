@@ -307,7 +307,7 @@ fn name_at(names: &[u8], i: u16) -> (bool, &[u8]) {
 }
 
 /// `GET /api/files?dir=…&from=…&hidden=1` (WEB-164, WEB-165): folders
-/// first, each group sorted without regard to case, 128 per page.
+/// first, each group in the name order of CFG-091, 128 per page.
 #[inline(never)]
 fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let dir = path_of(q, b"dir").unwrap_or_else(|| Path::from_slice(b"/").unwrap_or_default());

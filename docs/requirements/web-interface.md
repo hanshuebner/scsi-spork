@@ -682,7 +682,7 @@ Hence:
 - WEB-104d: Image menu. With the image source "one image" the image is a
   select of the image candidates (WEB-160) that fit the ID's effective
   device type by the rule of WEB-161, one option group per folder, the
-  card root first. The folders read are the card root, the scan
+  card root first, folders and entries in the name order of CFG-091. The folders read are the card root, the scan
   directories, the configured image directories and the folders in them,
   up to 16 folders. Folders are entries for CD-ROM drives and tapes (cue
   folders, folder tapes, CFG-090). An entry another ID uses says so
@@ -1149,7 +1149,7 @@ Hence:
 
 - WEB-164: The SD card tab's sub-tab "Images" browses the card's folders
   from the SD root. It shows the folder's path as a breadcrumb, then its
-  folders and files, each group sorted without regard to case, with
+  folders and files, each group in the name order of CFG-091, with
   name, size and the read-only attribute, and the mapping of WEB-165.
   Hidden and system entries show with the switch "Show hidden files".
   Above the list it shows the card's size and free space, counted as

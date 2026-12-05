@@ -916,6 +916,14 @@ const entries = [
   {n: "a.iso", d: false, s: 629145600, ro: true, h: false, prot: false, part: false, resume: false, open: null, uses: ["ID 2 · list, 1 of 2", "ID 3 LUN 1 · not served"]},
 ];
 
+test("cfg_091_web_164_web_104d_name_order", () => {
+  const names = ["10-c.iso", "2-b.iso", "1-A.iso", "01-z.iso", "IMG10", "img2", "a1", "a01", "b"];
+  assert.deepStrictEqual(names.slice().sort(page.nameCmp), ["1-A.iso", "01-z.iso", "2-b.iso", "10-c.iso", "a01", "a1", "b", "img2", "IMG10"]);
+  const e = (n, d) => ({n, d});
+  assert.deepStrictEqual(page.sortEntries([e("disk10.hda", false), e("CD2", true), e("disk9.hda", false), e("CD10", true)]).map((x) => x.n),
+    ["CD2", "CD10", "disk9.hda", "disk10.hda"]);
+});
+
 test("web_164_web_165_folder_list", () => {
   assert.deepStrictEqual([...page.sortEntries(entries)].map((e) => e.n), ["Archive", "images", "a.iso", "big.img.part", "boot.rom", "log.txt", "TP4.tap"]);
   const v = {dir: "discs/old", hidden: true, entries, size: 31902400512, free: 29674831872};

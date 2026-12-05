@@ -1496,8 +1496,7 @@ function renderBoard() {
   $("nBoard").hidden = !n; $("nBoard").textContent = n;
   const errs = board.errors || 0;
   $("bState").innerHTML = saveState(n, "the board's flash memory", "in the board's flash memory") +
-    (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "") +
-    ` · <span class="dim">save ${board.saves}</span>`;
+    (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "");
   $("bSave").disabled = !n || errs > 0;
   $("bDiscard").disabled = !n;
   $("bText").textContent = boardText ? "Back to the form" : "Edit as text";
@@ -1600,7 +1599,7 @@ async function boardSave(res) {
     if (g.restart.length) out.push(`<span class="warn">Restart needed</span> for ${esc(g.restart.join(", "))}. <button id="bRestart">Restart</button>`);
     g.restart.forEach((k) => needRestart.add(k));
     await loadBoard();
-    res.innerHTML = `<p class="note">Saved the board configuration (save ${j.saves}). ${out.join(" ")}</p>`;
+    res.innerHTML = `<p class="note">Saved the board configuration. ${out.join(" ")}</p>`;
     if ($("bRestart")) $("bRestart").onclick = restart;
     return true;
   } catch (e) { fail(); res.innerHTML = '<p class="bad">Not connected; the change may not be saved.</p>'; renderBoard(); return false; }
@@ -2271,7 +2270,8 @@ async function readImages(dirs, deep) {
     }
     todo = next;
   }
-  return list;
+  // The card root first, then each folder, each in name order (WEB-104d).
+  return list.sort((a, b) => nameCmp(dirOf(a.p), dirOf(b.p)) || nameCmp(a.p, b.p));
 }
 // The image menus' list (WEB-104d): null until read, read again after
 // each load of the card configuration and each change of the card's files.
@@ -2488,10 +2488,23 @@ function defaultsOps(model, how) {
 // ---- Images sub-tab (WEB-164 to WEB-171) ----
 const joinPath = (dir, n) => dir ? dir + "/" + n : n;
 const fileHash = (p) => "#card/images" + (p ? "/" + p.split("/").map(encodeURIComponent).join("/") : "");
-// Folders first, then files, each sorted without regard to case (WEB-164).
+// The name order of CFG-091: without regard to case, each run of digits
+// by its value ("2-x" before "10-x"); names equal that way by their text.
+function nameCmp(a, b) {
+  const la = a.toLowerCase(), lb = b.toLowerCase(), x = la.match(/\d+|\D/g) || [], y = lb.match(/\d+|\D/g) || [];
+  for (let i = 0; i < x.length && i < y.length; i++) {
+    let p = x[i], q = y[i];
+    if (/\d/.test(p[0]) && /\d/.test(q[0])) {
+      p = p.replace(/^0+/, ""); q = q.replace(/^0+/, "");
+      if (p.length !== q.length) return p.length - q.length;
+    }
+    if (p !== q) return p < q ? -1 : 1;
+  }
+  return x.length - y.length || (la < lb ? -1 : la > lb ? 1 : 0);
+}
+// Folders first, then files, each in name order (WEB-164).
 function sortEntries(list) {
-  const key = (e) => e.n.toLowerCase();
-  return list.slice().sort((a, b) => (b.d - a.d) || (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  return list.slice().sort((a, b) => (b.d - a.d) || nameCmp(a.n, b.n));
 }
 const leftText = (s) => s < 60 ? s + " s" : s < 3600 ? Math.ceil(s / 60) + " min" : (s / 3600).toFixed(1) + " h";
 // One upload in words (WEB-167): progress, rate and remaining time.
@@ -3516,7 +3529,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
