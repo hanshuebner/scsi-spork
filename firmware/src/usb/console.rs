@@ -292,15 +292,22 @@ impl Session {
     async fn reboot(&mut self, acm: &mut Acm) {
         match self.armed.take() {
             Some(Reboot::Normal) => {
-                // The watchdog resets the chip after 2 s, whatever runs then.
-                let _ = write_all(acm, b"Rebooting in 2 s\r\n").await;
+                // Core 0 saves a pending change and restarts (BCF-7a); the
+                // watchdog resets the chip after 5 s, whatever runs then.
+                let _ = write_all(acm, b"Rebooting\r\n").await;
                 self.watchdog.pause_on_debug(false);
-                self.watchdog.start(Duration::from_secs(2));
+                self.watchdog.start(Duration::from_secs(5));
+                Timer::after_millis(100).await;
+                crate::bcf::request_restart(crate::bcf::Restart::Normal);
             }
             Some(Reboot::Bootloader) => {
                 let _ = write_all(acm, b"Rebooting into the UF2 bootloader\r\n").await;
-                // The packet leaves while the timer counts, without interrupts.
-                embassy_time::block_for(Duration::from_millis(100));
+                // The packet leaves first; core 0 saves a pending change
+                // and enters the bootloader (BCF-7a), else this core does
+                // after 5 s.
+                Timer::after_millis(100).await;
+                crate::bcf::request_restart(crate::bcf::Restart::Bootloader);
+                Timer::after_secs(5).await;
                 embassy_rp::rom_data::reset_to_usb_boot(0, 0);
             }
             Some(Reboot::Confirm(line)) => {

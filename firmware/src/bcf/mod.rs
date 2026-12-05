@@ -588,6 +588,42 @@ pub fn save_now() -> bool {
     ok
 }
 
+/// A restart asked for on core 1 and done by core 0 (BCF-7a).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Restart {
+    Normal,
+    /// Into the ROM's USB (UF2) bootloader.
+    Bootloader,
+}
+
+static RESTART: embassy_sync::signal::Signal<
+    embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex,
+    Restart,
+> = embassy_sync::signal::Signal::new();
+
+/// Asks core 0 to save a pending change and restart (BCF-7a).
+pub fn request_restart(r: Restart) {
+    RESTART.signal(r);
+}
+
+/// A restart asked for with [`request_restart`].
+pub async fn wait_restart() -> Restart {
+    RESTART.wait().await
+}
+
+/// Saves a pending change, writes the log to the card and restarts
+/// (BCF-7a). On core 0, between commands.
+pub fn restart(r: Restart) -> ! {
+    crate::boot::on_idle_stack(Some("Board configuration save"), || {
+        save_now();
+    });
+    crate::textlog::flush();
+    if r == Restart::Bootloader {
+        embassy_rp::rom_data::reset_to_usb_boot(0, 0);
+    }
+    cortex_m::peripheral::SCB::sys_reset()
+}
+
 /// Writes the effective configuration as the next copy; `true` when it
 /// was saved.
 #[inline(never)]

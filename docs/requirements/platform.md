@@ -705,9 +705,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 |---|---|
 | `h` | Print the command list |
 | `d` | Toggle debug logging |
-| `r` | Arm a normal reboot; `y` confirms (watchdog reboot after 2 s) |
+| `r` | Arm a normal reboot; `y` confirms; a pending board configuration change is saved first (BCF-7a), the watchdog restarts the board after 5 s if that does not finish |
 | `m` | Arm a reboot into USB mass storage; `y` confirms |
-| `b` | Arm a reboot into the ROM USB (UF2) bootloader; `y` confirms |
+| `b` | Arm a reboot into the ROM USB (UF2) bootloader; `y` confirms; a pending board configuration change is saved first (BCF-7a) |
 | `c` | Convert `bluescsi.ini` to `spork.toml` (SCF-4) |
 | `i` | Print the network status and URLs (WEB-43) |
 | `:` | Start a line command for the board configuration (BCF-80 to BCF-83) |

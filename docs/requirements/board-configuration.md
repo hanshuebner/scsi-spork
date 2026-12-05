@@ -56,6 +56,11 @@ devices and the host system.
 - BCF-7: A save happens while the SCSI bus is free. Flash programming
   follows PLT-151; a selection that arrives during the sector erase is
   answered when the erase ends (open question OQ-BCF-1).
+- BCF-7a: A restart saves a pending change first: the console's reboot
+  and bootloader keys, the web interface's restart and every other
+  restart the firmware starts write the change that waits for its
+  second of free bus (BCF-6), then flush the log (PLT-073) and restart.
+  A change made right before a restart is kept.
 
 ## 2. Format
 

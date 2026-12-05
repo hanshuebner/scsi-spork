@@ -74,5 +74,10 @@ debug = 2
 lto = "fat"
 opt-level = 3
 
+# Configuration parsing runs at start-up and on changes; built for size,
+# it leaves room in the RP2040's main firmware region (PLT-120).
+[profile.release.package.spork-config]
+opt-level = "s"
+
 [profile.dev]
 opt-level = 1

@@ -604,7 +604,7 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             DONE.signal(Done::default());
             // The answer leaves on core 1 while this core waits.
             cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
-            cortex_m::peripheral::SCB::sys_reset()
+            crate::bcf::restart(crate::bcf::Restart::Normal)
         }
         Job::ImagesState => {
             let shared = card.shared();

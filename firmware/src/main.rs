@@ -42,7 +42,7 @@ pub(crate) fn core1_mark(_n: u32) {
 
 use defmt_rtt as _;
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either, select};
+use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_rp::peripherals::{DMA_CH0, DMA_CH1, DMA_CH5, PIO0, PIO1};
 use embassy_rp::{bind_interrupts, dma, pio};
 use embassy_time::{Instant, Timer};
@@ -645,7 +645,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 .min(buttons.deadline(targets.buttons_on))
                 .min(led_at)
         };
-        let web_request = select(web::wait(), bcf::cmd::wait_line());
+        let web_request = select3(web::wait(), bcf::cmd::wait_line(), bcf::wait_restart());
         away.waiting();
         let waited = select(
             phy.wait_selection(targets.id_mask()),
@@ -653,8 +653,11 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         )
         .await;
         away.back();
-        let Either::First(selected) = waited else {
-            continue;
+        let selected = match waited {
+            Either::First(selected) => selected,
+            // BCF-7a: a pending save is written before the restart.
+            Either::Second(Either::Second(Either3::Third(r))) => bcf::restart(r),
+            Either::Second(_) => continue,
         };
         bus_idle_since = Instant::now();
         let data = match selected {
