@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use spork_config::discovery::{
     Discovery, EntryInfo, Event, Fs, Hardware, ImageLists, Moved, Name, NotFound, Options, Slot,
-    Source, discover, first_in_set, next_image, next_in_set, parse_raw,
+    Source, discover, first_in_set, name_cmp, next_image, next_in_set, parse_raw,
 };
 use spork_config::image_name::CreateCommand;
 use spork_config::{Board, DeviceType, Ini, Settings};
@@ -381,6 +381,37 @@ fn cfg_092_eject_cycles_through_an_image_directory() {
         seen,
         ["/CD3/b.iso", "/CD3/c.iso", "/CD3/A.iso", "/CD3/b.iso"]
     );
+}
+
+#[test]
+fn cfg_091_cfg_092_image_directory_in_natural_order() {
+    let mut card = Card::new(&[
+        "/CD3/",
+        "/CD3/10-c.iso",
+        "/CD3/2-b.iso",
+        "/CD3/1-A.iso",
+        "/CD3/01-z.iso",
+    ]);
+    let s = settings("");
+    let (d, _) = run(&mut card, "");
+    assert_eq!(path(&d, 3), "/CD3/1-A.iso");
+    let mut slot = slot(&d, 3).clone();
+    let mut seen = Vec::new();
+    for _ in 0..4 {
+        slot.path = next_image(&mut card, &s, 3, &slot, false).unwrap();
+        seen.push(String::from_utf8(slot.path.to_vec()).unwrap());
+    }
+    assert_eq!(
+        seen,
+        [
+            "/CD3/01-z.iso",
+            "/CD3/2-b.iso",
+            "/CD3/10-c.iso",
+            "/CD3/1-A.iso"
+        ]
+    );
+    assert!(name_cmp(b"img2", b"IMG10").is_lt());
+    assert!(name_cmp(b"a01", b"a1").is_lt() && name_cmp(b"a1", b"a01").is_gt());
 }
 
 #[test]

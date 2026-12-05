@@ -197,11 +197,38 @@ fn path_of(s: &[u8]) -> Option<Path> {
     Path::from_slice(s).ok()
 }
 
-/// Case-insensitive ordering of names (CFG-091, CFG-092).
+/// The natural order of names (CFG-091, CFG-092): case-insensitive, runs
+/// of digits by their numeric value, so `2-x` comes before `10-x`; names
+/// equal that way (`01` and `1`) in case-insensitive byte order.
 pub fn name_cmp(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
-    a.iter()
-        .map(u8::to_ascii_lowercase)
-        .cmp(b.iter().map(u8::to_ascii_lowercase))
+    use core::cmp::Ordering;
+    let digits = |s: &[u8], i: usize| s[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let o = if a[i].is_ascii_digit() && b[j].is_ascii_digit() {
+            let (n, m) = (digits(a, i), digits(b, j));
+            let x = &a[i..i + n];
+            let y = &b[j..j + m];
+            let x = &x[x.iter().take_while(|&&c| c == b'0').count()..];
+            let y = &y[y.iter().take_while(|&&c| c == b'0').count()..];
+            i += n;
+            j += m;
+            x.len().cmp(&y.len()).then_with(|| x.cmp(y))
+        } else {
+            let o = a[i].to_ascii_lowercase().cmp(&b[j].to_ascii_lowercase());
+            i += 1;
+            j += 1;
+            o
+        };
+        if o != Ordering::Equal {
+            return o;
+        }
+    }
+    (a.len() - i).cmp(&(b.len() - j)).then_with(|| {
+        a.iter()
+            .map(u8::to_ascii_lowercase)
+            .cmp(b.iter().map(u8::to_ascii_lowercase))
+    })
 }
 
 fn has_cue<F: Fs>(fs: &mut F, dir: &[u8]) -> bool {

@@ -270,6 +270,16 @@ Questions raised while implementing, with the source that resolved them.
   The firmware logs the stack the plan left unused (`Conversion plan:
   … never used`); TODO on the board: those figures for both
   directions, from the page and the console.
+- OQ-CFG-14 (configuration-files SCF-95 to SCF-98): the SCSI2SD sector
+  layout. Open: where a SCSI2SD card keeps its configuration (on the
+  card or in the device's own flash, by firmware version), the format
+  of that configuration (devices, their first sector and size, block
+  size, device type, identity), how a reader tells such a card from an
+  empty or FAT card, and whether a card holds a FAT file system beside
+  the device areas. Sources: SCSI2SD's public documentation and
+  measurements of cards written by real SCSI2SD devices; its source
+  code is not a source (clean-room rule). Until this is resolved,
+  SCF-95 to SCF-98 cover the layout of `bluescsi.ini` cards alone.
 - OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10

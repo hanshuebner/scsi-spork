@@ -32,6 +32,13 @@ impl Files for Volume {
             return Err(IoError);
         }
         let (old, new) = (card::norm(&from).to_string(), card::norm(&to).to_string());
+        // A file moving into its image directory makes the folder first
+        // (SCF-85).
+        if let Some((dir, _)) = new.rsplit_once('/')
+            && self.lookup(dir).is_none()
+        {
+            self.mkdir(dir);
+        }
         let prefix = format!("{}/", old.to_ascii_lowercase());
         for e in &mut self.entries {
             if e.path.eq_ignore_ascii_case(&old) {

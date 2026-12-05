@@ -479,14 +479,22 @@ impl<D: BlockDevice, H: CardHooks> spork_config::mode_convert::Files for CardFs<
         to: &[u8],
     ) -> Result<(), spork_config::mode_convert::IoError> {
         use spork_config::mode_convert::IoError;
-        let (dir, _) = spork_config::discovery::split_path(from);
-        let (_, name) = spork_config::discovery::split_path(to);
+        let (from_dir, _) = spork_config::discovery::split_path(from);
+        let (dir, name) = spork_config::discovery::split_path(to);
         let vol = self.vol;
         let r = embassy_futures::block_on(async {
             let e = vol
                 .lookup(&mut self.dev, from)
                 .await?
                 .ok_or(Error::IsADirectory)?;
+            // A file moving into its image directory makes the folder
+            // first (SCF-85).
+            if dir != from_dir
+                && matches!(vol.lookup(&mut self.dev, dir).await, Err(Error::NotFound))
+            {
+                let (parent, folder) = spork_config::discovery::split_path(dir);
+                vol.make_dir(&mut self.dev, parent, folder).await?;
+            }
             vol.rename_entry(&mut self.dev, dir, &e, name).await?;
             self.dev.flush().await.map_err(Error::Device)
         });

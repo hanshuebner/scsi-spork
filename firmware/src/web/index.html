@@ -2030,7 +2030,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
     deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false,
       {sys: systemQuirks(c), defaults: (scopeModel(c.model, "defaults", [], "").quirks || {}).v}), ram ? "" : group("Image", image)) + "</div>";
 }
-// The picker's button (WEB-161) for an image list or directory.
+// The picker's button (WEB-161) for an image directory.
 const pickButton = (c, src, id, lun) => c.readonly || src !== "image-dir" ? ""
   : `<p><button class="link" data-pick="${id}"${lun ? ` data-lun="${lun}"` : ""}>Pick a directory…</button></p>`;
 // The card mode of a working copy (SCF-51): compatible unless it says native.

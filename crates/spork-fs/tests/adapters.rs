@@ -96,6 +96,30 @@ fn cfg_062_listing_reads_each_directory_sector_once() {
     assert_eq!(sectors.len(), reads.len(), "{reads:?}");
 }
 
+/// A conversion's rename moves a file into a folder of the root and
+/// makes the folder first (SCF-85).
+#[test]
+fn scf_85_rename_moves_a_file_into_a_new_folder() {
+    use spork_config::mode_convert::Files;
+    for name in FIXTURES {
+        let mut fs = card_fs(name);
+        fs.rename(b"/HD10_512.hda", b"/scsi1-fixed/1-disk.hda")
+            .unwrap();
+        assert!(
+            !entries(&mut fs, b"/")
+                .iter()
+                .any(|(n, _)| n == "HD10_512.hda"),
+            "{name}"
+        );
+        let folder = entries(&mut fs, b"/scsi1-fixed");
+        assert_eq!(folder.len(), 1, "{name}");
+        assert_eq!(folder[0].0, "1-disk.hda");
+        // A second file goes into the folder that is there now.
+        fs.rename(b"/frag.img", b"/scsi1-fixed/2-frag.img").unwrap();
+        assert_eq!(entries(&mut fs, b"/scsi1-fixed").len(), 2, "{name}");
+    }
+}
+
 #[test]
 fn cfg_060_discovery_on_a_card() {
     for name in FIXTURES {

@@ -65,7 +65,9 @@ pub const CONFIG: &[u8] = b"/spork.toml";
 /// The new card configuration while it is written (WEB-130).
 pub const CONFIG_NEW: &[u8] = b"/spork.new";
 
-/// One rename: full paths from the SD root, in the same directory.
+/// One rename: full paths from the SD root, in the same directory or,
+/// for a file moving into its image directory, into a folder in the
+/// root (SCF-82).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Rename<'a> {
     pub old: &'a [u8],
@@ -1269,6 +1271,8 @@ struct IdInfo {
     img_dir: bool,
     /// One image in `image` or `images`.
     single: bool,
+    /// The image list moves into a folder (SCF-82).
+    folder: bool,
     /// `name-from-image`, and the identity it gives now.
     name_from_image: bool,
     vendor: [u8; 8],
@@ -1317,6 +1321,14 @@ fn parse_and_discover<F: Fs>(
             name_from_image: d.name_from_image,
             ..IdInfo::default()
         };
+        // An image list becomes an image directory in native mode (SCF-82).
+        if let Some(slot) = found.slots[id].as_ref()
+            && !view
+            && input.target == CardMode::Native
+            && matches!(slot.source, SlotSource::List(_))
+        {
+            i.folder = native_list(plan, fs, id as u8, d, slot);
+        }
         if let Some(slot) = found.slots[id].as_ref().filter(|_| d.name_from_image) {
             let (_, file) = split_path(&slot.path);
             let ident = identity::identity(d, slot.device_type, d.profile(), input.platform, file);
@@ -1442,6 +1454,7 @@ fn native_id<F: Fs>(
             after.0 = plan.renamed(&slot.path);
             plan.edit(id, "image-dir", Some(&quoted(&new)));
         }
+        SlotSource::List(_) if d.folder => after.0 = plan.renamed(&slot.path),
         SlotSource::Directory(_) | SlotSource::List(_) => {
             plan.warn(NoteKind::Configured, Some(id), &slot.path);
         }
@@ -1486,6 +1499,29 @@ fn native_cycle<F: Fs>(
     if cycle.len() < 2 {
         return false;
     }
+    // The cycle moves into a folder under its native names, unless a cue
+    // sheet or a block size of its own keeps it a list.
+    let mut files: Vec<(Path, Name), 10> = Vec::new();
+    for entry in &cycle {
+        let own = image_name::image_name(entry, wide).and_then(|n| n.block_size);
+        if own.is_some_and(|b| b != slot.block_size) || cue_bound(fs, dir, entry) {
+            files.clear();
+            break;
+        }
+        let old = discovery::join(dir, entry).unwrap_or_default();
+        let _ = files.push((
+            norm(&old),
+            native_name(entry, false, id, slot.device_type, wide),
+        ));
+    }
+    if !files.is_empty()
+        && let Some(folder) = into_folder(fs, plan, id, slot.device_type, &files)
+    {
+        *first = plan.renamed(&files[0].0);
+        plan.edit(id, "image-dir", Some(&quoted(&folder)));
+        return true;
+    }
+    plan.warn(NoteKind::Configured, Some(id), &slot.path);
     let mut list: String<1536> = String::new();
     let _ = list.push('[');
     for (i, entry) in cycle.iter().enumerate() {
@@ -1512,6 +1548,137 @@ fn native_cycle<F: Fs>(
     let _ = list.push(']');
     plan.edit(id, "image", None);
     plan.edit(id, "images", Some(list.as_bytes()));
+    true
+}
+
+/// Whether `name` in `dir` is a cue sheet or the image of the cue sheet
+/// `<base>.cue`; both keep their names and places (SCF-83, OQ-CFG-12).
+fn cue_bound<F: Fs>(fs: &mut F, dir: &[u8], name: &[u8]) -> bool {
+    let (base, ext) = split_ext(name, false);
+    let mut cue = Name::new();
+    let _ = cue.extend_from_slice(base);
+    let _ = cue.extend_from_slice(b".cue");
+    ext.eq_ignore_ascii_case(b".cue") || lookup(fs, dir, &cue).is_some()
+}
+
+/// A free folder name `base`, `base-2`, … in the card root (SCF-84).
+fn free_folder<F: Fs>(fs: &mut F, plan: &Plan, base: &[u8]) -> Option<Path> {
+    for n in 1..1000u32 {
+        let mut cand = Name::new();
+        cand.extend_from_slice(base).ok()?;
+        if n > 1 {
+            let mut s = String::<12>::new();
+            let _ = write!(s, "-{n}");
+            cand.extend_from_slice(s.as_bytes()).ok()?;
+        }
+        let path = discovery::join(b"/", &cand)?;
+        let under = |p: &[u8]| {
+            p.len() >= path.len()
+                && p[..path.len()].eq_ignore_ascii_case(&path)
+                && matches!(p.get(path.len()), None | Some(b'/'))
+        };
+        if lookup_after(fs, plan, b"/", &cand).is_none() && !plan.renames().any(|r| under(r.new)) {
+            return Some(path);
+        }
+    }
+    None
+}
+
+/// Plans the move of `files` (path, name in the folder) into a new
+/// folder `scsi<id>-<type>` in the card root, in their order (SCF-82):
+/// each name starts with its position when the name order of CFG-091
+/// differs. The folder; `None`, with nothing planned, when two names are
+/// the same or one holds a character the journal does not.
+fn into_folder<F: Fs>(
+    fs: &mut F,
+    plan: &mut Plan,
+    id: u8,
+    t: DeviceType,
+    files: &[(Path, Name)],
+) -> Option<Path> {
+    for (i, (old, name)) in files.iter().enumerate() {
+        if files[..i].iter().any(|(_, n)| n.eq_ignore_ascii_case(name))
+            || [&old[..], &name[..]]
+                .iter()
+                .any(|s| s.contains(&b'"') || s.contains(&b'\\'))
+        {
+            return None;
+        }
+    }
+    let ordered = files.windows(2).all(|w| name_cmp(&w[0].1, &w[1].1).is_lt());
+    let folder = free_folder(fs, plan, generated(id, t).as_bytes())?;
+    for (i, (old, name)) in files.iter().enumerate() {
+        let mut new = folder.clone();
+        let mut pos = String::<8>::new();
+        if !ordered {
+            let _ = write!(pos, "{}-", i + 1);
+        }
+        let fits = new.push(b'/').is_ok()
+            && new.extend_from_slice(pos.as_bytes()).is_ok()
+            && new.extend_from_slice(name).is_ok()
+            && new.len() <= PATH_MAX - 4;
+        if !fits {
+            plan.conflict(NoteKind::NameTooLong, Some(id), old);
+            continue;
+        }
+        if !plan.push_rename(old, &new) {
+            plan.conflict(NoteKind::TooManyRenames, Some(id), old);
+            continue;
+        }
+        // The kiosk copy moves along (CFG-105).
+        let mut ori = old.clone();
+        if ori.extend_from_slice(b".ori").is_ok() {
+            let (dir, n) = split_path(&ori);
+            if lookup_after(fs, plan, dir, n).is_some() {
+                let _ = new.extend_from_slice(b".ori");
+                if !plan.push_rename(&ori, &new) {
+                    plan.conflict(NoteKind::TooManyRenames, Some(id), &ori);
+                }
+            }
+        }
+    }
+    Some(folder)
+}
+
+/// An image list (CFG-095) as an image directory (SCF-82): its files
+/// move into a folder, keeping their names, and the device gets
+/// `image-dir`. `false`, with the list kept and a warning, when an entry
+/// is not a plain file of the device's block size or two names collide.
+#[inline(never)]
+fn native_list<F: Fs>(
+    plan: &mut Plan,
+    fs: &mut F,
+    id: u8,
+    d: &crate::settings::DeviceSettings<'_>,
+    slot: &discovery::Slot,
+) -> bool {
+    let mut files: Vec<(Path, Name), 10> = Vec::new();
+    for (p, &bs) in d.images.iter().zip(&d.image_block_sizes) {
+        let Some(p) = p else { continue };
+        let path = norm(p);
+        let (dir, name) = split_path(&path);
+        let plain = !p.starts_with(b"RAW:")
+            && !p.starts_with(b"ROM:")
+            && (bs == 0 || u32::from(bs) == slot.block_size)
+            && lookup(fs, dir, name).is_some_and(|e| !e.is_dir)
+            && !cue_bound(fs, dir, name);
+        if !plain {
+            return false;
+        }
+        let Ok(n) = Name::from_slice(name) else {
+            return false;
+        };
+        let _ = files.push((path.clone(), n));
+    }
+    if files.len() < 2 {
+        return false;
+    }
+    let Some(folder) = into_folder(fs, plan, id, slot.device_type, &files) else {
+        return false;
+    };
+    plan.edit(id, "images", None);
+    plan.edit(id, "image", None);
+    plan.edit(id, "image-dir", Some(&quoted(&folder)));
     true
 }
 
@@ -2262,6 +2429,8 @@ pub struct IoError;
 /// root. A rename stays within one directory.
 pub trait Files {
     fn exists(&mut self, path: &[u8]) -> Result<bool, IoError>;
+    /// Renames `from` to `to`. A file may move into another directory of
+    /// the card root, which is made first when it is missing (SCF-85).
     fn rename(&mut self, from: &[u8], to: &[u8]) -> Result<(), IoError>;
     /// Creates or replaces `path` with `data`.
     fn write(&mut self, path: &[u8], data: &[u8]) -> Result<(), IoError>;

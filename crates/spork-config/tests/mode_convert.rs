@@ -155,6 +155,11 @@ impl Files for Card {
             return Err(IoError);
         }
         let new = String::from_utf8_lossy(to).to_string();
+        // A move into a missing folder makes it first.
+        let dir = parent(&new).to_string();
+        if dir != "/" && self.find(dir.as_bytes()).is_none() {
+            self.add(&dir, None);
+        }
         let data = self.files.remove(&old).unwrap();
         // Entries below a renamed directory move with it.
         let prefix = format!("{old}/");
@@ -542,8 +547,8 @@ fn scf_82_83_compatible_to_native_renames_and_writes_the_mapping() {
             ("/HD10_512.hda".into(), "/scsi1-fixed.hda".into()),
             ("/HD10_512.hda.ori".into(), "/scsi1-fixed.hda.ori".into()),
             ("/HD2-MacOS9_1024.img".into(), "/MacOS9.img".into()),
-            ("/CD3-a.iso".into(), "/a-2.iso".into()),
-            ("/CD3-b.iso".into(), "/b.iso".into()),
+            ("/CD3-a.iso".into(), "/scsi3-cdrom/a.iso".into()),
+            ("/CD3-b.iso".into(), "/scsi3-cdrom/b.iso".into()),
             ("/TP6 - tape 01".into(), "/tape 01".into()),
             ("/MO7".into(), "/scsi7-mo".into()),
         ]
@@ -566,7 +571,7 @@ fn scf_82_83_compatible_to_native_renames_and_writes_the_mapping() {
         "{new}"
     );
     assert!(new.contains("[device.1]\nimage = \"/scsi1-fixed.hda\"\ntype = \"fixed\"\nblock-size = 512\nvendor = \"LAB\"\nquirks = [\"-apple-cd-audio\"]\n"), "{new}");
-    assert!(new.contains("images = [\"/a-2.iso\", \"/b.iso\"]"), "{new}");
+    assert!(new.contains("image-dir = \"/scsi3-cdrom\""), "{new}");
     assert!(
         new.contains("vendor = \"HD2-MacO\"\nproduct = \"S9_1024\""),
         "{new}"
@@ -658,12 +663,83 @@ fn scf_83_skipped_images_keep_their_names() {
         p.notes()
             .any(|n| n.kind == NoteKind::Skipped && n.path == b"/CD1-other.iso")
     );
-    // Files with one prefix cycle on eject (CFG-096) and become a list.
+}
+
+/// A prefix cycle and an image list become an image directory: the files
+/// move into a folder per ID, numbered where the name order differs from
+/// theirs; cue sheets keep a list (SCF-82, SCF-83, SCF-85, CFG-091).
+#[test]
+fn scf_82_cycles_and_lists_become_image_directories() {
+    // A cycle, starting with the image open now, under its native names.
     let mut card = Card::new(&["/HD1.img", "/HD1-other.img"]);
     let (p, new) = make_plan(&mut card, "", &input(CardMode::Native));
-    assert_eq!(renames(&p).len(), 2);
+    assert_eq!(
+        renames(&p),
+        [
+            ("/HD1.img".into(), "/scsi1-fixed/1-scsi1-fixed.img".into()),
+            ("/HD1-other.img".into(), "/scsi1-fixed/2-other.img".into()),
+        ]
+    );
     assert!(
-        new.contains("images = [\"/scsi1-fixed.img\", \"/other.img\"]"),
+        new.contains("[device.1]\nimage-dir = \"/scsi1-fixed\"\n"),
+        "{new}"
+    );
+
+    // A list keeps its names when they sort in its order; the folder name
+    // takes the next free number.
+    let text = "[device.2]\ntype = \"cdrom\"\nimages = [\"/disc 2.iso\", \"/games/disc 10.iso\"]\n";
+    let mut card = Card::new(&[
+        "/scsi2-cdrom/",
+        "/disc 2.iso",
+        "/games/",
+        "/games/disc 10.iso",
+    ]);
+    let before = slots(&mut card, text);
+    let (p, new) = make_plan(&mut card, text, &input(CardMode::Native));
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
+    assert_eq!(
+        renames(&p),
+        [
+            ("/disc 2.iso".into(), "/scsi2-cdrom-2/disc 2.iso".into()),
+            (
+                "/games/disc 10.iso".into(),
+                "/scsi2-cdrom-2/disc 10.iso".into()
+            ),
+        ]
+    );
+    assert!(new.contains("image-dir = \"/scsi2-cdrom-2\""), "{new}");
+    assert!(!new.contains("images ="), "{new}");
+    // The run makes the folder; native discovery opens the first image.
+    let r = run(&mut card, &p);
+    assert_eq!(r.step, mode_convert::Step::Done);
+    let after = slots(&mut card, &new);
+    assert_eq!(
+        after[2].as_ref().map(|s| s.0.as_str()),
+        Some("/scsi2-cdrom-2/disc 2.iso")
+    );
+    assert_eq!(
+        after[2].as_ref().map(|s| s.1),
+        before[2].as_ref().map(|s| s.1)
+    );
+
+    // Out of name order: numbered. A cue sheet keeps the list.
+    let text = "[device.3]\ntype = \"cdrom\"\nimages = [\"/b.iso\", \"/a.iso\"]\n\n\
+                [device.4]\ntype = \"cdrom\"\nimages = [\"/x.cue\", \"/y.iso\"]\n";
+    let mut card = Card::new(&["/b.iso", "/a.iso", "/x.cue", "/x.bin", "/y.iso"]);
+    let (p, new) = make_plan(&mut card, text, &input(CardMode::Native));
+    assert_eq!(
+        renames(&p),
+        [
+            ("/b.iso".into(), "/scsi3-cdrom/1-b.iso".into()),
+            ("/a.iso".into(), "/scsi3-cdrom/2-a.iso".into()),
+        ]
+    );
+    assert!(
+        p.notes()
+            .any(|n| n.kind == NoteKind::Configured && n.id == Some(4))
+    );
+    assert!(
+        new.contains("[device.4]") && new.contains("images = "),
         "{new}"
     );
 }

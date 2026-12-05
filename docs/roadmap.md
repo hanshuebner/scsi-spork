@@ -132,6 +132,10 @@ lands.
      device's quirk set); log output to USB and UART (PLT-075,
      PLT-075a), the bootloader log hand-over (PLT-076), supply voltage monitoring
      (PLT-077), the DEBUG switch and USB `d` command of PLT-074.
+   - Later: sector format cards (SCF-95 to SCF-98), a card mode of their
+     own for cards in the `bluescsi.ini` sector layout and the SCSI2SD
+     layout, imported read-only and never converted; the SCSI2SD layout
+     waits for OQ-CFG-14.
 3. **Disk personality.** DSK- requirements for fixed disks: READ/WRITE/VERIFY,
    READ CAPACITY, MODE SENSE/SELECT pages, FORMAT UNIT. First boot of a real
    host from an emulated disk.

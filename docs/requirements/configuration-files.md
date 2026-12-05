@@ -411,7 +411,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 - **CFG-091** In an image directory:
   - If `[SCSIn] Img0` is set, that name shall be the first image.
   - Otherwise the first image shall be the entry whose name sorts first
-    case-insensitively.
+    in name order: case-insensitive, with each run of digits compared by
+    its numeric value, so `2-x` comes before `10-x`; names equal that way
+    (`01-x`, `1-x`) follow case-insensitive byte order.
   - Candidates follow CFG-076, and hidden entries are skipped with a log
     line.
   - Subdirectories count only if they contain a `.cue` file. In a tape
@@ -421,7 +423,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
     files shall be the candidates and `.bin` files shall be skipped.
 - **CFG-092** Moving to the next image, on eject (PLT-BTN, DSK-, CDR-) or a
   web interface or panel request, shall select the entry that sorts next after
-  the current one, case-insensitively. After the last entry it wraps to the
+  the current one in the name order of CFG-091. After the last entry it wraps to the
   first. The current entry is the image file, the `.cue` file or the cue
   folder as listed in the directory, never the image directory itself.
   - An empty directory logs `Image directory '<dir>' was empty`.
@@ -913,13 +915,23 @@ writes it.
   - every ID with a device from the card gets `[device.<id>]` with its
     image source, `type` and `block-size` set to their effective values;
   - an image found by its name becomes `image` with its new path
-    (SCF-83); a prefix cycle (CFG-096) becomes `images` in the cycle
-    order of CFG-092, starting with the image open now, each entry whose
-    name carries a block size other than the device's written as an
-    inline table with that `block-size` (SCF-61); a directory
-    `HDn` to `ZPn` becomes `image-dir` with its new path;
-  - `image`, `images`, `image-dir` and `RAW:` entries from the
-    configuration stay, with their paths;
+    (SCF-83); a directory `HDn` to `ZPn` becomes `image-dir` with its new
+    path;
+  - a prefix cycle (CFG-096), starting with the image open now, and an
+    image list (`images`, `IMG0` to `IMG9`, CFG-095) become an image
+    directory: the folder `scsi<id>-<type>` in the card root (SCF-84)
+    takes the files, which the run moves into it (SCF-85), and the
+    device gets `image-dir` with it. A cycle's files take their names of
+    SCF-83, a list's keep theirs. When the name order of CFG-091 differs
+    from the cycle's or the list's order, each file's name starts with
+    its position and `-` (`1-`, `2-`, …), so the directory keeps the
+    order. A cycle or list stays
+    `images`, with a warning, when an entry is a directory, a cue sheet
+    or an image a cue sheet names, a `RAW:` or `ROM:` entry, an entry
+    with a block size of its own (SCF-61), or when two entries share a
+    name;
+  - `image`, `image-dir` and `RAW:` entries from the configuration stay,
+    with their paths;
   - an active ROM drive becomes `image = "ROM:"` at its ID;
   - `name-from-image = true` becomes `vendor` and `product` with the
     values it gives now;
@@ -941,8 +953,9 @@ writes it.
   target.
 - SCF-83: Compatible to native, renames. Each file and directory whose
   name assigned it to an ID (CFG-070 to CFG-075, CFG-090, CFG-096) is
-  renamed in its directory, its extension (after the last `.`, files
-  only) kept:
+  renamed, its extension (after the last `.`, files only) kept; the files
+  of a cycle or list move into their folder (SCF-82), the others stay in
+  their directory:
   1. From the base name remove the two-letter prefix (CFG-072), the ID
      character (CFG-073), the LUN digit (CFG-074), and the `_<number>`
      that gives the block size (CFG-075).
@@ -985,7 +998,8 @@ writes it.
   2. A `spork.new` on the card is removed, and `spork-convert.cfg` is
      renamed to `spork.new`.
   3. The renames, one per step, in plan order, each read from the
-     journal on the card.
+     journal on the card. A rename into a folder that does not exist yet
+     makes the folder first.
   4. `spork.new` becomes `spork.toml` (WEB-130).
   5. The journal is removed.
   6. The configuration is applied (WEB-132).
@@ -1001,7 +1015,8 @@ writes it.
   whose old name does not counts as done; then steps 4 and 5 of SCF-85.
   When neither `spork.new` nor `spork.toml` holds the new configuration
   (its CRC-32 differs from the journal's), the renames done are undone
-  instead and the journal is removed. The log says `Completing card
+  instead, which moves files back out of the folders the run made (the
+  folders stay), and the journal is removed. The log says `Completing card
   conversion to <mode>: <n> of <m> renames were done`. A
   `spork-convert.new` or `spork-convert.cfg` without
   `spork-convert.toml` is a plan that did not run and is removed, and so
@@ -1085,3 +1100,23 @@ writes it.
   - between the steps of a run the firmware keeps the step, the counts
     of renames, the target mode and the plan's fingerprint in RAM; the
     plan, the new configuration and the journal stay on the card.
+
+### 15.11 Sector format cards (later)
+
+Not in the first version; `docs/roadmap.md` lists it as later work.
+
+- SCF-95: A sector format card holds its devices as ranges of card
+  sectors (`RAW:` ranges, CFG-085; `SectorSDBegin` and `SectorSDEnd` per
+  ID of `bluescsi.ini`) where the other modes hold them as image files.
+  Two layouts are read: the layout of `bluescsi.ini` cards with sector
+  ranges per ID, and the SCSI2SD layout (OQ-CFG-14).
+- SCF-96: The card mode of such a card is "sector format", a mode of its
+  own beside compatible and native (SCF-50). The firmware presents its
+  devices from the ranges; the status and the SD card tab name the mode
+  and the layout.
+- SCF-97: The configuration of a sector format card is imported
+  read-only: the SD card tab shows each device with its range, type,
+  block size and identity, and offers no edits and no conversion.
+- SCF-98: Conversion to native mode (SCF-80) is offered for cards with a
+  FAT or exFAT file system and image files; a sector format card stays
+  in its mode.
