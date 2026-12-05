@@ -369,9 +369,9 @@ Hence:
 - WEB-63e: The page asks its questions and gives its notices in an
   in-page requester: a modal box over the page with the message and its
   buttons, Cancel and the action's verb ("Discard", "Restart", "Delete",
-  …), or OK alone for a notice. Escape cancels, Enter confirms. For an
-  action that removes data or settings the focus starts on Cancel, else
-  on the action.
+  …), or OK alone for a notice. Escape cancels, Enter presses the button with
+  the focus. For an action that removes data or settings the focus
+  starts on Cancel, else on the action.
 - WEB-63d: The page's own text names the two configurations "card
   configuration" and "board configuration", in statements, notes,
   status lines, messages and tooltips; it names no file of them.
