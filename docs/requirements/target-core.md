@@ -65,7 +65,8 @@ Conventions:
   selections again. The bus free delay is `BusFreeDelay` microseconds when
   that key is non-zero; when it is zero (default) the delay is 2 µs in
   SCSI-1 mode and 0 in SCSI-2 mode.
-  Rationale: some samplers need the extra delay.
+  Rationale: some samplers need the extra delay; an Adaptec AHA-154x
+  under SINIX-Z is reported to need about 50 µs (OQ-TGT-7).
 - TGT-9: While another device uses the bus (BSY asserted, no selection of
   ours), the target shall stay passive and keep its outputs released.
 

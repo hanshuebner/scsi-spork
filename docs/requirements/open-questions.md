@@ -166,6 +166,15 @@ Questions raised while implementing, with the source that resolved them.
   so the OMTI status takes the LUN, and the Xebec status takes CDB byte 1
   bits 6-5, which address the two hard disks (bit 5) and the two floppy
   drives (bit 6) of an S1420.
+- OQ-TGT-7 (target-core TGT-8): a user report on a board of the original
+  design: an Adaptec AHA-154x under SINIX-Z 5.42 aborts reads at random
+  with host adapter error 0x13 (unexpected bus free) after commands the
+  target completed without error; `BusFreeDelay = 50` (50 µs) let three
+  whole disks read, and 400 MB write, without errors. scsi-spork has the
+  same default (0 µs once the host shows SCSI-2 behavior), so the same
+  host presumably needs `bus-free-delay = 50`. Open: confirm on an
+  AHA-154x, find the smallest delay that works, and whether other
+  Adaptec adapters (AHA-1520/1540 family, AIC-6x60 chips) need it.
 
 - OQ-SAS-1 (sasi-acsi SAS-1a, SAS-8): how a card selects a SASI controller
   personality for one ID. Resolved: the personalities are device presets,
