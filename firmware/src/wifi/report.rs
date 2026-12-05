@@ -84,6 +84,11 @@ pub fn console_text(w: &mut impl Write, unique: &str) {
     let _ = match state {
         _ if !MODULE.load(Ordering::Relaxed) => w.write_str("no WiFi chip on this module"),
         0 if !READY.load(Ordering::Relaxed) => w.write_str("off"),
+        0 if !ssid.is_empty() && !crate::web::wifi_password_set() => write!(
+            w,
+            "off: \"{}\" is set, [web] password is not (WEB-32)",
+            ssid.as_str()
+        ),
         0 | 4 => w.write_str("on, no network set"),
         1 => write!(w, "joining \"{}\"", ssid.as_str()),
         2 => match address() {

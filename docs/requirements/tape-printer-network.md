@@ -929,6 +929,9 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   failed, connected without IP. If association has not completed 30 s after a
   join started, log a hint to check `WiFiSecurity`. Log successful connection
   and disassociation.
+- NET-13a: A failed connection names the status the WiFi chip ended the
+  join with, its number and meaning (failed, timed out, aborted, not
+  acknowledged), so a refused association tells apart from a weak signal.
 - NET-14 (LED, Pico W LED): one long blink (200 ms) at network init, one short
   blink (75 ms) when a join starts, three short blinks on connection;
   between them the LED is the status LED (PLT-081, PLT-082). On a

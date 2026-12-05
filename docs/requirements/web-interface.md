@@ -229,7 +229,8 @@ shares the XIP cache and PIO 0 with the SCSI path.
 - WEB-43: The console command `i` prints the network status and URLs
   (extends PLT-102); for WiFi the state, the network, the address with
   the signal strength in dBm and the URLs, or why WiFi is off or not
-  joined.
+  joined. A board with a network set and no `[web] password` reports
+  WiFi as off until a web password is set (WEB-32), naming the network.
 - WEB-44: The device has an IPv6 link-local address on each link (modified
   EUI-64 from its MAC address) and answers mDNS AAAA queries with it, so
   that hosts resolving `.local` names for both address families get both

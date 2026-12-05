@@ -231,6 +231,8 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     // Without a network or a web password the chip stays off until the
     // Board tab looks for networks or joins one (WEB-39, WEB-155).
     if settings.ssid.is_empty() || settings.web_password.is_empty() {
+        // WEB-43: the status names the network that waits for a password.
+        CURRENT.with(|c| c.clone_from(&settings.ssid));
         START.wait().await;
     }
     let started = Instant::now();
@@ -486,7 +488,22 @@ async fn join_once(control: &mut Control<'static>, net: &Join, ssid: &str) -> u8
         Ok(Ok(())) => JOINED,
         Ok(Err(JoinError::NetworkNotFound)) => 0,
         Ok(Err(JoinError::AuthenticationFailure)) => 1,
-        Ok(Err(JoinError::JoinFailure(_))) => 2,
+        Ok(Err(JoinError::JoinFailure(status))) => {
+            // NET-13a: the chip's status tells a refusal from a weak signal.
+            let meaning = match status {
+                1 => "failed",
+                2 => "timed out",
+                4 => "aborted",
+                5 => "not acknowledged",
+                _ => "other",
+            };
+            log!(
+                "WiFi: the chip ended the join with status {} ({})",
+                status,
+                meaning
+            );
+            2
+        }
         Err(_) => {
             control.leave().await;
             3
