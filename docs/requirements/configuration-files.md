@@ -753,6 +753,10 @@ writes it.
 - SCF-41: The parser supports format-preserving edits: changing, adding or
   removing a key keeps comments, blank lines, key order and the formatting
   of untouched lines. The web interface edits through it (WEB-12).
+- SCF-41a: After edits the text's blank lines are tidied: none before the
+  first line or at the end, and at most one in a row, so removed keys and
+  tables leave no gaps behind. A text with a multi-line string keeps its
+  blank lines.
 
 ### 15.6 Card modes
 

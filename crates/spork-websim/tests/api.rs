@@ -448,7 +448,7 @@ fn web_62_web_134_restart_changes_the_boot_identifier() {
     });
     let log = get(p, "/api/log?from=0");
     assert_eq!(log.get("start").n(), 0.0);
-    assert!(log.get("text").s().starts_with("scsi-spork v"));
+    assert!(log.get("text").s().starts_with("scsi-spork dev-"));
 }
 
 #[test]

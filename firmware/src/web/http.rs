@@ -903,7 +903,7 @@ fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
          \"core1_stack_unused\":{},\"selection_gap_us\":{},\"region\":{{\"now\":\"{}\",\
          \"next\":\"{}\",\"usb_off\":",
         via,
-        env!("CARGO_PKG_VERSION"),
+        env!("SPORK_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
         if cfg!(feature = "rp2040") {

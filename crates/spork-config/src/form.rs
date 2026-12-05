@@ -121,7 +121,7 @@ pub fn apply_ops(ops: &[u8], buf: &mut [u8], len: usize) -> Result<usize, OpErro
             _ => return Err(OpError::Unknown),
         };
     }
-    Ok(len)
+    Ok(toml_edit::tidy(buf, len))
 }
 
 /// The one change that turns `old` into `new`: the byte range of `old`

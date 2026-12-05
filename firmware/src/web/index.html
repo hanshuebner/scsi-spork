@@ -597,9 +597,15 @@ function hwRows(s) {
   if (s.board) rows.push(["SCA connector", s.board.sca ? "yes" : "none"]);
   return dl(rows);
 }
+// The firmware's name (PLT-001a): a release by its version, a
+// development build by its commit.
+function fwName(f) {
+  const v = (f && f.version) || "?", m = /^dev-([0-9a-f]+)(-dirty)?$/.exec(v);
+  return m ? `development build ${m[1]}${m[2] ? " with uncommitted changes" : ""}` : "firmware " + v;
+}
 function fwRows(s) {
   const rows = [
-    ["Version", `${esc(s.firmware && s.firmware.version)} <span class="mono">${esc(s.firmware && s.firmware.commit)}</span>`],
+    ["Version", esc(fwName(s.firmware))],
     ["Uptime", dur(s.uptime_ms)],
   ];
   if (s.board) rows.push(["Board configuration", `${plural(s.board.saves, "save")}${s.board.pending ? ", a change waits to be saved" : ""}`]);
@@ -1300,7 +1306,7 @@ async function loadStatus() {
 const hasCard = () => !status || !!(status.card && status.card.present);
 function renderStatus(s) {
   const n = s.network || {};
-  $("hdr").textContent = `${n.unique_name || ""} · firmware ${s.firmware ? s.firmware.version : "?"}`;
+  $("hdr").textContent = `${n.unique_name || ""} · ${fwName(s.firmware)}`;
   $("board").innerHTML = boardRows(s);
   $("sd").innerHTML = cardText(s);
   $("noimg").innerHTML = noImagesPanel(s);
@@ -3534,7 +3540,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {fwName, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

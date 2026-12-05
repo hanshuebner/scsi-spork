@@ -41,7 +41,7 @@ async fn volume() -> Option<(Volume, SdHandle)> {
 /// Writes the export text into `buf`; its length.
 fn export_text(buf: &mut [u8], c: &BoardConfig, secrets: bool) -> Result<usize, &'static str> {
     let info = ExportInfo {
-        firmware: env!("CARGO_PKG_VERSION"),
+        firmware: env!("SPORK_VERSION"),
         unique_name: super::unique_name(),
         saves: saves(),
     };

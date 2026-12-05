@@ -520,9 +520,49 @@ pub fn remove_table(buf: &mut [u8], len: usize, table: &str) -> usize {
     }
 }
 
+/// Tidies the blank lines of `buf[..len]` after edits (SCF-41a): no
+/// blank line before the first line, at most one in a row, none at the
+/// end; the new length. A text with a multi-line string stays as it is.
+pub fn tidy(buf: &mut [u8], len: usize) -> usize {
+    let text = &buf[..len];
+    if text.windows(3).any(|w| w == b"\"\"\"" || w == b"'''") {
+        return len;
+    }
+    let (mut out, mut at, mut blank) = (0, 0, true);
+    while at < len {
+        let end = buf[at..len]
+            .iter()
+            .position(|&b| b == b'\n')
+            .map_or(len, |i| at + i + 1);
+        let is_blank = buf[at..end].trim_ascii().is_empty();
+        if !(is_blank && blank) {
+            buf.copy_within(at..end, out);
+            out += end - at;
+        }
+        blank = is_blank;
+        at = end;
+    }
+    while out > 0 && buf[..out].ends_with(b"\n\n") {
+        out -= 1;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scf_41a_tidy_blank_lines() {
+        let t = "\n\n\n[wifi]\nssid = \"x\"\n\n\n\n[web]\nusb = true\n\n\n";
+        assert_eq!(edit(t, tidy), "[wifi]\nssid = \"x\"\n\n[web]\nusb = true\n");
+        let m = "a = \"\"\"\n\n\nb\"\"\"\n";
+        assert_eq!(edit(m, tidy), m);
+        let u = edit("[a]\nx = 1\n\n[b]\ny = 2\n\n[c]\nz = 3\n", |b, n| {
+            unset(b, n, "b", "y")
+        });
+        assert_eq!(edit(&u, tidy), "[a]\nx = 1\n\n[c]\nz = 3\n");
+    }
 
     fn edit(text: &str, f: impl FnOnce(&mut [u8], usize) -> usize) -> String {
         let mut buf = [0u8; 512];

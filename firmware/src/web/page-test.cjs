@@ -919,6 +919,12 @@ const entries = [
   {n: "a.iso", d: false, s: 629145600, ro: true, h: false, prot: false, part: false, resume: false, open: null, uses: ["ID 2 · list, 1 of 2", "ID 3 LUN 1 · not served"]},
 ];
 
+test("plt_001a_firmware_name", () => {
+  assert.strictEqual(page.fwName({version: "0.2.0", commit: "abc"}), "firmware 0.2.0");
+  assert.strictEqual(page.fwName({version: "dev-6018bda298"}), "development build 6018bda298");
+  assert.strictEqual(page.fwName({version: "dev-6018bda298-dirty"}), "development build 6018bda298 with uncommitted changes");
+});
+
 test("cfg_091_web_164_web_104d_name_order", () => {
   const names = ["10-c.iso", "2-b.iso", "1-A.iso", "01-z.iso", "IMG10", "img2", "a1", "a01", "b"];
   assert.deepStrictEqual(names.slice().sort(page.nameCmp), ["1-A.iso", "01-z.iso", "2-b.iso", "10-c.iso", "a01", "a1", "b", "img2", "IMG10"]);

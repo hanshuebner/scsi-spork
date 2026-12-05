@@ -270,9 +270,8 @@ async fn startup() -> &'static mut Running {
     #[cfg(feature = "diag-bootsel")]
     diag::stage(10);
     log_info!(
-        "scsi-spork {} (commit {}) on BlueSCSI v2 Desktop",
-        env!("CARGO_PKG_VERSION"),
-        env!("SPORK_COMMIT")
+        "scsi-spork {} on BlueSCSI v2 Desktop",
+        env!("SPORK_VERSION")
     );
     log_info!(
         "System clock {} kHz",

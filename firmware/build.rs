@@ -37,10 +37,19 @@ fn main() {
     let commit = git(&["rev-parse", "--short=10", "HEAD"]).unwrap_or_else(|| "unknown".into());
     let dirty =
         git(&["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
-    println!(
-        "cargo:rustc-env=SPORK_COMMIT={commit}{}",
-        if dirty { "-dirty" } else { "" }
-    );
+    let suffix = if dirty { "-dirty" } else { "" };
+    println!("cargo:rustc-env=SPORK_COMMIT={commit}{suffix}");
+    // The firmware's name (PLT-001a): the crate version for a clean build
+    // of its `v<version>` tag, else a development build named by commit.
+    let pkg = env::var("CARGO_PKG_VERSION").unwrap();
+    let tagged = git(&["tag", "--points-at", "HEAD"])
+        .is_some_and(|t| t.lines().any(|l| l == format!("v{pkg}")));
+    let version = if tagged && !dirty {
+        pkg
+    } else {
+        format!("dev-{commit}{suffix}")
+    };
+    println!("cargo:rustc-env=SPORK_VERSION={version}");
     // The date of that commit as MMDDYY: the build date in the TDC 3820
     // INQUIRY data (TAP-101).
     let date = git(&["log", "-1", "--format=%cd", "--date=format:%m%d%y"])
@@ -53,6 +62,10 @@ fn main() {
     println!("cargo:rustc-env=SPORK_BUILD_YYMMDD={yymmdd}");
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
+    println!("cargo:rerun-if-changed=../.git/refs");
+    // Edits make the tree dirty without touching the index.
+    println!("cargo:rerun-if-changed=src");
+    println!("cargo:rerun-if-changed=../crates");
 
     // The web page, gzipped, for the flash (WEB-10); both chips serve it.
     {

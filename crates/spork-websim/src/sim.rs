@@ -40,9 +40,11 @@ pub const PLATFORM: Platform<'static> = Platform {
     revision: b"2026",
 };
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// What the status reports as the firmware's commit.
-pub const COMMIT: &str = "websim";
+pub const COMMIT: &str = "0000000000";
+/// The firmware's name (PLT-001a): the simulator names itself a
+/// development build.
+pub const VERSION: &str = "dev-0000000000";
 
 /// Bytes of the status snapshot (`firmware/src/web/mod.rs`).
 pub const SNAPSHOT_BYTES: usize = 4096;
@@ -791,7 +793,7 @@ impl Sim {
         self.board.pending = None;
         let chip = self.opts.chip;
         self.log(&format!(
-            "scsi-spork v{VERSION} ({COMMIT}), web simulator, {} at {} MHz",
+            "scsi-spork {VERSION}, web simulator, {} at {} MHz",
             chip.name(),
             chip.clock_khz() / 1000
         ));

@@ -29,6 +29,16 @@ prerequisites for mixed initiator/target operation are in
   BCF-48); the log, the console and the web interface name the one that
   runs and why the others are off.
 
+- **PLT-001a** Firmware version: a build made from a commit tagged
+  `v<version>` (the crate version, e.g. `v0.2.0`) with no uncommitted
+  changes is a release and names itself `<version>`. Every other build is
+  a development build and names itself `dev-<commit>`, the commit's first
+  10 hex digits, with `-dirty` appended when the work tree had
+  uncommitted changes to tracked files. The first log line, the status
+  (`firmware.version`, WEB-80), board exports and written configuration
+  headers carry this name; the web page shows a development build as
+  "development build <commit>", adding "with uncommitted changes" for a
+  dirty one.
 - **PLT-001** The firmware shall support the following builds. The
   firmware name prefix is the leading part of the update image file name
   (PLT-FW).
