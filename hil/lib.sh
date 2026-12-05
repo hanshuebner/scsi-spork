@@ -42,7 +42,7 @@ EXPECT_SECTORS=${EXPECT_SECTORS:-256}
 # board lock and a free probe.
 detect_chip() {
     local id
-    id=$(timeout 30 "$PROBE_RS" read --chip RP2040 b32 0x40000000 1 2>/dev/null | awk '{print $2}')
+    id=$(timeout 10 "$PROBE_RS" read --chip RP2040 b32 0x40000000 1 2>/dev/null | awk '{print $2}')
     case "$id" in
         ?0002927) CHIP=RP2040; EXPECT_SECTORS=128 ;;
         *) CHIP=RP235x; EXPECT_SECTORS=256 ;;

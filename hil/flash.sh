@@ -19,12 +19,12 @@ if [ -n "$board" ]; then
         *) addr=0x103FE000 ;;
     esac
     log "board configuration $board at $addr"
-    timeout 120 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
+    timeout 20 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download of the board configuration failed"
 fi
 log "flashing $elf ($(sha256sum < "$elf" | cut -c1-16))"
-timeout 180 "$PROBE_RS" download --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
+timeout 60 "$PROBE_RS" download --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
 [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
-timeout 60 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
+timeout 10 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
 [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs reset failed"
 log "flashed and reset"
