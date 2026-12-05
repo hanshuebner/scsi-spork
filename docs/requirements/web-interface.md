@@ -325,6 +325,11 @@ Hence:
   configuration edits are kept. On reconnecting it reloads the status
   without a page reload, and when the boot identifier (WEB-71) changed it
   says that the device restarted.
+- WEB-62a: A page notice (the device restarted, an action's outcome that
+  belongs to no view) floats over the content under the tabs, centered,
+  with space around its text and a shadow, so the content does not move
+  when it appears or goes. It stays until its close button (×, labelled
+  `Close`) is pressed; a new notice replaces it.
 - WEB-63: At a width of 360 px the page needs no horizontal scrolling;
   tables become one block per row.
 - WEB-63a: The content is grouped by headings and horizontal lines; the

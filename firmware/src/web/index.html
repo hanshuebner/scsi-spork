@@ -85,9 +85,17 @@ body.offline main { opacity: .45; }
 main > section { display: none; } main > section.on { display: block; }
 .alert { border-left: 3px solid var(--warn); padding: 2px 0 2px 12px; margin: 0 0 16px; }
 .alert p { margin: 0 0 6px; } .alert p:last-child { margin-bottom: 0; }
-#notice { display: flex; gap: 10px; align-items: baseline; }
-#notice span { white-space: pre-wrap; }
-#notice button { margin-left: auto; }
+/* Page notice (WEB-62a): floats under the tabs, the content stays put. */
+#notice { position: fixed; top: 92px; left: 50%; transform: translateX(-50%); z-index: 20;
+  width: max-content; max-width: min(720px, calc(100vw - 32px)); box-sizing: border-box; margin: 0;
+  display: flex; gap: 12px; align-items: flex-start; padding: 12px 10px 12px 16px;
+  background: var(--sheet); border: 1px solid var(--line); border-left: 4px solid var(--warn);
+  border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
+#notice[hidden] { display: none; }
+#notice span { white-space: pre-wrap; padding-top: 1px; }
+#notice .x { margin-left: auto; flex: none; border: 0; background: transparent; color: var(--muted);
+  font-size: 20px; line-height: 1; width: 28px; height: 28px; padding: 0; border-radius: 4px; cursor: pointer; }
+#notice .x:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink); }
 /* Groups: a heading over a line (WEB-63a). */
 .cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 0 32px; }
 .grp { margin: 0 0 22px; min-width: 0; }
@@ -213,7 +221,6 @@ nav.tabs a.on { opacity: 1; color: var(--ink); background: var(--sheet); box-sha
 /* The sheet: one continuous surface under the tabs, full height. */
 main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: calc(100vh - 82px);
   box-shadow: 0 0 0 1px var(--line); max-width: 1060px; }
-#notice { margin: 16px 0 0; }
 #status { padding-top: 22px; }
 /* Toolbar strip at the top of the sheet: control row, then sub-tabs. */
 #board-tab.on, #card-tab.on, #log.on { display: flex; flex-direction: column; }
@@ -295,7 +302,7 @@ table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px
   </nav>
 </div></div>
 <main>
-<div id="notice" class="alert" hidden></div>
+<div id="notice" role="status" hidden></div>
 <section id="status">
   <div class="cols">
     <div class="grp"><h2>This board</h2><dl id="board"></dl></div>
@@ -1184,9 +1191,8 @@ function heartbeat() {
 function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
   gen = null; logPos = 0; restarting = false; wifiScan = null; needRestart.clear();
-  $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span><button id="noticeOk">OK</button>`;
-  $("notice").hidden = false;
-  $("noticeOk").onclick = () => { $("notice").hidden = true; };
+  $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span>${NOTICE_X}`;
+  showNotice();
   if (tab === "log") loadLog(true);
   if (cfgLoaded && !cardDirty()) loadConfig();
   if (!boardDirty()) loadBoard();
@@ -1244,10 +1250,18 @@ function cardChanged(before, s) {
   }
   if (tab === "log" && logSub === "file") loadLog(true);
 }
+// The notice's close button (WEB-62a).
+const NOTICE_X = '<button id="noticeOk" class="x" title="Close" aria-label="Close">×</button>';
+// Shows the notice just under the tabs, or at the top once they scrolled away.
+function showNotice() {
+  const n = $("notice");
+  n.style.top = Math.max(8, document.querySelector(".top").getBoundingClientRect().bottom + 8) + "px";
+  n.hidden = false;
+  $("noticeOk").onclick = () => { n.hidden = true; };
+}
 function note(t) {
-  $("notice").innerHTML = `<span>${esc(t)}</span><button id="noticeOk">OK</button>`;
-  $("notice").hidden = false;
-  $("noticeOk").onclick = () => { $("notice").hidden = true; };
+  $("notice").innerHTML = `<span>${esc(t)}</span>${NOTICE_X}`;
+  showNotice();
 }
 
 // Live updates (WEB-71 to WEB-73): one event request at a time; when the
