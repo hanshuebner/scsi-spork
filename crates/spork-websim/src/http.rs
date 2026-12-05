@@ -517,14 +517,18 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         ("PUT" | "POST", "/api/config") => {
             let rev = num(q, "rev").unwrap_or(0);
             let apply = query(q, "apply") == Some("1");
+            let at = num(q, "at").unwrap_or(0);
             let b = body!();
-            shared
-                .job(|s| s.card_save(&b, rev, apply))
-                .answer("409 Conflict")
+            let mb = shared.lock().mailbox();
+            let done = shared.job(|s| s.card_save(&b, rev, apply, at));
+            piece_reply(done, at, mb, "409 Conflict")
         }
         ("POST", "/api/config/check") => {
+            let at = num(q, "at").unwrap_or(0);
             let b = body!();
-            shared.job(|s| s.card_check(&b)).answer("400 Bad Request")
+            let mb = shared.lock().mailbox();
+            let done = shared.job(|s| s.card_check(&b));
+            piece_reply(done, at, mb, "400 Bad Request")
         }
         ("POST", "/api/images") => {
             let from = num(q, "from").unwrap_or(0);
@@ -595,6 +599,22 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
 }
 
 /// `{<prefix>"text":"<text escaped>"}`, the text's invalid UTF-8 as `?`.
+/// Answers as `answer_piece` of `firmware/src/web/http.rs` (WEB-56): an
+/// answer that fits the mailbox `mb` whole as it is, a piece of a longer
+/// one as `{"part":[next,total],"text":"…"}`, its bytes from `at` on.
+fn piece_reply(done: crate::sim::Done, at: usize, mb: usize, status: &'static str) -> Reply {
+    let plain_error = !done.error.is_empty() && done.error != crate::sim::FORMATTED;
+    let reply = done.answer(status);
+    if plain_error || at == 0 && reply.body.len() <= mb {
+        return reply;
+    }
+    let mut buf = vec![0u8; mb];
+    let mut w = spork_web::json::Window::new(&mut buf, at);
+    let _ = std::fmt::Write::write_str(&mut w, &String::from_utf8_lossy(&reply.body));
+    let (len, total) = (w.len, w.total);
+    text_reply(&format!("\"part\":[{},{total}],", at + len), &buf[..len])
+}
+
 fn text_reply(prefix: &str, text: &[u8]) -> Reply {
     let mut s = String::from("{");
     s.push_str(prefix);

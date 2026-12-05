@@ -16,7 +16,10 @@ const root = path.join(__dirname, "../..");
 const bin = process.argv[2] || path.join(root, "target/debug/spork-websim");
 const html = fs.readFileSync(path.join(root, "firmware/src/web/index.html"), "utf8");
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
-const sandbox = {module: {exports: {}}, AbortController, setTimeout, Date, Promise, TextEncoder, TextDecoder};
+// The page's own requests (`page.api`) go to the running simulator.
+let simBase = "";
+const sandbox = {module: {exports: {}}, AbortController, setTimeout, clearTimeout, Date, Promise, TextEncoder, TextDecoder, JSON,
+  fetch: (p, opts) => fetch(simBase + p, opts)};
 vm.runInNewContext(script, sandbox);
 const page = sandbox.module.exports;
 const text = (h) => h.replace(/<[^>]*>/g, "").replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
@@ -459,10 +462,31 @@ test("web_170_web_56_upload_streams_the_page_requests_through_the_rp2040_mailbox
   assert.match((await api(base, "/api/log?from=0")).text, new RegExp(`Uploaded /big\\.img, ${size} bytes in \\d+ ms, \\d+ KiB/s`));
 });
 
+test("web_56_web_102_the_page_joins_a_model_longer_than_the_rp2040_mailbox", ["--chip", "rp2040", "--scenario", "spork-toml"], async (base) => {
+  // A device at each of the 8 IDs with identity, quirks and LUNs 1 to 7.
+  let t = "[system]\nselection-delay = 255\n";
+  for (let id = 0; id < 8; id++) {
+    t += `\n[device.${id}]\ntype = "disk"\nimage = "disks/missing-${id}.hda"\nvendor = "VENDOR${id}"\n` +
+      `product = "PRODUCT NAME ${id}"\nrevision = "1.${id}"\nblock-size = 512\nquirks = ["apple", "vms"]\n`;
+    for (let lun = 1; lun < 8; lun++) t += `\n[device.${id}.lun.${lun}]\nimage = "disks/lun-${id}-${lun}.hda"\n`;
+  }
+  assert.ok(t.length <= 4096, t.length);
+  const body = "\n" + t;
+  const first = await api(base, "/api/config/check", {method: "POST", body});
+  assert.ok(Array.isArray(first.part) && first.part[1] > 2 * 8192, JSON.stringify(first.part));
+  const c = await page.api("/api/config/check", {method: "POST", body}, 10000);
+  assert.ok(!c.error, c.error);
+  assert.strictEqual(c.model.devices.length, 8);
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  const h = text(page.renderCardForm(schema, Object.assign(c, {text: t}), s));
+  assert.match(h, /disks\/missing-7\.hda is not on the SD card/);
+});
+
 (async () => {
   let failed = 0;
   for (const [name, args, f] of tests) {
     const sim = await start(args);
+    simBase = sim.base;
     try {
       await f(sim.base);
       console.log("ok   " + name);

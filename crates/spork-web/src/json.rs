@@ -40,6 +40,55 @@ pub fn trimmed(b: &[u8]) -> &[u8] {
     &b[..end]
 }
 
+/// Formats a text and keeps its bytes from `at` on that fit `buf`,
+/// ending at a character boundary, and counts the whole text's length:
+/// one piece of an answer longer than the mailbox (WEB-56). The text
+/// built again with `at` set to the end of a piece continues it.
+pub struct Window<'b> {
+    buf: &'b mut [u8],
+    at: usize,
+    /// Bytes of the text so far.
+    pub total: usize,
+    /// Bytes kept in `buf`.
+    pub len: usize,
+    full: bool,
+}
+
+impl<'b> Window<'b> {
+    pub fn new(buf: &'b mut [u8], at: usize) -> Self {
+        Window {
+            buf,
+            at,
+            total: 0,
+            len: 0,
+            full: false,
+        }
+    }
+}
+
+impl Write for Window<'_> {
+    fn write_str(&mut self, s: &str) -> core::fmt::Result {
+        let start = self.total;
+        self.total += s.len();
+        if self.full || self.total <= self.at {
+            return Ok(());
+        }
+        let piece = &s.as_bytes()[self.at.saturating_sub(start)..];
+        let room = self.buf.len() - self.len;
+        let mut n = piece.len().min(room);
+        if n < piece.len() {
+            // UTF-8 continuation bytes are 0b10xx_xxxx.
+            while n > 0 && piece[n] & 0xc0 == 0x80 {
+                n -= 1;
+            }
+            self.full = true;
+        }
+        self.buf[self.len..self.len + n].copy_from_slice(&piece[..n]);
+        self.len += n;
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     extern crate std;
@@ -59,6 +108,40 @@ mod tests {
         assert_eq!(s(b"a\"b\\c"), "\"a\\\"b\\\\c\"");
         assert_eq!(s(b"x\ny\x7f"), "\"x\\u000ay\\u007f\"");
         assert_eq!(s(b"bad\xff."), "\"bad?.\"");
+    }
+
+    /// The pieces of `text` in windows of `cap` bytes, joined, and their
+    /// number.
+    fn pieces(text: &str, cap: usize) -> (String, usize) {
+        let mut out = String::new();
+        let mut buf = std::vec![0u8; cap];
+        let (mut at, mut n) = (0, 0);
+        loop {
+            let mut w = Window::new(&mut buf, at);
+            // Written in small pieces, as the formatters do.
+            for c in text.split_inclusive(',') {
+                let _ = w.write_str(c);
+            }
+            assert_eq!(w.total, text.len());
+            let len = w.len;
+            out.push_str(core::str::from_utf8(&buf[..len]).unwrap());
+            n += 1;
+            at += len;
+            if at >= text.len() {
+                return (out, n);
+            }
+            assert!(len > 0);
+        }
+    }
+
+    #[test]
+    fn web_56_pieces_join_to_the_whole_answer() {
+        let text = "{\"a\":\"caf\u{e9}\",\"b\":[1,2,3],\"c\":\"\u{20ac}\u{1f600}x\"}";
+        for cap in 4..text.len() + 2 {
+            let (joined, n) = pieces(text, cap);
+            assert_eq!(joined, text, "cap {cap}");
+            assert_eq!(n == 1, cap >= text.len(), "cap {cap}");
+        }
     }
 
     #[test]

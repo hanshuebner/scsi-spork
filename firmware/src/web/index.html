@@ -1128,12 +1128,31 @@ let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
 // gets no answer and no error otherwise.
 async function api(path, opts, ms, ctl) {
   ctl = ctl || new AbortController();
-  const t = setTimeout(() => ctl.abort(), ms || 5000);
-  const r = await fetch(base + path, Object.assign({cache: "no-store", signal: ctl.signal}, opts)).finally(() => clearTimeout(t));
-  lastAnswer = Date.now();
-  const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
-  if (!r.ok && !j.error) j.error = "HTTP " + r.status;
-  return j;
+  const once = async (p) => {
+    const t = setTimeout(() => ctl.abort(), ms || 5000);
+    const r = await fetch(base + p, Object.assign({cache: "no-store", signal: ctl.signal}, opts)).finally(() => clearTimeout(t));
+    lastAnswer = Date.now();
+    const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
+    if (!r.ok && !j.error) j.error = "HTTP " + r.status;
+    return j;
+  };
+  let j = await once(path);
+  if (!Array.isArray(j.part)) return j;
+  // WEB-56: an answer longer than the device's mailbox comes in pieces,
+  // `{"part":[next,total],"text":…}`; the request repeated with `at=next`
+  // brings the next one, and the joined pieces are the answer.
+  let text = "", at = 0;
+  for (;;) {
+    text += j.text;
+    const [next, total] = j.part;
+    if (next >= total) break;
+    if (next <= at) return {error: "the answer's pieces do not continue"};
+    at = next;
+    j = await once(path + (path.includes("?") ? "&" : "?") + "at=" + at);
+    if (!Array.isArray(j.part)) return j;
+  }
+  try { return JSON.parse(text); }
+  catch (e) { return {error: "the answer's pieces do not join"}; }
 }
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // A request that loads a view (WEB-62): a failed one is retried at once,
@@ -3396,7 +3415,7 @@ if (typeof module === "object" && module.exports) {
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName};
+    tomlPaths, configUses, usesHtml, assignName, api};
 } else {
   paletteChoice();
   start();

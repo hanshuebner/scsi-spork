@@ -15,6 +15,8 @@
 //!   (WEB-116, WEB-128, WEB-130), and applies it;
 //! - `POST /api/config/check` applies operations to a working copy of
 //!   `spork.toml` and checks it (WEB-115, WEB-126);
+//! - `PUT /api/config` and `POST /api/config/check` take `at=N` for the
+//!   piece of a long answer from byte N on (WEB-56);
 //! - `POST /api/images?from=N` lists the image candidates of the
 //!   directories in the body, one per line, 128 at a time (WEB-160);
 //! - `POST /api/board/import[?apply=1]` imports an uploaded
@@ -457,6 +459,23 @@ async fn answer_job_conn(
     let _ = w.write_str("\"}");
     let n = w.len;
     respond_conn(sock, status, "application/json", &mb[..n], keep).await
+}
+
+/// Answers a job whose answer may be longer than the mailbox (WEB-56):
+/// one that the mailbox holds whole as [`answer_job`], a piece of a
+/// longer one as `{"part":[next,total],"text":"…"}`, the bytes from `at`
+/// to `next` of the answer's `total` (`Done::a`).
+async fn answer_piece(sock: &mut TcpSocket<'_>, done: Done, at: usize, status: &str) -> Result<()> {
+    let total = done.a as usize;
+    let plain_error = !done.error.is_empty() && done.error != super::FORMATTED;
+    if at == 0 && total <= done.len || plain_error {
+        return answer_job(sock, done, status).await;
+    }
+    // SAFETY: the job is done and the caller holds the lock.
+    let mb = unsafe { mailbox() };
+    let mut prefix = String::<48>::new();
+    let _ = write!(prefix, "\"part\":[{},{}],", at + done.len, total);
+    respond_text(sock, &prefix, &mb[..done.len]).await
 }
 
 /// The timing of an upload request's pieces (WEB-170), for the debug line
@@ -1245,15 +1264,27 @@ async fn serve(
             let apply = query_value(req.query, "apply") == Some("1");
             let _lock = MAILBOX_LOCK.lock().await;
             let len = read_body(sock, &req, body_have).await?;
-            let done = run_job(Job::ConfigSave { len, rev, apply }).await;
-            answer_job(sock, done, "409 Conflict").await?;
+            let at = query_value(req.query, "at")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let done = run_job(Job::ConfigSave {
+                len,
+                rev,
+                apply,
+                at,
+            })
+            .await;
+            answer_piece(sock, done, at, "409 Conflict").await?;
             let _ = write!(what, " {len} bytes");
         }
         ("POST", "/api/config/check") => {
             let _lock = MAILBOX_LOCK.lock().await;
             let len = read_body(sock, &req, body_have).await?;
-            let done = run_job(Job::ConfigCheck { len }).await;
-            answer_job(sock, done, "400 Bad Request").await?;
+            let at = query_value(req.query, "at")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0);
+            let done = run_job(Job::ConfigCheck { len, at }).await;
+            answer_piece(sock, done, at, "400 Bad Request").await?;
         }
         ("POST", "/api/images") => {
             let from = query_value(req.query, "from")

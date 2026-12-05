@@ -245,12 +245,19 @@ pub enum Job {
     /// A configuration file into the mailbox.
     ConfigGet(ConfigFile),
     /// Applies the operations of the first `len` mailbox bytes to their
-    /// `spork.toml` text and checks it (WEB-115, WEB-126).
-    ConfigCheck { len: usize },
+    /// `spork.toml` text and checks it (WEB-115, WEB-126); the answer's
+    /// bytes from `at` on (WEB-56).
+    ConfigCheck { len: usize, at: usize },
     /// Saves the first `len` mailbox bytes as `spork.toml` when the file
     /// on the card has revision `rev`; with `apply` the configuration is
-    /// applied (WEB-116, WEB-130).
-    ConfigSave { len: usize, rev: u32, apply: bool },
+    /// applied (WEB-116, WEB-130). The answer's bytes from `at` on
+    /// (WEB-56).
+    ConfigSave {
+        len: usize,
+        rev: u32,
+        apply: bool,
+        at: usize,
+    },
     /// Writes `spork.toml` converted from `bluescsi.ini` (SCF-4, WEB-140).
     ConfigConvert,
     /// The image candidates of the directories in the first `len`

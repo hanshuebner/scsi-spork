@@ -282,10 +282,17 @@ Hence:
 - WEB-56: The firmware parses, edits and validates `spork.toml` and the
   board configuration with `spork-config` (SCF-40, SCF-41, BCF-10) and is the only parser the device-served
   page uses. Each response that needs the parser or the card is built on
-  core 0 within the mailbox (16 KiB on the RP2350, 8 KiB on the RP2040);
-  the model is served one scope at a time (WEB-102) when the whole does
-  not fit, and on the RP2040 a scope that does not fit in 8 KiB is served
-  in pieces by table. An upload uses the mailbox as the query's 512 bytes
+  core 0 within the mailbox (16 KiB on the RP2350, 8 KiB on the RP2040).
+  The answers of the SD card tab's check and save (WEB-115, WEB-126,
+  WEB-130), which carry the model (WEB-102), reach the page whole at any
+  length: an answer longer than the mailbox comes as
+  `{"part":[next,total],"text":"…"}`, `text` holding its bytes up to
+  `next` of `total`. The page repeats the request with `at=next`; core 0
+  builds the answer again and keeps the bytes from `next` on that fit
+  the mailbox, ending at a character boundary; the page joins the
+  pieces and reads the whole answer. A save writes the file only on the
+  first request. So the model of every `spork.toml` within the text
+  limit (`max_bytes`) reaches the page on both chips. An upload uses the mailbox as the query's 512 bytes
   and two halves behind it, so core 1 fills one half from the connection
   while core 0 writes the other to the card (WEB-170).
 

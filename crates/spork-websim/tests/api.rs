@@ -797,6 +797,104 @@ fn web_75_without_a_card() {
     assert_eq!(get(p, "/api/images/state").get("free"), &J::Null);
 }
 
+/// A request whose answer may come in pieces (WEB-56), joined as the page
+/// joins them: the whole answer's status, text and number of pieces.
+fn whole(port: u16, method: &str, path: &str, body: &str) -> (u16, String, usize) {
+    let first = request(port, method, path, body.as_bytes());
+    let j = first.json();
+    if !j.has("part") {
+        return (first.status, first.body, 1);
+    }
+    let (mut text, mut pieces, mut at) = (String::new(), 0, 0);
+    let mut j = j;
+    loop {
+        assert!(j.get("part").arr().len() == 2, "{j:?}");
+        text.push_str(j.get("text").s());
+        pieces += 1;
+        let next = j.get("part").at(0).n() as usize;
+        let total = j.get("part").at(1).n() as usize;
+        assert_eq!(text.len(), next, "the pieces continue each other");
+        if next >= total {
+            assert_eq!(text.len(), total);
+            return (first.status, text, pieces);
+        }
+        assert!(next > at);
+        at = next;
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let a = request(
+            port,
+            method,
+            &format!("{path}{sep}at={at}"),
+            body.as_bytes(),
+        );
+        assert_eq!(a.status, 200, "{}", a.body);
+        assert!(a.body.len() < 2 * 8192, "a piece is about a mailbox");
+        j = a.json();
+    }
+}
+
+/// A `spork.toml` with a device at each of the 8 IDs, each with its
+/// identity, quirks, settings and LUNs 1 to 7, within the RP2040's 4 KiB.
+fn eight_devices() -> String {
+    let mut t = String::from("[system]\nselection-delay = 255\n");
+    for id in 0..8 {
+        t.push_str(&format!(
+            "\n[device.{id}]\ntype = \"disk\"\nimage = \"disks/missing-{id}.hda\"\n\
+             vendor = \"VENDOR{id}\"\nproduct = \"PRODUCT NAME {id}\"\nrevision = \"1.{id}\"\n\
+             block-size = 512\nquirks = [\"apple\", \"vms\"]\n"
+        ));
+        for lun in 1..8 {
+            t.push_str(&format!(
+                "\n[device.{id}.lun.{lun}]\nimage = \"disks/lun-{id}-{lun}.hda\"\n"
+            ));
+        }
+    }
+    t
+}
+
+#[test]
+fn web_56_web_102_web_126_model_longer_than_the_mailbox_comes_whole() {
+    let s = sim("spork-toml", |o| o.chip = Chip::Rp2040);
+    let p = s.addr.port();
+    let text = eight_devices();
+    assert!(text.len() <= 4096, "{} bytes", text.len());
+    let (status, answer, pieces) = whole(p, "POST", "/api/config/check", &format!("\n{text}"));
+    assert_eq!(status, 200, "{answer}");
+    assert!(answer.len() > 16 * 1024, "{} bytes", answer.len());
+    assert!(pieces >= 3, "{pieces} pieces");
+    let j = parse(&answer);
+    assert_eq!(j.get("model").get("devices").arr().len(), 8);
+    assert!(j.has("splice"));
+    eprintln!(
+        "check answer: {} bytes in {pieces} pieces for {} bytes of text",
+        answer.len(),
+        text.len()
+    );
+
+    // A save with an error answers with the same model, in pieces too,
+    // and leaves the file alone.
+    let c = get(p, "/api/config");
+    let rev = c.get("rev").n();
+    let bad = text.replacen(
+        "selection-delay = 255\n",
+        "selection-delay = 255\nmax-volume = 120\n",
+        1,
+    );
+    let (status, answer, pieces) = whole(
+        p,
+        "PUT",
+        &format!("/api/config?rev={rev}"),
+        &format!("\n{bad}"),
+    );
+    // The pieces come with 200; the joined answer carries the error.
+    assert_eq!(status, 200, "{answer}");
+    assert!(pieces >= 2, "{pieces} pieces");
+    let j = parse(&answer);
+    assert_eq!(j.get("error").s(), "spork.toml has errors");
+    assert_eq!(j.get("model").get("devices").arr().len(), 8);
+    assert_eq!(get(p, "/api/config").get("rev").n(), rev);
+}
+
 #[test]
 fn web_56_scf_5_card_text_limit_per_chip() {
     let s = sim("spork-toml", |o| o.chip = Chip::Rp2350);

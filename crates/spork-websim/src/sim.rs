@@ -139,6 +139,10 @@ impl UploadStats {
     }
 }
 
+/// [`Done::error`] of a job whose JSON carries its error, as the
+/// firmware's `FORMATTED`.
+pub const FORMATTED: &str = "\u{1}";
+
 /// The answer of a job: its JSON, or an error with or without JSON.
 #[derive(Debug, Default)]
 pub struct Done {
@@ -166,6 +170,9 @@ impl Done {
     pub fn answer(self, status: &'static str) -> Reply {
         if self.error.is_empty() {
             return Reply::ok(self.body);
+        }
+        if self.error == FORMATTED {
+            return Reply::json(status, self.body);
         }
         let mut b = self.body;
         if b.is_empty() {

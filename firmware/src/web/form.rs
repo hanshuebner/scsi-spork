@@ -290,6 +290,7 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
 
 use spork_config::card_form::{self, Present};
 use spork_fs::Volume;
+use spork_web::json::Window;
 
 use crate::storage::SdHandle;
 
@@ -346,7 +347,7 @@ async fn on_card(vol: &Volume, dev: &mut SdHandle, path: &[u8]) -> bool {
 /// `text`, parsed in `parse` (WEB-102, WEB-126); `present` tells what
 /// each ID has on the bus. The number of errors.
 async fn card_check_json(
-    w: &mut SliceWriter<'_>,
+    w: &mut Window<'_>,
     vol: &Volume,
     dev: &mut SdHandle,
     text: &[u8],
@@ -361,7 +362,7 @@ async fn card_check_json(
     let mut errors = 0;
     let mut first = true;
     let _ = w.write_str("\"messages\":[");
-    let mut each = |m: form::Message<'_>, w: &mut SliceWriter<'_>| {
+    let mut each = |m: form::Message<'_>, w: &mut Window<'_>| {
         if m.severity == Severity::Error {
             errors += 1;
         }
@@ -423,14 +424,26 @@ async fn card_check_json(
     errors
 }
 
+/// The answer's piece in a [`Window`] (WEB-56): its bytes in the
+/// mailbox, the whole answer's length in `a`.
+fn piece(w: &Window<'_>) -> Done {
+    Done {
+        len: w.len,
+        a: w.total as u64,
+        ..Done::default()
+    }
+}
+
 /// `POST /api/config/check`: applies the operations of the request in
 /// the first `len` mailbox bytes to its text (WEB-115) and checks the
-/// result (WEB-126), as the Board tab's check.
+/// result (WEB-126), as the Board tab's check. The mailbox takes the
+/// answer's bytes from `at` on (WEB-56).
 pub async fn card_check(
     vol: &Volume,
     dev: &mut SdHandle,
     mb: &mut [u8],
     len: usize,
+    at: usize,
     present: &dyn Fn(u8) -> Present<'static>,
 ) -> Done {
     let (a, b) = halves();
@@ -451,33 +464,29 @@ pub async fn card_check(
         return failed(toml_limited());
     };
     let (s, e, ns, ne) = form::splice(&mb[start..len], &b[..shown]);
-    let mut w = SliceWriter { buf: mb, len: 0 };
+    let mut w = Window::new(mb, at);
     let _ = pieces!(&mut w, "{\"splice\":[", { s }, ",", { e }, ",");
     let _ = form::json_bytes(&mut w, &b[ns..ne]);
     let _ = w.write_str("],");
     b[..n].copy_from_slice(&a[..n]);
     card_check_json(&mut w, vol, dev, &a[..n], &mut b[..n], present).await;
     let _ = w.write_str("}");
-    let len = w.len;
-    if len >= mb.len() {
-        return failed(flash!("the answer does not fit; edit the file as text"));
-    }
-    Done {
-        len,
-        ..Done::default()
-    }
+    piece(&w)
 }
 
 /// `PUT /api/config?rev=N`: saves the text in the first `len` mailbox
 /// bytes as `spork.toml` through `spork.new` (WEB-130) when the file on
 /// the card still has revision `rev` (WEB-116) and the text has no
-/// errors (WEB-128).
+/// errors (WEB-128). The answer with the messages and model of a text
+/// with errors goes into the mailbox from byte `at` on (WEB-56); the
+/// file is written on the request with `at` 0.
 pub async fn card_save(
     vol: &Volume,
     dev: &mut SdHandle,
     mb: &mut [u8],
     len: usize,
     rev: u32,
+    at: usize,
     present: &dyn Fn(u8) -> Present<'static>,
 ) -> Done {
     let (a, b) = halves();
@@ -510,16 +519,23 @@ pub async fn card_save(
         Err(OpError::Unknown) => return failed(flash!("unknown operation")),
     };
     b[..len].copy_from_slice(&a[..len]);
-    let mut w = SliceWriter { buf: mb, len: 0 };
+    let mut w = Window::new(mb, at);
     let _ = w.write_str("{");
     let errors = card_check_json(&mut w, vol, dev, &a[..len], &mut b[..len], present).await;
     if errors > 0 {
-        let _ = w.write_str("}");
+        // The error is part of the answer, so its pieces carry it.
+        let has_errors = flash!("spork.toml has errors");
+        let _ = pieces!(&mut w, ",\"error\":\"", has_errors, "\"}");
+        if at == 0 {
+            crate::textlog::log_warn!("Web interface: {}", has_errors);
+        }
         return Done {
-            error: flash!("spork.toml has errors"),
-            len: w.len.min(mb.len()),
-            ..Done::default()
+            error: super::FORMATTED,
+            ..piece(&w)
         };
+    }
+    if at > 0 {
+        return failed(flash!("the text changed between the answer's pieces"));
     }
     match crate::cardfile::replace(vol, dev, TOML, TOML_NEW, &a[..len]).await {
         Ok(()) => {

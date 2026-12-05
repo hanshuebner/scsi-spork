@@ -675,7 +675,10 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
                 super::images::files_changed();
             }
             if !done.error.is_empty() {
-                log_warn!("Web interface: {}", done.error);
+                // A formatted answer's job logs its error itself.
+                if done.error != super::FORMATTED {
+                    log_warn!("Web interface: {}", done.error);
+                }
             } else if apply {
                 local().after_reload = Some(done);
                 return true;
@@ -833,11 +836,12 @@ async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers:
             }
             done
         }
-        Job::ConfigCheck { len } => {
-            super::form::card_check(&vol, &mut dev, mb, len, &|id| present(id, answers)).await
+        Job::ConfigCheck { len, at } => {
+            super::form::card_check(&vol, &mut dev, mb, len, at, &|id| present(id, answers)).await
         }
-        Job::ConfigSave { len, rev, .. } => {
-            super::form::card_save(&vol, &mut dev, mb, len, rev, &|id| present(id, answers)).await
+        Job::ConfigSave { len, rev, at, .. } => {
+            let present = |id| present(id, answers);
+            super::form::card_save(&vol, &mut dev, mb, len, rev, at, &present).await
         }
         Job::ConfigConvert => super::form::card_convert(&vol, &mut dev, mb).await,
         Job::Images { len, from } => super::form::images(&vol, &mut dev, mb, len, from).await,

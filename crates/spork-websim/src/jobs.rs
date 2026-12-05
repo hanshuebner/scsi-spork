@@ -14,7 +14,9 @@ use spork_config::{Diagnostic, Ini};
 
 use crate::Chip;
 use crate::json::Cap;
-use crate::sim::{BOARD, Create, Done, Free, PLATFORM, Phase, Sim, TEXT_MAX, present, reloads};
+use crate::sim::{
+    BOARD, Create, Done, FORMATTED, Free, PLATFORM, Phase, Sim, TEXT_MAX, present, reloads,
+};
 
 /// Which configuration file `GET /api/config` reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -533,7 +535,8 @@ impl Sim {
         errors
     }
 
-    /// `POST /api/config/check` (WEB-115, WEB-126).
+    /// `POST /api/config/check` (WEB-115, WEB-126): the whole answer,
+    /// which the route serves in pieces of the mailbox's size (WEB-56).
     pub fn card_check(&self, req: &[u8]) -> Done {
         if let Err(d) = self.card_volume() {
             return d;
@@ -558,21 +561,20 @@ impl Sim {
             return Done::failed(limited);
         };
         let (s, e, ns, ne) = form::splice(&req[start..], &b[..shown]);
-        let mut w = self.mb();
+        let mut w = Cap::new(usize::MAX);
         let _ = write!(w, "{{\"splice\":[{s},{e},");
         let _ = form::json_bytes(&mut w, &b[ns..ne]);
         let _ = w.write_str("],");
         b[..n].copy_from_slice(&a[..n]);
         self.card_check_json(&mut w, &a[..n], &mut b[..n]);
         let _ = w.write_str("}");
-        if w.overflow || w.len() >= self.mailbox() {
-            return Done::failed("the answer does not fit; edit the file as text");
-        }
         Done::ok(w.s)
     }
 
-    /// `PUT /api/config?rev=N[&apply=1]` (WEB-116, WEB-128, WEB-130).
-    pub fn card_save(&mut self, req: &[u8], rev: u32, apply: bool) -> Done {
+    /// `PUT /api/config?rev=N[&apply=1][&at=N]` (WEB-116, WEB-128,
+    /// WEB-130): the whole answer, which the route serves in pieces of the
+    /// mailbox's size (WEB-56); the file is written with `at` 0.
+    pub fn card_save(&mut self, req: &[u8], rev: u32, apply: bool, at: usize) -> Done {
         if let Err(d) = self.card_volume() {
             return d;
         }
@@ -603,15 +605,18 @@ impl Sim {
             Err(OpError::Unknown) => return Done::failed("unknown operation"),
         };
         let mut b = a[..len].to_vec();
-        let mut w = self.mb();
+        let mut w = Cap::new(usize::MAX);
         let _ = w.write_str("{");
         let errors = self.card_check_json(&mut w, &a[..len], &mut b);
         if errors > 0 {
-            let _ = w.write_str("}");
+            let _ = w.write_str(",\"error\":\"spork.toml has errors\"}");
             return Done {
                 body: w.s,
-                error: "spork.toml has errors".into(),
+                error: FORMATTED.into(),
             };
+        }
+        if at > 0 {
+            return Done::failed("the text changed between the answer's pieces");
         }
         let text = a[..len].to_vec();
         if let Some(v) = self.volume_mut() {
