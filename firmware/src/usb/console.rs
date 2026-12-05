@@ -23,7 +23,7 @@ use embassy_rp::watchdog::Watchdog;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::channel::Channel;
 use embassy_sync::pipe::Pipe;
-use embassy_time::{Duration, Instant, Timer};
+use embassy_time::{Duration, Instant, Timer, with_timeout};
 use embassy_usb::class::cdc_acm::CdcAcmClass;
 use embassy_usb::driver::EndpointError;
 use heapless::String;
@@ -104,13 +104,25 @@ async fn write_all(acm: &mut Acm, mut data: &[u8]) -> Result<(), EndpointError> 
     let max = acm.max_packet_size() as usize;
     while !data.is_empty() {
         let n = data.len().min(max);
-        acm.write_packet(&data[..n]).await?;
+        write_packet(acm, &data[..n]).await?;
         if n == max && data.len() == max {
-            acm.write_packet(&[]).await?;
+            write_packet(acm, &[]).await?;
         }
         data = &data[n..];
     }
     Ok(())
+}
+
+/// How long the host may leave console output untaken before the session
+/// ends (PLT-102a).
+const WRITE_STALL: Duration = Duration::from_millis(1000);
+
+/// One packet out; a host that takes nothing for `WRITE_STALL` ends the
+/// session as a disabled endpoint does.
+async fn write_packet(acm: &mut Acm, data: &[u8]) -> Result<(), EndpointError> {
+    with_timeout(WRITE_STALL, acm.write_packet(data))
+        .await
+        .unwrap_or(Err(EndpointError::Disabled))
 }
 
 /// A reboot armed by its key, done when `y` confirms (PLT-102).
@@ -323,8 +335,20 @@ pub async fn run<K: Keys>(mut acm: Acm, keys: K, watchdog: Peri<'static, WATCHDO
         }
         REPLY.clear();
         TERMINAL.store(true, Ordering::Relaxed);
-        let _ = serve(&mut acm, &keys, &mut session).await;
+        let ended = serve(&mut acm, &keys, &mut session).await;
         TERMINAL.store(false, Ordering::Relaxed);
+        // A host that stopped reading with DTR still set: the next session
+        // starts on DTR set again or on input (PLT-102a).
+        if ended.is_err() {
+            let mut inp = [0u8; 64];
+            while acm.dtr() {
+                if let Either::First(Ok(_)) =
+                    select(acm.read_packet(&mut inp), Timer::after_millis(50)).await
+                {
+                    break;
+                }
+            }
+        }
     }
 }
 

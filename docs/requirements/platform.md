@@ -718,6 +718,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   do a system reset request, which keeps the scratch register. Pressing `m`
   alone shall not write the magic. Informative: a watchdog reset
   can power-cycle some boards (Ultra Wide) and lose the scratch value.
+- **PLT-102a** A console session runs from DTR set until DTR drops. When
+  the host does not take console output for 1 s (a program closed the port
+  while the board was sending), the session ends; the next one starts when
+  DTR is set again or a character arrives. The board's log is kept for the
+  next session.
 - **PLT-103** Entering USB mass-storage (card reader) mode:
   - Card-reader mode shall be entered at most once per power-up, during
     the first boot initialization, when at least one of these holds.
