@@ -1,30 +1,85 @@
 #!/bin/bash
-# flash.sh ELF [BOARD_BIN]: writes ELF to the board's flash over SWD and
-# resets the board. With BOARD_BIN, first writes that image of the board
-# configuration region (`spork-board image`, BCF-1) to the last 8 KiB of
-# the flash: 0x101FE000 on the RP2040, 0x103FE000 on the RP2350.
+# flash.sh ELF [BOARD_BIN]: writes ELF to the board's flash and starts it.
+# With BOARD_BIN, first writes that image of the board configuration
+# region (`spork-board image`, BCF-1) to the last 8 KiB of the flash:
+# 0x101FE000 on the RP2040, 0x103FE000 on the RP2350.
+#
+# The fast path loads over USB with picotool: the debug probe overwrites
+# the first flash sector with zeros and resets the chip, which then finds
+# no boot code and starts the ROM's USB bootloader (BOOTSEL); picotool
+# writes the board configuration and the firmware and restarts the chip.
+# This needs the controller's USB port on the PC and takes about 20 s for
+# the RP2040 image. Without picotool, or when no BOOTSEL device appears,
+# the probe writes everything over SWD, which takes minutes on the RP2040.
 set -u
 . "$(dirname "$0")/lib.sh"
 
 elf=${1:?usage: flash.sh ELF [BOARD_BIN]}
 board=${2:-}
 [ -r "$elf" ] || rig_fail "no firmware at $elf"
+[ -z "$board" ] || [ -r "$board" ] || rig_fail "no board configuration image at $board"
+PICOTOOL=${PICOTOOL:-$(command -v picotool || true)}
 
 hil_lock
 probe_free
-if [ -n "$board" ]; then
-    [ -r "$board" ] || rig_fail "no board configuration image at $board"
-    case $CHIP in
-        RP2040) addr=0x101FE000 ;;
-        *) addr=0x103FE000 ;;
-    esac
-    log "board configuration $board at $addr"
-    timeout 20 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
-    [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download of the board configuration failed"
-fi
+case $CHIP in
+    RP2040) addr=0x101FE000 ;;
+    *) addr=0x103FE000 ;;
+esac
 log "flashing $elf ($(sha256sum < "$elf" | cut -c1-16))"
-timeout 60 "$PROBE_RS" download --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
-[ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
-timeout 10 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
-[ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs reset failed"
-log "flashed and reset"
+
+# A Pico in BOOTSEL: RP2040 2e8a:0003, RP2350 2e8a:000f.
+bootsel_present() { lsusb -d 2e8a:0003 > /dev/null || lsusb -d 2e8a:000f > /dev/null; }
+
+enter_bootsel() {
+    local zero
+    bootsel_present && return 0
+    zero=$(mktemp)
+    head -c 256 /dev/zero > "$zero"
+    timeout 20 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address 0x10000000 "$zero" 2>&1 | tail -3 >&2
+    local rc=${PIPESTATUS[0]}
+    rm -f "$zero"
+    [ "$rc" = 0 ] || return 1
+    timeout 10 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
+    for _ in $(seq 1 30); do
+        bootsel_present && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+flash_usb() {
+    [ -n "$PICOTOOL" ] || return 1
+    enter_bootsel || { log "no BOOTSEL device on USB"; return 1; }
+    if [ -n "$board" ]; then
+        log "board configuration $board at $addr (picotool)"
+        timeout 30 "$PICOTOOL" load -t bin "$board" -o "$addr" 2>&1 | tail -c 200 >&2
+        [ "${PIPESTATUS[0]}" = 0 ] || return 1
+    fi
+    timeout 90 "$PICOTOOL" load -t elf "$elf" 2>&1 | tail -c 200 >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || return 1
+    echo >&2
+    timeout 20 "$PICOTOOL" reboot 2>&1 | tail -1 >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || return 1
+}
+
+flash_swd() {
+    if [ -n "$board" ]; then
+        log "board configuration $board at $addr (SWD)"
+        timeout 60 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
+        [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download of the board configuration failed"
+    fi
+    timeout 400 "$PROBE_RS" download --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
+    timeout 10 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs reset failed"
+}
+
+t0=$(date +%s)
+if flash_usb; then
+    log "flashed over USB in $(( $(date +%s) - t0 )) s and restarted"
+else
+    log "USB path unavailable; flashing over SWD"
+    flash_swd
+    log "flashed over SWD in $(( $(date +%s) - t0 )) s and reset"
+fi

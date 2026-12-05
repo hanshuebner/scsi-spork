@@ -23,8 +23,8 @@ The concurrency group `hil-rig` queues runs; a running job always finishes.
 ## Rig power
 
 The v2 board runs from its Molex drive power connector with the `PWR_ON`
-jumper fitted, as in a host computer; the controller's USB port is not
-needed for the suite. With the controller's USB as the only supply, the
+jumper fitted, as in a host computer. The controller's USB port is
+connected to the PC: the suite loads the firmware over it (Flash, below). With the controller's USB as the only supply, the
 board loses power when the cable is unplugged: the probe can still write
 the flash, fed through the bus and probe lines, but the firmware does not
 run, and the suite reports that ID 3 does not answer. The USB port is used
@@ -43,11 +43,23 @@ each run:
   `spork-cli`) checks the text with the firmware's parser and writes the
   8 KiB region image with the firmware's format code: the copy with save
   number 1 in the first sector, the second sector erased.
-- `flash.sh ELF BOARD_BIN` writes the image with `probe-rs download
-  --binary-format bin --base-address` to the last 8 KiB of the flash
-  (0x101FE000 on the RP2040, 0x103FE000 on the RP2350; `spork-board
-  address rp2040|rp2350` prints them), then the firmware, then resets.
+- `flash.sh ELF BOARD_BIN` writes the image to the last 8 KiB of the
+  flash (0x101FE000 on the RP2040, 0x103FE000 on the RP2350;
+  `spork-board address rp2040|rp2350` prints them), then the firmware,
+  then restarts the board. It starts the ROM's USB bootloader through
+  the debug probe (the first flash sector overwritten with zeros, then a
+  reset: the chip finds no boot code) and loads both with picotool, about
+  20 s for the RP2040 image. Without picotool or a BOOTSEL device on USB
+  it writes both over SWD (`probe-rs download`), which takes minutes on
+  the RP2040, whose flash routine erases 4 KiB sectors one at a time.
   The firmware logs `Board configuration: 2 keys, save 1` at start-up.
+
+`smoke.sh` reads the board configuration region over the probe before it
+flashes and writes it back with a reset when the suite ends, so the board
+leaves the rig with the configuration it came with (its WiFi network, for
+one); the copy stays in the run's private work directory, which is
+removed, and never reaches the results. `HIL_KEEP_BOARD=1` leaves the
+rig's configuration on the board.
 
 `hil/console.sh ELF LINE` runs a console line command (`:set …`,
 `:board`, BCF-80) over the probe: it writes the text into the firmware's
@@ -71,7 +83,7 @@ flashes the given ELF. The suite then:
 | Step | Script | Checks |
 |---|---|---|
 | Rig health | `smoke.sh` | tools present, probe on USB, probe not in use, sudo for the helper, host0 is `aic7xxx` |
-| Flash | `flash.sh` | board configuration image, firmware (`probe-rs download`), `reset` |
+| Flash | `flash.sh` | board configuration image and firmware: picotool over USB after BOOTSEL entry through the probe, else `probe-rs download`; restart |
 | Log | `rtt.sh` | defmt over RTT (`probe-rs attach`) into `rtt.log`, stopped at the end |
 | Attach | `rescan.sh` | ID 3 removed and rescanned; vendor QUANTUM, the RAM disk size of the chip |
 | INQUIRY, READ CAPACITY | `sg_inq`, `sg_readcap` | vendor, last LBA 511, 512-byte blocks |

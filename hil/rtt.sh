@@ -13,10 +13,16 @@ start)
     hil_lock
     probe_free
     # fd 9 (the lock) stays with this script; the capture must not inherit it.
-    setsid "$PROBE_RS" attach --chip "$CHIP" "$elf" > "$out" 2>&1 < /dev/null 9>&- &
-    echo $! > "$pidfile"
-    sleep 2
-    kill -0 "$(cat "$pidfile")" 2>/dev/null || { tail -5 "$out" >&2; rig_fail "RTT capture did not start"; }
+    # The probe can miss the chip right after a restart: three attempts.
+    for attempt in 1 2 3; do
+        setsid "$PROBE_RS" attach --chip "$CHIP" "$elf" > "$out" 2>&1 < /dev/null 9>&- &
+        echo $! > "$pidfile"
+        sleep 2
+        kill -0 "$(cat "$pidfile")" 2>/dev/null && break
+        tail -3 "$out" >&2
+        [ "$attempt" = 3 ] && rig_fail "RTT capture did not start"
+        log "RTT capture attempt $attempt failed; trying again"
+    done
     log "RTT capture running (pid $(cat "$pidfile"))"
     ;;
 stop)
