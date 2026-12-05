@@ -1,0 +1,12 @@
+{
+  "name": "spork-websim-browser-test",
+  "private": true,
+  "description": "The web page in a headless Chromium against spork-websim",
+  "license": "MIT",
+  "scripts": {
+    "test": "node page-browser-test.cjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.59.1"
+  }
+}

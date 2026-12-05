@@ -410,6 +410,9 @@ pub struct Control {
     pub down_until: Option<Instant>,
     /// The cable is pulled: the link answers nothing.
     pub unplugged: bool,
+    /// Requests to `/api/` get no answer until then; the page itself
+    /// loads (TST-8).
+    pub api_down_until: Option<Instant>,
     /// Every answer waits this long.
     pub slow_ms: u64,
     /// Requests that need core 0 wait this long for a free bus.
@@ -2370,6 +2373,11 @@ impl Sim {
         self.ctl.unplugged
             || self.ctl.restart_at.is_none()
                 && self.ctl.down_until.is_some_and(|t| Instant::now() < t)
+    }
+
+    /// Requests to `/api/` get no answer now (TST-8).
+    pub fn api_down(&self) -> bool {
+        self.ctl.api_down_until.is_some_and(|t| Instant::now() < t)
     }
 
     /// Writes the card and the board configuration into the state

@@ -1126,11 +1126,36 @@ let logPos = 0, cfgLoaded = false, cardReinserted = false, schema = null;
 
 // Every request ends after `ms` (WEB-62): a request on a link that is gone
 // gets no answer and no error otherwise.
+// WEB-16: the page served by an RP2040 (two workers) keeps at most one
+// request in flight beside the event request; the others wait in the
+// page for their turn. Until the status names the chip, the page takes
+// the RP2040's rule.
+const oneAtATime = () => !isRp2350();
+const turns = [];
+let inTurn = 0;
+function turn() {
+  if (!oneAtATime() || inTurn === 0) { inTurn++; return Promise.resolve(); }
+  return new Promise((r) => turns.push(r));
+}
+function turnDone() {
+  const next = turns.shift();
+  if (next) next(); else inTurn--;
+}
+// `sent` holds the start times of the requests in flight other than the
+// event request; a recent one stands for the heartbeat.
+const sent = new Set();
+// The event request passes its own `ctl`; every other request takes a
+// turn, and its time limit starts when it is sent.
 async function api(path, opts, ms, ctl) {
+  const own = !ctl;
   ctl = ctl || new AbortController();
   const once = async (p) => {
+    if (own) await turn();
+    const mark = {at: Date.now()};
     const t = setTimeout(() => ctl.abort(), ms || 5000);
-    const r = await fetch(base + p, Object.assign({cache: "no-store", signal: ctl.signal}, opts)).finally(() => clearTimeout(t));
+    if (own) sent.add(mark);
+    const r = await fetch(base + p, Object.assign({cache: "no-store", signal: ctl.signal}, opts))
+      .finally(() => { clearTimeout(t); if (own) { sent.delete(mark); turnDone(); } });
     lastAnswer = Date.now();
     const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
     if (!r.ok && !j.error) j.error = "HTTP " + r.status;
@@ -1202,8 +1227,15 @@ function heartbeat() {
     // WEB-62, WEB-170: while an upload request sends, its progress is the
     // heartbeat; 2 s without progress count as a miss.
     if (uploading) { if (Date.now() - lastAnswer >= 2000) fail(); return; }
-    // WEB-62: any answer within the last second counts as the heartbeat.
-    if (connected && Date.now() - lastAnswer < 1000) return;
+    // WEB-76: the activity refresh runs in the heartbeat's turn and stands for it.
+    if (statusDue()) { lastPoll = Date.now(); loadStatus().catch(fail); return; }
+    // WEB-62: any answer within the last second, or a request sent within
+    // the last 1.5 s, counts as the heartbeat. On the RP2040 a request in
+    // flight holds the worker the heartbeat would need and stands for it
+    // until its time limit (WEB-16).
+    const now = Date.now();
+    if (oneAtATime() && inTurn) return;
+    if (connected && (now - lastAnswer < 1000 || [...sent].some((m) => now - m.at < 1500))) return;
     try { const j = await api("/api/ping", null, 1500); online(j.boot); } catch (e) { fail(); }
   }, 1000);
 }
@@ -1291,15 +1323,18 @@ function note(t, kind) {
 // firmware has no place for it, the status is polled every 2 s.
 const watchLog = () => tab === "log" && logSub === "ram";
 let evCtl = null;
-// What the page watches changed: the waiting request starts over.
-function rewatch() { if (evCtl) { evCtl.kicked = true; evCtl.abort(); } }
+// What the page watches changed (the RAM log shown or not): the waiting
+// request starts over.
+function rewatch() { if (evCtl && evCtl.log !== watchLog()) { evCtl.kicked = true; evCtl.abort(); } }
 async function events() {
   for (;;) {
     try {
       if (gen == null || busy) { await loadStatus(); }
       let q = gen == null ? "" : "?gen=" + gen;
-      if (watchLog()) { await logChain; q += (q ? "&" : "?") + "log=" + logPos; }
+      const log = watchLog();
+      if (log) { await logChain; q += (q ? "&" : "?") + "log=" + logPos; }
       evCtl = new AbortController();
+      evCtl.log = log;
       const ev = await api("/api/events" + q, null, 25000, evCtl);
       evCtl = null;
       online(ev.boot);
@@ -1313,22 +1348,24 @@ async function events() {
     } catch (e) {
       const kicked = evCtl && evCtl.kicked;
       evCtl = null;
-      if (kicked) continue;
+      // On the RP2040 the board lets go of the ended request at its next
+      // look at the connection (100 ms); the new one follows after that
+      // (WEB-16).
+      if (kicked) { if (oneAtATime()) await sleep(300); continue; }
       fail();
       await sleep(connected ? 300 : 2000);
       gen = null;
     }
   }
 }
-// WEB-76: activity counters every 2 s while the Status tab is visible;
+// WEB-76: activity counters every 2 s while the Status tab is visible,
+// in the heartbeat's turn. On the RP2040 an upload's connection and the
+// event request hold the two workers (WEB-16, WEB-170).
+let lastPoll = 0;
+const statusDue = () => tab === "status" && connected && !busy && document.visibilityState === "visible" &&
+  !(uploading && !isRp2350()) && Date.now() - lastPoll >= 1900;
 // WEB-65: log.txt every 5 s while shown.
 function timers() {
-  setInterval(() => {
-    // On the RP2040 an upload's connection and the event request hold
-    // the two workers (WEB-16, WEB-170).
-    if (uploading && !isRp2350()) return;
-    if (tab === "status" && connected && !busy && document.visibilityState === "visible") loadStatus().catch(fail);
-  }, 2000);
   setInterval(() => {
     if (tab === "log" && logSub === "file" && connected && document.visibilityState === "visible") loadLog(false);
   }, 5000);
@@ -3234,13 +3271,16 @@ let uploading = 0;
 // POSTs a part of a file to `path`; `progress(bytes)` as the device takes
 // it. A request that moves no byte for 10 s ends (WEB-16); `t.xhr` lets
 // Cancel end it.
-function sendPart(path, body, progress, t) {
+async function sendPart(path, body, progress, t) {
   if (typeof XMLHttpRequest === "undefined") return api(path, {method: "POST", body}, 15000);
+  // An upload request takes its turn as every other request (WEB-16).
+  await turn();
+  if (t.cancel) { turnDone(); throw new Error("upload cancelled"); }
   return new Promise((resolve, reject) => {
     const x = new XMLHttpRequest();
     let stall = null;
     const arm = () => { clearTimeout(stall); stall = setTimeout(() => x.abort(), 10000); };
-    const end = () => { clearTimeout(stall); t.xhr = null; };
+    const end = () => { clearTimeout(stall); t.xhr = null; turnDone(); };
     x.open("POST", base + path);
     x.upload.onprogress = (e) => {
       arm();

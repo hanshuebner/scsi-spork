@@ -74,7 +74,10 @@ configuration (`board-configuration.md`).
   - RP2350: more connections at once than a browser opens to one host,
     at least eight.
   - RP2040: two. The page served by an RP2040 keeps at most one request
-    in flight beside the event request (WEB-71) and retries a refused
+    in flight beside the event request (WEB-71): further requests, upload
+    requests among them, wait in the page for their turn, and a
+    request's time limit (WEB-62) starts when it is sent. Until the
+    status names the chip, the page keeps this rule. It retries a refused
     connection after 1 s without showing `reconnecting…` for the first
     retry (OQ-WEB-14).
 - WEB-16a: The HTTP server keeps the request line and the header fields it
@@ -316,8 +319,13 @@ Hence:
   others 5 s), so a link that is gone counts as a failure. On every tab
   the page sends a heartbeat, `GET /api/ping`, every second in which no
   other request was answered, which core 1 answers without core 0; every
-  answered request counts as a heartbeat, so the heartbeat takes an HTTP
-  worker only on an otherwise quiet link; an upload request that is
+  answered request counts as a heartbeat, and so does a request sent
+  within the last 1.5 s and not yet answered; the activity refresh of
+  WEB-76 runs in the heartbeat's turn and stands for it, so the
+  heartbeat takes an HTTP worker only on an otherwise quiet link and the
+  page's requests besides the event request do not overlap on a quiet
+  page; on the RP2040 a request in flight holds the worker the heartbeat
+  would need and stands for it until its time limit (WEB-16); an upload request that is
   sending counts as answered with each part of its body the device
   takes (WEB-170); a heartbeat without an answer within 1.5 s or
   a network error counts as a miss, and two misses in a row show
@@ -389,7 +397,11 @@ Hence:
   otherwise it answers when either changes, or after 20 s. The answer
   holds the generation, the log end and a boot identifier that differs on
   every power-up or restart. The page keeps one such request open while it
-  is shown and loads what changed after each answer.
+  is shown and loads what changed after each answer. It ends the waiting
+  request early only when what it watches changes (the RAM log shown or
+  not, WEB-65); on the RP2040 the new request follows 300 ms later, after
+  the board has let go of the ended one at its next look at the
+  connection (WEB-16).
 - WEB-72: The page shows a change within 1 s of the firmware recording it
   on core 0. The wait is answered from core 1 and does not wait for the
   SCSI bus to be free.

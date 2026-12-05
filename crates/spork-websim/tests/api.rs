@@ -1020,6 +1020,18 @@ fn web_16_link_down_and_slow_answers() {
 }
 
 #[test]
+fn tst_8_api_outage_keeps_the_page() {
+    let s = sim("disks", |_| {});
+    let p = s.addr.port();
+    post(p, "/sim/link?outage=400", "");
+    assert!(try_request(p, "GET", "/api/ping", b"", "").is_none());
+    let page = try_request(p, "GET", "/", b"", "").expect("the page loads");
+    assert_eq!(page.status, 200);
+    std::thread::sleep(Duration::from_millis(450));
+    get(p, "/api/ping");
+}
+
+#[test]
 fn scf_10_web_80_load_counts_problems_and_logs_notices() {
     let s = sim("spork-toml", |_| {});
     let p = s.addr.port();

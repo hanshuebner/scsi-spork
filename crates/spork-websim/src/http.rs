@@ -287,7 +287,7 @@ fn request(shared: &Shared, stream: &mut TcpStream, req: Request, full: bool) ->
         let r = s.random() % 100;
         let password = (s.opts.link == Link::Wifi).then(|| s.web_password());
         (
-            s.link_down(),
+            s.link_down() || req.path.starts_with("/api/") && s.api_down(),
             s.ctl.slow_ms,
             r < u64::from(s.ctl.drop_percent),
             password,
@@ -771,6 +771,9 @@ fn control(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Reply {
             }
             if let Some(v) = num(q, "busy") {
                 s.ctl.busy_ms = v;
+            }
+            if let Some(v) = num(q, "outage") {
+                s.ctl.api_down_until = Some(Instant::now() + Duration::from_millis(v));
             }
             Ok(())
         }

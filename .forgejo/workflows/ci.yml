@@ -1,4 +1,5 @@
-# Host tests, lints and both firmware builds on every push.
+# Host tests, lints and both firmware builds on every push; the web page
+# in a headless browser beside them.
 name: ci
 
 on:
@@ -85,3 +86,34 @@ jobs:
             target/thumbv6m-none-eabi/release/spork
             target/thumbv8m.main-none-eabihf/release/spork
             uf2/*.uf2
+
+  # The web page in a headless Chromium against the web simulator (TST-8).
+  browser:
+    runs-on: [self-hosted, netzhansa, amd64]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust
+        run: |
+          set -eu
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal
+
+      - name: Simulator
+        run: cargo build --locked -p spork-websim
+
+      - name: Node packages and Chromium
+        working-directory: crates/spork-websim/browser
+        run: |
+          set -eu
+          node --version
+          npm ci --no-audit --no-fund
+          npx playwright-core install chromium-headless-shell
+
+      - name: Browser tests
+        run: node crates/spork-websim/browser/page-browser-test.cjs

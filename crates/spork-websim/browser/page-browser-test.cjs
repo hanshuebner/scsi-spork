@@ -1,0 +1,442 @@
+// The web page (firmware/src/web/index.html) in a headless Chromium
+// against the web simulator (TST-8): what the browser loads, DOM events,
+// timing and layout. Each test starts its own simulator; several run at
+// once.
+//
+//   cargo build -p spork-websim
+//   npm ci --prefix crates/spork-websim/browser
+//   node crates/spork-websim/browser/page-browser-test.cjs [name-filter …]
+//
+// SPORK_WEBSIM names the simulator binary (default target/debug/spork-websim);
+// SPORK_CHROMIUM a Chromium or Chrome headless shell, else the newest
+// headless shell in the Playwright browser cache, else Playwright's own
+// lookup. SPORK_BROWSER_JOBS sets how many tests run at once (default 4).
+"use strict";
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const assert = require("assert");
+const {spawn} = require("child_process");
+const {chromium} = require("playwright-core");
+
+const root = path.join(__dirname, "../../..");
+const bin = process.env.SPORK_WEBSIM || path.join(root, "target/debug/spork-websim");
+const MIB = 1024 * 1024;
+
+// The newest Chromium headless shell in Playwright's browser cache.
+function findChromium() {
+  if (process.env.SPORK_CHROMIUM) return process.env.SPORK_CHROMIUM;
+  const caches = [process.env.PLAYWRIGHT_BROWSERS_PATH, path.join(os.homedir(), "Library/Caches/ms-playwright"),
+    path.join(os.homedir(), ".cache/ms-playwright")].filter(Boolean);
+  for (const c of caches) {
+    let dirs;
+    try { dirs = fs.readdirSync(c).filter((d) => /^chromium_headless_shell-\d+$/.test(d)); } catch (e) { continue; }
+    dirs.sort((a, b) => +b.split("-")[1] - +a.split("-")[1]);
+    for (const d of dirs) {
+      for (const sub of fs.readdirSync(path.join(c, d))) {
+        for (const exe of ["chrome-headless-shell", "headless_shell"]) {
+          const p = path.join(c, d, sub, exe);
+          if (fs.existsSync(p)) return p;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+function startSim(args) {
+  return new Promise((resolve, reject) => {
+    const page = process.env.SPORK_PAGE ? ["--page", process.env.SPORK_PAGE] : [];
+    const p = spawn(bin, ["--port", "0", "--seed", "7", ...page, ...args], {stdio: ["ignore", "pipe", "pipe"]});
+    let out = "", err = "";
+    p.on("error", reject);
+    p.on("exit", (code) => reject(new Error(`spork-websim ended (${code}): ${err}`)));
+    p.stderr.on("data", (d) => { err += d; });
+    p.stdout.on("data", (d) => {
+      out += d;
+      const m = /listening on (http:\/\/[^\s]+)/.exec(out);
+      if (m) resolve({base: m[1].replace(/\/$/, ""), stop: () => p.kill()});
+    });
+  });
+}
+
+// A simulator control (docs/testing/web-simulator.md).
+async function sim(base, route) {
+  const r = await fetch(base + route, {method: "POST"});
+  assert.ok(r.ok, `${route}: HTTP ${r.status}`);
+  return r.json();
+}
+async function api(base, route) {
+  const r = await fetch(base + route, {cache: "no-store"});
+  return r.json();
+}
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const tests = [];
+// `opts.args`: simulator options; `opts.problems: false` for a test that
+// makes requests fail on purpose; `opts.viewport`.
+const test = (name, opts, f) => tests.push({name, opts, f});
+
+// Opens the page at `hash`; `problems` collects console errors, page
+// errors, failed requests and error answers.
+async function open(ctx, base, hash) {
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on("console", (m) => { if (m.type() === "error") problems.push(`console: ${m.text()}`); });
+  page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  // A request the page ends itself (the event request when the watched
+  // view changes, those of a page that reloads) is aborted, not failed.
+  page.on("requestfailed", (r) => {
+    const why = r.failure() && r.failure().errorText;
+    if (why !== "net::ERR_ABORTED") problems.push(`request failed: ${r.method()} ${r.url()} ${why}`);
+  });
+  page.on("response", (r) => { if (r.status() >= 400) problems.push(`HTTP ${r.status()}: ${r.request().method()} ${r.url()}`); });
+  await page.goto(base + "/" + (hash ? "#" + hash : ""));
+  return {page, problems};
+}
+const waitFor = (page, f, arg, ms = 10000) => page.waitForFunction(f, arg, {timeout: ms, polling: 50});
+const connected = (page) => waitFor(page, () => document.getElementById("conn").textContent === "connected");
+const text = (page, sel) => page.locator(sel).first().textContent();
+// The SD card tab with its form loaded: the ID sub-tabs are there.
+const cardLoaded = (page) => waitFor(page, () => document.querySelectorAll("#cSubs a.id").length > 0);
+// The Images sub-tab with its list.
+const filesLoaded = (page) => waitFor(page, () => !!document.querySelector("#cFiles table.files"));
+const box = (page, sel) => page.locator(sel).first().evaluate((e) => { const r = e.getBoundingClientRect(); return {x: r.x, y: r.y, w: r.width, h: r.height}; });
+
+// ---- Page load ----
+
+const CHIPS = ["rp2040", "rp2350"];
+const SCENARIOS = ["disks", "spork-toml", "ini", "both", "errors", "empty", "many", "native", "unformatted", "no-card"];
+
+for (const chip of CHIPS) {
+  for (const sc of SCENARIOS) {
+    // The page loads without a console error or a failed request (no
+    // favicon request, no refused heartbeat) and stays connected over
+    // two heartbeats and an activity refresh.
+    test(`tst_8_web_55_web_62_clean_load_${chip}_${sc}`, {args: ["--chip", chip, "--scenario", sc]}, async ({base, ctx}) => {
+      const {page, problems} = await open(ctx, base, "");
+      await connected(page);
+      await waitFor(page, () => document.getElementById("devs").children.length > 0);
+      await page.waitForTimeout(2500);
+      assert.strictEqual(await text(page, "#conn"), "connected");
+      // The headless shell fetches no icon; a desktop browser fetches the
+      // page's icon, else /favicon.ico, and logs an error when that fails.
+      const icon = await page.evaluate(async () => {
+        const l = document.querySelector('link[rel~="icon"]');
+        const url = l ? l.href : new URL("/favicon.ico", location.href).href;
+        const r = await fetch(url).catch((e) => ({ok: false, status: String(e)}));
+        return {url: url.slice(0, 60), ok: r.ok, status: r.status};
+      });
+      assert.ok(icon.ok, `the icon ${icon.url} does not load: ${icon.status}`);
+      return problems;
+    });
+  }
+}
+
+// Every tab loads cleanly on the RP2040's two workers.
+test("tst_8_web_16_web_62_every_tab_rp2040", {args: ["--chip", "rp2040", "--scenario", "spork-toml"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "board");
+  await waitFor(page, () => !!document.querySelector("#bForm .grp"));
+  await page.goto(base + "/#card/0");
+  await cardLoaded(page);
+  await page.goto(base + "/#card/images");
+  await filesLoaded(page);
+  await page.goto(base + "/#log/ram");
+  await waitFor(page, () => document.getElementById("logText").textContent.length > 0);
+  await page.waitForTimeout(2200);
+  assert.strictEqual(await text(page, "#conn"), "connected");
+  return problems;
+});
+
+// ---- Uploads (WEB-170, WEB-167) ----
+
+async function uploadThroughPage(page, name, size) {
+  const buf = Buffer.alloc(size);
+  for (let i = 0; i < size; i += 4096) buf.writeUInt32LE(i, i);
+  await page.setInputFiles("#fUpload", {name, mimeType: "application/octet-stream", buffer: buf});
+}
+
+for (const chip of CHIPS) {
+  // A file of several MiB uploads through the Images sub-tab and appears
+  // with its size.
+  test(`web_170_upload_of_megabytes_${chip}`, {args: ["--chip", chip, "--scenario", "disks"]}, async ({base, ctx}) => {
+    const {page, problems} = await open(ctx, base, "card/images");
+    await filesLoaded(page);
+    const size = 5 * MIB + 12345;
+    await uploadThroughPage(page, "Big.hda", size);
+    // The transfer ends as uploaded, failed or cancelled.
+    await waitFor(page, () => !!document.querySelector("#fXfer li .ok, #fXfer li .bad") || /cancelled/.test(document.getElementById("fXfer").textContent), null, 60000);
+    assert.match(await text(page, "#fXfer"), /Big\.hda: uploaded, 5\.01 MiB/);
+    await waitFor(page, () => [...document.querySelectorAll("#cFiles table.files tr")].some((r) => /Big\.hda/.test(r.textContent)));
+    const row = await page.locator("#cFiles table.files tr", {hasText: "Big.hda"}).textContent();
+    assert.match(row, /5\.01 MiB/);
+    const j = await api(base, "/api/files?dir=&from=0");
+    const e = j.entries.find((x) => x.n === "Big.hda");
+    assert.ok(e, "Big.hda is on the card");
+    assert.strictEqual(e.s, size);
+    assert.ok(!j.entries.some((x) => x.n === "Big.hda.part"));
+    return problems;
+  });
+}
+
+// While an upload runs, the row's bar and fields keep their places and
+// widths, and each figure its right edge, as the numbers change (WEB-167).
+test("web_167_upload_row_keeps_its_layout", {args: ["--chip", "rp2040", "--scenario", "disks"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/images");
+  await filesLoaded(page);
+  // Each piece waits for the bus, so the upload takes a few seconds.
+  await sim(base, "/sim/link?busy=4");
+  await page.evaluate(() => {
+    window.rowSamples = [];
+    const r1 = (v) => Math.round(v * 10) / 10;
+    // The right edge of an element's visible text; null without text.
+    const textRight = (c) => {
+      const shown = c.querySelector(":scope > span:not(.xg)") || c;
+      if (!shown.textContent.trim()) return null;
+      const range = document.createRange();
+      range.selectNodeContents(shown);
+      return r1(range.getBoundingClientRect().right);
+    };
+    const take = () => {
+      const li = document.querySelector("#fXfer li");
+      if (li && li.querySelector("progress")) {
+        window.rowSamples.push({text: li.textContent, fields: [...li.children].map((c) => {
+          const r = c.getBoundingClientRect();
+          return {el: c.tagName + "." + c.className, left: r1(r.left), width: r1(r.width), textRight: c.tagName === "PROGRESS" ? null : textRight(c)};
+        })});
+      }
+      if (!li || li.querySelector("progress") || window.rowSamples.length === 0) requestAnimationFrame(take);
+    };
+    requestAnimationFrame(take);
+  });
+  await uploadThroughPage(page, "Slow.hda", 3 * MIB);
+  await waitFor(page, () => /Slow\.hda: uploaded/.test(document.getElementById("fXfer").textContent), null, 60000);
+  const samples = await page.evaluate(() => window.rowSamples);
+  const texts = new Set(samples.map((s) => s.text));
+  assert.ok(texts.size >= 4, `the row showed ${texts.size} different values: ${[...texts].join(" | ")}`);
+  const first = samples[0].fields;
+  // A figure's right edge, from the first sample that shows it.
+  const rights = {};
+  for (const s of samples) {
+    assert.deepStrictEqual(s.fields.map(({el, left, width}) => ({el, left, width})), first.map(({el, left, width}) => ({el, left, width})),
+      `"${s.text}" moved the row's fields from "${samples[0].text}"`);
+    s.fields.forEach((f, i) => {
+      if (f.textRight == null) return;
+      if (!(i in rights)) rights[i] = [f.textRight, s.text];
+      assert.strictEqual(f.textRight, rights[i][0], `${f.el}: its figure ends at ${f.textRight} in "${s.text}", at ${rights[i][0]} in "${rights[i][1]}"`);
+    });
+  }
+  return problems;
+});
+
+// ---- Reloads on a link that is briefly gone (WEB-62) ----
+
+for (const chip of CHIPS) {
+  // Reloaded while the device does not answer for 2.5 s, the SD card
+  // tab's file list and form load once it answers again.
+  test(`web_62_reload_while_unreachable_${chip}`, {args: ["--chip", chip, "--scenario", "spork-toml"], problems: false}, async ({base, ctx}) => {
+    const {page} = await open(ctx, base, "card/images");
+    await filesLoaded(page);
+    await sim(base, "/sim/link?outage=2500");
+    await page.reload();
+    await filesLoaded(page);
+    await cardLoaded(page);
+    assert.doesNotMatch(await text(page, "#cFiles"), /Not connected/);
+    await page.evaluate(() => { location.hash = "#card/1"; });
+    await waitFor(page, () => document.querySelectorAll("#cForm .grp").length > 0);
+    assert.doesNotMatch(await text(page, "#cState"), /Not connected/);
+    await connected(page);
+  });
+}
+
+// Reloaded while every answer takes 0.7 s, the SD card tab loads on the
+// RP2040's two workers without a refused request (WEB-16).
+test("web_16_web_62_reload_while_slow_rp2040", {args: ["--chip", "rp2040", "--scenario", "spork-toml"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/images");
+  await filesLoaded(page);
+  await sim(base, "/sim/link?slow=700");
+  await page.reload();
+  await waitFor(page, () => !!document.querySelector("#cFiles table.files"), null, 20000);
+  await cardLoaded(page);
+  assert.doesNotMatch(await text(page, "#cFiles"), /Not connected/);
+  return problems;
+});
+
+// The header says "reconnecting…" within 3 s of the link going away,
+// dims the content, and is connected again when the link returns.
+test("web_62_reconnecting_within_3_s", {args: ["--scenario", "disks"], problems: false}, async ({base, ctx}) => {
+  const {page} = await open(ctx, base, "");
+  await connected(page);
+  await sim(base, "/sim/link?unplugged=1");
+  const t0 = Date.now();
+  await waitFor(page, () => /^reconnecting…/.test(document.getElementById("conn").textContent), null, 5000);
+  assert.ok(Date.now() - t0 <= 3500, `reconnecting… after ${Date.now() - t0} ms`);
+  assert.ok(await page.evaluate(() => document.body.classList.contains("offline")));
+  await sim(base, "/sim/link?unplugged=0");
+  await connected(page);
+  assert.ok(!(await page.evaluate(() => document.body.classList.contains("offline"))));
+});
+
+// ---- Rename for ID (WEB-166, WEB-104, WEB-165) ----
+
+// In compatible mode "Rename for ID…" gives a file the name of a free ID:
+// that ID's tab is no longer dimmed and its page shows the image.
+test("web_166_web_104_web_165_rename_for_id", {args: ["--scenario", "disks"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/images");
+  await filesLoaded(page);
+  await cardLoaded(page);
+  assert.ok(await page.locator('#cSubs a[data-sub="5"]').evaluate((a) => a.classList.contains("dim")), "ID 5 starts unused");
+  await page.locator("#cFiles tr", {hasText: "HD1_512.hda"}).locator('button[data-fa="renameid"]').click();
+  await page.selectOption("#fId", "5");
+  await waitFor(page, () => document.getElementById("fNew") && document.getElementById("fNew").textContent === "HD5.hda");
+  await page.click('button[data-fd="renameid-go"]');
+  await waitFor(page, () => /Renamed HD1_512\.hda to HD5\.hda/.test(document.getElementById("fMsg").textContent));
+  await waitFor(page, () => {
+    const a = document.querySelector('#cSubs a[data-sub="5"]');
+    return a && !a.classList.contains("dim");
+  });
+  await waitFor(page, () => [...document.querySelectorAll("#cFiles tr")].some((r) => /HD5\.hda/.test(r.textContent) && /ID 5/.test(r.textContent)));
+  await page.click('#cSubs a[data-sub="5"]');
+  await waitFor(page, () => /HD5\.hda/.test(document.getElementById("cForm").textContent));
+  assert.doesNotMatch(await text(page, "#cForm"), /not used/);
+  assert.ok(await page.locator('#cSubs a[data-sub="1"]').evaluate((a) => a.classList.contains("dim")), "ID 1 is unused now");
+  return problems;
+});
+
+// ---- Conversion to native mode (WEB-145, WEB-102) ----
+
+for (const sc of ["disks", "spork-toml"]) {
+  // Converted to native mode on the RP2040, the SD card tab shows its
+  // form with the ID tabs and no error line.
+  test(`web_145_web_102_convert_to_native_rp2040_${sc}`, {args: ["--chip", "rp2040", "--scenario", sc]}, async ({base, ctx}) => {
+    const {page, problems} = await open(ctx, base, "card/system");
+    await cardLoaded(page);
+    await page.click('button[data-convert="native"]');
+    await waitFor(page, () => !!document.querySelector('#cConv button[data-cv="run"]:not([disabled])'), null, 15000);
+    await page.click('#cConv button[data-cv="run"]');
+    await waitFor(page, () => /Converted/.test(document.getElementById("cConv").textContent), null, 20000);
+    // The form in native mode, or the line that says why it is missing.
+    await waitFor(page, () => (/Native mode/.test(document.getElementById("cForm").textContent) && document.querySelectorAll("#cSubs a.id").length > 0) ||
+      /HTTP|error|fit|Not connected/i.test(document.getElementById("cState").textContent), null, 10000);
+    const state = await text(page, "#cState");
+    assert.doesNotMatch(state, /HTTP|error|fit|Not connected/i, state);
+    assert.match(await text(page, "#cForm"), /The card configuration assigns every device/);
+    assert.strictEqual(await page.locator("#cSubs a.id").count(), 8);
+    // Each ID's page loads.
+    await page.click('#cSubs a[data-sub="0"]');
+    await waitFor(page, () => /ID 0/.test(document.getElementById("cForm").textContent));
+    assert.doesNotMatch(await text(page, "#cState"), /HTTP|error/i);
+    return problems;
+  });
+}
+
+// ---- Page notice (WEB-62a, WEB-75) ----
+
+// The restart notice floats at the top right under the tabs; the content
+// stays where it is when the notice comes and goes; × closes it.
+test("web_62a_notice_floats_and_closes", {args: ["--scenario", "disks"], problems: false}, async ({base, ctx}) => {
+  const {page} = await open(ctx, base, "");
+  await connected(page);
+  await waitFor(page, () => document.getElementById("devs").children.length > 0);
+  const before = await box(page, "#status .cols");
+  await sim(base, "/sim/restart");
+  await waitFor(page, () => !document.getElementById("notice").hidden, null, 15000);
+  assert.match(await text(page, "#notice"), /The device restarted/);
+  await connected(page);
+  const during = await box(page, "#status .cols");
+  assert.deepStrictEqual(during, before, "the content moved when the notice appeared");
+  const n = await box(page, "#notice"), tabs = await box(page, ".top");
+  const vw = page.viewportSize().width;
+  assert.ok(n.y >= tabs.y + tabs.h, `the notice (top ${n.y}) is under the tabs (bottom ${tabs.y + tabs.h})`);
+  assert.ok(n.y - (tabs.y + tabs.h) <= 24, `the notice sits right under the tabs (${n.y - (tabs.y + tabs.h)} px)`);
+  assert.ok(vw - (n.x + n.w) <= 32 && n.x > vw / 2, `the notice is at the right: ${JSON.stringify(n)} in ${vw}`);
+  const style = await page.locator("#notice").evaluate((e) => getComputedStyle(e).position);
+  assert.strictEqual(style, "fixed");
+  await page.getByRole("button", {name: "Close"}).click();
+  await waitFor(page, () => document.getElementById("notice").hidden);
+  assert.deepStrictEqual(await box(page, "#status .cols"), before, "the content moved when the notice went");
+});
+
+// "SD card removed" shows on the SD card tab when the card goes, and goes
+// when a card is inserted again.
+test("web_62a_web_75_card_removed_notice_goes_on_insert", {args: ["--scenario", "spork-toml"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/1");
+  await cardLoaded(page);
+  await sim(base, "/sim/card?present=0");
+  await waitFor(page, () => !document.getElementById("notice").hidden && /SD card removed/.test(document.getElementById("notice").textContent));
+  await waitFor(page, () => /No SD card/.test(document.getElementById("cState").textContent));
+  await sim(base, "/sim/card?present=1");
+  await waitFor(page, () => document.getElementById("notice").hidden);
+  await cardLoaded(page);
+  await waitFor(page, () => !/No SD card/.test(document.getElementById("cState").textContent));
+  return problems;
+});
+
+// ---- Layout and navigation ----
+
+// At 360 px the page needs no horizontal scrolling on any tab (WEB-63).
+test("web_63_no_horizontal_scrolling_at_360_px", {args: ["--scenario", "spork-toml"], viewport: {width: 360, height: 740}}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "");
+  await waitFor(page, () => document.getElementById("devs").children.length > 0);
+  const wide = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  const views = [["status", null], ["board/passthrough", "#bForm .grp"], ["board/wifi", "#bForm .grp"], ["card/1", "#cForm .grp"],
+    ["card/system", "#cForm .grp"], ["card/images", "#cFiles table.files"], ["log/ram", null]];
+  for (const [hash, sel] of views) {
+    await page.evaluate((h) => { location.hash = "#" + h; }, hash);
+    if (sel) await page.waitForSelector(sel);
+    await page.waitForTimeout(100);
+    assert.ok(await wide() <= 0, `#${hash} scrolls ${await wide()} px sideways`);
+  }
+  return problems;
+});
+
+// A reload keeps the tab and sub-tab of the URL fragment (WEB-61, WEB-64).
+test("web_61_web_64_reload_keeps_the_sub_tab", {args: ["--scenario", "spork-toml"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/system");
+  await cardLoaded(page);
+  await page.reload();
+  await cardLoaded(page);
+  assert.strictEqual(await text(page, "#cSubs a.on"), "System");
+  assert.ok(await page.locator("#card-tab").evaluate((e) => e.classList.contains("on")));
+  await page.goto(base + "/#board/wifi");
+  await page.reload();
+  await waitFor(page, () => !!document.querySelector("#bSubs a.on"));
+  assert.strictEqual(await page.locator("#bSubs a.on").getAttribute("data-sub"), "wifi");
+  return problems;
+});
+
+// ---- Runner ----
+
+async function run(browser, t) {
+  const s = await startSim(t.opts.args || []);
+  const ctx = await browser.newContext({viewport: t.opts.viewport || {width: 1200, height: 900}});
+  const started = Date.now();
+  try {
+    const problems = await t.f({base: s.base, ctx});
+    if (t.opts.problems !== false && problems && problems.length) throw new Error("problems:\n  " + problems.join("\n  "));
+    return `ok   ${t.name} (${Date.now() - started} ms)`;
+  } catch (e) {
+    t.failed = true;
+    return `FAIL ${t.name}\n${e.stack || e}`;
+  } finally {
+    await ctx.close().catch(() => {});
+    s.stop();
+  }
+}
+
+async function main() {
+  const filters = process.argv.slice(2);
+  const chosen = tests.filter((t) => !filters.length || filters.some((f) => t.name.includes(f)));
+  const browser = await chromium.launch({headless: true, executablePath: findChromium()});
+  const t0 = Date.now();
+  const queue = chosen.slice();
+  const jobs = Math.max(1, +process.env.SPORK_BROWSER_JOBS || 4);
+  await Promise.all([...Array(jobs)].map(async () => {
+    for (let t; (t = queue.shift());) console.log(await run(browser, t));
+  }));
+  await browser.close();
+  const failed = chosen.filter((t) => t.failed).length;
+  console.log(`${chosen.length - failed} of ${chosen.length} passed in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
+  process.exit(failed ? 1 : 0);
+}
+main().catch((e) => { console.error(e); process.exit(1); });

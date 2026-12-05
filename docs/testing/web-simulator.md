@@ -82,6 +82,7 @@ not count against the workers.
 | `POST /sim/link?unplugged=1\|0` | the link answers nothing, as with the cable pulled |
 | `POST /sim/link?slow=MS` | every answer waits MS |
 | `POST /sim/link?drop=P` | P % of the requests are closed without an answer |
+| `POST /sim/link?outage=MS` | for MS from now the requests to `/api/` are closed without an answer; the page itself loads (TST-8) |
 | `POST /sim/link?busy=MS` | a busy SCSI bus: requests that need core 0 wait MS (WEB-3, WEB-129); the heartbeat, the event request and the RAM log stay quick |
 | `POST /sim/restart` | the board restarts: the link is gone for 2.5 s, then a new boot identifier and a new log |
 | `POST /sim/bus-reset` | a bus reset: the counter moves, the agreements end |
@@ -155,3 +156,25 @@ starts the simulator for several scenarios and renders the page's views
 from its answers with the page's own functions, as
 `firmware/src/web/page-test.cjs` does with the recorded JSON. CI runs
 both.
+
+`crates/spork-websim/browser/page-browser-test.cjs` drives the real page
+in a headless Chromium against the simulator (TST-8): the page loads on
+every scenario of both chips without console errors or failed requests,
+and the tests cover what the two suites above cannot see, such as
+uploads through the Images sub-tab, the layout of an upload's row,
+reloads while the API is unreachable or slow, the page notice, "Rename
+for ID…" and the conversion to native mode. Each test starts its own
+simulator; four run at once.
+
+```
+cargo build -p spork-websim
+npm ci --prefix crates/spork-websim/browser
+node crates/spork-websim/browser/page-browser-test.cjs [name-filter …]
+```
+
+The browser is `SPORK_CHROMIUM` when set, else the newest Chromium
+headless shell in the Playwright cache (`npx playwright-core install
+chromium-headless-shell` in `crates/spork-websim/browser` puts one
+there). `SPORK_PAGE` serves another page, for example an older version
+to see a test fail against it; `SPORK_BROWSER_JOBS` sets how many tests
+run at once. CI runs the suite in its `browser` job.

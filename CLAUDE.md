@@ -35,6 +35,13 @@ from the BlueSCSI hardware (see `hardware/README.md`).
 - `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt`
   for the host crates; `cargo fw-rp2040` / `cargo fw-rp2350` for firmware.
   CI (`.forgejo/workflows/ci.yml`) runs all of them.
+- Web page tests, after `cargo build -p spork-websim`:
+  `node firmware/src/web/page-test.cjs` and
+  `node crates/spork-websim/page-sim-test.cjs` render the page's views
+  without a browser; `npm ci --prefix crates/spork-websim/browser` once,
+  then `node crates/spork-websim/browser/page-browser-test.cjs` runs the
+  page in a headless Chromium against the simulator
+  (`docs/testing/web-simulator.md`, "Tests").
 - Test names start with the requirement IDs they cover (e.g.
   `tgt_77_sense_is_per_initiator…`).
 - Protocol logic goes into `no_std` crates under `crates/`, testable on the

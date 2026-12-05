@@ -71,3 +71,14 @@ suite that checks the requirements.
   writes it before the firmware. A board with an empty, reset or changed
   configuration so recovers by itself, without the USB console, which
   the rig does not connect.
+- TST-8: The web page runs in a headless Chromium against the web
+  simulator (`spork-websim`) in a test suite that CI runs: it loads on
+  every scenario of both chip profiles without a console error or a
+  failed request, and the suite drives the page's flows through DOM
+  events and checks what timing and layout decide (uploads, reloads on a
+  link that is briefly gone, notices, renames, conversions). The suite
+  waits for conditions and starts a simulator per test. For it the
+  simulator has the control `POST /sim/link?outage=MS`: for MS from the
+  request, requests to `/api/` are closed without an answer while the
+  page itself still loads, as on a board whose link goes away right
+  after serving the page.
