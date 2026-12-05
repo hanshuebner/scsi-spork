@@ -450,10 +450,11 @@ impl Volume {
         };
         let cb = self.cluster_bytes();
         let mut e = self.create(dev, dir, name, cb, false).await?.entry;
-        let zero = [0u8; SECTOR_SIZE];
+        // A zeroed sector shared from flash keeps the future small.
+        static ZERO: [u8; SECTOR_SIZE] = [0; SECTOR_SIZE];
         let lba = self.cluster_lba(e.first_cluster);
         for i in 0..u64::from(self.cluster_sectors()) {
-            dev.write(lba + i, &zero).await.map_err(Error::Device)?;
+            dev.write(lba + i, &ZERO).await.map_err(Error::Device)?;
         }
         e.attributes = crate::dir::Attributes(Attributes::DIRECTORY);
         if self.fs_type() == FsType::ExFat {

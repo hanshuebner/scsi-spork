@@ -139,6 +139,42 @@ impl<D: BlockDevice, H: CardHooks> CardFs<D, H> {
         self.clear_rom
     }
 
+    /// Moves the entry `from` to `to`, whose folder exists.
+    #[inline(never)]
+    fn move_entry(
+        &mut self,
+        from: &[u8],
+        to: &[u8],
+    ) -> Result<(), spork_config::mode_convert::IoError> {
+        use spork_config::mode_convert::IoError;
+        let (dir, name) = spork_config::discovery::split_path(to);
+        let vol = self.vol;
+        let r = embassy_futures::block_on(async {
+            let e = vol
+                .lookup(&mut self.dev, from)
+                .await?
+                .ok_or(Error::IsADirectory)?;
+            vol.rename_entry(&mut self.dev, dir, &e, name).await?;
+            self.dev.flush().await.map_err(Error::Device)
+        });
+        self.reset_cursors();
+        r.map_err(|_| IoError)
+    }
+
+    /// Makes the folder `dir` when it does not exist, in a future of its
+    /// own so a rename's frame stays small.
+    #[inline(never)]
+    fn make_missing_dir(&mut self, dir: &[u8]) -> Result<(), Error<D::Error>> {
+        let vol = self.vol;
+        embassy_futures::block_on(async {
+            if matches!(vol.lookup(&mut self.dev, dir).await, Err(Error::NotFound)) {
+                let (parent, folder) = spork_config::discovery::split_path(dir);
+                vol.make_dir(&mut self.dev, parent, folder).await?;
+            }
+            Ok(())
+        })
+    }
+
     /// Forgets the kept directory positions after entries changed.
     fn reset_cursors(&mut self) {
         self.cursors = [const { None }; CURSORS];
@@ -480,26 +516,14 @@ impl<D: BlockDevice, H: CardHooks> spork_config::mode_convert::Files for CardFs<
     ) -> Result<(), spork_config::mode_convert::IoError> {
         use spork_config::mode_convert::IoError;
         let (from_dir, _) = spork_config::discovery::split_path(from);
-        let (dir, name) = spork_config::discovery::split_path(to);
-        let vol = self.vol;
-        let r = embassy_futures::block_on(async {
-            let e = vol
-                .lookup(&mut self.dev, from)
-                .await?
-                .ok_or(Error::IsADirectory)?;
-            // A file moving into its image directory makes the folder
-            // first (SCF-85).
-            if dir != from_dir
-                && matches!(vol.lookup(&mut self.dev, dir).await, Err(Error::NotFound))
-            {
-                let (parent, folder) = spork_config::discovery::split_path(dir);
-                vol.make_dir(&mut self.dev, parent, folder).await?;
-            }
-            vol.rename_entry(&mut self.dev, dir, &e, name).await?;
-            self.dev.flush().await.map_err(Error::Device)
-        });
-        self.reset_cursors();
-        r.map_err(|_| IoError)
+        let (dir, _) = spork_config::discovery::split_path(to);
+        // A file moving into its image directory makes the folder first
+        // (SCF-85); the folder and the move each take their own frame.
+        if dir != from_dir && self.make_missing_dir(dir).is_err() {
+            self.reset_cursors();
+            return Err(IoError);
+        }
+        self.move_entry(from, to)
     }
 
     fn write(
