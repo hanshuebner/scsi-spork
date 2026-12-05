@@ -929,6 +929,13 @@ test("web_104d_image_menu_marks_other_ids", () => {
   assert.strictEqual(page.usedPaths(model)["scsi1-fixed.hda"], 1);
 });
 
+test("web_103_usb_link_off_says_why", () => {
+  const schema = data("schema.json"), b = data("board.json");
+  const h = text(page.renderBoardForm(schema, b, {region: {now: "wifi", usb_off: "WiFi is in use"}}, "web"));
+  assert.match(h, /The USB network link is off: WiFi is in use\. It starts when no WiFi network is set\./);
+  assert.doesNotMatch(text(page.renderBoardForm(schema, b, {region: {now: "usb", usb_off: null}}, "web")), /is off/);
+});
+
 test("plt_001a_firmware_name", () => {
   assert.strictEqual(page.fwName({version: "0.2.0", commit: "abc"}), "firmware 0.2.0");
   assert.strictEqual(page.fwName({version: "dev-6018bda298"}), "development build 6018bda298");

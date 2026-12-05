@@ -613,7 +613,11 @@ Hence:
     (WEB-105, compatible mode) and System (WEB-106).
     The tab alone opens the lowest ID with a device.
   - "Board": Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
-    as a group), WiFi (WEB-154), Board settings (`[board]` and the board
+    as a group; on a board that runs either WiFi or the USB network link
+    (BCF-48) and has the USB link off, a note under the USB network link
+    says why in the words of the status (WEB-80) and when it starts: "The
+    USB network link is off: WiFi is in use. It starts when no WiFi
+    network is set."), WiFi (WEB-154), Board settings (`[board]` and the board
     defaults of BCF-22, grouped as in WEB-106), and Import, export, reset
     (WEB-152).
     The Board tab holds the settings of the board itself; devices,

@@ -993,7 +993,11 @@ function renderBoardForm(schema, b, status, sub) {
   }
   if (want("web")) {
     const fs = of("web");
-    html.push(`<div id="b-web">${group(sub ? "" : "Web interface", fs.filter((f) => !f.k.startsWith("wifi-")).map(one()).join(""))}` +
+    // One of WiFi and the USB link runs on the RP2040 (BCF-48); the
+    // setting says the link may run, the note why it does not.
+    const r = status && status.region, why = r && r.usb_off && r.now !== "unused"
+      ? `<p class="note">The USB network link is off: ${esc(r.usb_off)}.${r.now === "wifi" ? " It starts when no WiFi network is set." : ""}</p>` : "";
+    html.push(`<div id="b-web">${group(sub ? "" : "Web interface", fs.filter((f) => !f.k.startsWith("wifi-")).map(one()).join("") + why)}` +
       group("Static WiFi address", '<p class="note">Empty for an address from DHCP.</p>' + fs.filter((f) => f.k.startsWith("wifi-")).map(one()).join("")) + "</div>");
   }
   if (want("wifi")) {
