@@ -618,10 +618,22 @@ pub fn restart(r: Restart) -> ! {
         save_now();
     });
     crate::textlog::flush();
+    let watchdog = embassy_rp::pac::WATCHDOG;
     if r == Restart::Bootloader {
+        // The console's fallback timer stops; the ROM takes over.
+        watchdog.ctrl().modify(|w| w.set_enable(false));
         embassy_rp::rom_data::reset_to_usb_boot(0, 0);
     }
-    cortex_m::peripheral::SCB::sys_reset()
+    // A watchdog reset restarts the whole chip, the watchdog's own timer
+    // included, which a system reset leaves running. Everything resets
+    // except the oscillators.
+    embassy_rp::pac::PSM
+        .wdsel()
+        .write_value(embassy_rp::pac::psm::regs::Wdsel(0x0001_fffc));
+    watchdog.ctrl().write(|w| w.set_trigger(true));
+    loop {
+        cortex_m::asm::nop();
+    }
 }
 
 /// Writes the effective configuration as the next copy; `true` when it
