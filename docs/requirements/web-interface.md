@@ -688,7 +688,7 @@ Hence:
   directories, the configured image directories and the folders in them,
   up to 16 folders. Folders are entries for CD-ROM drives and tapes (cue
   folders, folder tapes, CFG-090). An entry another ID uses says so
-  ("used by ID 3"). A set image that the list lacks stays listed and
+  ("in use by ID 3") and cannot be chosen. A set image that the list lacks stays listed and
   selected; unset, the menu selects "none". Choosing an entry writes
   `image`, "↺" removes it. The page reads the list when an ID sub-tab
   shows the menu and again after each load of the card configuration and

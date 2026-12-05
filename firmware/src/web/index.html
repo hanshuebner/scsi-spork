@@ -832,10 +832,11 @@ function fieldHtml(f, m, opt) {
     // The image menu (WEB-104d): an option group per folder.
     const cur = set ? plain(m.v) : "", groups = {};
     let found = false;
-    for (const [p, l] of f.menu) {
+    for (const [p, l, taken] of f.menu) {
       const on = normPath(p) === normPath(cur), g = dirOf(p) || "/";
       found = found || on;
-      (groups[g] = groups[g] || []).push(option(p, l, on));
+      // An image another ID uses shows, and cannot be chosen (WEB-104d).
+      (groups[g] = groups[g] || []).push(taken && !on ? option(p, l, false).replace("<option", "<option disabled") : option(p, l, on));
     }
     input = `<select class="w-l" id="${id}"${df}${dis}>${cur ? found ? "" : option(cur, cur, true) : option("", "none", true)}` +
       Object.entries(groups).map(([g, o]) => `<optgroup label="${esc(g)}">${o.join("")}</optgroup>`).join("") + "</select>";
@@ -1926,8 +1927,8 @@ function derived(c, d) {
 // folders for CD-ROM drives and tapes, each other ID's use named.
 function imageMenu(list, type, used, id) {
   return list.filter((i) => fitsDevice(i, type) && (!i.d || type === "cdrom" || type === "tape")).map((i) => {
-    const u = used[i.p.toLowerCase()];
-    return [i.p, i.p.split("/").pop() + (i.d ? "/" : "") + (u != null && u !== id ? ` (used by ID ${u})` : "")];
+    const u = used[normPath(i.p)], other = u != null && u !== id;
+    return [i.p, i.p.split("/").pop() + (i.d ? "/" : "") + (other ? ` (in use by ID ${u})` : ""), other];
   });
 }
 // The device presets for a device type (WEB-104): those of the type, and
@@ -2162,9 +2163,9 @@ function usedPaths(model) {
   const used = {};
   for (const [t, k, v] of model.set || []) {
     if (!t.startsWith("device.") || !(k === "image" || k === "images")) continue;
-    for (const p of shown({}, v).split(",").map((x) => x.trim()).filter(Boolean)) used[p.toLowerCase()] = +t.slice(7);
+    for (const p of shown({}, v).split(",").map((x) => x.trim()).filter(Boolean)) used[normPath(p)] = +t.slice(7);
   }
-  for (const d of model.devices || []) if (d.image && d.state === "name") used[d.image.toLowerCase()] = d.id;
+  for (const d of model.devices || []) if (d.image && d.state === "name") used[normPath(d.image)] = d.id;
   return used;
 }
 function fitsDevice(img, type) {
@@ -2185,7 +2186,7 @@ function assignName(i, dev, opt) {
 }
 function pickerHtml(list, dev, all, used, state, opt) {
   const rows = list.filter((i) => all || fitsDevice(i, dev.type)).map((i, n) => {
-    const other = used[i.p.toLowerCase()];
+    const other = used[normPath(i.p)];
     const notes = [];
     if (other != null && other !== dev.id) notes.push(`used by ID ${other}`);
     if (i.id != null && i.id !== dev.id) notes.push(`its name implies ID ${i.id}`);
@@ -3540,7 +3541,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {fwName, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {imageMenu, usedPaths, fwName, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

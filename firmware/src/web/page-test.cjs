@@ -919,6 +919,16 @@ const entries = [
   {n: "a.iso", d: false, s: 629145600, ro: true, h: false, prot: false, part: false, resume: false, open: null, uses: ["ID 2 · list, 1 of 2", "ID 3 LUN 1 · not served"]},
 ];
 
+test("web_104d_image_menu_marks_other_ids", () => {
+  const list = [{p: "scsi1-fixed.hda", t: "fixed"}, {p: "boot.vhd", t: "fixed"}];
+  const used = {"scsi1-fixed.hda": 1, "boot.vhd": 0};
+  const m = page.imageMenu(list, "fixed", used, 0);
+  assert.strictEqual(JSON.stringify(m.find((e) => e[0] === "scsi1-fixed.hda").slice(1)), '["scsi1-fixed.hda (in use by ID 1)",true]');
+  assert.strictEqual(JSON.stringify(m.find((e) => e[0] === "boot.vhd").slice(1)), '["boot.vhd",false]');
+  const model = {set: [["device.1", "image", '"/scsi1-fixed.hda"', 3]], devices: []};
+  assert.strictEqual(page.usedPaths(model)["scsi1-fixed.hda"], 1);
+});
+
 test("plt_001a_firmware_name", () => {
   assert.strictEqual(page.fwName({version: "0.2.0", commit: "abc"}), "firmware 0.2.0");
   assert.strictEqual(page.fwName({version: "dev-6018bda298"}), "development build 6018bda298");
