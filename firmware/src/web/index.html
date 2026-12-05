@@ -182,11 +182,15 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 .devline { margin: 0 0 14px; }
 /* Quirks (WEB-110): profile name, then its quirks in aligned columns. */
 .qrow { display: grid; grid-template-columns: 7em repeat(4, minmax(0, 1fr)); gap: 2px 12px; align-items: baseline; padding: 3px 0; }
+#ask { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
+#ask[hidden] { display: none; }
+#ask > div { max-width: min(30em, 90vw); padding: 16px 18px 12px; border-radius: 8px; background: var(--bg); box-shadow: 0 4px 20px rgba(0,0,0,.3); }
+#ask p { white-space: pre-wrap; } #ask .acts { text-align: right; }
 .qrow > b { font-weight: 600; font-size: 14px; }
 .qrow .q { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: 13.5px; }
-.quirks .q:has(select) { flex-direction: column; gap: 1px; }
+.q.inh { color: var(--muted); } .q.inh input { opacity: .55; } .q.set { position: relative; }
+.q.set::before { content: ""; position: absolute; left: -7px; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: var(--accent); }
 .qbus { font-size: 12.5px; color: var(--muted); }
-.qrow .q select { font: inherit; font-size: 13px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 5px; background: var(--field); color: var(--ink); }
 .editor { display: grid; grid-template-columns: max-content minmax(0, 1fr); border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
 .editor pre { margin: 0; padding: 12px 6px 12px 10px; text-align: right; color: var(--muted);
   user-select: none; overflow: hidden; line-height: 1.45; }
@@ -199,7 +203,6 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
   nav.tabs a { padding: 8px 2px; font-size: 14px; }
   .qrow { grid-template-columns: 7em minmax(0, 1fr); }
   .qrow .q { grid-column: 2; }
-  .quirks .q:has(select) { flex-direction: row; gap: 0 6px; }
   table.rows thead { display: none; }
   table.rows tr { display: block; padding: 8px 0; border-bottom: 1px solid var(--line); }
   table.rows tr:last-child { border-bottom: 0; }
@@ -303,6 +306,7 @@ table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px
 </div></div>
 <main>
 <div id="notice" role="status" hidden></div>
+<div id="ask" hidden></div>
 <section id="status">
   <div class="cols">
     <div class="grp"><h2>This board</h2><dl id="board"></dl></div>
@@ -700,14 +704,13 @@ const valueWords = (f, v) => f && (f.ty === "bool" || f.ty === "boolauto") && /^
 // card's value `words` that applies while this card is inserted, linked
 // to its field on the SD card tab, over the board's own control `input`
 // that applies to cards without the key. A card WiFi key is in use while
-// the board has no network of its own (BCF-32).
+// the board's flash memory holds no network (BCF-32).
 function cardOverride(m, key, words, input) {
   const wifi = key.startsWith("wifi.");
-  const why = wifi ? "in use from the card configuration while the board has no network of its own"
+  const why = wifi ? "in use from the card configuration while the board's flash memory holds no network"
     : "set by the card configuration while this card is inserted";
   const v = words ? `<b>${esc(words)}</b> · ` : "";
-  const sub = wifi ? "wifi" : "system";
-  return `<div class="ovr"><span${srcTip(m)}>${v}${esc(why)}</span> <a href="#card/${sub}/${esc(key)}">show</a></div>` +
+  return `<div class="ovr"><span${srcTip(m)}>${v}${esc(why)}</span>${wifi ? "" : ` <a href="#card/system/${esc(key)}">show</a>`}</div>` +
     `<div class="ovb"><span class="ovl">${wifi ? "Board value, used by every card once set:" : "Board value, for cards that don't set it:"}</span> ${input}</div>`;
 }
 // Where an inherited value comes from, for the row's tooltip (WEB-107).
@@ -772,7 +775,7 @@ const option = (v, text, sel) => `<option${sel ? " selected" : ""} value="${esc(
 let placedMsgs = null;
 // What applies to a key without any value (WEB-107).
 const NOVAL = {"debug-ids": "all", "wifi-address": "DHCP", "wifi-netmask": "DHCP", "wifi-gateway": "DHCP", "mac-address": "the module's",
-  ssid: "none", serial: "none", "phy-mode": "none", "clk-hz": "by speed grade", vendor: "by device type", product: "by device type",
+  ssid: "none", serial: "none", vendor: "by device type", product: "by device type",
   version: "by device type", "sectors-per-track": "by capacity", "heads-per-cylinder": "by capacity"};
 function fieldHtml(f, m, opt) {
   if (placedMsgs) for (const x of opt.msgs || []) placedMsgs.add(x);
@@ -852,7 +855,7 @@ function fieldHtml(f, m, opt) {
 const group = (title, body, tip) => body ? `<div class="grp">${title ? `<h3${tip ? ` title="${esc(tip)}"` : ""}>${esc(title)}</h3>` : ""}${body}</div>` : "";
 // The levels a quirk is set on (WEB-110).
 const QUIRK_TIP = "Quirks are set on three levels: System for the whole bus, Device defaults for every device, " +
-  "and each ID, which overrides the levels above. \"as System\" or \"as defaults\" takes the value from there.";
+  "and each ID, which overrides the levels above. A grey checkbox shows the value taken from the level above.";
 // The status LED as one choice of three (WEB-108a): `inv` and `dis` are
 // the models of invert-status-led and disable-status-led in table `t`.
 const ledOn = (m) => !!m && (m.v != null ? plain(m.v) : plain(m.e)) === "true";
@@ -985,7 +988,7 @@ function renderBoardForm(schema, b, status, sub) {
   }
   if (want("wifi")) {
     const state = `<p id="wifiState">${wifiState(status && status.wifi, model, status && status.region)}</p>` +
-      (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note"><span${srcTip(model["wifi.ssid"])}>The WiFi settings come from the card configuration.</span> <button id="wifiFromCard">Store on the board</button></p>` : "") +
+      (model["wifi.ssid"] && model["wifi.ssid"].src === "card" ? `<p class="note"><span${srcTip(model["wifi.ssid"])}>The WiFi settings come from the card configuration.</span> <button id="wifiFromCard">Store in the board's flash memory</button></p>` : "") +
       wifiSetup(status && status.wifi, model, b.scan, status && status.region);
     html.push(`<div id="b-wifi">${group("Connection", state)}${group("Settings", of("wifi").map(one()).join(""))}</div>`);
   }
@@ -1262,6 +1265,23 @@ function restarted() {
   if (!boardDirty()) loadBoard();
 }
 
+// The in-page requester (WEB-63e): the message with Cancel and the
+// action's `verb`, or OK alone. Resolves true for the action. Escape
+// cancels, Enter presses the button with the focus: Cancel for an action
+// that removes something (`safe`), else the action.
+function ask(msg, verb, safe) {
+  return new Promise((done) => {
+    const d = $("ask");
+    d.innerHTML = `<div role="dialog" aria-modal="true"><p>${esc(msg)}</p><p class="acts">${verb ? '<button data-a="">Cancel</button> ' : ""}<button class="primary" data-a="1">${esc(verb || "OK")}</button></p></div>`;
+    d.hidden = false;
+    const end = (v) => { d.hidden = true; d.innerHTML = ""; removeEventListener("keydown", key, true); done(v); };
+    const key = (e) => { if (e.key === "Escape") { e.preventDefault(); end(false); } };
+    addEventListener("keydown", key, true);
+    d.onclick = (e) => { if (e.target.dataset.a != null) end(!!e.target.dataset.a); };
+    d.querySelectorAll("button")[safe && verb ? 0 : verb ? 1 : 0].focus();
+  });
+}
+
 // Status.
 async function loadStatus() {
   const s = await api("/api/status");
@@ -1423,10 +1443,13 @@ function show(hash) {
   if (t === "status" && connected) loadStatus().catch(fail);
   if (!again) rewatch();
 }
+// Keys the firmware does not act on yet, and the card's WiFi, are set
+// in the text view alone (WEB-100a).
+const FILE_ONLY = /^(system\.(speed-grade|enable-usb-mass-storage|usb-mass-storage-.*|enable-front-panel|max-volume|use-fat-alloc-size|init-p(re|ost)-delay|map-luns-to-ids|max-bus-width|debug-ignore-busy-free|phy-mode)|device\.(disable-mac-sanity-check|sector-sd-.*|initiator-start-sector)|(timing|initiator)\..*)$/;
 async function loadSchema() {
   if (schema) return;
   const j = await viewApi("/api/config/schema");
-  if (!j.error) schema = j;
+  if (!j.error) schema = Object.assign(j, {fields: j.fields.filter((f) => !FILE_ONLY.test(f.t + "." + f.k) && !(f.s === "c" && f.t === "wifi"))});
 }
 
 // ---- Board tab (WEB-150 to WEB-153) ----
@@ -1472,7 +1495,7 @@ function renderBoard() {
   const n = boardCount();
   $("nBoard").hidden = !n; $("nBoard").textContent = n;
   const errs = board.errors || 0;
-  $("bState").innerHTML = saveState(n, "the board's flash", "in the board's flash") +
+  $("bState").innerHTML = saveState(n, "the board's flash memory", "in the board's flash memory") +
     (errs ? ` · <span class="bad">${plural(errs, "error")} to fix before saving</span>` : "") +
     ` · <span class="dim">save ${board.saves}</span>`;
   $("bSave").disabled = !n || errs > 0;
@@ -1547,11 +1570,11 @@ function wifiCutQuestion(via, m, keys) {
     : keys.includes("wifi.ssid") && !has("wifi.ssid") ? "the board has no WiFi network" : "";
   if (!what) return "";
   const usb = plain((m["web.usb-address"] || {}).e) || "10.83.0.1";
-  return `After the next restart ${what}, so the web interface over WiFi is off. This page then answers only over the USB link, at http://${usb}/.\n\nSave anyway?`;
+  return `After the next restart ${what}, so the web interface over WiFi is off. This page then answers only over the USB link, at http://${usb}/.`;
 }
 function wifiCutOk(keys) {
   const q = wifiCutQuestion(status && status.via, modelOf(board), keys);
-  return !q || confirm(q);
+  return !q || ask(q, "Save");
 }
 // Saves the board configuration; `res` shows the result (the Board
 // tab's, or the SD card tab's for its RAM disk, WEB-103a). True when saved.
@@ -1561,7 +1584,7 @@ async function boardSave(res) {
   if (board.errors) return false;
   const keys = [...new Set(changedKeys(boardSaved.model, board.model).concat(Object.keys(bSecrets)))];
   const g = applyGroups(schema, keys);
-  if (!wifiCutOk(keys)) return false;
+  if (!await wifiCutOk(keys)) return false;
   $("bSave").disabled = true;
   res.innerHTML = '<p class="note">Saving…</p>';
   try {
@@ -1584,7 +1607,7 @@ async function boardSave(res) {
 }
 // WEB-134: restart once the bus is free; the page reconnects by itself.
 async function restart() {
-  if (!confirm("Restart the device? Hosts lose their SCSI devices until it is back.")) return;
+  if (!await ask("Restart the device? Hosts lose their SCSI devices until it is back.", "Restart")) return;
   restarting = true; showConn();
   try { await api("/api/restart", {method: "POST"}, 3000); } catch (e) { /* the device is going away */ }
 }
@@ -1621,7 +1644,7 @@ function openConnect(net) {
   (net.ssid ? $("cPass") : $("cSsid")).focus();
 }
 async function switchToWifi() {
-  if (!confirm("Remove the RAM disk and restart with WiFi? The RAM disk's contents are lost.")) return;
+  if (!await ask("Remove the RAM disk and restart with WiFi? The RAM disk's contents are lost.", "Remove and restart", true)) return;
   const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: "unset ramdisk id\n\n" + boardSaved.text}, 15000).catch(() => ({error: "not connected"}));
   if (j.error) { note("Not saved: " + j.error); return; }
   restarting = true; showConn();
@@ -1682,7 +1705,7 @@ async function boardImport(apply) {
   } catch (e) { fail(); out.innerHTML = '<p class="bad">Not connected.</p>'; }
 }
 async function boardReset() {
-  if (!confirm("Reset the board configuration to factory defaults? The RAM disk, passthrough, network and WiFi settings and the web password are lost; a copy of the board configuration goes to the SD card when one is present. The board restarts.")) return;
+  if (!await ask("Reset the board configuration to factory defaults? The RAM disk, passthrough, network and WiFi settings and the web password are lost; a copy of the board configuration goes to the SD card when one is present. The board restarts.", "Reset", true)) return;
   restarting = true; showConn();
   await api("/api/board/reset", {method: "POST"}, 3000).catch(() => {});
 }
@@ -1690,11 +1713,11 @@ async function wifiFromCard() {
   const j = await api("/api/board/wifi-from-card", {method: "POST"}, 15000).catch(() => ({error: "not connected"}));
   if (j.error) { note(j.error); return; }
   await loadBoard();
-  note(j.joining ? "The WiFi settings are stored on the board; it joins the network now." : "The WiFi settings are stored on the board; they take effect after a restart.");
+  note(j.joining ? "The WiFi settings are stored in the board's flash memory; it joins the network now." : "The WiFi settings are stored in the board's flash memory; they take effect after a restart.");
 }
 // The board form's events, also of board fields on the SD card tab (WEB-103a).
 function boardFormInput(e) { if (e.target.dataset.f && e.target.type !== "checkbox" && e.target.tagName === "INPUT") boardInput(e.target, false); }
-function boardFormChange(e) {
+async function boardFormChange(e) {
   const el = e.target;
   if (el.dataset.switch === "ramdisk") {
     if (el.checked) boardEdit(`set ramdisk id ${freeId(board.hw.ids, usedIds(status))}`);
@@ -1707,15 +1730,15 @@ function boardFormChange(e) {
     return;
   }
   if (el.dataset.f === "passthrough.enabled" && el.checked &&
-      !confirm("A card without image files will be presented to the host as one disk. The host can then overwrite everything on the card.")) {
+      !await ask("A card without image files will be presented to the host as one disk. The host can then overwrite everything on the card.", "Turn on", true)) {
     el.checked = false; return;
   }
   if (el.dataset.f && (el.type === "checkbox" || el.tagName === "SELECT")) boardInput(el, true);
 }
-function boardFormClick(e) {
+async function boardFormClick(e) {
   const u = e.target.dataset.unset, s = e.target.dataset.show, c = e.target.dataset.change, x = e.target.dataset.clear;
   if (c) { bEditing[c] = true; renderBoard(); const el = document.querySelector(`input[data-f="${c}"]`); if (el) el.focus(); }
-  if (x && confirm("Clear this password?")) { delete bSecrets[x]; delete bEditing[x]; const i = x.indexOf("."); boardEdit(`unset ${x.slice(0, i)} ${x.slice(i + 1)}`); }
+  if (x && await ask("Clear this password?", "Clear", true)) { delete bSecrets[x]; delete bEditing[x]; const i = x.indexOf("."); boardEdit(`unset ${x.slice(0, i)} ${x.slice(i + 1)}`); }
   if (u) { const i = u.indexOf("."); boardEdit(`unset ${u.slice(0, i)} ${u.slice(i + 1)}`); }
   if (e.target.dataset.unsetled) {
     const m = modelOf(board);
@@ -1761,7 +1784,7 @@ function boardEvents() {
     ta.focus(); ta.setSelectionRange(at, at);
   };
   $("bSave").onclick = () => boardSave();
-  $("bDiscard").onclick = () => { if (confirm("Discard your board changes?")) loadBoard(); };
+  $("bDiscard").onclick = async () => { if (await ask("Discard your board changes?", "Discard", true)) loadBoard(); };
 }
 
 // Log (WEB-65): one read at a time, each from where the last ended.
@@ -1846,11 +1869,11 @@ function quirkEditor(schema, scope, setValue, effective, isSystem, up) {
     if (isSystem) return `<label class="q chk"><input type="checkbox" data-quirk="${esc(q)}"${eff.has(q) ? " checked" : ""}> ${esc(q)}</label>`;
     if (schema.bus.includes(q)) return `<span class="q" title="Acts on the bus before a device is selected, so it is set for the whole bus">${esc(q)}
       <span class="qbus">${sys.has(q) ? "on" : "off"} · bus-wide, set in <a href="#card/system">System</a></span></span>`;
-    const st = on.has(q) ? "add" : off.has(q) ? "remove" : "";
-    const from = dflt.on.has(q) || dflt.off.has(q) ? "defaults" : "System";
-    return `<label class="q">${esc(q)}
-      <select data-quirk="${esc(q)}"><option value=""${st ? "" : " selected"}>as ${from} (${eff.has(q) ? "on" : "off"})</option>
-      <option value="add"${st === "add" ? " selected" : ""}>on</option><option value="remove"${st === "remove" ? " selected" : ""}>off</option></select></label>`;
+    // The state set here, else the inherited one in grey; `inh` is the
+    // level above's state, which a click back to it restores.
+    const st = on.has(q) || off.has(q), fromDef = dflt.on.has(q) || dflt.off.has(q);
+    const inh = st ? (fromDef ? dflt.on.has(q) : sys.has(q)) : eff.has(q);
+    return `<label class="q chk${st ? " set" : " inh"}" title="${fromDef ? "Device defaults" : "System"}: ${inh ? "on" : "off"}"><input type="checkbox" data-quirk="${esc(q)}" data-inh="${+inh}"${st ? " data-set=\"1\"" : ""}${(st ? on.has(q) : inh) ? " checked" : ""}> ${esc(q)}</label>`;
   }).join("") + "</div>").join("");
   return `<div class="quirks" data-scope="${esc(scope)}"><p class="note">Effective: ${esc([...eff].join(", ") || "none")}</p>${rows}</div>`;
 }
@@ -1922,7 +1945,9 @@ function ramHere(b, d) {
 // WEB-104: an ID takes its images from one source, chosen in a menu;
 // the fields of that source follow. A directory wins over a list, and
 // `image` names the directory's first image or a list's first entry.
-const SOURCES = [["", "None"], ["image", "One image"], ["images", "Image list"], ["image-dir", "Image directory"], ["raw", "SD card sectors"]];
+const SOURCES = [["", "None"], ["image", "One image"], ["image-dir", "Image directory"]];
+// Sources the card configuration's text keeps, shown read-only (WEB-104a).
+const KEPT = {images: "Image list", raw: "SD card sectors"};
 // WEB-104b: in native mode the ROM drive is a source once it is programmed.
 const romSource = (src) => src === "rom" || (cardMode(card) === "native" && !!(status && status.rom && status.rom.content));
 // The source a scope's keys set; `chosen` while none is set yet.
@@ -1938,18 +1963,17 @@ function imageSource(fs, one, m, t, chosen, opt) {
   const src = sourceOf(m, chosen), by = Object.fromEntries(fs.map((f) => [f.k, f]));
   const id = "f-" + opt.prefix + t + "-source", dis = opt.disabled ? " disabled" : "";
   const menu = fieldRow(id, "Image source", "Where the device's data comes from",
-    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(romSource(src) ? [["rom", "ROM drive"]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
+    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(romSource(src) ? [["rom", "ROM drive"]] : [], KEPT[src] ? [[src, KEPT[src]]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
   let body = "";
   if (src === "image") body = one(opt.images ? Object.assign({}, by.image, {menu: imageMenu(opt.images, opt.type, usedPaths(card ? card.model : {}), opt.id)}) : by.image);
-  if (src === "images") body = one(by.images);
+  if (KEPT[src]) {
+    const [, a, b] = rawRange(m.image && m.image.v);
+    body = fieldRow("", KEPT[src], "", src === "raw" ? `${esc(a)} to ${esc(b)}` : esc(shown({}, m.images.v)), {k: t + "." + (src === "raw" ? "image" : "images")}) +
+      '<p class="note">Set in the card configuration\'s text; choose one image or an image directory to replace it.</p>';
+  }
   if (src === "image-dir") body = one(by["image-dir"]) +
     one(Object.assign({}, by.image, {l: "First image", sl: "", h: "The image in the directory to start with; empty for the first by name"}));
   if (src === "rom") body = `<p class="note">The ROM drive in the board's flash, read-only: ${esc(romLine(status && status.rom))}</p>`;
-  if (src === "raw") {
-    const [, a, b] = rawRange(m.image && m.image.v);
-    const box = (n, v) => `<input type="text" inputmode="numeric" class="w-s" data-raw="${esc(t)}" data-part="${n}" value="${esc(v || "")}"${dis}>`;
-    body = fieldRow(id + "-raw", "Sectors", "First and last sector of the SD card the device uses", `${box(0, a)} to ${box(1, b)}`);
-  }
   return menu + body;
 }
 // The edits that switch scope `t` to source `to`, carrying the value over
@@ -1966,13 +1990,7 @@ function sourceOps(t, m, to) {
     if (from === "raw" || from === "rom" || from === "image-dir") unset("image");
     else if (!img && list.length) ops.push(`set ${t} image ${JSON.stringify(list[0])}`);
   }
-  if (to === "images") {
-    unset("image-dir", "image");
-    const l = img && from !== "image-dir" ? [img, ...list] : list;
-    if (l.length) ops.push(`set ${t} images ${JSON.stringify(l).replace(/,/g, ", ")}`);
-  }
   if (to === "image-dir") unset("images", "image");
-  if (to === "raw") { unset("images", "image-dir"); if (from !== "raw") unset("image"); }
   if (to === "rom") { unset("images", "image-dir"); ops.push(`set ${t} image "ROM:"`); }
   return ops;
 }
@@ -2013,8 +2031,8 @@ function devicePanel(schema, c, d, ids, dirty, status) {
       {sys: systemQuirks(c), defaults: (scopeModel(c.model, "defaults", [], "").quirks || {}).v}), ram ? "" : group("Image", image)) + "</div>";
 }
 // The picker's button (WEB-161) for an image list or directory.
-const pickButton = (c, src, id, lun) => c.readonly || (src !== "images" && src !== "image-dir") ? ""
-  : `<p><button class="link" data-pick="${id}"${lun ? ` data-lun="${lun}"` : ""}>${src === "images" ? "Pick images…" : "Pick a directory…"}</button></p>`;
+const pickButton = (c, src, id, lun) => c.readonly || src !== "image-dir" ? ""
+  : `<p><button class="link" data-pick="${id}"${lun ? ` data-lun="${lun}"` : ""}>Pick a directory…</button></p>`;
 // The card mode of a working copy (SCF-51): compatible unless it says native.
 const cardMode = (c) => (c && c.model && c.model.mode) || "compatible";
 // The folder of a path, without leading and trailing "/".
@@ -2062,7 +2080,7 @@ function lunPanel(schema, c, d, n, ids) {
     deviceGroups(fs, one, "", group("Image", imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt) + pick));
 }
 // The SD card tab's sub-tabs (WEB-103): "ID", one per ID, then Images and the tables.
-const CARD_SUBS = [["images", "Images"], ["defaults", "Device defaults"], ["system", "System"], ["initiator", "Initiator"], ["wifi", "WiFi"], ["timing", "Timing"]];
+const CARD_SUBS = [["images", "Images"], ["defaults", "Device defaults"], ["system", "System"]];
 const cardSubOf = (t) => t.startsWith("device.") ? t.slice(7).replace(/\.lun\.\d+$/, "") : t;
 // In native mode a [defaults] table's message belongs to System (WEB-105).
 const subOfMode = (c) => (t) => t === "defaults" && cardMode(c) === "native" ? "system" : cardSubOf(t);
@@ -2070,7 +2088,7 @@ const firstDevice = (c) => { const d = (c.model.devices || []).find((x) => x.sta
 function cardSubList(schema, c) {
   if (c.nocard) return [];
   const native = cardMode(c) === "native";
-  return CARD_SUBS.filter(([t]) => t === "images" || (t === "defaults" && !native) || t === "system" || schema.fields.some((f) => f.t === t && f.s === "c"));
+  return CARD_SUBS.filter(([t]) => t !== "defaults" || !native);
 }
 function cardSubtabs(schema, c, sel) {
   const marked = markedSubs(c.messages, subOfMode(c));
@@ -2125,16 +2143,6 @@ function renderCardForm(schema, c, status, sub) {
     html.push(titled("system", (sub ? "" : "<h2>System</h2>") + cardModeGroup(c) + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
       !!(status && status.board && status.board.sca))));
   }
-  const notes = {initiator: "Changes here take effect after a restart.", wifi: "The board uses this network while it has no WiFi network of its own.",
-    timing: "Changes here take effect after a restart."};
-  for (const [t, title] of cardSubList(schema, c).filter(([t]) => t !== "defaults" && t !== "system" && t !== "images")) {
-    if (!want(t)) continue;
-    const m = scopeModel(c.model, t, [], "");
-    const fs = schema.fields.filter((f) => f.t === t && f.s === "c");
-    const body = t === "initiator" ? group("", fs.filter((f) => !f.k.startsWith("msc")).map(one(m)).join("")) + group("USB drive mode", fs.filter((f) => f.k.startsWith("msc")).map(one(m)).join(""))
-      : group("", fs.map(one(m)).join(""));
-    html.push(titled(t, (sub ? "" : `<h2>${esc(title)}</h2>`) + `<p class="lead">${esc(notes[t])}</p>` + body));
-  }
   return html.join("");
 }
 // Image picker (WEB-160 to WEB-162).
@@ -2175,7 +2183,7 @@ function pickerHtml(list, dev, all, used, state, opt) {
     if (i.bs && i.bs !== dev.block_size) notes.push(`its name implies ${i.bs}-byte blocks`);
     const to = assignName(i, dev, opt);
     const acts = i.d ? `<button class="link" data-pdir="${esc(i.p)}">use as image directory</button>`
-      : `<button class="link" data-pone="${esc(i.p)}">use</button> <button class="link" data-padd="${esc(i.p)}">add to list</button>` +
+      : `<button class="link" data-pone="${esc(i.p)}">use</button>` +
         (to ? ` <button class="link" data-pname="${esc(i.p)}" data-to="${esc(to)}" title="Renames ${esc(i.p)} to ${esc(to)}">assign by its name</button><span class="sub2 dim">→ ${esc(to.split("/").pop())}</span>` : "");
     return `<tr><td>${filePath(i.p)}${i.d ? "/" : ""}${i.ro ? ' <span class="pill">read-only</span>' : ""}${notes.length ? `<span class="sub2 warn">${esc(notes.join("; "))}</span>` : ""}</td>
       <td>${i.d ? "directory" : bytes(i.s)}</td><td>${acts}</td></tr>`;
@@ -2320,11 +2328,11 @@ async function createBlank(dir, st, then) {
 // (WEB-104a), as a rename of WEB-171.
 async function assignByName(p, to) {
   const id = picker.dev.id, name = to.split("/").pop();
-  if (!confirm(`Rename ${p} to ${to}? The name then assigns it to ID ${id}.`)) return;
+  if (!await ask(`Rename ${p} to ${to}? The name then assigns it to ID ${id}.`, "Rename")) return;
   const named = [...configUses(cardSaved ? cardSaved.model.set : [], p).keys()].length > 0;
-  if (named && (cardDirty() || ramCount())) { alert("The card configuration names this file: save or discard the SD card tab's changes first."); return; }
+  if (named && (cardDirty() || ramCount())) { ask("The card configuration names this file: save or discard the SD card tab's changes first."); return; }
   const j = await filePost("/api/files/rename", `path=${qp(p)}&to=${qp(name)}`);
-  if (j.error) { alert(j.error); return; }
+  if (j.error) { ask(j.error); return; }
   picker = null; renderPicker();
   if (!cardDirty()) loadConfig();
 }
@@ -2337,13 +2345,6 @@ function pickerEvents() {
     if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image-dir`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
     if (d.pname) assignByName(d.pname, d.to);
     if (d.pdir) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image`); cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
-    if (d.padd) {
-      const m = scopeModel(card.model, t, [], "");
-      const cur = [m.images && shown({}, m.images.v), m.image && plain(m.image.v)].filter(Boolean).join(", ").split(",").map((x) => x.trim()).filter(Boolean);
-      cur.push(d.padd);
-      cardEdit(`unset ${t} image`); cardEdit(`unset ${t} image-dir`);
-      cardEdit(`set ${t} images ${JSON.stringify(cur).replace(/,/g, ", ")}`);
-    }
   });
   $("imgPicker").addEventListener("change", (e) => { if (e.target.id === "pAll") { picker.all = e.target.checked; renderPicker(); } });
   $("imgPicker").addEventListener("input", (e) => { if (e.target.id === "nName") $("nHint").textContent = cardMode(card) === "native" ? "" : nameHints(e.target.value); });
@@ -2926,8 +2927,9 @@ function quirkChange(el) {
     cardEdit(`set system quirks ${JSON.stringify(quirkArray(schema, chosen)).replace(/,/g, ", ")}`);
     return;
   }
-  const items = [...box.querySelectorAll("select[data-quirk]")].filter((x) => x.value)
-    .map((x) => (x.value === "remove" ? "-" : "") + x.dataset.quirk);
+  // The clicked quirk is set when it differs from the level above; the others keep theirs.
+  const items = [...box.querySelectorAll("input[data-quirk]")].filter((x) => x === el ? x.checked !== (x.dataset.inh === "1") : x.dataset.set)
+    .map((x) => (x.checked ? "" : "-") + x.dataset.quirk);
   cardEdit(items.length ? `set ${scope} quirks ${JSON.stringify(items).replace(/,/g, ", ")}` : `unset ${scope} quirks`);
 }
 // WEB-131: the changed keys by apply class, before and after saving.
@@ -2943,7 +2945,7 @@ async function cardSave(apply) {
   await cBusy;
   if (card.errors || card.readonly) return;
   const warnings = (card.messages || []).filter((m) => m.sev === "w");
-  if (warnings.length && !confirm("Save with these warnings?\n\n" + warnings.map((m) => m.m).join("\n"))) return;
+  if (warnings.length && !await ask("Save with these warnings?\n\n" + warnings.map((m) => m.m).join("\n"), "Save")) return;
   const body = enc.encode(cardSecretOps().join("\n") + "\n\n" + card.text);
   const size = enc.encode(card.text).length;
   if (size > cardSaved.max) { $("cResult").innerHTML = `<p class="bad">${bytes(size)} is more than ${bytes(cardSaved.max)}.</p>`; return; }
@@ -2981,7 +2983,7 @@ async function reapply() {
   $("cResult").innerHTML = `<p class="note">The card configuration with your ${plural(ops.length, "change")} applied again; check and save.</p>`;
 }
 async function convert() {
-  if (!confirm("Write a card configuration converted from bluescsi.ini? bluescsi.ini stays on the card unchanged.")) return;
+  if (!await ask("Write a card configuration converted from bluescsi.ini? bluescsi.ini stays on the card unchanged.", "Convert")) return;
   const j = await api("/api/config/convert", {method: "POST"}, 30000).catch(() => ({error: "not connected"}));
   if (j.error) { $("cResult").innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
   $("cResult").innerHTML = '<p class="ok">Card configuration written; the settings are unchanged.</p>';
@@ -3000,11 +3002,6 @@ function cardEvents() {
       if (ops.length) ops.forEach((o) => cardEdit(o)); else renderCard();
       return;
     }
-    if (e.target.dataset.raw) {
-      const t = e.target.dataset.raw, [a, b] = [...form.querySelectorAll(`[data-raw="${t}"]`)].map((x) => x.value.trim());
-      if (/^\d+$/.test(a) && /^\d+$/.test(b)) cardEdit(`set ${t} image ${JSON.stringify(`RAW:${a}:${b}`)}`);
-      return;
-    }
     if (e.target.dataset.nums) { numsChange(e.target); return; }
     if (e.target.dataset.led) {
       const sm = scopeModel(card.model, "system", card.model.system, card.model.preset);
@@ -3013,7 +3010,7 @@ function cardEvents() {
     }
     if (e.target.dataset.f && (e.target.type === "checkbox" || e.target.tagName === "SELECT")) cardInput(e.target, true);
   });
-  form.addEventListener("click", (e) => {
+  form.addEventListener("click", async (e) => {
     if (onBoard(e)) { boardFormClick(e); return; }
     if (e.target.dataset.ramhere) { boardEdit(`set ramdisk id ${e.target.dataset.ramhere}`); return; }
     const u = e.target.dataset.unset, ch = e.target.dataset.change, cl = e.target.dataset.clear, sh = e.target.dataset.show;
@@ -3023,7 +3020,7 @@ function cardEvents() {
       for (const k of ["invert-status-led", "disable-status-led"]) if (sm[k] && sm[k].v != null) cardEdit(`unset system ${k}`);
     }
     if (ch) { cEditing[ch] = true; renderCard(); }
-    if (cl && confirm("Clear this password?")) { delete cSecrets[cl]; const i = cl.lastIndexOf("."); cardEdit(`unset ${cl.slice(0, i)} ${cl.slice(i + 1)}`); }
+    if (cl && await ask("Clear this password?", "Clear", true)) { delete cSecrets[cl]; const i = cl.lastIndexOf("."); cardEdit(`unset ${cl.slice(0, i)} ${cl.slice(i + 1)}`); }
     if (sh) togglePw(e.target);
     if (e.target.dataset.pick) openPicker(+e.target.dataset.pick, +(e.target.dataset.lun || 0));
     if (e.target.dataset.convert) openConvert(e.target.dataset.convert);
@@ -3032,10 +3029,10 @@ function cardEvents() {
     if (e.target.id === "cConvert") convert();
     if (e.target.id === "cShowIni") showIni();
   });
-  $("cMsgs").onclick = (e) => {
+  $("cMsgs").onclick = async (e) => {
     const l = e.target.dataset.line, r = e.target.dataset.rename, x = e.target.dataset.remove, dd = e.target.dataset.defaults;
     if (dd) {
-      if (dd === "remove" && !confirm("Remove the [defaults] table? Native mode ignores it.")) return;
+      if (dd === "remove" && !await ask("Remove the [defaults] table? Native mode ignores it.", "Remove", true)) return;
       defaultsOps(card.model, dd).forEach((o) => cardEdit(o));
       return;
     }
@@ -3052,8 +3049,8 @@ function cardEvents() {
   $("cTextArea").onscroll = () => { $("cGutter").scrollTop = $("cTextArea").scrollTop; };
   $("cSave").onclick = () => cardTabSave(false);
   $("cApply").onclick = () => cardTabSave(true);
-  $("cDiscard").onclick = () => {
-    if (!confirm("Discard your changes on this tab?" + (ramCount() ? " The board configuration's changes are discarded too." : ""))) return;
+  $("cDiscard").onclick = async () => {
+    if (!await ask("Discard your changes on this tab?" + (ramCount() ? " The board configuration's changes are discarded too." : ""), "Discard", true)) return;
     if (ramCount()) loadBoard();
     if (hasCard()) loadConfig();
   };
@@ -3071,9 +3068,9 @@ function addLun(id) {
   cardEdit(`add device.${id}.lun.${n}`);
   location.hash = `#card/${id}/lun/${n}`;
 }
-function dropLun(v) {
+async function dropLun(v) {
   const [id, n] = v.split("/").map(Number);
-  if (!confirm(`Remove LUN ${n} of ID ${id} with its settings?`)) return;
+  if (!await ask(`Remove LUN ${n} of ID ${id} with its settings?`, "Remove", true)) return;
   if (cLunsAdded[id]) cLunsAdded[id] = cLunsAdded[id].filter((x) => x !== n);
   cardEdit(`drop device.${id}.lun.${n}`);
   location.hash = `#card/${id}`;
@@ -3246,7 +3243,7 @@ async function fileAction(a, p) {
       return;
     }
     const stats = e.d ? await folderStats(p) : null;
-    if (!confirm(deleteQuestion(p, e, stats))) return;
+    if (!await ask(deleteQuestion(p, e, stats), "Delete", true)) return;
     fileDone(await deleteSteps(p, (n) => fileMsg(`<p class="dim">Deleting ${esc(p)}: ${plural(n, "file")} so far…</p>`)), `Deleted ${p}.`);
   }
   if (a === "again") { files.again = p.replace(/\.part$/i, ""); $("fAgain").click(); }
@@ -3256,7 +3253,7 @@ async function fileAction(a, p) {
       fileMsg(`<p class="bad">${esc(p)} has ${bytes(e.s)}; the ROM drive holds at most ${bytes(r.capacity)}.</p>`);
       return;
     }
-    if (!confirm(`Program ${p} (${bytes(e.s)}) into the ROM drive? It replaces the drive's content: ${romLine(r)}.`)) return;
+    if (!await ask(`Program ${p} (${bytes(e.s)}) into the ROM drive? It replaces the drive's content: ${romLine(r)}.`, "Program", true)) return;
     const j = await api("/api/rom?path=" + qp(p), {method: "POST"}, 60000).catch(() => ({error: "not connected"}));
     fileMsg(j.error ? `<p class="bad">${esc(j.error)}</p>` : `<p class="ok">Programming ${esc(p)} into the ROM drive; the Status tab shows the progress.</p>`);
   }
@@ -3404,7 +3401,7 @@ async function upload(t) {
           }, t);
         } finally { uploading--; }
         if (j.error === "exists" && off === 0 && !replace) {
-          if (!confirm(`${t.path} exists. Replace it?`)) { t.state = "cancelled"; return; }
+          if (!await ask(`${t.path} exists. Replace it?`, "Replace", true)) { t.state = "cancelled"; return; }
           replace = "&replace=1";
           continue;
         }
@@ -3426,7 +3423,11 @@ function filesEvents() {
   el.addEventListener("click", (e) => {
     const t = e.target, d = t.dataset || {};
     if (t.id === "fUploadBtn") $("fUpload").click();
-    if (t.tagName === "A" && d.open !== undefined && !confirm(`ID ${d.open} has this file open: a copy made while the host writes to it may be inconsistent. Download it anyway?`)) e.preventDefault();
+    if (t.tagName === "A" && d.open !== undefined && !t.dataset.ok) {
+      e.preventDefault();
+      ask(`ID ${d.open} has this file open: a copy made while the host writes to it may be inconsistent. Download it anyway?`, "Download")
+        .then((y) => { if (y) { t.dataset.ok = 1; t.click(); delete t.dataset.ok; } });
+    }
     if (d.fa) fileAction(d.fa, d.p);
     if (d.fd) dialogAction(d.fd);
     if (d.fx !== undefined) { const x = transfers[+d.fx]; if (x) { if (x.state === "queued") x.state = "cancelled"; else { x.cancel = true; if (x.xhr) x.xhr.abort(); } renderXfers(); } }

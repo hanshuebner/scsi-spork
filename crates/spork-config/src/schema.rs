@@ -591,8 +591,8 @@ pub const FIELDS: [Field; 115] = [
     sys(
         "disable-i2c",
         "misc",
-        "I2C off",
-        "Use GPIO 16 and 17 as two buttons",
+        "Buttons on GPIO 16 and 17",
+        "GPIO 16 and 17 read the two buttons; off: they carry the I2C bus",
         Ty::Bool,
     )
     .def("false")

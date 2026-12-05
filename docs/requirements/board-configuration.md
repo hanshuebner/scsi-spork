@@ -69,7 +69,7 @@ devices and the host system.
   | `[ramdisk]` | RAM disk (§5) | board only |
   | `[passthrough]` | SD card passthrough (§6) | board only |
   | `[web]` | Web interface and USB network link (§7, WEB-) | board only |
-  | `[wifi]` | WiFi network (§7, NET-5 to NET-9) | board; the card's WiFi keys are used while the board has no network (BCF-32) |
+  | `[wifi]` | WiFi network (§7, NET-5 to NET-9) | board; the card's WiFi keys are used while the board's flash memory holds no network (BCF-32) |
   | `[board]` | Board-level settings without a card equivalent (§3) | board only |
   | `[system]` | Board defaults for card keys (BCF-22) | board default, the card overrides (BCF-31) |
 

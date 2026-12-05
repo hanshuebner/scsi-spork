@@ -35,7 +35,9 @@ configuration (`board-configuration.md`).
 
 - WEB-10: The application is a single self-contained HTML file with no
   external references. Gzipped, it shall fit in 256 KiB of flash. The
-  firmware embeds it and serves it on every link.
+  firmware embeds it and serves it on every link. The build and the web
+  simulator serve it without its whole-line `//` comments and without
+  the indentation of its lines.
 - WEB-11: The application talks to the firmware through a JSON API over
   HTTP. The API is the same on every link and is documented with the
   firmware. API responses carry `Access-Control-Allow-Origin: *` and the
@@ -364,6 +366,12 @@ Hence:
   while the content scrolls. Below a width of 700 px only a slim control
   row (one line, the save state shortened) stays; the sub-tabs scroll
   with the content.
+- WEB-63e: The page asks its questions and gives its notices in an
+  in-page requester: a modal box over the page with the message and its
+  buttons, Cancel and the action's verb ("Discard", "Restart", "Delete",
+  …), or OK alone for a notice. Escape cancels, Enter confirms. For an
+  action that removes data or settings the focus starts on Cancel, else
+  on the action.
 - WEB-63d: The page's own text names the two configurations "card
   configuration" and "board configuration", in statements, notes,
   status lines, messages and tooltips; it names no file of them.
@@ -540,6 +548,25 @@ Hence:
   apply class (WEB-131) and whether it is an advanced setting (for other
   clients; the page shows every key in its group). Gzipped, it
   is at most 8 KiB.
+- WEB-100a: The forms show the settings the firmware acts on. These keys
+  stay valid in the files, are parsed and checked, and are set in the
+  text view alone until the firmware implements them; their messages
+  appear in the tab's message list (WEB-127):
+  - `[system]`: `speed-grade`, `enable-usb-mass-storage`,
+    `usb-mass-storage-wait-period`, `usb-mass-storage-present-images`,
+    `enable-front-panel`, `max-volume`, `use-fat-alloc-size`,
+    `init-pre-delay`, `init-post-delay`, `map-luns-to-ids`,
+    `max-bus-width`, `debug-ignore-busy-free`, `phy-mode` (accepted for old
+    files, without effect);
+  - device keys: `disable-mac-sanity-check` (the quirk
+    `apple-image-check` covers it), `sector-sd-begin`, `sector-sd-end`,
+    `initiator-start-sector`;
+  - the tables `[timing]` and `[initiator]`;
+  - the card's `[wifi]` table: a setup feature of the file, through which
+    a board whose flash memory holds no network joins the card's network
+    (BCF-32).
+  `disable-i2c` reads "Buttons on GPIO 16 and 17": on, the two pins read
+  the board's buttons.
 - WEB-101: The SD card tab and the Board tab each work on a working copy
   held by the page: `spork.toml` and the board configuration. The
   firmware applies edits to them, checks them and computes their model
@@ -570,8 +597,8 @@ Hence:
   (save state, "Edit as text", Discard, Save and, on the SD card tab,
   Save and apply; WEB-130) and its sub-tabs (WEB-64). The save state is
   one line that says where the settings go: "Saved on the SD card" or
-  "Saved in the board's flash", and with changes "3 changes · Save
-  writes them to the SD card" (Board tab: "… to the board's flash"). On
+  "Saved in the board's flash memory", and with changes "3 changes · Save
+  writes them to the SD card" (Board tab: "… to the board's flash memory"). On
   the SD card tab, changes that include settings the board stores (the
   RAM disk, WEB-103a) read "… to the SD card and the board's flash", and
   changes of those alone "… to the board's flash". On narrow screens
@@ -581,8 +608,7 @@ Hence:
     "ID" (not a tab), then one sub-tab per SCSI ID from 0 to the board's
     highest ID named by its number, dimmed while the ID has no device and
     selectable to set one up; then Images (WEB-164), Device defaults
-    (WEB-105, compatible mode), System (WEB-106), Initiator (with its USB drive keys as a group), WiFi (the
-    card's `[wifi]`, used while the board has no network) and Timing.
+    (WEB-105, compatible mode) and System (WEB-106).
     The tab alone opens the lowest ID with a device.
   - "Board": Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
     as a group), WiFi (WEB-154), Board settings (`[board]` and the board
@@ -630,15 +656,16 @@ Hence:
     stay editable. A note says how to change the assignment: rename the
     file in the Images sub-tab (WEB-171), or convert the card to native
     mode (WEB-144).
-  - An ID without such an image has the menu: none, one image (`image`),
-    an ordered list (`images`), an image directory (`image-dir`, with
-    `image` as its first image), SD card sectors (`RAW:` with first and
-    last sector). The fields of the chosen source follow. Choosing
-    another source removes the keys of the previous one and carries its
-    image over where it fits (one image to a list's first entry and
-    back); picking a file or directory sets the source too. One image
-    is chosen in the image menu (WEB-104d), a list and a directory with
-    the picker (WEB-161).
+  - An ID without such an image has the menu: none, one image (`image`)
+    and an image directory (`image-dir`, with `image` as its first
+    image). The fields of the chosen source follow. Choosing another
+    source removes the keys of the previous one; picking a file or
+    directory sets the source too. One image is chosen in the image menu
+    (WEB-104d), a directory with the picker (WEB-161).
+  - An image list (`images`) or a range of card sectors (`RAW:`) in the
+    file keeps working: the menu names it, the ID page shows it
+    read-only with the note "Set in the card configuration's text; choose
+    one image or an image directory to replace it".
   - Picking a file for the ID also offers "Assign by its name": the file
     is renamed so its name assigns it to this ID (the name rule of
     SCF-88, with the ID's device type and block size), shown before and
@@ -646,8 +673,8 @@ Hence:
     outside image directories whose name does not assign them to this
     ID already, and asks before it renames.
 - WEB-104b: Image source in native mode (SCF-60, SCF-61): the menu of
-  WEB-104a (none, one image, an ordered list, an image directory, SD card
-  sectors) and, where a ROM drive is programmed, the ROM drive. The
+  WEB-104a (none, one image, an image directory) and, where a ROM drive
+  is programmed, the ROM drive. The
   device type is the first field of the device group; an ID with an
   image and no `type` shows the warning of SCF-61. Type and block size
   come from the device table alone; the image menu (WEB-104d), the
@@ -684,9 +711,9 @@ Hence:
   (WEB-144); system preset; bus (parity, SCSI-2, unit attention,
   selection latch, selection and phase delays, sync speed, bus width, LUN
   mapping); quirks (WEB-110); image discovery (`scan`, `dirs`; compatible
-  mode); logging (`debug`, `debug-ids`, hiding bus
-  free lines); LED (WEB-108a); USB mass storage; CD audio; ROM drive;
-  other (speed grade and the remaining keys).
+  mode); logging (`debug`, `debug-ids`); LED (WEB-108a); CD audio; ROM
+  drive; other (the remaining keys). WEB-100a names the keys the form
+  leaves to the text view.
 - WEB-107: Each field is one row: its label, followed by a colon, in a
   column of fixed width, then the input, as wide as its kind of value
   needs (narrow for numbers and sizes, wide for paths), and its unit.
@@ -755,11 +782,16 @@ Hence:
   - In `[system]` each quirk is a checkbox. Ticking a profile writes the profile name; unticking one quirk
     of a profile writes `-quirk`. Status-format and sense-format quirks
     are one choice each (SCF-23).
-  - In `[defaults]` and each device the quirks are three-state: as the
-    level above, on, off. The first state names the level it takes the
-    value from and that value ("as System (on)", "as defaults (off)").
-    Bus quirks (SCF-22) show the System value as text, "bus-wide, set in
-    System", with a link to the System sub-tab.
+  - In `[defaults]` and each device each quirk is a checkbox that shows
+    its effective state. An inherited state is drawn grey; a state set in
+    this scope is drawn in normal ink with the accent bar of WEB-107c.
+    The tooltip names the level the inherited state comes from and its
+    value ("System: on", "Device defaults: off"). Clicking a grey
+    checkbox writes the opposite state into this scope (`quirk` or
+    `-quirk`); clicking it back to the inherited state removes the entry,
+    and an empty array removes the key. Bus quirks (SCF-22) show the
+    System value as text, "bus-wide, set in System", with a link to the
+    System sub-tab.
   - The Quirks heading's tooltip explains the three levels.
   - Each ID sub-tab shows its effective quirk set (SCF-25).
   - The page writes the shortest `quirks` array that gives the chosen set.
@@ -992,9 +1024,9 @@ Hence:
   The page reads the card's value from the card configuration's text;
   without it the first line names no value. A card WiFi setting in use
   (BCF-32) reads "<value> · in use from the card configuration while the
-  board has no network of its own" with a link to the SD card tab's WiFi
-  sub-tab, over "Board value, used by every card once set:", and the
-  WiFi section offers "Store on the board", which runs `:wifi-from-card`.
+  board's flash memory holds no network", over "Board value, used by
+  every card once set:", and the WiFi section offers "Store in the
+  board's flash memory", which runs `:wifi-from-card`.
   Passwords show no value.
 - WEB-152: Import, export and reset: "Download" of the board
   configuration as `spork-board.toml` (without passwords); "Import" of a
@@ -1083,13 +1115,13 @@ Hence:
   CFG-081), and the IDs and LUNs that use each one now (WEB-165). Configuration, log and `.ori` files, hidden and
   system files are left out. Listing runs on core 0 in pieces between
   SCSI commands and is paged at 128 entries per response.
-- WEB-161: The image picker of an ID sub-tab ("Pick images…" for an
-  image list, "Pick a directory…" for an image directory) lists the files that fit the
+- WEB-161: The image picker of an ID sub-tab ("Pick a directory…" for
+  an image directory) lists the files that fit the
   device type (in compatible mode by the name's prefix, in native mode by
   the extensions the schema lists per device type), with a "show all"
   switch, their size, and a mark on files
-  another ID uses. Picking writes `image`; the list picker writes
-  `images` in the chosen order; the directory picker writes `image-dir`.
+  another ID uses. Picking a file writes `image`, picking a directory
+  `image-dir`.
   It shows the card's free space: the FAT32 FSInfo count where it is
   valid, else a count of the FAT or the exFAT allocation bitmap that
   runs between SCSI commands in pieces of at most 5 ms and shows

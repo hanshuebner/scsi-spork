@@ -57,9 +57,11 @@ fn main() {
     // The web page, gzipped, for the flash (WEB-10); both chips serve it.
     {
         use std::io::Write as _;
-        let page = fs::read("src/web/index.html").unwrap();
+        let source = fs::read_to_string("src/web/index.html").unwrap();
+        let mut page = String::new();
+        spork_web::page::compact(&source, &mut page).unwrap();
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-        gz.write_all(&page).unwrap();
+        gz.write_all(page.as_bytes()).unwrap();
         fs::write(out.join("index.html.gz"), gz.finish().unwrap()).unwrap();
         println!("cargo:rerun-if-changed=src/web/index.html");
         // The configuration schema of the forms (WEB-100).

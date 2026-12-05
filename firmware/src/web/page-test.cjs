@@ -51,27 +51,29 @@ test("web_104_image_source_is_one_choice", () => {
   assert.strictEqual(page.sourceOf({image: v('"a.hda"'), "image-dir": v('"/CD3"')}), "image-dir");
   assert.strictEqual(page.sourceOf({image: v('"a.iso"'), images: v('["b.iso"]')}), "images");
   const t = "device.1";
-  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"')}, "images")],
-    ["unset device.1 image", 'set device.1 images ["a.hda"]']);
   assert.deepStrictEqual([...page.sourceOps(t, {images: v('["a.iso", "b.iso"]')}, "image")],
     ["unset device.1 images", 'set device.1 image "a.iso"']);
   assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"'), "image-dir": v('"/CD3"')}, "")],
     ["unset device.1 image", "unset device.1 image-dir"]);
-  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"')}, "raw")], ["unset device.1 image"]);
   const fs = ["image", "images", "image-dir"].map((k) => ({t, k, l: k, g: "image"}));
   const one = (f) => `[${f.l}]`;
   const h = page.imageSource(fs, one, {"image-dir": v('"/CD3"')}, t, "", {prefix: "c1"});
   assert.match(h, /<option selected value="image-dir">Image directory/);
   assert.match(h, /\[image-dir\]\[First image\]/);
   assert.doesNotMatch(h, /\[images\]/);
+  // A list or a sector range in the file shows read-only (WEB-104a).
+  assert.doesNotMatch(page.imageSource(fs, one, {}, t, "", {prefix: "c1"}), /Image list|SD card sectors/);
   const raw = page.imageSource(fs, one, {image: v('"RAW:100:2047"')}, t, "", {prefix: "c1"});
-  assert.match(raw, /value="100"[^]*value="2047"/);
+  assert.match(raw, /<option selected value="raw">SD card sectors/);
+  assert.match(text(raw), /SD card sectors 100 to 2047 ?Set in the card configuration's text; choose one image or an image directory to replace it/);
+  const list = page.imageSource(fs, one, {images: v('["a.iso", "b.iso"]')}, t, "", {prefix: "c1"});
+  assert.match(text(list), /Image list a\.iso, b\.iso ?Set in the card/);
+  assert.doesNotMatch(list, /<input/);
   // WEB-104b: the ROM drive as the source, `image = "ROM:"` (SCF-60).
   assert.strictEqual(page.sourceOf({image: v('"ROM:"')}), "rom");
   assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.hda"'), images: v('["b.hda"]')}, "rom")],
     ["unset device.1 images", 'set device.1 image "ROM:"']);
   assert.deepStrictEqual([...page.sourceOps(t, {image: v('"ROM:"')}, "image")], ["unset device.1 image"]);
-  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"ROM:"')}, "images")], ["unset device.1 image"]);
   const rom = page.imageSource(fs, one, {image: v('"ROM:"')}, t, "", {prefix: "c1"});
   assert.match(rom, /<option selected value="rom">ROM drive/);
   assert.match(text(rom), /The ROM drive in the board's flash, read-only/);
@@ -286,7 +288,9 @@ test("web_64_subtabs", () => {
   assert.match(h, /^<span class="lbl">ID<\/span><a href="#card\/0"/);
   assert.match(h, /<a href="#card\/1" data-sub="1" class="on id">1<\/a>/);
   assert.match(h, /<a href="#card\/2" data-sub="2" class="id dim">2<\/a>/);
-  for (const s of ["defaults", "system", "initiator", "wifi", "timing"]) assert.match(h, new RegExp(`href="#card/${s}"`));
+  for (const s of ["images", "defaults", "system"]) assert.match(h, new RegExp(`href="#card/${s}"`));
+  // The card's WiFi, initiator and timing tables are set in the text view (WEB-100a).
+  assert.doesNotMatch(h, /href="#card\/(initiator|wifi|timing)"/);
   // Scopes with messages are marked (WEB-103).
   assert.match(h, /data-sub="system" class="mark"/);
   assert.match(h, /data-sub="3" class="id mark"/);
@@ -493,7 +497,7 @@ test("web_104_web_108_device_panels", () => {
   assert.match(text(p3), /cd\/a\.iso is the image of \[device\.1\] too/);
   assert.doesNotMatch(p1, /data-unset="device\.1\.images"/);
   // Sections (WEB-103).
-  for (const title of ["Device defaults", "System", "Initiator", "WiFi", "Timing", "Quirks", "Other"]) assert.ok(t.includes(title), title);
+  for (const title of ["Device defaults", "System", "Quirks", "Other"]) assert.ok(t.includes(title), title);
   assert.match(html, /placeholder="next \(from \[system\]\)"|value="next"/);
 });
 
@@ -503,15 +507,17 @@ test("web_110_quirks", () => {
   assert.strictEqual(page.quirkArray(schema, ["apple-identity", "omti-sense"]).join(","), "apple-identity,omti-sense");
   const sys = page.quirkEditor(schema, "system", null, ["apple-identity"], true);
   assert.match(sys, /data-quirk="apple-identity" checked/);
-  const dev = page.quirkEditor(schema, "device.3", '["-apple-cd-audio", "vms"]', ["apple-identity"], false);
-  assert.match(dev, /data-quirk="apple-cd-audio">[^]*?<option value="remove" selected>/);
-  assert.match(dev, /data-quirk="inquiry-254">[^]*?<option value="add" selected>/);
+  // A device's quirks are two-state checkboxes: set here in normal ink
+  // with the marker, inherited in grey, each naming the level above.
+  const dev = page.quirkEditor(schema, "device.3", '["-apple-cd-audio", "vms"]', ["apple-identity", "inquiry-254"], false, {sys: ["apple-identity", "apple-cd-audio"]});
+  assert.match(dev, /<label class="q chk set" title="System: on"><input type="checkbox" data-quirk="apple-cd-audio" data-inh="1" data-set="1"> apple-cd-audio/);
+  assert.match(dev, /<label class="q chk set" title="System: off"><input type="checkbox" data-quirk="inquiry-254" data-inh="0" data-set="1" checked>/);
+  assert.match(dev, /<label class="q chk inh" title="System: on"><input type="checkbox" data-quirk="apple-identity" data-inh="1" checked>/);
+  assert.doesNotMatch(dev, /<select/);
   // A bus quirk shows System's value with a link there.
   assert.match(dev, /xebec-selection\s*<span class="qbus">off · bus-wide, set in <a href="#card\/system">System<\/a>/);
-  // The inherited state names its level and value.
-  assert.match(dev, /data-quirk="apple-identity"><option value="" selected>as System \(on\)/);
-  const dev2 = page.quirkEditor(schema, "device.3", null, ["omti-sense"], false, {sys: [], defaults: '["omti-sense"]'});
-  assert.match(dev2, /data-quirk="omti-sense"><option value="" selected>as defaults \(on\)/);
+  const dev2 = page.quirkEditor(schema, "device.3", '["-omti-sense"]', [], false, {sys: [], defaults: '["omti-sense"]'});
+  assert.match(dev2, /title="Device defaults: on"><input type="checkbox" data-quirk="omti-sense" data-inh="1" data-set="1">/);
 });
 
 test("web_140_bluescsi_ini_read_only", () => {
@@ -548,7 +554,8 @@ test("web_161_web_162_image_picker", () => {
   const dev = {id: 1, type: "cdrom", block_size: 2048};
   const h = page.pickerHtml(list, dev, false, used);
   const t = text(h);
-  assert.match(t, /cd\/a\.iso read-onlyused by ID 3 650 MiBuse add to list/);
+  assert.match(t, /cd\/a\.iso read-onlyused by ID 3 650 MiBuse/);
+  assert.doesNotMatch(t, /add to list/);
   assert.match(t, /disks\/ directoryuse as image directory/);
   assert.doesNotMatch(t, /HD3_1024/);
   const all = text(page.pickerHtml(list, dev, true, used));
@@ -582,13 +589,10 @@ test("web_152_import_report", () => {
   assert.match(t, /line 5: \[web\] hostname/);
 });
 
-test("web_111_card_passwords_write_only", () => {
+test("web_100a_card_form_without_wifi_initiator_timing", () => {
   const schema = data("schema.json"), c = JSON.parse(JSON.stringify(data("card.json")));
-  c.model.set.push(["wifi", "password", '"[set]"', 30]);
   const html = page.renderCardForm(schema, c, null);
-  const pw = html.slice(html.indexOf('data-k="wifi.password"'));
-  assert.match(text(pw.slice(0, pw.indexOf("</div></div>"))), /Passphrase setchange×/);
-  assert.doesNotMatch(pw.slice(0, pw.indexOf("</div></div>")), /<input/);
+  assert.doesNotMatch(html, /data-k="(wifi|initiator|timing)\./);
 });
 
 test("web_151_card_override_names_the_card_value_and_the_board_value", () => {
@@ -615,9 +619,9 @@ test("web_151_card_override_names_the_card_value_and_the_board_value", () => {
   assert.match(led, /Status LED off · set by the card configuration while this card is inserted show/);
   b.model.find((m) => m.k === "wifi.ssid").cl = 5;
   const w = page.renderBoardForm(schema, b, null, "wifi");
-  assert.match(text(w), /lab · in use from the card configuration while the board has no network of its own show/);
+  assert.match(text(w), /lab · in use from the card configuration while the board.s flash memory holds no network ?Board value/);
   assert.match(text(w), /Board value, used by every card once set:/);
-  assert.match(w, /href="#card\/wifi\/wifi\.ssid"/);
+  assert.doesNotMatch(w, /href="#card\/wifi/);
   assert.strictEqual(page.lineValue('a = 1\nname = "x # y" # c\n', 2), '"x # y"');
   assert.strictEqual(page.lineValue("[t]\n", 1), null);
 });

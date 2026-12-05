@@ -412,8 +412,13 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         };
     }
     let r = match (req.method.as_str(), req.path.as_str()) {
-        ("GET", "/" | "/index.html") => match std::fs::read(&shared.page) {
-            Ok(page) => Reply::text("200 OK", "text/html; charset=utf-8", page),
+        // The page in the form the firmware stores (WEB-10).
+        ("GET", "/" | "/index.html") => match std::fs::read_to_string(&shared.page) {
+            Ok(source) => {
+                let mut page = String::new();
+                let _ = spork_web::page::compact(&source, &mut page);
+                Reply::text("200 OK", "text/html; charset=utf-8", page)
+            }
             Err(e) => Reply::text(
                 "500 Internal Server Error",
                 "text/plain",

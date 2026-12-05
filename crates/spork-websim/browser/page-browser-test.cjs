@@ -437,6 +437,48 @@ test("web_104_web_104d_image_menu", {args: ["--scenario", "native"]}, async ({ba
   return problems;
 });
 
+// The in-page requester asks before Discard: Escape keeps the changes,
+// the focus starts on Cancel, the verb discards (WEB-63e).
+test("web_63e_requester_asks_before_discard", {args: ["--scenario", "native"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/0");
+  page.on("dialog", (d) => { problems.push("browser dialog: " + d.message()); d.dismiss(); });
+  await cardLoaded(page);
+  await page.fill('input[data-f="device.0.vendor"]', "LAB");
+  await waitFor(page, () => /1 change/.test(document.getElementById("cState").textContent));
+  await page.click("#cDiscard");
+  await waitFor(page, () => !document.getElementById("ask").hidden);
+  assert.match(await text(page, "#ask p"), /Discard your changes on this tab\?/);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.textContent), "Cancel");
+  await page.keyboard.press("Escape");
+  assert.ok(await page.locator("#ask").evaluate((e) => e.hidden));
+  assert.match(await text(page, "#cState"), /1 change/);
+  await page.click("#cDiscard");
+  await page.click('#ask button:has-text("Discard")');
+  await waitFor(page, () => /Saved/.test(document.getElementById("cState").textContent));
+  return problems;
+});
+
+// A device quirk: a grey checkbox clicked writes the opposite state,
+// clicked back removes it (WEB-110); the form leaves file-only keys out
+// (WEB-100a).
+test("web_110_web_100a_quirk_checkbox_and_file_only_keys", {args: ["--scenario", "native"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/0");
+  await cardLoaded(page);
+  const box = 'input[data-quirk="inquiry-254"]';
+  await waitFor(page, (s) => !!document.querySelector(s), box);
+  assert.strictEqual(await page.locator(box).evaluate((e) => e.closest("label").className), "q chk inh");
+  await page.click(box);
+  await waitFor(page, (s) => document.querySelector(s).closest("label").classList.contains("set"), box);
+  await page.click(box);
+  await waitFor(page, (s) => document.querySelector(s).closest("label").classList.contains("inh"), box);
+  assert.strictEqual(await page.locator('[data-k$=".sector-sd-begin"], [data-k$=".initiator-start-sector"], [data-k$=".disable-mac-sanity-check"]').count(), 0);
+  await page.goto(base + "/#card/system");
+  await waitFor(page, () => !!document.querySelector('[data-k="system.debug"]'));
+  assert.strictEqual(await page.locator('[data-k="system.speed-grade"], [data-k="system.max-volume"], [data-k="system.map-luns-to-ids"]').count(), 0);
+  assert.strictEqual(await page.locator('#cSubs a[data-sub="initiator"], #cSubs a[data-sub="wifi"], #cSubs a[data-sub="timing"]').count(), 0);
+  return problems;
+});
+
 // ---- Runner ----
 
 async function run(browser, t) {
