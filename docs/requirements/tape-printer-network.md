@@ -930,8 +930,10 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   join started, log a hint to check `WiFiSecurity`. Log successful connection
   and disassociation.
 - NET-14 (LED, Pico W LED): one long blink (200 ms) at network init, one short
-  blink (75 ms) when a join starts, three short blinks on connection; the
-  module LED is turned off after initialization.
+  blink (75 ms) when a join starts, three short blinks on connection;
+  between them the LED is the status LED (PLT-081, PLT-082). On a
+  wireless module the join holds the CYW43 chip, so the LED keeps the
+  level it has when the join starts until the join returns.
 - NET-15: Received Ethernet frames shall be queued only while the interface
   is enabled (NET-23). Each queued frame shall be padded with zeros to 60
   bytes when shorter, followed by a 4-byte CRC-32 (IEEE 802.3, appended least

@@ -1,0 +1,10 @@
+[package]
+name = "spork-led"
+description = "Status LED of scsi-spork: blink codes, eject and network patterns, polarity, and the level to drive at a given time"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

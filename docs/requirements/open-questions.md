@@ -676,6 +676,23 @@ Questions raised while implementing, with the source that resolved them.
   TODO on the board: the `Stack: … never used` lines of the log after
   start-up, a web conversion retry and a slot reload, for both chips.
 
+- OQ-PLT-18 (platform PLT-081, PLT-083, NET-14): the status LED of a
+  wireless module after initialization, and the timeline of a blink
+  code. PLT-081 asked for the CYW43 LED to go off after initialization,
+  because accessing it from the core that runs the bus delays the bus.
+  Here core 1 owns the CYW43 driver and core 0 only records the LED's
+  state, so the access costs the bus nothing. Resolved: on a wireless
+  module the LED shows activity and the patterns as GPIO25 does,
+  updated by core 1 at most every 20 ms while its WiFi link waits;
+  during a join or a scan it keeps its level (PLT-081, NET-14). The
+  chip runs only when the RAM region goes to WiFi and a network is set
+  (WEB-39, BCF-48); otherwise a wireless module shows no status LED.
+  PLT-083's "n pulses of 250 ms on and 250 ms off, the first starting
+  250 ms after the code begins, then 1250 ms off" is read as 250 ms
+  off, n × (250 ms on, 250 ms off), 1250 ms off. Open: the crash
+  indication of PLT-135 needs core 1 running on a wireless module and a
+  fault handler (PLT-WDG) on the others; neither shows it yet.
+
 ## Product decisions
 
 Decided 2026-12-01: each recommendation below is adopted. Questions whose

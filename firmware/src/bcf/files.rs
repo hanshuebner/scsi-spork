@@ -10,7 +10,6 @@
 
 use core::fmt::Write as _;
 
-use embassy_time::{Duration, Timer};
 use spork_config::board::{BoardConfig, ExportInfo, ImportEvent};
 use spork_fs::Volume;
 
@@ -197,7 +196,8 @@ pub async fn reset(trigger: &str) -> ! {
     super::save_now();
     log_info!("Board configuration reset to defaults ({})", trigger);
     crate::textlog::flush();
-    Timer::after(Duration::from_millis(200)).await;
+    // Blink code 2 plays to its end before the restart (PLT-083a).
+    crate::led::reset_code();
     cortex_m::peripheral::SCB::sys_reset()
 }
 

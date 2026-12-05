@@ -184,6 +184,7 @@ pub fn disk_events(d: &mut DiskUnit, id: u8, events: spork_disk::Events) {
         return;
     }
     log_info!("SCSI ID {}: medium ejected", id);
+    crate::led::eject(id);
     let Some(m) = crate::boot::on_idle_stack(Some("Choosing the next image"), || next(id)) else {
         return;
     };

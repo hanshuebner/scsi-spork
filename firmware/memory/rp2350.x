@@ -170,6 +170,11 @@ SECTIONS {
         *(.text._R*4core7unicode*)
         *(.rodata._R*4core7unicode*)
         *(.text._R*5defmt*)
+        /* The status LED (module `led`, crate `spork_led`), looked at
+         * between commands and by core 1; the bus loop's writes at the
+         * selection and at bus free are inlined into it. */
+        *(.text._R*5spork3led*)
+        *(.text._R*9spork_led*)
         /* The web interface: core 1's USB device, network stack and HTTP
          * server, and core 0's service of its requests between commands
          * (module `web`), and the USB console (module `usb`). The

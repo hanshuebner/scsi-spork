@@ -10,7 +10,7 @@ use cyw43::{
     ScanType,
 };
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either, Either3, select, select3};
+use embassy_futures::select::{Either3, select, select3};
 use embassy_net::{
     Config, ConfigV6, DhcpConfig, Ipv4Cidr, Ipv6Cidr, Stack, StackResources, StaticConfigV4,
     StaticConfigV6,
@@ -18,9 +18,10 @@ use embassy_net::{
 use embassy_rp::interrupt::{self, InterruptExt, Priority};
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
-use embassy_time::{Duration, Instant, Timer, with_timeout};
+use embassy_time::{Duration, Instant, Timer, with_deadline, with_timeout};
 use heapless::String;
 use spork_config::settings::WifiSecurity;
+use spork_led::Pattern;
 
 use super::HTTP_WORKERS;
 use super::radio::{Prepared, Settings};
@@ -273,6 +274,9 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
             return chip_fault(WHY_NO_ANSWER);
         }
     };
+    // The chip's GPIO 0 is the module's LED (PLT-080, NET-14).
+    crate::led::attach_cyw43();
+    crate::led::queue(Pattern::NET_INIT);
     log!(
         "WiFi: CYW43439 up in {} ms, MAC {:02x}:{:02x}:{:02x}:{:02x}:{:02x}:{:02x}",
         started.elapsed().as_millis(),
@@ -350,6 +354,18 @@ fn prefix_len(netmask: Ipv4Addr) -> u8 {
     u32::from(netmask).leading_ones() as u8
 }
 
+/// Sets the module LED while a change is due (PLT-081); returns when to
+/// look again. The station link's waits end by then, so the LED follows
+/// core 0's state while the link waits.
+async fn set_led(control: &mut Control<'static>) -> Instant {
+    loop {
+        match crate::led::look() {
+            Ok(high) => control.gpio_set(0, high).await,
+            Err(at) => return at,
+        }
+    }
+}
+
 /// Joins the network and joins again whenever the link is lost (WEB-33);
 /// between the attempts it scans when asked (WEB-155) and changes to the
 /// network the Board tab sends (WEB-156).
@@ -368,9 +384,11 @@ async fn station(
     'join: loop {
         if net.ssid.is_empty() {
             STATE.store(4, Ordering::Relaxed);
-            match select(SCAN.wait(), JOIN.wait()).await {
-                Either::First(()) => scan(&mut control).await,
-                Either::Second(()) => net = next_network(),
+            let led = crate::OutOfLine::new(set_led(&mut control)).await;
+            match select3(Timer::at(led), SCAN.wait(), JOIN.wait()).await {
+                Either3::First(()) => {}
+                Either3::Second(()) => scan(&mut control).await,
+                Either3::Third(()) => net = next_network(),
             }
             continue;
         }
@@ -382,12 +400,18 @@ async fn station(
         } else {
             say!("WiFi: joining \"{}\"", ssid.as_str());
             STATE.store(1, Ordering::Relaxed);
+            // NET-14: the join's blink starts with the join; the join
+            // holds the chip, so the LED keeps this level until it
+            // returns (PLT-081).
+            crate::led::queue(Pattern::NET_JOIN);
+            crate::OutOfLine::new(set_led(&mut control)).await;
             join_once(&mut control, &net, &ssid).await
         };
         if why == JOINED {
             retry = RETRY_FIRST;
             log!("WiFi: joined \"{}\"", ssid.as_str());
             STATE.store(2, Ordering::Relaxed);
+            crate::led::queue(Pattern::NET_JOINED);
             let mut last = None;
             let joined = Instant::now();
             let mut warned = false;
@@ -397,9 +421,10 @@ async fn station(
                     RSSI.store(control.get_rssi().await, Ordering::Relaxed);
                     rssi_at = Instant::now() + RSSI_EVERY;
                 }
+                let led = crate::OutOfLine::new(set_led(&mut control)).await;
                 match select3(
-                    with_timeout(
-                        RSSI_EVERY,
+                    with_deadline(
+                        led.min(rssi_at),
                         while_joined(stack, id, s, &mut last, joined, &mut warned),
                     ),
                     SCAN.wait(),
@@ -435,13 +460,19 @@ async fn station(
             WHYS[usize::from(why)],
             retry.as_secs()
         );
-        match select3(Timer::after(retry), SCAN.wait(), JOIN.wait()).await {
-            Either3::First(()) => retry = (retry * 2).min(RETRY_MAX),
-            Either3::Second(()) => scan(&mut control).await,
-            Either3::Third(()) => {
-                net = next_network();
-                retry = RETRY_FIRST;
+        let next = Instant::now() + retry;
+        loop {
+            let led = crate::OutOfLine::new(set_led(&mut control)).await;
+            match select3(Timer::at(led.min(next)), SCAN.wait(), JOIN.wait()).await {
+                Either3::First(()) if Instant::now() < next => continue,
+                Either3::First(()) => retry = (retry * 2).min(RETRY_MAX),
+                Either3::Second(()) => scan(&mut control).await,
+                Either3::Third(()) => {
+                    net = next_network();
+                    retry = RETRY_FIRST;
+                }
             }
+            break;
         }
     }
 }

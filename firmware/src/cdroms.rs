@@ -188,6 +188,7 @@ pub fn after_command(cd: &mut CdUnit, id: u8) {
     // One drive at a time plays: the media slots hold one CD-ROM (CDR-50).
     if events.ejected {
         log_info!("SCSI ID {}: disc ejected", id);
+        crate::led::eject(id);
         let next =
             crate::boot::on_idle_stack(Some("Choosing the next CD"), || crate::media::next(id));
         if let Some(m) = next

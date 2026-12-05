@@ -14,6 +14,7 @@ mod convert;
 #[cfg(feature = "diag-bootsel")]
 mod diag;
 mod latency;
+mod led;
 mod media;
 mod phy;
 mod profile;
@@ -377,6 +378,10 @@ async fn startup() -> &'static mut Running {
         clk: pin29,
         dma: dma::Channel::new(p.DMA_CH5, Irqs),
     });
+    // Without a WiFi chip, GPIO25 is the module's LED (PLT-080).
+    if !wireless && let Some(parts) = radio.as_mut() {
+        led::attach_gpio(parts.cs.reborrow());
+    }
     #[cfg(feature = "rp2040")]
     if let Some((work, list)) = scan_mem {
         wifi::boot_scan::prepare(&mut common, radio.take().unwrap(), work, list);
@@ -474,6 +479,9 @@ async fn serve_bus(running: &'static mut Running) -> ! {
     loop {
         #[cfg(feature = "diag-bootsel")]
         diag::stage(100);
+        // PLT-083a: blink code 5 while no card answers and no ROM drive
+        // or RAM disk is served.
+        let led_at = led::poll(!card.present() && !targets.serves_without_card());
         if reset {
             let t = Instant::now();
             web::bus_reset();
@@ -631,6 +639,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 .min(bcf::save_deadline(bus_idle_since))
                 .min(bcf::cmd::line_deadline())
                 .min(buttons.deadline(targets.buttons_on))
+                .min(led_at)
         };
         let web_request = select(web::wait(), bcf::cmd::wait_line());
         away.waiting();
@@ -674,6 +683,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             }
         };
         sel.atn = atn;
+        led::active(true);
         // TGT-17 to TGT-19.
         last_mode = Some(if atn && targets.scsi2 {
             HostMode::Scsi2
@@ -690,6 +700,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         };
         spork_log::select(Some(sel.target));
         let result = target.run(phy, sel).await;
+        led::active(false);
         away.connection_ended();
         spork_log::select(None);
         target.unit_mut().after_command(sel.target);

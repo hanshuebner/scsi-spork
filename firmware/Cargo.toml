@@ -51,6 +51,7 @@ spork-cdrom = { workspace = true, features = ["defmt"] }
 spork-config = { workspace = true, features = ["defmt"] }
 spork-disk = { workspace = true, features = ["defmt"] }
 spork-fs = { workspace = true, features = ["defmt"] }
+spork-led.workspace = true
 spork-log.workspace = true
 spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }

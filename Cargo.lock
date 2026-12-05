@@ -1783,6 +1783,7 @@ dependencies = [
  "spork-config",
  "spork-disk",
  "spork-fs",
+ "spork-led",
  "spork-log",
  "spork-pio",
  "spork-sd",
@@ -1808,6 +1809,10 @@ dependencies = [
 
 [[package]]
 name = "spork-fuzz"
+version = "0.1.0"
+
+[[package]]
+name = "spork-led"
 version = "0.1.0"
 
 [[package]]

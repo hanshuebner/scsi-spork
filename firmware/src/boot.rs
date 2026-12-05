@@ -177,6 +177,12 @@ impl Targets {
         self.ids.iter().fold(0, |m, &id| m | 1 << id)
     }
 
+    /// A ROM drive or a RAM disk is served, which needs no card
+    /// (PLT-058).
+    pub fn serves_without_card(&self) -> bool {
+        self.ram.is_some() || self.rom.is_some()
+    }
+
     fn push(&mut self, target: TargetConfig, unit: Unit) {
         let id = target.id;
         let mut target = Target::new(target, unit);
@@ -859,6 +865,9 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     // An image whose target did not come up is not open (WEB-104, WEB-165).
     crate::web::keep_images(targets.ids.iter().fold(0, |m, &id| m | 1 << id));
     targets.assign_buttons(plan.eject, plan.disable_i2c);
+    if ready {
+        crate::led::loaded(plan.no_images);
+    }
 }
 
 /// Runs `f` on the PHY's chunk buffers as its stack (RP2350): opening a
@@ -1014,6 +1023,11 @@ fn plan(
             })
             .fold(0u16, |m, id| m | 1 << id)
     };
+    // PLT-083b, DSK-80: the LED's mode and each ID's eject pattern.
+    crate::led::configure(system.invert_status_led, system.disable_status_led);
+    for (id, d) in settings.devices.iter().enumerate() {
+        crate::led::set_eject(id, d.eject_blink_times, d.eject_blink_period_ms);
+    }
     let plan = out.write(Plan {
         scsi2: system.enable_scsi2,
         bus: BusQuirks::of(system),

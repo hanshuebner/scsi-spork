@@ -546,16 +546,25 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | Ultra Wide | GPIO40 |
 | Ultra Wide SCA with `SCAModelLEDEnable` | SCA expander bit 4, active low |
 
-  `InvertStatusLED` inverts the output. `DisableStatusLED` turns the LED
-  off and sets its pin to input.
-- **PLT-081** On builds with Wi-Fi support and a wireless module, the
-  firmware shall turn the status LED off after initialization. Driving the
-  CYW43 LED during SCSI activity interferes with it.
-- **PLT-082** The LED shall be on while the device is selected and off at
+  The status LED is the module's own LED on the v2 board. The v2
+  Desktop board's LEDs are hardware: the power LED on +5 V, and the
+  activity LED and the external activity LED header (J5), both lit by
+  the BSY output through an inverter of the 74HC14 (U8), so they light
+  whenever the board drives BSY.
+- **PLT-081** On wireless modules, core 1 drives the status LED
+  through the CYW43 driver, and core 0, which runs the bus, only
+  records the LED's state; the bus never waits for the LED. Core 1
+  changes the LED while its WiFi link waits (for the next join attempt,
+  a scan request or the link's checks), at most once every 20 ms: a
+  selection shorter than that lights the LED for 20 ms. While core 1
+  joins a network or scans, the LED keeps its state; while the chip is
+  off (WEB-39), the LED is dark.
+- **PLT-082** The LED shall be on from the selection response until
   bus free (TGT-).
-- **PLT-083** Blink code n shall be: n pulses of 250 ms on and 250 ms off,
-  with the first pulse starting 250 ms after the code begins, then 1250 ms
-  off. A blink code shall override normal LED activity until it finishes.
+- **PLT-083** Blink code n shall be: 250 ms off, n pulses of 250 ms on
+  and 250 ms off, then 1250 ms off, 500 × n + 1500 ms in all. A blink
+  code or eject pattern shall override normal LED activity until it
+  finishes; one that starts while another runs replaces it.
 
 | Code | Meaning |
 |---|---|
@@ -566,6 +575,27 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | 5 | No SD card, repeated while waiting |
 | EjectBlinkTimes pulses of EjectBlinkPeriod/2 on and off | A device was ejected |
 
+- **PLT-083a** When the blink codes show:
+  - code 1 at the end of each load of a card's configuration and
+    images (start-up, card insertion, reload), code 3 in its place when
+    the load found no images (CFG-110);
+  - code 2 before the restart of BCF-71, played to its end;
+  - code 5 from the moment no card answers (PLT-057, PLT-058), started
+    again each time it ends, until a card is mounted; not while a ROM
+    drive or a RAM disk is served;
+  - the eject pattern with the `EjectBlinkTimes` and
+    `EjectBlinkPeriod` of the ejected device's ID (DSK-80, CDR-61).
+- **PLT-083b** Polarity and off:
+  - The effective `InvertStatusLED` and `DisableStatusLED` (BCF-31)
+    take effect at each load of the card's configuration (start-up,
+    card insertion, reload; without a card the board's values apply).
+  - Normal: the LED is lit while selected and during a pattern's
+    pulses, dark otherwise.
+  - Inverted: the output is inverted, so the LED is lit while idle and
+    dark while selected and during a pattern's pulses.
+  - Off (`DisableStatusLED`, which wins over `InvertStatusLED`): the
+    LED stays dark and shows no pattern. GPIO25 is an input; on a
+    wireless module CYW43 GPIO 0 is low.
 - **PLT-084** Crash indication: PLT-WDG.
 - **PLT-085** Other LED patterns are specified where they occur: image
   creation (CFG-101), kiosk restore (CFG-105), firmware flashing
