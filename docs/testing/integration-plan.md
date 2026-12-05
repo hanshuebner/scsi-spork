@@ -34,13 +34,11 @@ runner) and feed the coverage report of TST-3.
 
 | Item | Value | Consequence |
 |---|---|---|
-| Host | `weinberg-labor.huebner.org`, wired (`enp2s0`, Marvell 88E8056) | Reaches Forgejo directly; runner polls over HTTPS |
-| Mainboard | ASUS P5K PRO, BIOS 1303, legacy BIOS boot; 2 × PCI, 2 × PCIe x16 (one x4 electrical), 2 × PCIe x1 | Second PCI slot available for a second host adapter |
-| CPU, memory | Core 2 Duo E8500, 5.8 GiB | Runs the harness; firmware is built elsewhere |
-| Storage | 1 TB SATA disk (Debian, an NTFS partition), SATA DVD writer | Debian on the SATA disk is the test OS |
-| OS | Debian 12, kernel 6.1 (`aic7xxx`, `scsi_transport_spi` load) | Stock driver stack |
-| Serial | `ttyS0`, 16550A at 3F8h | Optional diagnostic output of the boot payload |
-| Watchdog | `iTCO_wdt` (ICH9R TCO v2), `/dev/watchdog` | systemd resets the PC on a kernel hang |
+| Host | `labrick.huebner.org` (Berlin), reached through `gundula.vaxbusters.org` | Runner polls Forgejo over HTTPS |
+| Mainboard, CPU | AMD FX on an AM3+ board, 16 GB RAM, legacy BIOS boot | Runs the harness; firmware is built elsewhere |
+| Storage | 256 GB SATA SSD | Debian on the SSD is the test OS |
+| OS | Debian 13 (`aic7xxx`, `scsi_transport_spi` load) | Stock driver stack |
+| Watchdog | AMD `sp5100_tco`, `/dev/watchdog0` | systemd resets the PC on a kernel hang |
 | Account | `hans` with passwordless sudo, member of `dialout` | Provisioning; the runner gets its own account |
 
 ### Host adapter
@@ -94,7 +92,7 @@ TERMPWR through F3. The termination regulator runs from +5VP. In the rig:
         ▲  HTTPS, runner polls
         │
   ┌─────┴─────────────────────────────────────────────┐
-  │ Test PC weinberg-labor: Debian 12 on SATA disk     │
+  │ Test PC labrick: Debian 13 on SATA SSD             │
   │  forgejo-runner (label hil-scsi:host)              │
   │  harness, probe-rs, WaveForms SDK, sg3-utils       │
   │                                                    │
@@ -134,8 +132,9 @@ of the WaveForms SDK. Every external command runs with a timeout.
 
 ### Test OS state
 
-The installed Debian is the test OS. `hil/pc/provision.sh` brings it to a
-defined state idempotently: package list (`sg3-utils`, `lsscsi`, `fio`,
+The installed Debian is the test OS. The `scsi-spork-hil` and
+`forgejo-runner` roles of `netzhansa-infra` bring it to a defined state
+idempotently: package list (`sg3-utils`, `lsscsi`, `fio`,
 `sdparm`, `mt-st`, `python3-venv`, `grub-pc`), WaveForms and Adept runtime,
 `probe-rs` (release binary), `forgejo-runner`, udev rules for the probe, the
 analyzer and the SD mux, the systemd units below, the GRUB entries, and

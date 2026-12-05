@@ -1,3 +1,0 @@
-# The HIL runner's privileged operations: rescan, transfer rate, flush and
-# mount of the emulated disk, all inside spork-hil-priv.
-hil ALL=(root) NOPASSWD: /usr/local/libexec/spork-hil-priv

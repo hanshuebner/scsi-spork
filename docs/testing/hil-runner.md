@@ -2,7 +2,7 @@
 
 The first stage of `integration-plan.md` in operation: every push to `main`
 builds the RP2350 firmware, flashes it into the v2 board on the lab PC
-`weinberg-labor` and runs a smoke suite against the emulated disk on SCSI
+`labrick` and runs a smoke suite against the emulated disk on SCSI
 ID 3. The scripts are shell scripts under `hil/`; the pytest harness of the
 plan replaces them as the test groups grow.
 
@@ -133,38 +133,15 @@ ends.
 
 ## Lab PC setup
 
-`hil/pc/provision.sh` brings the PC to this state; it is idempotent and runs
-as root from a copy of `hil/pc`:
-
-| Item | Where |
-|---|---|
-| Packages | `sg3-utils`, `lsscsi`, `e2fsprogs`, `usbutils`, `python3`, `git`, `nodejs` (18, runs the v3 actions in host mode) |
-| User `hil` | groups `dialout`, `plugdev`, `spork`, `adm` (kernel log via the journal) |
-| Group `spork` | owns the emulated disk (`/etc/udev/rules.d/70-spork-disk.rules`: `sd*` at IDs 3 and 4 on the aic7xxx adapter (any host number) with vendor QUANTUM); members `hil` and `hans` |
-| Debug probe access | `/etc/udev/rules.d/69-spork-debugprobe.rules`, group `plugdev` |
-| Privileged helper | `/usr/local/libexec/spork-hil-priv`: delete and scan ID 3, `min_period`, `revalidate`, buffer flush, mount and unmount of the emulated disk at `/run/spork-hil/mnt` |
-| sudo | `/etc/sudoers.d/spork-hil`: `hil` may run only the helper |
-| Board lock | `/etc/tmpfiles.d/spork-board-lock.conf` |
-| Watchdog | `/etc/systemd/system.conf.d/spork-watchdog.conf`: systemd feeds the iTCO watchdog, `RuntimeWatchdogSec=30s`, `RebootWatchdogSec=10min` |
-| probe-rs | `/usr/local/bin/probe-rs` (0.32.0) |
-| forgejo-runner | `/usr/local/bin/forgejo-runner` (v13.2.1), config and registration in `/home/hil/runner/`, job directories in `/home/hil/runner/work` |
-| Service | `forgejo-runner-hil.service`, user `hil`, capacity 1, label `hil-scsi:host`, runner name `weinberg-labor-hil` on `hanshuebner/scsi-spork` |
-
-The PC has no curl. Binaries are downloaded on another machine, checked
-against the release's `.sha256` file and copied over:
-
-```
-curl -LO https://code.forgejo.org/forgejo/runner/releases/download/v13.2.1/forgejo-runner-13.2.1-linux-amd64
-curl -LO https://code.forgejo.org/forgejo/runner/releases/download/v13.2.1/forgejo-runner-13.2.1-linux-amd64.sha256
-shasum -a 256 -c forgejo-runner-13.2.1-linux-amd64.sha256
-scp -4 -r hil/pc forgejo-runner-13.2.1-linux-amd64 weinberg-labor.huebner.org:/tmp/
-ssh -4 weinberg-labor.huebner.org sudo /tmp/pc/provision.sh --runner /tmp/forgejo-runner-13.2.1-linux-amd64
-```
-
-A new registration needs a token from
-`GET /api/v1/repos/hanshuebner/scsi-spork/actions/runners/registration-token`
-(or the repository's Actions settings), passed with `--token-file`;
-provisioning registers only when `/home/hil/runner/.runner` is missing.
+The lab PC `labrick.huebner.org` is set up with Ansible from the
+`netzhansa-infra` repository: `playbooks/labrick.yml` with the roles
+`scsi-spork-hil` (packages, user `hil` and group `spork`, udev rules for
+the emulated disks, the debug probe and the Pico in BOOTSEL mode, the
+privileged helper and its sudo rule, the board lock, the watchdog,
+probe-rs and picotool) and `forgejo-runner` (runner `labrick-hil`, label
+`hil-scsi`, service `forgejo-runner.service`, files under
+`/var/lib/forgejo-runner`). `docs/labrick.md` there describes the PC,
+access and installation.
 
 ## Running and reading results
 
@@ -177,5 +154,5 @@ provisioning registers only when `/home/hil/runner/.runner` is missing.
   `BOARD_CONFIG_BIN=board-config.bin hil/smoke.sh spork.elf out` (as
   `hans` or `hil`), or the single steps `hil/flash.sh ELF BOARD_BIN`,
   `hil/rescan.sh`.
-- Runner state: `systemctl status forgejo-runner-hil`,
-  `journalctl -u forgejo-runner-hil`.
+- Runner state: `systemctl status forgejo-runner`,
+  `journalctl -u forgejo-runner`.
