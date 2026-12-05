@@ -113,7 +113,8 @@ jobs:
           set -eu
           node --version
           npm ci --no-audit --no-fund
-          npx playwright-core install chromium-headless-shell
+          # The runner runs as root: the browser's system libraries come from apt.
+          npx playwright-core install --with-deps chromium-headless-shell
 
       - name: Browser tests
         run: node crates/spork-websim/browser/page-browser-test.cjs
