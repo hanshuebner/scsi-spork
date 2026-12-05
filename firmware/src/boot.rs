@@ -1496,7 +1496,41 @@ fn log_event(e: &Event<'_>) {
         ),
         Event::CouldNotOpenDir(d) => log_info!("Could not open directory: {}", Text(d)),
         Event::Empty(n) => log_info!("---- Error: image file {} is empty", Text(n)),
-        other => log_info!("{:?}", other),
+        Event::LunNotSupported { name, lun } => log_info!(
+            "-- LUN {} in {} is not supported, using LUN 0",
+            lun,
+            Text(name)
+        ),
+        Event::Compressed(n) => log_info!("-- Ignoring compressed file {}", Text(n)),
+        Event::NetworkUnsupported(n) => log_info!(
+            "-- Ignoring {}, networking is not supported on this hardware",
+            Text(n)
+        ),
+        Event::VhdRejected(n) => log_info!(
+            "-- Ignoring {}: a .vhd is used only as a fixed disk with 512-byte blocks",
+            Text(n)
+        ),
+        Event::IdAssigned { path, id } => {
+            log_info!("-- {} has no ID in its name, using ID {}", Text(path), id)
+        }
+        Event::CreateFailed { name, error } => match error {
+            Some(e) => log_info!("-- {}: no image created: {:?}", Text(name), e),
+            None => log_info!("-- {}: no image created", Text(name)),
+        },
+        Event::ImageDirectory { id, dir } => {
+            log_info!("SCSI{} using image directory '{}'", id, Text(dir))
+        }
+        Event::ImageDirectoryAlreadyFound(d) => log_info!(
+            "-- Already found an image directory, skipping '{}'",
+            Text(d)
+        ),
+        Event::ImageDirectoryEmpty(d) => log_info!("Image directory '{}' was empty", Text(d)),
+        Event::HiddenSkipped(n) => log_info!("-- Skipping hidden entry {}", Text(n)),
+        Event::PathTooLong(n) => log_info!(
+            "-- Ignoring {}, the path is longer than {} characters",
+            Text(n),
+            discovery::PATH_MAX
+        ),
     }
 }
 
