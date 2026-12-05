@@ -497,6 +497,13 @@ impl<'d> V2TargetPhy<'d> {
     /// unless the line has stayed asserted for over [`STUCK_LINE`]
     /// (PLT-161a).
     pub fn bus_wanted(&self) -> bool {
+        // A release between two looks starts the time again: a host that
+        // selects absent targets one after the other holds SEL for each
+        // selection timeout, and the looks can all fall on SEL asserted.
+        if released_since_last_look(SEL_GPIO) | released_since_last_look(RST_GPIO) {
+            self.wanted_since.set(None);
+            self.stuck_logged.set(false);
+        }
         let sel = self.cd.is_low();
         if !sel && !self.rst.as_ref().is_some_and(|r| r.is_low()) {
             self.wanted_since.set(None);
@@ -1522,6 +1529,24 @@ async fn until(mut done: impl FnMut() -> bool) {
 }
 
 /// RST reads asserted again after the glitch filter time (TGT-31).
+/// SEL and RST as the free bus shows them: GPIO 18 and GPIO 21.
+const SEL_GPIO: usize = 18;
+const RST_GPIO: usize = 21;
+
+/// Whether GPIO `pin` rose (its active-low line was released) since the
+/// last call: the GPIO block latches edges in its raw interrupt status
+/// whether or not the interrupt is enabled; the EDGE_HIGH bit is read and
+/// cleared. The RST wait uses EDGE_LOW, which stays untouched.
+fn released_since_last_look(pin: usize) -> bool {
+    let intr = embassy_rp::pac::IO_BANK0.intr(pin / 8);
+    let bit = 1u32 << (4 * (pin % 8) + 3);
+    let rose = intr.read().0 & bit != 0;
+    if rose {
+        intr.write_value(embassy_rp::pac::io::regs::Int(bit));
+    }
+    rose
+}
+
 fn rst_filtered(rst: &Flex<'_>, filter_cycles: u32) -> bool {
     asm::delay(filter_cycles);
     rst.is_low()

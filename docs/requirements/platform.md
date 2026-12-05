@@ -1282,7 +1282,9 @@ absent is left out of the snapshot.
 - **PLT-161a** Work between connections stops while SEL or RST is
   asserted on the free bus, for a selection, arbitration or bus reset.
   A line that stays asserted longer than 1 s, four times the 250 ms
-  selection time-out SCSI-2 recommends, is stuck (no terminator power,
+  selection time-out SCSI-2 recommends, with no release in between (the
+  GPIO block's edge latch shows a release between two looks, so selections
+  of absent targets one after the other do not count as one), is stuck (no terminator power,
   an unconnected bus, a jumper that ties the receiver low): the work
   goes on, and the firmware logs once per episode `SCSI: SEL held
   asserted for over 1 s; work between connections goes on` (RST
