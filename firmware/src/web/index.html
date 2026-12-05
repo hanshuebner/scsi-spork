@@ -85,8 +85,8 @@ body.offline main { opacity: .45; }
 main > section { display: none; } main > section.on { display: block; }
 .alert { border-left: 3px solid var(--warn); padding: 2px 0 2px 12px; margin: 0 0 16px; }
 .alert p { margin: 0 0 6px; } .alert p:last-child { margin-bottom: 0; }
-/* Page notice (WEB-62a): floats under the tabs, the content stays put. */
-#notice { position: fixed; top: 92px; left: 50%; transform: translateX(-50%); z-index: 20;
+/* Page notice (WEB-62a): floats at the top right under the tabs, the content stays put. */
+#notice { position: fixed; top: 92px; right: 16px; z-index: 20;
   width: max-content; max-width: min(720px, calc(100vw - 32px)); box-sizing: border-box; margin: 0;
   display: flex; gap: 12px; align-items: flex-start; padding: 12px 10px 12px 16px;
   background: var(--sheet); border: 1px solid var(--line); border-left: 4px solid var(--warn);
@@ -1191,7 +1191,7 @@ function heartbeat() {
 function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
   gen = null; logPos = 0; restarting = false; wifiScan = null; needRestart.clear();
-  $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span>${NOTICE_X}`;
+  noticeKind = ""; $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span>${NOTICE_X}`;
   showNotice();
   if (tab === "log") loadLog(true);
   if (cfgLoaded && !cardDirty()) loadConfig();
@@ -1241,10 +1241,11 @@ function cardChanged(before, s) {
   if (!before || was === is) return;
   if (!is) {
     if (tab === "card") {
-      note("SD card removed" + (cardDirty() ? "; your unsaved edits of the SD card tab are kept." : "."));
+      note("SD card removed" + (cardDirty() ? "; your unsaved edits of the SD card tab are kept." : "."), "nocard");
       picker = null; renderPicker(); renderCard();
     }
   } else {
+    if (noticeKind === "nocard") $("notice").hidden = true;
     if (cardDirty()) { cardReinserted = true; note("An SD card was inserted. Your unsaved edits of the SD card tab are kept; open the tab to compare them with the card's configuration."); }
     else if (cfgLoaded || tab === "card") loadConfig();
   }
@@ -1252,14 +1253,17 @@ function cardChanged(before, s) {
 }
 // The notice's close button (WEB-62a).
 const NOTICE_X = '<button id="noticeOk" class="x" title="Close" aria-label="Close">×</button>';
-// Shows the notice just under the tabs, or at the top once they scrolled away.
+// Shows the notice at the right just under the tabs, or at the top once they scrolled away.
 function showNotice() {
   const n = $("notice");
   n.style.top = Math.max(8, document.querySelector(".top").getBoundingClientRect().bottom + 8) + "px";
   n.hidden = false;
   $("noticeOk").onclick = () => { n.hidden = true; };
 }
-function note(t) {
+// `kind` names the state a notice reports, so its end can take the notice away.
+let noticeKind = "";
+function note(t, kind) {
+  noticeKind = kind || "";
   $("notice").innerHTML = `<span>${esc(t)}</span>${NOTICE_X}`;
   showNotice();
 }

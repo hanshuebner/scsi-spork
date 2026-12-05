@@ -326,10 +326,11 @@ Hence:
   without a page reload, and when the boot identifier (WEB-71) changed it
   says that the device restarted.
 - WEB-62a: A page notice (the device restarted, an action's outcome that
-  belongs to no view) floats over the content under the tabs, centered,
-  with space around its text and a shadow, so the content does not move
-  when it appears or goes. It stays until its close button (×, labelled
-  `Close`) is pressed; a new notice replaces it.
+  belongs to no view) floats over the content at the top right, under the
+  tabs, with space around its text and a shadow, so the content does not
+  move when it appears or goes. It stays until its close button (×,
+  labelled `Close`) is pressed or the state it reports ends (WEB-75); a
+  new notice replaces it.
 - WEB-63: At a width of 360 px the page needs no horizontal scrolling;
   tables become one block per row.
 - WEB-63a: The content is grouped by headings and horizontal lines; the
@@ -399,7 +400,8 @@ Hence:
     (the RAM disk) and the action that puts the RAM disk at an unused ID
     (WEB-150); the card's sub-tabs and the text view are left out, and
     the control row says "No SD card". When the card is removed while the
-    tab is shown, the page says "SD card removed"; the card form's
+    tab is shown, the page says "SD card removed", and the notice goes
+    when a card is inserted again; the card form's
     unsaved edits stay in the page. The Board tab (WEB-103) stays
     editable.
   - The image picker (WEB-161) is empty; the log tab shows the RAM log and
