@@ -17,9 +17,10 @@
 //!   the receive loops sample 4 cycles after the edge, inside the card's
 //!   output window (valid from 14 ns after the edge).
 //! - Default speed: the state machines run at the system clock divided by
-//!   `d` >= 3 and CLK takes 5 of their cycles. The receive loops sample at
-//!   least one cycle (20 ns) after the falling edge, past the card's output
-//!   delay.
+//!   `d` >= 3 and CLK takes 5 of their cycles. Their dividers start half a
+//!   cycle after CLK's rising edge (`firmware/src/sdio.rs`): at 400 kHz the
+//!   receive loops sample 250 to 350 ns after the falling edge, past the
+//!   card's output delay of at most 50 ns in identification mode.
 //!
 //! CMD and DAT bypass the input synchronizer so a sample is the level at
 //! that cycle.

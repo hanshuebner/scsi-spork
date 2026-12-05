@@ -17,7 +17,11 @@ pub struct SimCard {
     pub busy_polls: u32,
     /// CMD8 goes unanswered in this many rounds.
     pub cmd8_silent: u32,
+    /// CMD55 answers with another command's index this many times.
+    pub cmd55_wrong_index: u32,
     pub log: Vec<(u8, u32)>,
+    /// Waits: the number of commands before each and its milliseconds.
+    pub delays: Vec<(usize, u32)>,
     pub clock: u32,
     pub high_speed: bool,
     pub wide: bool,
@@ -47,7 +51,9 @@ impl SimCard {
             supports_high_speed: true,
             busy_polls: 3,
             cmd8_silent: 0,
+            cmd55_wrong_index: 0,
             log: Vec::new(),
+            delays: Vec::new(),
             clock: 0,
             high_speed: false,
             wide: false,
@@ -147,6 +153,10 @@ impl SimCard {
                 Self::r48(8, arg & 0xFFF, true)
             }
             (_, 55) => {
+                if self.cmd55_wrong_index > 0 {
+                    self.cmd55_wrong_index -= 1;
+                    return Some(Self::r48(56, self.status(), true));
+                }
                 self.app = true;
                 Self::r48(55, self.status() | 1 << 5, true)
             }
@@ -261,7 +271,9 @@ impl SdBus for &mut SimCard {
         hz
     }
 
-    async fn delay_ms(&mut self, _ms: u32) {}
+    async fn delay_ms(&mut self, ms: u32) {
+        self.delays.push((self.log.len(), ms));
+    }
 
     async fn command(
         &mut self,

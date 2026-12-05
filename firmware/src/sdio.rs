@@ -52,6 +52,9 @@ static mut COUNT_WORD: u32 = 0;
 static mut TX_HEAD: [u32; 2] = [0; 2];
 static mut TX_CRC: [u32; 2] = [0; 2];
 
+/// The PWM slice that drives CLK.
+const SLICE: usize = 5;
+
 const CMD_SM: usize = 0;
 const RX_SM: usize = 1;
 const TX_SM: usize = 2;
@@ -85,6 +88,8 @@ pub struct Sdio<'d> {
     _pins: [Pin<'d, PIO1>; 5],
     sys_hz: u32,
     divider: u32,
+    /// System clock cycles per CLK period.
+    period: u32,
     _dma: (Peri<'d, DMA_CH2>, Peri<'d, DMA_CH3>, Peri<'d, DMA_CH4>),
 }
 
@@ -279,6 +284,7 @@ impl<'d> Sdio<'d> {
             _pins: pins,
             sys_hz: embassy_rp::clocks::clk_sys_freq(),
             divider: 1,
+            period: 1,
             _dma: dma,
         };
         // The DMA goes first in the bus fabric, so the cores' accesses
@@ -294,7 +300,12 @@ impl<'d> Sdio<'d> {
         sdio
     }
 
-    /// The clock divider of all three state machines.
+    /// The clock divider of all three state machines, restarted half a
+    /// state machine cycle (and the few cycles of the poll below) after
+    /// CLK's rising edge: the state machines' cycles, and with them the
+    /// receive loops' samples, fall that long after CLK's edges (PLT-050).
+    /// At 400 kHz a bit is sampled 250 to 350 ns after the falling edge,
+    /// past the card's output delay of up to 50 ns in identification mode.
     fn apply_divider(&mut self) {
         let d = FixedU32::from_num(self.divider);
         self.cmd_cfg.clock_divider = d;
@@ -306,7 +317,16 @@ impl<'d> Sdio<'d> {
                 w.set_frac(0);
             });
         }
-        pio().ctrl().modify(|w| w.set_clkdiv_restart(0b111));
+        // The slice takes a new period at its next wrap.
+        let wrap = pac::pwm::regs::Intr(1 << SLICE);
+        pac::PWM.intr().write_value(wrap);
+        while pac::PWM.intr().read().0 & wrap.0 == 0 {}
+        let half = (self.divider / 2) as u16;
+        let ctr = pac::PWM.ch(SLICE).ctr();
+        cortex_m::interrupt::free(|_| {
+            while ctr.read().ctr().wrapping_sub(half) >= 16 {}
+            pio().ctrl().modify(|w| w.set_clkdiv_restart(0b111));
+        });
     }
 
     /// Puts the command state machine back at its start, CMD released.
@@ -453,6 +473,9 @@ impl<'d> Sdio<'d> {
             return Err(BusError::Timeout);
         }
         let bits = resp.bits();
+        // N_CC and N_RC: 8 clocks after the command or response before
+        // (PLT-051).
+        cortex_m::asm::delay(8 * self.period);
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         while pio().fstat().read().rxempty() & 1 << CMD_SM == 0 {
             pio().rxf(CMD_SM).read();
@@ -763,6 +786,7 @@ impl SdBus for Sdio<'_> {
             )
         };
         self.divider = d;
+        self.period = cycles * d;
         let mut cfg = pwm::Config::default();
         cfg.top = (cycles * d - 1) as u16;
         cfg.compare_a = (sd::CYCLES_HIGH * d) as u16;

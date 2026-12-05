@@ -434,7 +434,12 @@ async fn startup() -> &'static mut Running {
         "Stack: {} bytes never used during start-up",
         stack::unused()
     );
-    log_info!("{} targets ready", targets.ids.len());
+    // PLT-057a: the time from reset.
+    log_info!(
+        "{} targets ready at {} ms",
+        targets.ids.len(),
+        Instant::now().as_millis()
+    );
     textlog::flush();
     web::publish(&card, &targets);
     #[cfg(feature = "rp2350")]

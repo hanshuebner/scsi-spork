@@ -124,8 +124,11 @@ pub const HIGH_SPEED_HZ: u32 = 50_000_000;
 /// Sector size.
 pub const SECTOR: usize = 512;
 
-/// Rounds of the CMD8/ACMD41 sequence (PLT-051).
-const INIT_ROUNDS: u32 = 5;
+/// Attempts of the identification (PLT-051).
+const INIT_ROUNDS: u32 = 8;
+/// Clock before each attempt: at least 1 ms and 74 clocks at
+/// [`IDENT_HZ`] (power-up sequence, PLT-051).
+const POWER_UP_MS: u32 = 2;
 /// ACMD41 polls per round, 10 ms apart: one second.
 const ACMD41_POLLS: u32 = 100;
 const OCR_BUSY: u32 = 1 << 31;
@@ -370,14 +373,16 @@ async fn identify<B: SdBus>(bus: &mut B) -> Result<u32, Error> {
 
 async fn init<B: SdBus>(bus: &mut B, max_hz: u32) -> Result<CardInfo, Error> {
     bus.set_clock(IDENT_HZ, false);
-    bus.delay_ms(1).await;
     let mut result = Err(Error::InitTimeout);
     for _ in 0..INIT_ROUNDS {
+        // CLK runs freely with CMD released: the wait gives the card its
+        // power-up clocks.
+        bus.delay_ms(POWER_UP_MS).await;
         result = identify(bus).await;
-        if result.is_ok() {
+        // A card still busy after a second of ACMD41 stays unusable.
+        if !matches!(result, Err(e) if e != Error::InitTimeout) {
             break;
         }
-        bus.delay_ms(10).await;
     }
     let ocr = result?;
     let cid = Cid::parse(&long(bus, 2, 0).await?);
@@ -429,6 +434,7 @@ mod tests {
     extern crate std;
 
     use super::*;
+    use crate::cmd::RespError;
     use crate::sim::SimCard;
     use embassy_futures::block_on;
 
@@ -481,15 +487,63 @@ mod tests {
     }
 
     #[test]
-    fn plt_051_retries_cmd8_up_to_five_rounds() {
+    fn plt_051_retries_identification_up_to_eight_times() {
         let mut sim = SimCard::new(4096, true);
-        sim.cmd8_silent = 4;
+        sim.cmd8_silent = 7;
         assert!(init_sim(&mut sim, 25_000_000).is_ok());
         let mut sim = SimCard::new(4096, true);
-        sim.cmd8_silent = 5;
+        sim.cmd8_silent = 8;
         assert_eq!(
             init_sim(&mut sim, 25_000_000),
             Err(Error::Bus(BusError::Timeout))
+        );
+        assert_eq!(sim.log.iter().filter(|&&(i, _)| i == 0).count(), 8);
+    }
+
+    #[test]
+    fn plt_051_power_up_clocks_at_ident_rate_before_each_cmd0() {
+        let mut sim = SimCard::new(4096, true);
+        sim.cmd55_wrong_index = 3;
+        assert!(init_sim(&mut sim, 25_000_000).is_ok());
+        let cmd0: std::vec::Vec<usize> =
+            (0..sim.log.len()).filter(|&n| sim.log[n].0 == 0).collect();
+        assert_eq!(cmd0.len(), 4);
+        for n in cmd0 {
+            let waited: u32 = sim
+                .delays
+                .iter()
+                .filter(|&&(at, _)| at == n)
+                .map(|&(_, ms)| ms)
+                .sum();
+            assert!(waited >= 1, "1 ms of clock before CMD0 #{n}");
+            assert!(waited * IDENT_HZ / 1000 >= 74, "74 clocks");
+        }
+    }
+
+    #[test]
+    fn plt_051_a_wrong_cmd55_answer_ends_the_attempt_and_the_next_one_starts() {
+        let mut sim = SimCard::new(4096, true);
+        sim.cmd55_wrong_index = 1;
+        assert!(init_sim(&mut sim, 25_000_000).is_ok());
+        let order: std::vec::Vec<u8> = sim.log.iter().take(6).map(|&(i, _)| i).collect();
+        assert_eq!(order, [0, 8, 55, 0, 8, 55]);
+        let mut sim = SimCard::new(4096, true);
+        sim.cmd55_wrong_index = 8;
+        assert_eq!(
+            init_sim(&mut sim, 25_000_000),
+            Err(Error::Response(55, RespError::Index))
+        );
+    }
+
+    #[test]
+    fn plt_051_a_card_busy_for_a_second_is_not_tried_again() {
+        let mut sim = SimCard::new(4096, true);
+        sim.busy_polls = u32::MAX;
+        assert_eq!(init_sim(&mut sim, 25_000_000), Err(Error::InitTimeout));
+        assert_eq!(sim.log.iter().filter(|&&(i, _)| i == 0).count(), 1);
+        assert_eq!(
+            sim.log.iter().filter(|&&(i, _)| i == 41).count() as u32,
+            ACMD41_POLLS
         );
     }
 

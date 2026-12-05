@@ -353,10 +353,24 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     WiFi chip's) and the cores' accesses do not let the FIFO run dry. A
     written block that ran dry fails its CRC at the card; a read block
     that overran fails the CRC check of the firmware (PLT-059).
+  - On v2 boards the state machines sample CMD and DAT at a fixed point
+    of the CLK period: setting the clock restarts their clock dividers at
+    a fixed count of the PWM slice, so at 400 kHz a bit is sampled 250 to
+    350 ns after CLK's falling edge, past the card's output delay (up to
+    50 ns in identification mode, SD Physical Layer Specification, bus
+    timing of default speed).
 - **PLT-051** Card initialization:
   - Begin at 400 kHz or less.
-  - Retry the CMD8/ACMD41 sequence up to 5 times. Use HCS = 1, and on
-    Ultra request S18R (1.8 V).
+  - Try the identification (CMD0, CMD8, then ACMD41 with its CMD55
+    prefix) up to 8 times. Each attempt starts after at least 1 ms of
+    clock with CMD high, at least the 74 clocks of the power-up sequence
+    of the SD Physical Layer Specification, so a card whose supply rises
+    with the board's (powered from TERMPWR) gets them again before each
+    attempt. An attempt ends at the first missing or wrong answer.
+    ACMD41 is repeated 10 ms apart for 1 s; a card still busy after that
+    is not tried again. Use HCS = 1, and on Ultra request S18R (1.8 V).
+  - Every command starts at least 8 clocks after the end of the command
+    or response before it (N_CC, N_RC).
   - Read the CID and CSD, get the RCA, select the card, set 4-bit bus
     width and read the SD Status register.
   - Then switch to the full data clock.
@@ -444,6 +458,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - Otherwise it shall repeat blink code 5 and retry the mount until a card
     appears, feeding the watchdog. It then logs `SD card init succeeded
     after retry`.
+- **PLT-057a** Start-up order: the firmware brings up the card, loads its
+  settings and images and serves the targets before it starts the
+  network (WiFi or the USB network link), which comes up on its own while
+  the targets are served. It then logs `<n> targets ready at <t> ms`, `t`
+  counted from reset.
 - **PLT-058** Hot-plug:
   - While the bus is free, the firmware shall check card presence every
     second (OQ-WEB-9). On SDIO it reads the card status; a failure must
