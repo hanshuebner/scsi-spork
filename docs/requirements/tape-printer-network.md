@@ -968,6 +968,10 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   restarts without leaving was followed by refused joins (status 1) and
   pings answered seconds late, until the access point dropped the stale
   associations.
+- NET-13d: Right after a join the link may read down until the network
+  stack has polled the driver; for up to 3 s that is no loss of the
+  connection. Rationale: the board logged "connection lost, joining
+  again" within 3 ms of "joined" on many starts and associated twice.
 - NET-14 (LED, Pico W LED): one long blink (200 ms) at network init, one short
   blink (75 ms) when a join starts, three short blinks on connection;
   between them the LED is the status LED (PLT-081, PLT-082). On a

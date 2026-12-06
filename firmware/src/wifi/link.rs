@@ -504,6 +504,9 @@ async fn station(
     }
 }
 
+/// How long after a join the link may still read down (NET-13d).
+const LINK_UP_GRACE: Duration = Duration::from_secs(3);
+
 /// [`join_once`] joined the network.
 const JOINED: u8 = u8::MAX;
 
@@ -601,6 +604,11 @@ async fn while_joined(
     joined: Instant,
     warned: &mut bool,
 ) {
+    // The network stack learns of the join from the driver on its next
+    // poll: until then the link reads down, which is no loss (NET-13d).
+    if !stack.is_link_up() && joined.elapsed() < LINK_UP_GRACE {
+        let _ = with_timeout(LINK_UP_GRACE, stack.wait_link_up()).await;
+    }
     while stack.is_link_up() {
         let now = stack.config_v4().map(|c| c.address);
         if now != *last {
