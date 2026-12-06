@@ -26,7 +26,7 @@ use spork_led::Pattern;
 use super::HTTP_WORKERS;
 use super::radio::{Prepared, Settings};
 use crate::say;
-use crate::web::http::{Buffers, WIFI_RX_BUF, worker};
+use crate::web::http::{Buffers, WIFI_RX_BUF, WIFI_TX_BUF, worker};
 use crate::web::net::link_local;
 use crate::web::{CsCell, Identity, note};
 
@@ -320,7 +320,7 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     // workers wait while none is set, and take a new one at once.
     for _ in 0..HTTP_WORKERS {
         // SAFETY: a `Buffers` is byte arrays, valid as zeros.
-        let b = unsafe { region.take_zeroed::<Buffers<WIFI_RX_BUF>>() };
+        let b = unsafe { region.take_zeroed::<Buffers<WIFI_RX_BUF, WIFI_TX_BUF>>() };
         region.spawn(spawner, || async move {
             worker(stack, id, b, Some(b"")).await;
         });

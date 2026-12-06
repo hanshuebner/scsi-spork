@@ -87,10 +87,18 @@ pub const WORKERS: usize = 2;
 /// Receive window of a USB-link worker.
 pub const RX_BUF: usize = 1024;
 /// Receive window of a WiFi worker: the TCP window bounds an upload at
-/// window / round-trip time, so the WiFi link gets as much as the region
-/// allows with 1 KiB kept free, 11 KiB (WEB-170, OQ-WEB-21).
-pub const WIFI_RX_BUF: usize = 11 * 1024;
-const TX_BUF: usize = 1024;
+/// window / round-trip time (WEB-170, OQ-WEB-21).
+pub const WIFI_RX_BUF: usize = 9 * 1024;
+/// Send buffer of a USB-link worker.
+pub const TX_BUF: usize = 1024;
+/// Send buffer of a WiFi worker: what is sent and not yet acknowledged.
+/// With 1 KiB, less than one segment, every segment waited for the
+/// receiver's delayed acknowledgement: 22 KiB/s for a download on the
+/// Pico W. Two full segments in flight get an acknowledgement at once.
+/// Each worker has 12 KiB: 9 KiB receive, 3 KiB send measured 125 to
+/// 139 KB/s up, 36 to 39 KB/s down (11 + 1: 150 up, 22 down; 8 + 4:
+/// 115 to 123 up, 44 to 48 down; OQ-WEB-21).
+pub const WIFI_TX_BUF: usize = 3 * 1024;
 const HEADER_MAX: usize = 1024;
 /// Longest wait for the request header; browsers open connections ahead
 /// of time and may leave them idle, and each one holds a worker.
@@ -120,17 +128,17 @@ static WIFI_WAITERS: Waiters = Waiters::new(events::wait_limit(crate::wifi::HTTP
 
 /// Per-worker buffers: socket windows and the request header. All zero
 /// bytes is a valid value, so they can be made in place.
-pub struct Buffers<const RX: usize = RX_BUF> {
+pub struct Buffers<const RX: usize = RX_BUF, const TX: usize = TX_BUF> {
     rx: [u8; RX],
-    tx: [u8; TX_BUF],
+    tx: [u8; TX],
     header: [u8; HEADER_MAX],
 }
 
-impl<const RX: usize> Buffers<RX> {
+impl<const RX: usize, const TX: usize> Buffers<RX, TX> {
     pub const fn new() -> Self {
         Self {
             rx: [0; RX],
-            tx: [0; TX_BUF],
+            tx: [0; TX],
             header: [0; HEADER_MAX],
         }
     }
@@ -1374,10 +1382,10 @@ pub async fn http_task(stack: Stack<'static>, id: &'static Identity, b: &'static
 /// One worker on `stack`; `password` is `Some` on the WiFi link, whose
 /// requests need the board's web password (WEB-32), `None` on the USB
 /// link.
-pub async fn worker<const RX: usize>(
+pub async fn worker<const RX: usize, const TX: usize>(
     stack: Stack<'static>,
     id: &'static Identity,
-    b: &'static mut Buffers<RX>,
+    b: &'static mut Buffers<RX, TX>,
     password: Option<&'static [u8]>,
 ) -> ! {
     let Buffers { rx, tx, header } = b;

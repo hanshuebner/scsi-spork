@@ -538,6 +538,15 @@ Questions raised while implementing, with the source that resolved them.
   transmit queue shrinks from four frames to three (-1.5 KiB): the
   region keeps about 1.2 KiB free. The mDNS buffers (6.2 KiB) keep
   their size, since mDNS packets of other hosts reach 1.5 KiB.
+  Downloads and the page (2026-12-06, Pico W, ping 2 to 100 ms): a send
+  buffer of 1 KiB, less than one segment, holds one segment in flight,
+  and each waits for the receiver's delayed acknowledgement: 22 KB/s for
+  a 4 MiB download, 2.4 s for the 58 KB page. Each worker's 12 KiB split
+  9 KiB receive, 3 KiB send (two segments in flight, acknowledged at
+  once): 36 to 39 KB/s down, 125 to 139 KB/s up (150 with 11 + 1 on the
+  same link); 8 + 4: 44 to 48 down, 115 to 123 up. On a link with 2 to
+  5 ms round trips the 9 KiB window bounds an upload at about 9/11 of
+  the 691 KiB/s above.
 - OQ-BCF-1 (board-configuration BCF-7, PLT-151): a sector erase takes
   up to 400 ms by the flash datasheets (about 45 ms typical), and while
   XIP is off code from flash cannot run. A selection during the erase
