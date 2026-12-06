@@ -525,7 +525,13 @@ pub fn try_again(shared: &'static SharedCard) -> Result<bool, &'static str> {
     let mut handle = SdHandle(shared);
     let vol = embassy_futures::block_on(Volume::mount(&mut handle))
         .map_err(|_| "the SD card has no file system")?;
-    // SAFETY: between commands, as `plan`.
+    // SAFETY: between commands, as `plan`. On the RP2350 this runs on the
+    // PHY's chunk buffers as its stack, so the journal and the
+    // configuration it checks go into the transfer buffer behind them
+    // (32 KiB: a journal of JOURNAL_BYTES and a `spork.toml` of 16 KiB).
+    #[cfg(feature = "rp2040")]
     let region = unsafe { SharedBuffer::scratch() };
+    #[cfg(feature = "rp2350")]
+    let region = unsafe { SharedBuffer::transfer_scratch() };
     Ok(!complete_at_load(vol, handle, region))
 }

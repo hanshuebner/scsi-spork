@@ -327,7 +327,9 @@ fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed:
         return;
     };
     if crate::convert::journal_stuck() {
-        let _ = match crate::convert::try_again(shared) {
+        // On the idle region's stack, as from the web page (PLT-154).
+        let r = crate::boot::on_idle_stack(None, || crate::convert::try_again(shared));
+        let _ = match r {
             Ok(true) => out.write_str("conversion journal completed\r\n"),
             Ok(false) => out.write_str("the conversion journal still fails, see the log\r\n"),
             Err(e) => write!(out, "{e}\r\n"),

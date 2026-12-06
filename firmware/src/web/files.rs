@@ -160,8 +160,15 @@ pub fn card_changed() {
 /// Runs a request; `mb[..qlen]` holds its query. Each request runs in a function of its own (kept out of
 /// line), so the stack holds only the frame of the one that runs.
 pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
+    if matches!(api, Api::ConvertPlan | Api::ConvertRun) {
+        return serve_convert(shared, api, mb, qlen);
+    }
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return fail(mb, format_args!("no SD card"));
+    }
+    if api == Api::ConvertRetry {
+        forget_part();
+        return retry(shared, mb);
     }
     // Another file operation can rename or remove the `.part` file, or
     // change the file being downloaded.
@@ -182,7 +189,6 @@ pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) 
         return fail(mb, format_args!("the SD card has no file system"));
     };
     match api {
-        Api::ConvertPlan | Api::ConvertRun | Api::ConvertRetry => convert(shared, api, q, mb),
         Api::List => list(vol, dev, q, mb),
         Api::Download => download(vol, dev, q, mb),
         Api::Rom => rom(vol, dev, q, mb),
@@ -198,6 +204,41 @@ pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) 
                 _ => mkdir(vol, dev, q, mb),
             }
         }
+    }
+}
+
+/// Runs a conversion's plan or run (WEB-145, WEB-146) on the stack it is
+/// called on: both switch to the idle region as their stack themselves.
+/// Kept apart from [`serve`], so the main stack's deepest path does not
+/// run through the listing's or the journal completion's frames
+/// (PLT-154).
+#[inline(never)]
+pub fn serve_convert(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
+    if !matches!(&*shared.borrow(), CardState::Ready(_)) {
+        return fail(mb, format_args!("no SD card"));
+    }
+    forget_part();
+    let mut q = [0u8; 512];
+    let qn = qlen.min(q.len());
+    q[..qn].copy_from_slice(&mb[..qn]);
+    let mut dev = SdHandle(shared);
+    if block_on(Volume::mount(&mut dev)).is_err() {
+        return fail(mb, format_args!("the SD card has no file system"));
+    }
+    convert(shared, api, &q[..qn], mb)
+}
+
+/// Completes a conversion journal that stayed on the card (WEB-146);
+/// runs inside [`serve`], on the idle region's stack on the RP2350.
+#[inline(never)]
+fn retry(shared: &'static SharedCard, mb: &mut [u8]) -> Done {
+    match crate::convert::try_again(shared) {
+        Ok(true) => ok(mb, format_args!("{{\"completed\":true}}")),
+        Ok(false) => fail(
+            mb,
+            format_args!("the conversion journal still fails, see the log"),
+        ),
+        Err(e) => fail(mb, format_args!("{e}")),
     }
 }
 
@@ -222,16 +263,6 @@ fn busy() -> Option<&'static str> {
 /// pages, the run, and the completion of a journal that stayed.
 #[inline(never)]
 fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> Done {
-    if api == Api::ConvertRetry {
-        return match crate::convert::try_again(shared) {
-            Ok(true) => ok(mb, format_args!("{{\"completed\":true}}")),
-            Ok(false) => fail(
-                mb,
-                format_args!("the conversion journal still fails, see the log"),
-            ),
-            Err(e) => fail(mb, format_args!("{e}")),
-        };
-    }
     use spork_config::settings::CardMode;
     let target = match query::raw(q, b"to").next() {
         Some(b"native") => CardMode::Native,

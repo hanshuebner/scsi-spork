@@ -651,10 +651,11 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         Job::Api { api, qlen } => {
             use super::files::Api;
             let shared = card.shared();
-            // A conversion's plan switches to the idle region as its
-            // stack itself.
-            let done = if matches!(api, Api::ConvertPlan | Api::ConvertRun | Api::ConvertRetry) {
-                super::files::serve(shared, api, mb, qlen)
+            // A conversion's plan and run switch to the idle region as
+            // their stack themselves; the retry of a journal runs on it
+            // inside `files::serve` (PLT-154).
+            let done = if matches!(api, Api::ConvertPlan | Api::ConvertRun) {
+                super::files::serve_convert(shared, api, mb, qlen)
             } else {
                 on_idle_stack(Some("Web files"), || {
                     super::files::serve(shared, api, mb, qlen)

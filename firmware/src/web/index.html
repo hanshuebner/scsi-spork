@@ -87,7 +87,7 @@ main > section { display: none; } main > section.on { display: block; }
 .alert p { margin: 0 0 6px; } .alert p:last-child { margin-bottom: 0; }
 /* Page notice (WEB-62a): floats at the top right under the tabs, the content stays put. */
 #notice { position: fixed; top: 92px; right: 16px; z-index: 20;
-  width: max-content; max-width: min(720px, calc(100vw - 32px)); box-sizing: border-box; margin: 0;
+  width: max-content; max-width: min(560px, calc(100vw - 32px)); box-sizing: border-box; margin: 0;
   display: flex; gap: 12px; align-items: flex-start; padding: 12px 10px 12px 16px;
   background: var(--sheet); border: 1px solid var(--line); border-left: 4px solid var(--warn);
   border-radius: 6px; box-shadow: 0 6px 24px rgb(0 0 0 / .18); }
@@ -277,11 +277,12 @@ table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px
   nav.tabs { gap: 2px; }
   /* Narrow screens: one slim sticky control row; the sub-tabs scroll away. */
   #board-tab > .subtabs, #card-tab > .subtabs { position: static; }
-  #board-tab > .ctl, #card-tab > .ctl { flex-wrap: nowrap; gap: 6px; padding-top: 6px; }
+  #board-tab > .ctl, #card-tab > .ctl { flex-wrap: nowrap; gap: 4px; padding-top: 6px; }
   .ctl:has(+ .subtabs[hidden]) { padding-bottom: 6px; }
   .ctl .grow { display: none; }
   .ctl .state { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .ctl button { flex: none; font-size: 13px; padding: 3px 8px; }
+  .ctl button { flex: none; font-size: 13px; padding: 3px 6px; }
+  .ctl button.link { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 </style>
 </head>
