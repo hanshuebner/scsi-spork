@@ -7,8 +7,9 @@
 //! it gives the region to WiFi on a W module, core 1 runs the WiFi link
 //! (WEB-1, WEB-34).
 //!
-//! Core 1's stack is the 8 KiB of the scratch banks SCRATCH_A and
-//! SCRATCH_B (`memory/rp2040.x`), outside the main RAM. With the USB
+//! Core 1's stack is 12 KiB: on the RP2040 the scratch banks SCRATCH_A
+//! and SCRATCH_B and the 4 KiB of main RAM below them (`memory/rp2040.x`);
+//! starting the WiFi network stack takes 7.9 KiB of it. With the USB
 //! network link it is the last 16 KiB of the region instead (WEB-26): a
 //! poll of the network stack takes more than 5 KiB of stack, and the USB
 //! interrupt and its executor come on top of it.
@@ -36,7 +37,7 @@ bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
 });
 
-const CORE1_STACK_BYTES: usize = 8 * 1024;
+const CORE1_STACK_BYTES: usize = 12 * 1024;
 #[unsafe(link_section = ".core1_stack")]
 static mut CORE1_STACK: CoreStack<CORE1_STACK_BYTES> = CoreStack::new();
 const FILL: u8 = 0xA5;

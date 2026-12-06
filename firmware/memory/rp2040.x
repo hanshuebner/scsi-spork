@@ -5,9 +5,13 @@ MEMORY {
      * last 8 KiB (src/bcf) follow; the link fails when the image outgrows
      * the region. */
     FLASH : ORIGIN = 0x10000100, LENGTH = 1664K - 0x100
-    RAM   : ORIGIN = 0x20000000, LENGTH = 256K
-    /* The scratch banks SCRATCH_A and SCRATCH_B, contiguous. */
-    SCRATCH : ORIGIN = 0x20040000, LENGTH = 8K
+    RAM   : ORIGIN = 0x20000000, LENGTH = 252K
+    /* Core 1's stack: the top 4 KiB of the main RAM and the scratch banks
+     * SCRATCH_A and SCRATCH_B above it, contiguous. Its everyday frames
+     * stay in the scratch banks; starting the WiFi network stack reaches
+     * 7.9 KiB deep (embassy_net::new returns its state by value), and the
+     * USB interrupt executor runs on the same stack. */
+    SCRATCH : ORIGIN = 0x2003F000, LENGTH = 12K
 }
 
 
