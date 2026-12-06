@@ -74,7 +74,7 @@ pub fn prepare(
 ) {
     let pwr = Output::new(parts.pwr, Level::Low);
     let cs = Output::new(parts.cs, Level::High);
-    let spi = PioSpi::new(
+    let spi = Spi::new(PioSpi::new(
         common,
         parts.sm,
         DEFAULT_CLOCK_DIVIDER,
@@ -83,7 +83,7 @@ pub fn prepare(
         parts.dio,
         parts.clk,
         parts.dma,
-    );
+    ));
     PREPARED.with(|p| {
         *p = Some(Prepared {
             pwr,

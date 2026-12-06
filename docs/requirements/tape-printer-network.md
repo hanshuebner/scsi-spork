@@ -979,6 +979,15 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   stack has polled the driver; for up to 3 s that is no loss of the
   connection. Rationale: the board logged "connection lost, joining
   again" within 3 ms of "joined" on many starts and associated twice.
+- NET-13e: A transfer of up to 256 bytes on the bus to the WiFi chip
+  (a register, the status, a short received frame such as a TCP
+  acknowledgement) runs to its end without letting other work of core 1
+  in between; longer frames let it in while the bus moves them.
+  Rationale: on the rig, the network stack and the HTTP workers took
+  their turns at each of the several waits per received
+  acknowledgement, so it reached the stack 1.4 ms after the chip's
+  interrupt on average; with the short transfers kept together, a
+  download's 8 KiB pieces left in 11.6 instead of 12.8 ms.
 - NET-14 (LED, Pico W LED): one long blink (200 ms) at network init, one short
   blink (75 ms) when a join starts, three short blinks on connection;
   between them the LED is the status LED (PLT-081, PLT-082). On a

@@ -54,7 +54,7 @@ static mut SAVED: MaybeUninit<Saved> = MaybeUninit::uninit();
 fn saved() -> &'static mut Saved {
     // SAFETY: core 0's main loop is the one user, and every bit pattern is
     // a valid `Saved`; `valid` tells a written record from leftover RAM.
-    unsafe { (*(&raw mut SAVED)).assume_init_mut() }
+    unsafe { &mut *(&raw mut SAVED).cast::<Saved>() }
 }
 
 /// The agreements an initiator still holds with `id`, from before a

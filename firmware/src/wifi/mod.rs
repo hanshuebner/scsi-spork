@@ -140,6 +140,7 @@ pub use radio::{Parts, prepare, spawn};
 mod radio {
     use core::net::Ipv4Addr;
 
+    use cyw43::SpiBusCyw43;
     use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
     use embassy_executor::Spawner;
     use embassy_rp::Peri;
@@ -156,7 +157,49 @@ mod radio {
     use crate::textlog::log_info;
     use crate::web::{CsCell, Identity};
 
-    pub type Spi = PioSpi<'static, PIO0, 3>;
+    /// The gSPI bus to the chip. A transfer of up to [`SHORT_WORDS`]
+    /// words (registers, status, a received acknowledgement) waits for
+    /// its DMA in place instead of yielding: the bus takes microseconds
+    /// for it, while a yield lets the network stack and the HTTP workers
+    /// run polls of up to a millisecond first, several times per frame
+    /// (NET-13e). Longer frames are awaited.
+    pub struct Spi(PioSpi<'static, PIO0, 3>);
+
+    /// Words of the longest transfer [`Spi`] waits for in place: 256
+    /// bytes, about 45 µs on the bus.
+    const SHORT_WORDS: usize = 64;
+
+    impl Spi {
+        pub fn new(spi: PioSpi<'static, PIO0, 3>) -> Self {
+            Self(spi)
+        }
+    }
+
+    // The trait's methods drive chip select; `PioSpi`'s inherent
+    // `cmd_read` of the same name does not.
+    impl SpiBusCyw43 for Spi {
+        async fn cmd_write(&mut self, write: &[u32]) -> u32 {
+            let bus = &mut self.0;
+            if write.len() <= SHORT_WORDS {
+                embassy_futures::block_on(SpiBusCyw43::cmd_write(bus, write))
+            } else {
+                SpiBusCyw43::cmd_write(bus, write).await
+            }
+        }
+
+        async fn cmd_read(&mut self, write: u32, read: &mut [u32]) -> u32 {
+            let bus = &mut self.0;
+            if read.len() <= SHORT_WORDS {
+                embassy_futures::block_on(SpiBusCyw43::cmd_read(bus, write, read))
+            } else {
+                SpiBusCyw43::cmd_read(bus, write, read).await
+            }
+        }
+
+        async fn wait_for_event(&mut self) {
+            SpiBusCyw43::wait_for_event(&mut self.0).await
+        }
+    }
 
     /// PIO 0 state machine 3 with IRQ flag 0, the module's WiFi pins and
     /// DMA channel 5 (PLT-152, WEB-38).
@@ -230,7 +273,7 @@ mod radio {
         });
         let pwr = Output::new(parts.pwr, Level::Low);
         let cs = Output::new(parts.cs, Level::High);
-        let spi = PioSpi::new(
+        let spi = Spi::new(PioSpi::new(
             common,
             parts.sm,
             DEFAULT_CLOCK_DIVIDER,
@@ -239,7 +282,7 @@ mod radio {
             parts.dio,
             parts.clk,
             parts.dma,
-        );
+        ));
         let region = Region::new(buffer);
         super::HOSTNAME.with(|h| h.clone_from(&settings.hostname));
         super::READY.store(true, core::sync::atomic::Ordering::Relaxed);

@@ -108,7 +108,9 @@ pub fn leave_before_restart() {
     LEFT.store(false, Ordering::Relaxed);
     LEAVE.signal(());
     let until = Instant::now() + Duration::from_millis(300);
-    while !LEFT.load(Ordering::Relaxed) && Instant::now() < until {}
+    while !LEFT.load(Ordering::Relaxed) && Instant::now() < until {
+        core::hint::spin_loop();
+    }
 }
 /// The next network to join, in the WiFi region; `None` while WiFi has
 /// not started.

@@ -1681,9 +1681,13 @@ mod early {
             w.set_set_base(pins::OREQ_IREQ);
             w.set_set_count(1);
         });
-        // SET PINS, 1 and SET PINDIRS, 1: REQ released and driven.
-        sm.instr().write(|w| w.set_instr(0b11100_000_000_00001));
-        sm.instr().write(|w| w.set_instr(0b11100_000_100_00001));
+        // SET PINS, 1 and SET PINDIRS, 1: REQ released and driven. The
+        // digits group as the instruction's fields.
+        #[allow(clippy::unusual_byte_groupings)]
+        {
+            sm.instr().write(|w| w.set_instr(0b11100_000_000_00001));
+            sm.instr().write(|w| w.set_instr(0b11100_000_100_00001));
+        }
         sm.pinctrl().write_value(pincfg);
         sm.execctrl().write_value(execcfg);
         if enabled {
