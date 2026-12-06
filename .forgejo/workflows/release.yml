@@ -1,0 +1,103 @@
+# A release for every pushed tag v<version> (PLT-001a): both firmware
+# builds, their UF2 files and SHA-256 sums on the repository's release
+# page, with the commits since the previous release as notes.
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+jobs:
+  release:
+    runs-on: [self-hosted, netzhansa, amd64]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Rust
+        run: |
+          set -eu
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          fi
+          . "$HOME/.cargo/env" 2>/dev/null || true
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          rustup toolchain install stable --profile minimal
+          rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf
+
+      # The tag names the workspace version; the firmware then calls itself
+      # by that version in its first log line and on the web page.
+      - name: Version
+        run: |
+          set -eu
+          tag="${GITHUB_REF_NAME}"
+          git fetch --force origin "+refs/tags/*:refs/tags/*"
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "spork-firmware"))')
+          if [ "$tag" != "v$version" ]; then
+            echo "tag $tag does not match the workspace version $version"
+            exit 1
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Firmware
+        run: |
+          set -eu
+          cargo fw-rp2040 --locked
+          cargo fw-rp2350 --locked
+          for elf in target/thumbv6m-none-eabi/release/spork target/thumbv8m.main-none-eabihf/release/spork; do
+            if grep -aqE 'dev-[0-9a-f]{10}' "$elf"; then
+              echo "$elf calls itself a development build, not $VERSION"
+              exit 1
+            fi
+          done
+          mkdir -p dist
+          name="scsi-spork-$VERSION"
+          python3 tools/elf2uf2.py rp2040 target/thumbv6m-none-eabi/release/spork "dist/$name-rp2040.uf2"
+          python3 tools/elf2uf2.py rp2350 target/thumbv8m.main-none-eabihf/release/spork "dist/$name-rp2350.uf2"
+          cp target/thumbv6m-none-eabi/release/spork "dist/$name-rp2040.elf"
+          cp target/thumbv8m.main-none-eabihf/release/spork "dist/$name-rp2350.elf"
+          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Notes
+        run: |
+          set -eu
+          prev=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
+          {
+            echo "Firmware $VERSION, built from $(git rev-parse --short=10 HEAD)."
+            echo
+            echo "Flashing: hold BOOTSEL while plugging the Pico in, then copy the UF2"
+            echo "for its chip onto the RPI-RP2 (Pico, Pico W) or RP2350 (Pico 2, Pico 2 W)"
+            echo "drive. The ELF files are for a debug probe."
+            echo
+            if [ -n "$prev" ]; then
+              echo "Changes since $prev:"
+              echo
+              git log --no-merges --format='- %s' "$prev..HEAD"
+            else
+              echo "First release."
+            fi
+          } > dist/notes.md
+          cat dist/notes.md
+
+      - name: Publish
+        env:
+          TOKEN: ${{ forgejo.token }}
+          API: ${{ forgejo.server_url }}/api/v1/repos/${{ forgejo.repository }}
+        run: |
+          set -eu
+          body=$(python3 -c 'import json,sys; print(json.dumps({"tag_name": sys.argv[1], "name": "scsi-spork " + sys.argv[2], "body": open("dist/notes.md").read(), "prerelease": sys.argv[2].startswith("0.")}))' "$TAG" "$VERSION")
+          old=$(curl -sf -H "Authorization: token $TOKEN" "$API/releases/tags/$TAG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' || true)
+          if [ -n "$old" ]; then
+            curl -sf -X DELETE -H "Authorization: token $TOKEN" "$API/releases/$old"
+          fi
+          id=$(curl -sf -X POST -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
+            -d "$body" "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          for f in dist/*.uf2 dist/*.elf dist/SHA256SUMS; do
+            curl -sf -X POST -H "Authorization: token $TOKEN" \
+              -F "attachment=@$f" "$API/releases/$id/assets?name=$(basename "$f")" > /dev/null
+            echo "attached $(basename "$f")"
+          done

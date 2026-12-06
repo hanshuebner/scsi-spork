@@ -1,14 +1,121 @@
 # scsi-spork
 
-Rust firmware for RP2040 and RP2350 SCSI boards: SCSI target emulation (disk,
-CD-ROM, tape, changer, network, printer and more), SCSI initiator, mixed
-initiator/target operation, diagnostics, and SCSI bus tracing.
-
-- Specification: [docs/requirements](docs/requirements/README.md)
-- Hardware notes: [docs/hardware](docs/hardware/)
-- Reference manuals: [manuals](manuals/)
+Rust firmware for RP2040 and RP2350 SCSI boards. It emulates SCSI hard
+disks, tape drives and CD-ROM drives from image files on an SD card, and
+you manage it from a web browser over WiFi or USB. The first supported
+board is the BlueSCSI v2 Desktop 50-pin board with a Pico, Pico W, Pico 2
+or Pico 2 W; existing BlueSCSI SD cards work as they are.
 
 Firmware: MIT license. Hardware designs: CERN-OHL-S v2.
+
+![Status view](docs/images/web-status.png)
+
+## Features
+
+### Devices
+
+- **Hard disks** from image files (`.hda`, `.img`, `.vhd` and the other
+  usual names), with the image-name conventions of BlueSCSI cards: the SCSI
+  ID, LUN and block size come from the file name, so a card made for
+  BlueSCSI works unchanged. Removable disks, floppies and MO drives are
+  served as disks.
+- **Tape drives** from SIMH TAP and TPC tape images, raw single files or
+  folders of tape files, with blank tapes that grow as the host writes.
+  Filemarks, spacing in both directions, LOCATE and READ POSITION, ERASE,
+  block limits, buffered mode and density in MODE SELECT. A Tandberg TDC
+  3820 personality includes its COPY command. Tested with Linux `st` and
+  `mt` on the rig.
+- **CD-ROM drives** from `.iso`, `.bin`/`.cue` pairs and multi-track cue
+  sheets with audio tracks, READ CD, TOC formats with the Apple variants,
+  tray and eject, and image lists that change the disc on eject.
+- **SASI controller personalities** (Xebec S1410/S1420, OMTI 5000, DTC 510,
+  SA1400, WD1002-SHD, ACB-4000) with their own command sets and sense
+  layouts.
+- **RAM disk**, **SD card passthrough** (the whole card as one disk) and a
+  **ROM drive** in the board's flash.
+- **Synchronous transfers** at up to 10 MB/s (Fast-10), checked on every
+  push with data-integrity runs on the test rig. The transfer settings
+  negotiated with each host survive a restart and a firmware update of the
+  board, so a host that negotiates only once at boot keeps working.
+
+### Board
+
+- **Board configuration in flash**: WiFi network, web password, RAM disk
+  and passthrough stay with the board, independent of the card, and can be
+  exported and imported as a file.
+- **USB serial console** with the log and status commands.
+- One firmware image per chip family detects the board and the module
+  (Pico or Pico W, Pico 2 or Pico 2 W).
+
+### Web interface
+
+A single page served by the board, for desktop and phone browsers:
+
+- **Status**: the devices on the bus, what each host negotiated, the last
+  command and transfer counters per device, the SD card, the network.
+- **SD card**: an editor for every SCSI ID and the system settings, with
+  presets and the effective value of every key; edits change
+  `spork.toml` in place and keep its comments and layout. A text view
+  edits the file directly.
+- **Files**: browse, upload (resumable), download, rename and delete files
+  on the card, create blank images, and assign an image to an ID.
+- **Board**: settings stored in the board's flash (WiFi network, web
+  password, passthrough, RAM disk), with import, export and reset.
+- **Log**: the board's log in RAM and `log.txt` on the card.
+- Changes made on the card or the bus show up in the page within a
+  second.
+
+Over WiFi (Pico W, Pico 2 W) the board joins your network, needs a
+password for the web interface, and is found as `spork.local`. Measured
+with a Pico W: downloads at 520–560 KB/s, uploads at 715–750 KB/s. On
+RP2350 boards the USB port is also a network link to the computer (the
+board is `10.83.0.1`), next to a USB serial console.
+
+| | |
+|---|---|
+| ![SD card editor](docs/images/web-card.png) | ![Files on the card](docs/images/web-files.png) |
+| ![WiFi settings](docs/images/web-wifi.png) | ![Log](docs/images/web-log.png) |
+
+<img src="docs/images/web-phone.png" alt="Status view on a phone" width="300">
+
+### Compared with BlueSCSI
+
+What scsi-spork adds on top of what a BlueSCSI card already does:
+
+- **Web interface** to see the bus, edit the configuration and manage the
+  images on the card without taking the card out of the machine.
+- **`spork.toml`**, a structured configuration file with a table per
+  device. `bluescsi.ini` is still read; the web page shows it
+  converted and writes a `spork.toml` on request. The firmware never
+  changes `bluescsi.ini` itself.
+- **Named host quirks.** Every departure from the SCSI standards is a
+  named quirk that is off unless a system preset or the configuration
+  turns it on, and the log lists the quirks in effect for each ID.
+- **SASI controller personalities** for hosts from before SCSI, each
+  with the command set and sense layout of the controller it stands in
+  for.
+- **Tested on hardware on every push**: a rig with a real SCSI host
+  adapter runs the disk, data-integrity and WiFi suites against each
+  commit, and about a thousand host tests and a web simulator cover the
+  protocol code and the page.
+- **MIT-licensed firmware in Rust**, written clean-room from the SCSI
+  standards and device manuals.
+
+## Installing
+
+Download the UF2 file for your chip from the
+[releases page](https://code.netzhansa.com/hanshuebner/scsi-spork/releases):
+`-rp2040` for a Pico or Pico W, `-rp2350` for a Pico 2 or Pico 2 W. Hold
+BOOTSEL while plugging the Pico into USB and copy the file onto the drive
+that appears.
+
+## Documentation
+
+- Configuration: [docs/configuration.md](docs/configuration.md)
+- Specification: [docs/requirements](docs/requirements/README.md)
+- Roadmap: [docs/roadmap.md](docs/roadmap.md)
+- Hardware notes: [docs/hardware](docs/hardware/)
+- Reference manuals: [manuals](manuals/)
 
 ## Building
 
@@ -20,4 +127,16 @@ cargo fw-rp2350    # firmware for RP2350 (Pico 2, Pico 2 W)
 
 Needs the `thumbv6m-none-eabi` and `thumbv8m.main-none-eabihf` targets
 (`rustup target add …`). `cargo run` with a firmware target flashes and runs
-through `probe-rs`. See [docs/architecture.md](docs/architecture.md).
+through `probe-rs`. `python3 tools/elf2uf2.py CHIP ELF UF2` makes a UF2
+file. See [docs/architecture.md](docs/architecture.md).
+
+The screenshots come from the web simulator:
+`node crates/spork-websim/browser/screenshots.cjs` (after
+`cargo build -p spork-websim` and
+`npm ci --prefix crates/spork-websim/browser`).
+
+## Releases
+
+Pushing a tag `v<version>` that matches the workspace version builds both
+firmware images and publishes them with their UF2 files on the releases
+page (`.forgejo/workflows/release.yml`).
