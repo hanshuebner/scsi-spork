@@ -1335,6 +1335,13 @@ These are planned after the configuration UI and are not part of it:
   each 8 KiB piece spent 13.7 ms on core 0, most of it mounting and
   looking up; with the file kept open 7.9 ms, and a download of a tape
   image went from 265 to 360 KB/s over WiFi.
+- WEB-171b: A job that only reads (a listing, a download piece, the
+  upload state, the image picker's state, the board form and its check)
+  leaves the status snapshot as it is; every other job reads the card's
+  part of the snapshot again and publishes it. Rationale: on the rig, the
+  card's part took about 19 ms of core 0 after each 8 KiB download
+  piece, and the next piece waited for it; without it a download of a
+  tape image went from 350 to over 500 KB/s over WiFi.
 - WEB-172 (later): Firmware update over the web interface.
 - WEB-173 (later): Trace control and download (TRC-), initiator job
   control (INI-).

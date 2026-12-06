@@ -591,6 +591,20 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         serve_upload(card, targets, job);
         return false;
     }
+    // WEB-171b: a job that only reads leaves the card's part of the
+    // snapshot as it is.
+    let reads_only = {
+        use super::files::Api;
+        matches!(
+            job,
+            Job::Api {
+                api: Api::List | Api::Download | Api::UploadState,
+                ..
+            } | Job::ImagesState
+                | Job::Board
+                | Job::BoardCheck { .. }
+        )
+    };
     // SAFETY: core 0 holds the mailbox from receiving the job until DONE.
     let mb = unsafe { super::mailbox() };
     let done = match job {
@@ -701,6 +715,9 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         }
     };
     DONE.signal(done);
+    if reads_only {
+        return false;
+    }
     // A changed configuration file shows in the snapshot.
     local().card_events = None;
     publish(card, targets);
