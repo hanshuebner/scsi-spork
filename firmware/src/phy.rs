@@ -537,6 +537,74 @@ impl<'d> V2TargetPhy<'d> {
     /// selection aborted before BSY, which gets no answer.
     /// [`BusError::Reset`] asks for the bus reset procedure: RST was
     /// asserted, or SEL stayed asserted.
+    /// Arms the early answer for the next step (PLT-161b): a selection of
+    /// one of `ids` gets BSY from the interrupt after `delay_us`.
+    pub fn arm_early(&mut self, ids: u8, delay_us: u32, late: bool) {
+        early::enable(false);
+        early::HIT.store(0, core::sync::atomic::Ordering::Relaxed);
+        // SAFETY: the interrupt is disabled.
+        unsafe {
+            early::ARMED = early::Armed {
+                ids,
+                delay_cycles: delay_us * self.cycles_100ns * 10,
+                cycles_100ns: self.cycles_100ns,
+                late,
+                parity: self.check_parity,
+            };
+        }
+        start(&mut self.sel, &self.sel_cfg);
+        early::enable(true);
+        {
+            use embassy_rp::interrupt::InterruptExt as _;
+            // SAFETY: the handler touches only the PIO, SIO and its own
+            // statics; it runs on core 0, where the main loop runs.
+            unsafe { embassy_rp::interrupt::PIO0_IRQ_1.enable() };
+        }
+    }
+
+    /// Ends the early answer; the selection data and ATN when the
+    /// interrupt asserted BSY.
+    pub fn disarm_early(&mut self) -> Option<(u8, bool)> {
+        early::enable(false);
+        self.sel.set_enable(false);
+        // The interrupt is off: no store can come between these two.
+        let hit = early::HIT.load(core::sync::atomic::Ordering::Relaxed);
+        early::HIT.store(0, core::sync::atomic::Ordering::Relaxed);
+        (hit & 1 << 31 != 0).then_some((hit as u8, hit & 1 << 16 != 0))
+    }
+
+    /// The rest of `respond` after the interrupt asserted BSY: SEL
+    /// released (TGT-14).
+    pub async fn respond_after_early(&mut self, xebec: bool) -> Result<(), BusError> {
+        let filter = self.cycles_100ns * 5;
+        let cd = &self.cd;
+        let hold = if xebec {
+            Duration::from_millis(u64::from(scsi_target::XEBEC_SEL_HOLD_MS))
+        } else {
+            SEL_RELEASE_TIMEOUT
+        };
+        match select3(
+            until(|| cd.is_high()),
+            rst_asserted(&mut self.rst, false, filter),
+            Timer::after(hold),
+        )
+        .await
+        {
+            Either3::First(()) => {}
+            Either3::Second(()) => return self.fail(BusError::Reset),
+            Either3::Third(()) if xebec => {}
+            Either3::Third(()) => {
+                warn!("SEL held {} ms after BSY", SEL_RELEASE_TIMEOUT.as_millis());
+                return self.fail(BusError::Reset);
+            }
+        }
+        self.cd.set_high();
+        self.cd.set_as_output();
+        self.phase = None;
+        self.phase_end = Instant::now();
+        Ok(())
+    }
+
     pub async fn respond(
         &mut self,
         delay_us: u32,
@@ -1529,6 +1597,135 @@ async fn until(mut done: impl FnMut() -> bool) {
 }
 
 /// RST reads asserted again after the glitch filter time (TGT-31).
+/// A selection answered while the main loop runs a step (PLT-161b): while
+/// a step runs, the selection state machine and PIO0 interrupt line 1
+/// stay armed; the interrupt checks the selection as `respond` does and
+/// asserts BSY at once, so a step that waits on the card (an SD card may
+/// stay busy 250 ms, 500 ms for SDXC) cannot let the host's selection
+/// time out. The main loop takes the connection on after the step.
+mod early {
+    use core::sync::atomic::{AtomicU32, Ordering};
+
+    use cortex_m::asm;
+    use embassy_rp::interrupt;
+    use embassy_rp::pac;
+
+    use super::pins;
+
+    /// What the interrupt needs, written while the interrupt is off.
+    #[derive(Clone, Copy)]
+    pub(super) struct Armed {
+        pub ids: u8,
+        pub delay_cycles: u32,
+        pub cycles_100ns: u32,
+        pub late: bool,
+        pub parity: bool,
+    }
+
+    pub(super) static mut ARMED: Armed = Armed {
+        ids: 0,
+        delay_cycles: 0,
+        cycles_100ns: 1,
+        late: false,
+        parity: false,
+    };
+    /// Bit 31: answered; bit 16: ATN; bits 0-7: the selection data.
+    pub(super) static HIT: AtomicU32 = AtomicU32::new(0);
+    /// Selections answered by the interrupt since start-up, for the debug
+    /// probe; only the interrupt writes it.
+    #[unsafe(no_mangle)]
+    pub static SPORK_EARLY_ANSWERS: AtomicU32 = AtomicU32::new(0);
+
+    pub(super) const SEL_SM: usize = 2;
+    const INTE_RXNEMPTY: u32 = 1 << SEL_SM;
+
+    pub(super) fn enable(on: bool) {
+        let inte = pac::PIO0.irqs(1).inte();
+        inte.modify(|w| {
+            if on {
+                w.0 |= INTE_RXNEMPTY
+            } else {
+                w.0 &= !INTE_RXNEMPTY
+            }
+        });
+    }
+
+    fn input() -> u32 {
+        pac::SIO.gpio_in(0).read()
+    }
+
+    /// The first part of `respond`: REQ, MSG and I/O driven released,
+    /// then BSY asserted.
+    fn assert_bsy() {
+        let sm = pac::PIO0.sm(0);
+        let ctrl = pac::PIO0.ctrl();
+        let enabled = ctrl.read().0 & 1 != 0;
+        ctrl.modify(|w| w.0 &= !1);
+        let pincfg = sm.pinctrl().read();
+        let execcfg = sm.execctrl().read();
+        sm.execctrl().modify(|w| w.set_out_sticky(false));
+        sm.pinctrl().write(|w| {
+            w.set_set_base(pins::OREQ_IREQ);
+            w.set_set_count(1);
+        });
+        // SET PINS, 1 and SET PINDIRS, 1: REQ released and driven.
+        sm.instr().write(|w| w.set_instr(0b11100_000_000_00001));
+        sm.instr().write(|w| w.set_instr(0b11100_000_100_00001));
+        sm.pinctrl().write_value(pincfg);
+        sm.execctrl().write_value(execcfg);
+        if enabled {
+            ctrl.modify(|w| w.0 |= 1);
+        }
+        let lines = 1u32 << pins::OMSG_IBSY | 1u32 << pins::OIO_IIO;
+        pac::SIO.gpio_out(0).value_set().write_value(lines);
+        pac::SIO.gpio_oe(0).value_set().write_value(lines);
+        pac::SIO
+            .gpio_out(0)
+            .value_clr()
+            .write_value(1u32 << pins::OBSY);
+    }
+
+    #[interrupt]
+    fn PIO0_IRQ_1() {
+        let pio = pac::PIO0;
+        // SAFETY: written only while this interrupt is disabled.
+        let a = unsafe { ARMED };
+        while pio.fstat().read().rxempty() & (1 << SEL_SM) == 0 {
+            let word = pio.rxf(SEL_SM).read();
+            let data = scsi_core::bus::byte_of(word as u16);
+            let ours = data & a.ids;
+            // Only what `Selection::decode` takes as one of these IDs;
+            // anything else waits for the main loop.
+            if ours.count_ones() != 1 || data.count_ones() > 2 {
+                continue;
+            }
+            let target = ours.trailing_zeros() as u8;
+            if a.delay_cycles > 0 {
+                asm::delay(a.delay_cycles);
+            }
+            let now = input();
+            let sel = now & (1 << pins::OCD_ISEL) == 0;
+            if !a.late && !scsi_target::selection_valid(sel, (now & 0x1FF) as u16, target, a.parity)
+            {
+                continue;
+            }
+            assert_bsy();
+            asm::delay(a.cycles_100ns);
+            let atn = input() & (1 << pins::IATN_IMSG) == 0;
+            HIT.store(
+                1 << 31 | u32::from(atn) << 16 | u32::from(data),
+                Ordering::Relaxed,
+            );
+            SPORK_EARLY_ANSWERS.store(
+                SPORK_EARLY_ANSWERS.load(Ordering::Relaxed).wrapping_add(1),
+                Ordering::Relaxed,
+            );
+            enable(false);
+            return;
+        }
+    }
+}
+
 /// SEL and RST as the free bus shows them: GPIO 18 and GPIO 21.
 const SEL_GPIO: usize = 18;
 const RST_GPIO: usize = 21;

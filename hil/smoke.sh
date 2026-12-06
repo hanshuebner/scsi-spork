@@ -327,7 +327,8 @@ check "throughput" throughput
 selection_gap() {
     # Core 0's longest stretch away from waiting for a selection since
     # the first connection (firmware/src/latency.rs) must stay under
-    # 100 ms, well inside the host's 250 ms selection timeout. Needs the
+    # 100 ms, well inside the host's 250 ms selection timeout; a step
+    # with the early answer armed counts as waiting (PLT-161b). Needs the
     # free probe.
     local gap steps g
     gap=$(nm "$elf" | awk '/ SPORK_SELECTION_GAP$/ {print $1}')
@@ -340,6 +341,9 @@ selection_gap() {
     done
     echo "longest run of each step in us (latency.rs Step 0 to 10):$line"
     local us=$((16#${g[0]:-ffffffff})) step=$((16#${g[1]:-0})) long=$((16#${g[2]:-0}))
+    local early
+    early=$(nm "$elf" | awk '/ SPORK_EARLY_ANSWERS$/ {print $1}')
+    [ -z "$early" ] || echo "selections answered during a step (PLT-161b): $((16#$("$PROBE_RS" read --chip "$CHIP" b32 "0x$early" 1 2>/dev/null | cut -d: -f2 | tr -d ' ')))"
     echo "longest ${us} us away from selection (slowest step $step), $long stretches over 100 ms"
     [ "$us" -lt 100000 ] && [ "$long" = 0 ]
 }

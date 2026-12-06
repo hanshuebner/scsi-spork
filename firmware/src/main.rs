@@ -502,7 +502,15 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             away.done(Step::BusReset, t);
         }
         // One piece of work between commands, then a look at the bus: a
-        // selection waits at most for one step (PLT-161).
+        // selection waits at most for one step (PLT-161), and while the
+        // step runs the interrupt answers it with BSY (PLT-161b).
+        let bus = targets.bus;
+        phy.set_parity_check(bus.parity);
+        let delay = selection_delay_us(bus.selection_delay, last_mode, bus.scsi1_delay, bus.xebec);
+        phy.arm_early(targets.id_mask(), delay, bus.late_selection || bus.xebec);
+        // Armed, a selection gets its answer at once: the time counts as
+        // waiting for one (PLT-161b).
+        away.waiting();
         let stepped = 'work: {
             // DSK-84: an eject button press, acted on while the bus is
             // free.
@@ -633,6 +641,8 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             }
             false
         };
+        let early = phy.disarm_early();
+        away.back();
         // After a step the wait returns at once unless SEL or RST is
         // asserted, which it then serves.
         let wake = if stepped && !phy.bus_wanted() {
@@ -645,19 +655,23 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 .min(buttons.deadline(targets.buttons_on))
                 .min(led_at)
         };
-        let web_request = select3(web::wait(), bcf::cmd::wait_line(), bcf::wait_restart());
-        away.waiting();
-        let waited = select(
-            phy.wait_selection(targets.id_mask()),
-            select(Timer::at(wake), web_request),
-        )
-        .await;
-        away.back();
-        let selected = match waited {
-            Either::First(selected) => selected,
-            // BCF-7a: a pending save is written before the restart.
-            Either::Second(Either::Second(Either3::Third(r))) => bcf::restart(r),
-            Either::Second(_) => continue,
+        let selected = if let Some((data, _)) = early {
+            Ok(data)
+        } else {
+            let web_request = select3(web::wait(), bcf::cmd::wait_line(), bcf::wait_restart());
+            away.waiting();
+            let waited = select(
+                phy.wait_selection(targets.id_mask()),
+                select(Timer::at(wake), web_request),
+            )
+            .await;
+            away.back();
+            match waited {
+                Either::First(selected) => selected,
+                // BCF-7a: a pending save is written before the restart.
+                Either::Second(Either::Second(Either3::Third(r))) => bcf::restart(r),
+                Either::Second(_) => continue,
+            }
         };
         bus_idle_since = Instant::now();
         let data = match selected {
@@ -674,11 +688,13 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         let Some(mut sel) = Selection::decode(u16::from(data), false, &targets.ids) else {
             continue;
         };
-        let bus = targets.bus;
-        phy.set_parity_check(bus.parity);
-        let delay = selection_delay_us(bus.selection_delay, last_mode, bus.scsi1_delay, bus.xebec);
         let late = bus.late_selection || bus.xebec;
-        let atn = match phy.respond(delay, sel.target, late, bus.xebec).await {
+        let answered = match early {
+            // PLT-161b: BSY is asserted; SEL is released after it.
+            Some((_, atn)) => phy.respond_after_early(bus.xebec).await.map(|()| Some(atn)),
+            None => phy.respond(delay, sel.target, late, bus.xebec).await,
+        };
+        let atn = match answered {
             Ok(Some(atn)) => {
                 mark = phy.prof.add(Stage::Respond, mark, 0);
                 atn

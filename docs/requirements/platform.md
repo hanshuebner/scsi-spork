@@ -1289,6 +1289,19 @@ absent is left out of the snapshot.
   goes on, and the firmware logs once per episode `SCSI: SEL held
   asserted for over 1 s; work between connections goes on` (RST
   likewise). When the line is released, the rule applies again.
+- **PLT-161b** While core 0 runs a step of work between connections, a
+  selection of one of its targets shall get BSY from an interrupt: the
+  selection state machine and PIO0 interrupt line 1 are armed for the
+  step, and the interrupt checks the selection as the main loop does
+  (TGT-12, TGT-13, TGT-16a), waits the selection delay, drives REQ, MSG
+  and I/O released and asserts BSY, and samples ATN. The main loop takes
+  the connection on after the step (TGT-14 onwards). A step may wait on
+  the SD card, which stays busy up to 250 ms after a write (500 ms for
+  SDXC), so a short step alone cannot keep a selection inside the host's
+  250 ms time-out. Selections the interrupt does not take (two of the
+  board's IDs, more than two ID bits) wait for the main loop as before.
+  Rationale: a board configuration export after start-up kept the card
+  busy 240 ms, and an AHA-2940 timed out a selection (`DID_NO_CONNECT`).
 - **PLT-162** SCSI readiness comes first at start-up: the targets
   answer selections as soon after power-up as the card's start-up
   allows. Start-up work of the network links and the web interface,

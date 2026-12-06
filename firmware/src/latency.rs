@@ -109,6 +109,7 @@ impl Away {
     /// begins.
     pub fn back(&mut self) {
         self.since = Instant::now();
+        self.slowest = (0, 0);
     }
 
     /// A connection ended: a new stretch begins, and from the first one on
