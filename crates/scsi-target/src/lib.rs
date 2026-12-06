@@ -65,7 +65,9 @@ pub mod mode;
 mod phy;
 mod unit;
 
-pub use engine::{Activity, CoreQuirks, HostMode, SyncLimits, Target, TargetConfig};
+pub use engine::{
+    AGREEMENT_SLOTS, Activity, Agreements, CoreQuirks, HostMode, SyncLimits, Target, TargetConfig,
+};
 pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, XEBEC_SEL_HOLD_MS,
     XEBEC_SELECTION_DELAY_US, selection_delay_us, selection_valid,

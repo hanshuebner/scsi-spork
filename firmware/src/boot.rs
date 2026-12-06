@@ -190,6 +190,11 @@ impl Targets {
         target.set_vms_quirk(self.vms & 1 << id != 0);
         target.set_as400_quirk(self.as400 & 1 << id != 0);
         target.set_sasi(self.sasi & 1 << id != 0);
+        // TGT-42a: an initiator keeps its agreement with the ID when the
+        // target is built anew.
+        if let Some(a) = crate::agreements::restore(id) {
+            target.restore_agreements(&a);
+        }
         if self.targets.push(target).is_ok() {
             let _ = self.ids.push(id);
         }

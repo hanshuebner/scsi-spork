@@ -3,6 +3,7 @@
 #![no_std]
 #![no_main]
 
+mod agreements;
 mod bcf;
 mod board;
 mod boot;
@@ -472,6 +473,9 @@ async fn serve_bus(running: &'static mut Running) -> ! {
     // TGT-34: start with a bus reset cycle.
     let mut last_mode: Option<HostMode> = None;
     let mut reset = true;
+    // The first reset cycle is start-up's: the agreements from before a
+    // restart outlive it (TGT-42a).
+    let mut started = false;
     #[cfg(feature = "diag-bootsel")]
     diag::stage(60);
     let mut mark = Instant::now();
@@ -494,7 +498,18 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 // CDR-66: a CD-ROM goes back to the first image.
                 let id = t.id();
                 t.unit_mut().after_command(id);
+                if !started && let Some(a) = agreements::restore(id) {
+                    t.restore_agreements(&a);
+                    log_info!(
+                        "SCSI ID {}: transfer agreements kept from before the restart",
+                        id
+                    );
+                }
             }
+            if started {
+                agreements::clear();
+            }
+            started = true;
             last_mode = None;
             // TGT-32: ignore the bus for 2 ms.
             Timer::after_millis(2).await;
@@ -723,6 +738,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         };
         spork_log::select(Some(sel.target));
         let result = target.run(phy, sel).await;
+        agreements::save(sel.target, &target.agreements());
         led::active(false);
         away.connection_ended();
         spork_log::select(None);

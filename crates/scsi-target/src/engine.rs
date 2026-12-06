@@ -152,6 +152,28 @@ struct Agreement {
     width: u8,
 }
 
+/// Initiator slots of [`Agreements`]: IDs 0 to 15 and a selection
+/// without an initiator ID.
+pub const AGREEMENT_SLOTS: usize = SLOTS;
+
+/// A target's transfer agreements, to carry over a firmware restart
+/// (TGT-42a): period, offset and width exponent per initiator slot, and
+/// the slot that negotiated last.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Agreements {
+    pub modes: [[u8; 3]; AGREEMENT_SLOTS],
+    pub agreed_by: Option<u8>,
+}
+
+impl Default for Agreements {
+    fn default() -> Self {
+        Self {
+            modes: [[0; 3]; AGREEMENT_SLOTS],
+            agreed_by: None,
+        }
+    }
+}
+
 /// A reservation of the target (TGT-92).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Reservation {
@@ -337,6 +359,27 @@ impl<L: LogicalUnit> Target<L> {
     /// asynchronous without negotiation (WEB-83, OQ-WEB-10).
     pub fn agreed_by(&self) -> Option<u8> {
         self.agreed_by
+    }
+
+    /// The transfer agreements of every initiator (TGT-42a).
+    pub fn agreements(&self) -> Agreements {
+        Agreements {
+            modes: self.agreements.map(|a| [a.period, a.offset, a.width]),
+            agreed_by: self.agreed_by,
+        }
+    }
+
+    /// Takes over agreements the initiators still hold from before a
+    /// firmware restart (TGT-42a).
+    pub fn restore_agreements(&mut self, saved: &Agreements) {
+        for (a, &[period, offset, width]) in self.agreements.iter_mut().zip(&saved.modes) {
+            *a = Agreement {
+                period,
+                offset,
+                width,
+            };
+        }
+        self.agreed_by = saved.agreed_by.filter(|&s| usize::from(s) < SLOTS);
     }
 
     /// The command counters and the initiators seen (WEB-80, WEB-84).

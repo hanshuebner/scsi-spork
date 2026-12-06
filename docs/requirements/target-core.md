@@ -266,6 +266,15 @@ Conventions:
   persist across that initiator's commands until its next SDTR or WDTR,
   BUS DEVICE RESET or bus reset. Every other initiator transfers with its
   own agreement, asynchronously and 8 bits wide until it negotiates.
+- TGT-42a: A firmware restart without a bus reset (a firmware update, a
+  restart from the web page or the console, a watchdog reset) shall keep
+  every agreement: the initiators still transfer with them, and a target
+  that starts asynchronous then loses bytes the host sends synchronously
+  (seen on the rig: after a restart a tape label was written one byte
+  short at its start). A target that is built anew while the board runs
+  (a changed configuration, a card inserted) takes over the agreements of
+  its ID likewise. After power-up there are none. RST, BUS DEVICE RESET,
+  SDTR and WDTR end them as TGT-42 says.
 
 ### WDTR
 

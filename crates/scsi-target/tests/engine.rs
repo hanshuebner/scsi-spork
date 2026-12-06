@@ -1004,6 +1004,35 @@ fn tgt_42_agreements_per_initiator() {
 }
 
 #[test]
+fn tgt_42a_restored_agreements_carry_over_a_restart() {
+    let mut t = target();
+    select_from(
+        &mut t,
+        Some(7),
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::Command, &TUR),
+    );
+    let saved = t.agreements();
+    assert_eq!(saved.modes[7], [25, 15, 0]);
+    assert_eq!(saved.agreed_by, Some(7));
+    // A new target after the restart, as the firmware builds it.
+    let mut t = target();
+    t.restore_agreements(&saved);
+    let ini = select_from(
+        &mut t,
+        Some(7),
+        Initiator::default().send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.mode, (25, 15, 0));
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+    assert_eq!(t.transfer_mode_with(Some(6)), (0, 0, 0));
+    // A bus reset ends them as before.
+    t.bus_reset();
+    assert_eq!(t.agreements(), scsi_target::Agreements::default());
+}
+
+#[test]
 fn tgt_39_repeated_sdtr_is_answered() {
     let mut t = target();
     let ini = select(
