@@ -10,7 +10,7 @@ use cyw43::{
     ScanType,
 };
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either3, select, select3};
+use embassy_futures::select::{Either3, Either4, select, select3, select4};
 use embassy_net::{
     Config, ConfigV6, DhcpConfig, Ipv4Cidr, Ipv6Cidr, Stack, StackResources, StaticConfigV4,
     StaticConfigV6,
@@ -92,6 +92,24 @@ pub struct Join {
 
 /// A network to join waits in [`NEXT`] (WEB-156).
 pub static JOIN: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+
+/// A restart asks to leave the network first (NET-13c); [`LEFT`] tells
+/// it the chip has left.
+static LEAVE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
+static LEFT: AtomicBool = AtomicBool::new(false);
+
+/// Before a restart: leaves the joined network, so the access point ends
+/// the association at once instead of keeping it until it times out
+/// (NET-13c). Waits at most 300 ms; returns at once when not joined.
+pub fn leave_before_restart() {
+    if STATE.load(Ordering::Relaxed) != 2 {
+        return;
+    }
+    LEFT.store(false, Ordering::Relaxed);
+    LEAVE.signal(());
+    let until = Instant::now() + Duration::from_millis(300);
+    while !LEFT.load(Ordering::Relaxed) && Instant::now() < until {}
+}
 /// The next network to join, in the WiFi region; `None` while WiFi has
 /// not started.
 static NEXT: CsCell<Option<&'static mut Join>> = CsCell::new(None);
@@ -424,20 +442,27 @@ async fn station(
                     rssi_at = Instant::now() + RSSI_EVERY;
                 }
                 let led = crate::OutOfLine::new(set_led(&mut control)).await;
-                match select3(
+                match select4(
                     with_deadline(
                         led.min(rssi_at),
                         while_joined(stack, id, s, &mut last, joined, &mut warned),
                     ),
                     SCAN.wait(),
                     JOIN.wait(),
+                    LEAVE.wait(),
                 )
                 .await
                 {
-                    Either3::First(Ok(())) => break,
-                    Either3::First(Err(_)) => {}
-                    Either3::Second(()) => scan(&mut control).await,
-                    Either3::Third(()) => {
+                    Either4::First(Ok(())) => break,
+                    Either4::First(Err(_)) => {}
+                    Either4::Second(()) => scan(&mut control).await,
+                    Either4::Fourth(()) => {
+                        control.leave().await;
+                        LEFT.store(true, Ordering::Relaxed);
+                        // The restart follows.
+                        core::future::pending::<()>().await;
+                    }
+                    Either4::Third(()) => {
                         control.leave().await;
                         ADDRESS.store(0, Ordering::Relaxed);
                         RSSI.store(0, Ordering::Relaxed);

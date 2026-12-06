@@ -961,6 +961,13 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
 - NET-13a: A failed connection names the status the WiFi chip ended the
   join with, its number and meaning (failed, timed out, aborted, not
   acknowledged), so a refused association tells apart from a weak signal.
+- NET-13c: Before a restart of the board (from the web page or the
+  console, a firmware update, the boot loader), a joined WiFi link shall
+  leave the network, waiting at most 300 ms for the chip, so the access
+  point ends the association at once. Rationale: on the rig, a series of
+  restarts without leaving was followed by refused joins (status 1) and
+  pings answered seconds late, until the access point dropped the stale
+  associations.
 - NET-14 (LED, Pico W LED): one long blink (200 ms) at network init, one short
   blink (75 ms) when a join starts, three short blinks on connection;
   between them the LED is the status LED (PLT-081, PLT-082). On a

@@ -573,6 +573,13 @@ impl<'d> V2TargetPhy<'d> {
         (hit & 1 << 31 != 0).then_some((hit as u8, hit & 1 << 16 != 0))
     }
 
+    /// Goes to bus free after the interrupt asserted BSY for an ID the
+    /// step took away (a changed configuration): the host sees the
+    /// selection end and tries again.
+    pub fn release_bus(&mut self) {
+        self.release_signals();
+    }
+
     /// The rest of `respond` after the interrupt asserted BSY: SEL
     /// released (TGT-14).
     pub async fn respond_after_early(&mut self, xebec: bool) -> Result<(), BusError> {
@@ -1637,17 +1644,20 @@ mod early {
     pub static SPORK_EARLY_ANSWERS: AtomicU32 = AtomicU32::new(0);
 
     pub(super) const SEL_SM: usize = 2;
+
+    /// Sets `bits` of the peripheral register at `reg` through its atomic
+    /// set alias (+0x2000), or clears them through the clear alias
+    /// (+0x3000): core 1 shares the PIO block.
+    fn atomic(reg: *mut u32, bits: u32, set: bool) {
+        let alias = reg as usize + if set { 0x2000 } else { 0x3000 };
+        // SAFETY: every RP2040 and RP2350 peripheral register has these
+        // aliases; a write changes only `bits`.
+        unsafe { core::ptr::with_exposed_provenance_mut::<u32>(alias).write_volatile(bits) };
+    }
     const INTE_RXNEMPTY: u32 = 1 << SEL_SM;
 
     pub(super) fn enable(on: bool) {
-        let inte = pac::PIO0.irqs(1).inte();
-        inte.modify(|w| {
-            if on {
-                w.0 |= INTE_RXNEMPTY
-            } else {
-                w.0 &= !INTE_RXNEMPTY
-            }
-        });
+        atomic(pac::PIO0.irqs(1).inte().as_ptr().cast(), INTE_RXNEMPTY, on);
     }
 
     fn input() -> u32 {
@@ -1658,9 +1668,12 @@ mod early {
     /// then BSY asserted.
     fn assert_bsy() {
         let sm = pac::PIO0.sm(0);
+        // SM0 pauses through the atomic clear and set aliases of CTRL: the
+        // WiFi driver on core 1 starts and stops SM3 of this block at any
+        // time, and a read-modify-write here could undo that.
         let ctrl = pac::PIO0.ctrl();
-        let enabled = ctrl.read().0 & 1 != 0;
-        ctrl.modify(|w| w.0 &= !1);
+        let enabled = ctrl.read().sm_enable() & 1 != 0;
+        atomic(ctrl.as_ptr().cast(), 1, false);
         let pincfg = sm.pinctrl().read();
         let execcfg = sm.execctrl().read();
         sm.execctrl().modify(|w| w.set_out_sticky(false));
@@ -1674,7 +1687,7 @@ mod early {
         sm.pinctrl().write_value(pincfg);
         sm.execctrl().write_value(execcfg);
         if enabled {
-            ctrl.modify(|w| w.0 |= 1);
+            atomic(ctrl.as_ptr().cast(), 1, true);
         }
         let lines = 1u32 << pins::OMSG_IBSY | 1u32 << pins::OIO_IIO;
         pac::SIO.gpio_out(0).value_set().write_value(lines);

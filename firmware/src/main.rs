@@ -701,6 +701,14 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         };
         // TGT-16a: more than two ID bits get no answer.
         let Some(mut sel) = Selection::decode(u16::from(data), false, &targets.ids) else {
+            if early.is_some() {
+                // PLT-161b: the step removed the ID the interrupt answered;
+                // bus free once SEL is released.
+                if let Err(e) = phy.respond_after_early(bus.xebec).await {
+                    reset = e == BusError::Reset;
+                }
+                phy.release_bus();
+            }
             continue;
         };
         let late = bus.late_selection || bus.xebec;

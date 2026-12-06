@@ -68,7 +68,7 @@ pub fn detect(adc: Peri<'_, ADC>, pin: Peri<'_, PIN_29>) -> bool {
     wireless
 }
 
-pub use link::{SCAN, SCANNED, START, with_networks};
+pub use link::{SCAN, SCANNED, START, leave_before_restart, with_networks};
 
 /// The module has a WiFi chip (PLT-010).
 pub static MODULE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);

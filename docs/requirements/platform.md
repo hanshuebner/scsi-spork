@@ -1300,6 +1300,11 @@ absent is left out of the snapshot.
   SDXC), so a short step alone cannot keep a selection inside the host's
   250 ms time-out. Selections the interrupt does not take (two of the
   board's IDs, more than two ID bits) wait for the main loop as before.
+  When the step removed the ID the interrupt answered (a changed
+  configuration), the target goes to bus free once SEL is released, and
+  the host selects again. The interrupt changes the PIO block's shared
+  registers through their atomic set and clear aliases only, since core 1
+  drives the WiFi chip from the same block.
   Rationale: a board configuration export after start-up kept the card
   busy 240 ms, and an AHA-2940 timed out a selection (`DID_NO_CONNECT`).
 - **PLT-162** SCSI readiness comes first at start-up: the targets

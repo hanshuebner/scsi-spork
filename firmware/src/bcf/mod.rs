@@ -628,6 +628,7 @@ pub fn restart(r: Restart) -> ! {
         save_now();
     });
     crate::textlog::flush();
+    crate::wifi::leave_before_restart();
     let watchdog = embassy_rp::pac::WATCHDOG;
     if r == Restart::Bootloader {
         // The console's fallback timer stops; the ROM takes over.
