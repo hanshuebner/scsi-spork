@@ -932,6 +932,13 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   `WPA3` (SAE), `WPA3WPA2` (WPA3/WPA2 transition); case-insensitive; unknown
   values log a message and use `WPA2`. Used for all joins with a non-empty
   passphrase.
+- NET-7a: With `WPA2`, a join the WiFi chip ends as failed (status 1) is
+  tried once more at once with WPA key management. Rationale: the chip
+  takes one key management per join and skips a WPA-only (TKIP) network as
+  an RSN mismatch; offering WPA and WPA2 together made it skip WPA2
+  networks too. On the rig's lab access point, WPA-only, WPA/WPA2, WPA2,
+  WPA2 with a 64-digit key, a hidden network and WPA3 transition networks
+  join with `WPA2`; WPA3-only networks with `WPA3`.
 - NET-8: `WiFiMACAddress` — six hex bytes separated by colons
   (`xx:xx:xx:xx:xx:xx`); invalid format logs an error and uses the default.
 - NET-9: Default MAC: `00:80:19:C0:FF:EE` (DaynaPORT OUI), with the last

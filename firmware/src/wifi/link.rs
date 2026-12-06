@@ -512,7 +512,16 @@ const JOINED: u8 = u8::MAX;
 
 /// One attempt to join `net`: [`JOINED`] or the reason of [`WHYS`].
 async fn join_once(control: &mut Control<'static>, net: &Join, ssid: &str) -> u8 {
-    match with_timeout(JOIN_TIMEOUT, control.join(ssid, join_options(net))).await {
+    let mut r = with_timeout(JOIN_TIMEOUT, control.join(ssid, join_options(net))).await;
+    // NET-7: `wpa2` is WPA/WPA2 mixed mode. The chip takes one key
+    // management at a time and prunes a WPA-only network as an RSN
+    // mismatch (status 1), so that network gets a second attempt with WPA.
+    if net.security == WifiSecurity::Wpa2 && matches!(r, Ok(Err(JoinError::JoinFailure(1)))) {
+        let mut o = join_options(net);
+        o.auth = JoinAuth::Wpa;
+        r = with_timeout(JOIN_TIMEOUT, control.join(ssid, o)).await;
+    }
+    match r {
         Ok(Ok(())) => JOINED,
         Ok(Err(JoinError::NetworkNotFound)) => 0,
         Ok(Err(JoinError::AuthenticationFailure)) => 1,
