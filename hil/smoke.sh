@@ -92,7 +92,8 @@ finish() {
     $PRIV umount 2>/dev/null
     "$HIL_DIR/rtt.sh" stop "$rttpid"
     restore_board
-    cp "$work/rtt.log" "$out/rtt.log" 2>/dev/null
+    # The results are uploaded: WiFi network names stay out of them.
+    sed -E '/[Ww]i-?[Ff]i|ssid|network/ s/"[^"]*"/"…"/g' "$work/rtt.log" > "$out/rtt.log" 2>/dev/null
     kernel_log > "$out/kernel.log" 2>&1
     {
         echo "commit: ${GITHUB_SHA:-$(git -C "$HIL_DIR" rev-parse HEAD 2>/dev/null || echo unknown)}"
