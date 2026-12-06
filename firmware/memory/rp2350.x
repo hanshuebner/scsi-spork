@@ -11,9 +11,22 @@ MEMORY {
      * other 14 KiB cache the flash. */
     FAST_RAM : ORIGIN = 0x13FFC000, LENGTH = 2K
     /* SRAM0-7 and the two 4K banks SRAM8/9 above them, contiguous; the
-     * stack starts at the top, in SRAM9. */
-    RAM   : ORIGIN = 0x20000000, LENGTH = 520K
+     * stack starts below the persistent records at the top, in SRAM9. */
+    RAM   : ORIGIN = 0x20000000, LENGTH = 520K - 512
+    PERSIST : ORIGIN = 0x20081E00, LENGTH = 512
 }
+
+/* Records kept across a restart and a firmware update (TGT-42a): the top
+ * 512 bytes of the main RAM, at the same address in every firmware
+ * version, whatever the size of its static data. The main stack starts
+ * below them. Nothing initialises them; each record carries its own
+ * magic and CRC. */
+SECTIONS {
+    .persist (NOLOAD) : ALIGN(4)
+    {
+        KEEP(*(.persist .persist.*));
+    } > PERSIST
+} INSERT BEFORE .uninit;
 
 SECTIONS {
     /* Boot ROM image definition, within the first 4 KB of flash. */

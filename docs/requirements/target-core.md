@@ -275,6 +275,14 @@ Conventions:
   (a changed configuration, a card inserted) takes over the agreements of
   its ID likewise. After power-up there are none. RST, BUS DEVICE RESET,
   SDTR and WDTR end them as TGT-42 says.
+- TGT-42b: The kept agreements lie at the same RAM address in every
+  firmware version, whatever the size of its static data, so an update
+  to another version keeps them too. Rationale: on the rig, a record
+  placed after the static data moved with every change of their size;
+  after an update the target started asynchronous, the host's next MODE
+  SELECT arrived one byte short ("parameter list length error") and a
+  tape label was written as `OL1LABEL`. The first update to a version
+  with the fixed address still starts without agreements.
 
 ### WDTR
 

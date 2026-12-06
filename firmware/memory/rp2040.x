@@ -5,7 +5,8 @@ MEMORY {
      * last 8 KiB (src/bcf) follow; the link fails when the image outgrows
      * the region. */
     FLASH : ORIGIN = 0x10000100, LENGTH = 1664K - 0x100
-    RAM   : ORIGIN = 0x20000000, LENGTH = 252K
+    RAM   : ORIGIN = 0x20000000, LENGTH = 252K - 512
+    PERSIST : ORIGIN = 0x2003EE00, LENGTH = 512
     /* Core 1's stack: the top 4 KiB of the main RAM and the scratch banks
      * SCRATCH_A and SCRATCH_B above it, contiguous. Its everyday frames
      * stay in the scratch banks; starting the WiFi network stack reaches
@@ -14,6 +15,17 @@ MEMORY {
     SCRATCH : ORIGIN = 0x2003F000, LENGTH = 12K
 }
 
+/* Records kept across a restart and a firmware update (TGT-42a): the top
+ * 512 bytes of the main RAM, at the same address in every firmware
+ * version, whatever the size of its static data. The main stack starts
+ * below them. Nothing initialises them; each record carries its own
+ * magic and CRC. */
+SECTIONS {
+    .persist (NOLOAD) : ALIGN(4)
+    {
+        KEEP(*(.persist .persist.*));
+    } > PERSIST
+} INSERT BEFORE .uninit;
 
 /* Core 1's stack (src/usb/core1.rs) fills both scratch banks. */
 SECTIONS {

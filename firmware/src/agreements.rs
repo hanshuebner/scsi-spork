@@ -48,7 +48,9 @@ impl Saved {
     }
 }
 
-#[unsafe(link_section = ".uninit.agreements")]
+// TGT-42b: at a fixed address in every firmware version (`PERSIST` in
+// memory/rp2040.x and memory/rp2350.x).
+#[unsafe(link_section = ".persist.agreements")]
 static mut SAVED: MaybeUninit<Saved> = MaybeUninit::uninit();
 
 fn saved() -> &'static mut Saved {

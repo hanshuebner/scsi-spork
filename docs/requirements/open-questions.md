@@ -198,7 +198,8 @@ Questions raised while implementing, with the source that resolved them.
   loses the first byte of a DATA OUT (seen on the rig with an AHA-2940 and
   a firmware restart before TGT-42a: MODE SELECT data arrived one byte
   short, a tape label was written without its first byte; DATA IN was
-  correct). TGT-42a covers restarts; a power-up has no agreements to keep.
+  correct). TGT-42a covers restarts and TGT-42b updates to another
+  firmware version; a power-up has no agreements to keep.
   Open: why an asynchronous DATA OUT drops the byte (the handshake on a
   host that sends with synchronous ACK pulses, measured on the bus), and
   whether the target should report power-on unit attention `29 00` even
