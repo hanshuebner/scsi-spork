@@ -307,6 +307,13 @@ cancels it. Line commands work on every build.
   <table>.<key>` returns it to its default. Each command is checked by
   BCF-12, saved (BCF-4, BCF-6), applied by its class (WEB-131), and
   answered with the new value or the message.
+- BCF-81a: For a key that takes text, a name or an address, a value
+  without quotes is the literal text of the rest of the line, trimmed
+  (`:set wifi.security wpa3`, `:set web.wifi-address 10.99.0.50`,
+  `:set wifi.ssid my lab`); a quoted value keeps TOML syntax. Numbers and
+  booleans are unchanged. Rationale: the console refused bare names and
+  addresses, and a script that did not check the answer ran with the old
+  value.
 - BCF-82: `:export`, `:export secrets` and `:import` run BCF-60 to BCF-65;
   `:reset-board` runs BCF-70; `:wifi-from-card` copies the card's WiFi
   keys into the board configuration (BCF-32).

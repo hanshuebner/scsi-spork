@@ -1247,7 +1247,21 @@ pub fn check_text<'s>(
     hw: Hw,
 ) -> Result<Val<'s>, Diagnostic<'s>> {
     let prefix = b"v = ";
-    let n = prefix.len() + value.len();
+    // BCF-81a: a text, name or address value may come without quotes;
+    // it is then the literal text of the rest of the line.
+    let value = value.trim_ascii();
+    let bare = matches!(
+        k.def().kind,
+        Kind::Str { .. } | Kind::Ipv4 | Kind::Mac | Kind::Name(_)
+    ) && !value.is_empty()
+        && !value.starts_with(b"\"")
+        && !value.starts_with(b"'");
+    let quoted = if bare {
+        2 + value.len() + value.iter().filter(|&&b| b == b'"' || b == b'\\').count()
+    } else {
+        value.len()
+    };
+    let n = prefix.len() + quoted;
     if n > scratch.len() {
         return Err(Diagnostic::BadValue {
             line: 1,
@@ -1255,7 +1269,22 @@ pub fn check_text<'s>(
         });
     }
     scratch[..prefix.len()].copy_from_slice(prefix);
-    scratch[prefix.len()..n].copy_from_slice(value);
+    if bare {
+        let mut i = prefix.len();
+        scratch[i] = b'"';
+        i += 1;
+        for &b in value {
+            if b == b'"' || b == b'\\' {
+                scratch[i] = b'\\';
+                i += 1;
+            }
+            scratch[i] = b;
+            i += 1;
+        }
+        scratch[i] = b'"';
+    } else {
+        scratch[prefix.len()..n].copy_from_slice(value);
+    }
     let mut syntax = None;
     let doc = Document::parse(&mut scratch[..n], |e| syntax = syntax.or(Some(e)));
     if let Some(e) = syntax {
@@ -1864,7 +1893,11 @@ mod tests {
             check_text(Key::WifiSsid, b"\"lab\"", &mut scratch, HW),
             Ok(Val::Str(b"lab"))
         );
-        assert!(check_text(Key::WifiSsid, b"lab", &mut scratch, HW).is_err());
+        // BCF-81a: bare text is the text.
+        assert_eq!(
+            check_text(Key::WifiSsid, b"lab", &mut scratch, HW),
+            Ok(Val::Str(b"lab"))
+        );
         assert_eq!(
             check_text(Key::RamdiskSize, b"\"64K\"", &mut scratch, HW),
             Ok(Val::Int(65536))
@@ -1892,8 +1925,8 @@ mod tests {
         };
         let _ = &mut scratch;
         assert_eq!(
-            msg(Key::WifiSsid, b"lab"),
-            "wifi.ssid = lab: not a value; write text in quotes (\"...\"), or true, false or a number; expected a string in double quotes of at most 32 bytes"
+            msg(Key::RamdiskId, b"three"),
+            "ramdisk.id = three: not a value; write text in quotes (\"...\"), or true, false or a number; expected a SCSI ID from 0 to 7"
         );
         assert_eq!(
             msg(Key::RamdiskId, b"9"),
@@ -1903,6 +1936,34 @@ mod tests {
             msg(Key::WifiSecurity, b"\"wpa4\""),
             "wifi.security = \"wpa4\": unknown name \"wpa4\" (did you mean \"wpa2\"?); expected one of \"wpa2\", \"wpa2-aes\", \"wpa3\", \"wpa3-wpa2\""
         );
+    }
+
+    #[test]
+    fn bcf_81a_text_names_and_addresses_need_no_quotes() {
+        let mut sc = [0u8; 128];
+        let text = |k: Key, v: &[u8]| {
+            let mut sc = [0u8; 128];
+            let v = check_text(k, v, &mut sc, HW).map_err(|_| ()).unwrap();
+            value_text::<80>(k, v).as_str().to_owned()
+        };
+        assert_eq!(text(Key::WifiSecurity, b"wpa3"), "\"wpa3\"");
+        assert_eq!(text(Key::WifiSecurity, b"WPA3-WPA2"), "\"wpa3-wpa2\"");
+        assert_eq!(text(Key::WebWifiAddress, b"10.99.0.50"), "\"10.99.0.50\"");
+        assert_eq!(
+            text(Key::WifiMac, b"02:00:00:00:00:01 "),
+            "\"02:00:00:00:00:01\""
+        );
+        // The rest of the line, spaces and quotes included, is the text.
+        assert_eq!(
+            text(Key::WifiSsid, b"my \"lab\" net"),
+            "\"my \\\"lab\\\" net\""
+        );
+        assert_eq!(text(Key::WifiSsid, b"1234"), "\"1234\"");
+        // Quoted values work as before; numbers and booleans need no change.
+        assert_eq!(text(Key::WifiSsid, b"\"lab\""), "\"lab\"");
+        assert_eq!(text(Key::RamdiskId, b"3"), "3");
+        assert!(check_text(Key::WebWifiAddress, b"10.99.0", &mut sc, HW).is_err());
+        assert!(check_text(Key::WifiSecurity, b"wpa4", &mut sc, HW).is_err());
     }
 
     #[test]

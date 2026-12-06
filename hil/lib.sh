@@ -81,3 +81,44 @@ probe_free() {
 disk_dev() {
     ls "$SDEV/block" 2>/dev/null || true
 }
+
+# The board configuration region (BCF-1), read before a run into
+# $work/board-before.bin and written back after it, so the board leaves
+# the rig with the configuration it came with (its WiFi network among
+# it). Callers set work to a private directory. HIL_KEEP_BOARD=1 leaves
+# the run's configuration on the board.
+board_region() {
+    case $CHIP in
+        RP2040) echo 0x101FE000 ;;
+        *) echo 0x103FE000 ;;
+    esac
+}
+
+save_board() {
+    local words
+    words=$(timeout 30 "$PROBE_RS" read --chip "$CHIP" b32 "$(board_region)" 2048 2>/dev/null) || return 1
+    python3 -c '
+import struct, sys
+w = [int(x, 16) for line in sys.stdin for x in line.split(":", 1)[1].split()]
+assert len(w) == 2048
+sys.stdout.buffer.write(struct.pack("<2048I", *w))
+' <<< "$words" > "$work/board-before.bin" && log "board configuration saved for the end of the run"
+}
+
+restore_board() {
+    [ -s "$work/board-before.bin" ] && [ -z "${HIL_KEEP_BOARD:-}" ] || return 0
+    log "restoring the board configuration the board came with"
+    local attempt
+    for attempt in 1 2 3; do
+        timeout 60 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
+            "$work/board-before.bin" 2>&1 | tail -3 >&2
+        if [ "${PIPESTATUS[0]}" = 0 ]; then
+            # The reset request takes effect while probe-rs still talks to
+            # the chip, which it may report as an error.
+            timeout 10 "$PROBE_RS" reset --chip "$CHIP" > /dev/null 2>&1
+            return 0
+        fi
+        sleep 1
+    done
+    log "restoring the board configuration failed"
+}

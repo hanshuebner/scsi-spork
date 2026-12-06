@@ -50,9 +50,10 @@ jobs:
   smoke:
     needs: build
     runs-on: hil-scsi
-    # The smoke suite takes about two minutes; the rest is waiting for the
-    # board lock while someone works on the rig by hand.
-    timeout-minutes: 60
+    # The smoke suite takes about two minutes, the WiFi suite about twenty;
+    # the rest is waiting for the board lock while someone works on the
+    # rig by hand.
+    timeout-minutes: 90
     steps:
       # Node 18 on the lab PC runs the v3 actions.
       - uses: actions/checkout@v3
@@ -64,6 +65,13 @@ jobs:
 
       - name: Smoke suite
         run: HIL_LOCK_WAIT=2700 hil/smoke.sh fw hil-out
+
+      # The board's WiFi client against test networks on the lab access
+      # point (TST-9), with the firmware the smoke suite flashed; skipped
+      # when the board is not on the lab network.
+      - name: WiFi suite
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/wifi.sh hil-out/wifi
 
       - uses: actions/upload-artifact@v3
         if: always()

@@ -82,3 +82,19 @@ suite that checks the requirements.
   request, requests to `/api/` are closed without an answer while the
   page itself still loads, as on a board whose link goes away right
   after serving the page.
+- TST-9: A WiFi suite (`hil/wifi.sh`, `hil/wifi.py`) runs the board's WiFi
+  client against test networks on the rig's own access point (an RT5370
+  adapter on the lab PC, `spork-lab-ap.service`, 10.99.0.0/24, the board
+  at 10.99.0.2). Each case starts a network with a random name and
+  password through the privileged helper, sets the board over its USB
+  console and restarts it. Security: WPA, WPA/WPA2, WPA2, WPA2-AES, PMF
+  required, a 64-digit key, a hidden network, an open network, WPA3 SAE
+  (both password element methods, PMF required and optional), WPA3
+  transition with `wpa3-wpa2` and `wpa2` join; a wrong password, a wrong
+  security setting and a missing network log their reason (NET-7, NET-7a,
+  NET-13). DHCP: the host name option and the gateway, lease renewal, an
+  address change at renewal, a server that starts late, a static address
+  (WEB-30). The board's configuration is saved before and written back
+  after the suite. CI runs it after the smoke suite. Rationale: the house
+  access point limited the board's throughput to a tenth of what the lab
+  access point gives on the same table, and hid a WPA-only join failure.

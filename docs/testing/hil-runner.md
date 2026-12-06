@@ -123,6 +123,25 @@ milliseconds, the removal is declared after two failed checks (about
 
 Exit codes of all `hil/` scripts: 0 pass, 1 test failure, 2 rig failure.
 
+## WiFi suite (TST-9)
+
+`hil/wifi.sh OUTDIR [auth|dhcp|all [CASE...]]` runs after the smoke suite
+in CI, with the firmware the smoke suite flashed. It needs the board on
+the lab access point: an RT5370 USB adapter on the lab PC, run by
+`spork-lab-ap.service` (hostapd and busybox udhcpd, configuration in
+`/etc/spork-lab-ap/`, 10.99.0.0/24, the PC at 10.99.0.1, the board's MAC
+with a fixed lease 10.99.0.2). Without the service, or with the board not
+answering at 10.99.0.2, the suite is skipped.
+
+`hil/wifi.py` runs the cases: each starts a test network with a random
+name and password through the privileged helper (`ap-case`, `dhcp-case`,
+`ap-off`, `dhcp-off`, `dhcp-trace`, `ap-restore`), sets the board over its
+USB console (`:set wifi.ssid …`) and restarts it. `wifi.sh` saves the
+board configuration before and writes it back after, and `ap-restore`
+starts the lab access point again, so the board returns to the lab
+network. Network names of the lab access point and its password never
+appear in the output. The suite takes about twenty minutes.
+
 ## Board lock
 
 Board, debug probe, RTT, SCSI rescan and the emulated disk are used by one
