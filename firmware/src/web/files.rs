@@ -125,9 +125,28 @@ fn part_file() -> &'static mut Option<PartFile> {
     unsafe { &mut *p }
 }
 
-/// Closes the open `.part` file; the next piece maps it again.
+/// Closes the open `.part` file and the file being downloaded; the next
+/// piece maps it again.
 pub fn forget_part() {
     *part_file() = None;
+    *read_file() = None;
+}
+
+/// The file being downloaded, open from piece to piece (WEB-171a): the
+/// next piece of the same path is read without mounting the volume and
+/// looking the path up again.
+struct ReadFile {
+    path: Path,
+    size: u64,
+    file: File<{ crate::storage::EXTENTS }>,
+}
+
+static mut READ: Option<ReadFile> = None;
+
+fn read_file() -> &'static mut Option<ReadFile> {
+    let p = &raw mut READ;
+    // SAFETY: the main task alone uses it, one job at a time.
+    unsafe { &mut *p }
 }
 
 /// Forgets the uploads after a card change (WEB-170).
@@ -144,18 +163,24 @@ pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) 
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return fail(mb, format_args!("no SD card"));
     }
-    // Another file operation can rename or remove the `.part` file.
+    // Another file operation can rename or remove the `.part` file, or
+    // change the file being downloaded.
     if !matches!(api, Api::List | Api::Download | Api::UploadState) {
         forget_part();
     }
     let mut dev = SdHandle(shared);
-    let Ok(vol) = block_on(Volume::mount(&mut dev)) else {
-        return fail(mb, format_args!("the SD card has no file system"));
-    };
     let mut q = [0u8; 512];
     let qn = qlen.min(q.len());
     q[..qn].copy_from_slice(&mb[..qn]);
     let q = &q[..qn];
+    if api == Api::Download
+        && let Some(d) = download_open(&mut dev, q, mb)
+    {
+        return d;
+    }
+    let Ok(vol) = block_on(Volume::mount(&mut dev)) else {
+        return fail(mb, format_args!("the SD card has no file system"));
+    };
     match api {
         Api::ConvertPlan | Api::ConvertRun | Api::ConvertRetry => convert(shared, api, q, mb),
         Api::List => list(vol, dev, q, mb),
@@ -436,6 +461,11 @@ fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
         let n = (e.size.saturating_sub(offset) as usize).min(mb.len());
         let file: File<{ crate::storage::EXTENTS }> = File::open(&vol, &mut dev, &e).await.ok()?;
         file.read(&mut dev, offset, &mut mb[..n]).await.ok()?;
+        *read_file() = Some(ReadFile {
+            path: path.clone(),
+            size: e.size,
+            file,
+        });
         Some((e.size, n))
     });
     match r {
@@ -446,6 +476,29 @@ fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
         },
         None => fail(mb, format_args!("no such file")),
     }
+}
+
+/// The next piece of the file still open from the previous piece
+/// (WEB-171a); `None` when another file is asked for or the read fails,
+/// and [`download`] opens it.
+fn download_open(dev: &mut SdHandle, q: &[u8], mb: &mut [u8]) -> Option<Done> {
+    let open = read_file().as_ref()?;
+    let path = path_of(q, b"path")?;
+    if open.path != path {
+        return None;
+    }
+    let offset = query::number(q, b"offset").unwrap_or(0);
+    let size = open.size;
+    let n = (size.saturating_sub(offset) as usize).min(mb.len());
+    if block_on(open.file.read(dev, offset, &mut mb[..n])).is_err() {
+        *read_file() = None;
+        return None;
+    }
+    Some(Done {
+        len: n,
+        a: size,
+        ..Done::default()
+    })
 }
 
 /// `POST /api/rom?path=…` (WEB-166, SCF-63): starts programming the
@@ -533,6 +586,8 @@ pub fn upload_piece(
     at: u64,
     last: bool,
 ) -> Done {
+    // The upload may replace the file being downloaded.
+    *read_file() = None;
     let len = body.len();
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         forget_part();
