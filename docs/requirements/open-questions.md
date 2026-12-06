@@ -192,6 +192,19 @@ Questions raised while implementing, with the source that resolved them.
   AHA-154x, find the smallest delay that works, and whether other
   Adaptec adapters (AHA-1520/1540 family, AIC-6x60 chips) need it.
 
+- OQ-TGT-8 (target-core TGT-42a): after a power-up of the board while the
+  host keeps running, the host still transfers synchronously with the
+  agreement it made before, and the target, asynchronous after power-up,
+  loses the first byte of a DATA OUT (seen on the rig with an AHA-2940 and
+  a firmware restart before TGT-42a: MODE SELECT data arrived one byte
+  short, a tape label was written without its first byte; DATA IN was
+  correct). TGT-42a covers restarts; a power-up has no agreements to keep.
+  Open: why an asynchronous DATA OUT drops the byte (the handshake on a
+  host that sends with synchronous ACK pulses, measured on the bus), and
+  whether the target should report power-on unit attention `29 00` even
+  with `no-unit-attention`, or not answer data-out commands until the
+  host renegotiates, so that the host learns the agreement ended.
+
 - OQ-SAS-1 (sasi-acsi SAS-1a, SAS-8): how a card selects a SASI controller
   personality for one ID. Resolved: the personalities are device presets,
   as the Tandberg TDC 3820 personality is (TAP-100), so `device =
