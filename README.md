@@ -104,7 +104,7 @@ What scsi-spork adds on top of what a BlueSCSI card already does:
 ## Installing
 
 Download the UF2 file for your chip from the
-[releases page](https://code.netzhansa.com/hanshuebner/scsi-spork/releases):
+[releases page](https://github.com/hanshuebner/scsi-spork/releases):
 `-rp2040` for a Pico or Pico W, `-rp2350` for a Pico 2 or Pico 2 W. Hold
 BOOTSEL while plugging the Pico into USB and copy the file onto the drive
 that appears.
@@ -112,9 +112,9 @@ that appears.
 ## Reporting problems
 
 Problems and questions go to the
-[issue tracker](https://code.netzhansa.com/hanshuebner/scsi-spork/issues).
-Anyone can read it; opening an issue takes an account on
-code.netzhansa.com.
+[issue tracker on GitHub](https://github.com/hanshuebner/scsi-spork/issues);
+opening an issue takes a GitHub account. Pull requests are welcome there
+too; [CONTRIBUTING.md](CONTRIBUTING.md) says how they are taken in.
 
 A report that can be acted on holds:
 
@@ -173,4 +173,12 @@ The screenshots come from the web simulator:
 
 Pushing a tag `v<version>` that matches the workspace version builds both
 firmware images and publishes them with their UF2 files on the releases
-page (`.forgejo/workflows/release.yml`).
+pages of both repositories (`.forgejo/workflows/release.yml`).
+
+## Repositories
+
+Development happens at
+[code.netzhansa.com](https://code.netzhansa.com/hanshuebner/scsi-spork),
+where CI runs, including the tests on real hardware. Every push there
+goes on to the [GitHub mirror](https://github.com/hanshuebner/scsi-spork),
+which takes issues and pull requests.

@@ -74,7 +74,7 @@ jobs:
             echo "drive. The ELF files are for a debug probe."
             echo
             echo "Problems and questions: the issue tracker,"
-            echo "https://code.netzhansa.com/hanshuebner/scsi-spork/issues. The README's"
+            echo "https://github.com/hanshuebner/scsi-spork/issues. The README's"
             echo "\"Reporting problems\" section says what a report needs and how to turn"
             echo "on debug logging."
             echo
@@ -105,4 +105,34 @@ jobs:
             curl -sf -X POST -H "Authorization: token $TOKEN" \
               -F "attachment=@$f" "$API/releases/$id/assets?name=$(basename "$f")" > /dev/null
             echo "attached $(basename "$f")"
+          done
+
+      # The same release on the GitHub mirror, which the push mirror fills
+      # with the commits and the tag. Skipped without the secret.
+      - name: Publish on GitHub
+        env:
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          GH_API: https://api.github.com/repos/hanshuebner/scsi-spork
+          GH_UPLOAD: https://uploads.github.com/repos/hanshuebner/scsi-spork
+        run: |
+          set -eu
+          if [ -z "$GH_TOKEN" ]; then echo "no GH_RELEASE_TOKEN; skipped"; exit 0; fi
+          gh() { curl -sf -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github+json' "$@"; }
+          # The push mirror brings the tag; wait for it rather than letting
+          # GitHub make one of its own.
+          for _ in $(seq 1 60); do
+            gh "$GH_API/git/ref/tags/$TAG" > /dev/null && break
+            sleep 10
+          done
+          gh "$GH_API/git/ref/tags/$TAG" > /dev/null || { echo "tag $TAG not on GitHub"; exit 1; }
+          old=$(gh "$GH_API/releases/tags/$TAG" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' || true)
+          if [ -n "$old" ]; then
+            gh -X DELETE "$GH_API/releases/$old"
+          fi
+          body=$(python3 -c 'import json,sys; print(json.dumps({"tag_name": sys.argv[1], "name": "scsi-spork " + sys.argv[2], "body": open("dist/notes.md").read(), "prerelease": sys.argv[2].startswith("0.")}))' "$TAG" "$VERSION")
+          id=$(gh -X POST -d "$body" "$GH_API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+          for f in dist/*.uf2 dist/*.elf dist/SHA256SUMS; do
+            gh -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$f" \
+              "$GH_UPLOAD/releases/$id/assets?name=$(basename "$f")" > /dev/null
+            echo "attached $(basename "$f") on GitHub"
           done
