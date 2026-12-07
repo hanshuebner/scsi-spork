@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""cdrom.py: the emulated CD-ROM drive against the Linux host (TST-10).
+
+Puts CD images on the board's SD card through the web interface, serves
+them at SCSI ID 5 and reads them through the Linux CD-ROM driver and raw
+SCSI commands on the AHA-2940UW:
+
+- A: an ISO 9660 image (CD5.iso): INQUIRY, READ CAPACITY, every sector
+  and every file against the image, READ TOC, writes refused.
+- B: a cue sheet with a data track and two audio tracks (CD5.cue,
+  CD5.bin): the TOC against the cue sheet, READ CD of audio sectors, the
+  data track against its image.
+- C: an image directory (CD5/) with two discs: eject refused while
+  removal is prevented, eject, the empty drive, the next disc.
+
+A board serves one tape or CD-ROM at a time, so tape and CD entries of the
+card's root (TPn, CDn) are renamed aside for the run and back at its end;
+a run that died leaves them as hilheld-<name>, which the next run puts
+back first. The web interface gets a random password for the run over the
+USB console and a restart; hil/cdrom.sh writes the board configuration
+back afterwards.
+Prints one Markdown table row per check. Exit code: 0 all pass, 1 a check
+failed, 2 rig failure.
+"""
+import base64
+import glob
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from wifi import RigFailure, board_set, priv, restart, sh  # noqa: E402
+
+BOARD = 'http://10.99.0.2'
+HELD = 'hilheld-'
+TRASH = 'hilcd-'
+PASSWORD = secrets.token_urlsafe(15)
+failures = 0
+
+
+# ---- The web interface ----
+
+def web(path, data=None, timeout=60):
+    req = urllib.request.Request(BOARD + path, data=data, method='POST' if data is not None else 'GET')
+    req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + PASSWORD.encode()).decode())
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b'null')
+
+
+def call(path, data=b''):
+    st, body = web(path, data)
+    if st != 200:
+        raise RigFailure(f'{path.split("?")[0]}: HTTP {st} {body}')
+    return body
+
+
+def q(path):
+    return urllib.parse.quote(path, safe='')
+
+
+def upload(local, path):
+    data = open(local, 'rb').read()
+    call(f'/api/files/upload?path={q(path)}&offset=0&size={len(data)}&replace=1', data)
+
+
+def rename(path, to):
+    call(f'/api/files/rename?path={q(path)}&to={q(to)}')
+
+
+def delete(path):
+    call(f'/api/files/delete?path={q(path)}')
+
+
+def entries(d='/'):
+    return call(f'/api/files?dir={q(d)}', None)['entries']
+
+
+def log_tail(n=40):
+    return call('/api/log', None)['text'].splitlines()[-n:]
+
+
+def wait_web():
+    end = time.time() + 60
+    while time.time() < end:
+        try:
+            if web('/api/status', timeout=5)[0] == 200:
+                return
+        except OSError:
+            pass
+        time.sleep(1)
+    raise RigFailure('the web interface does not answer with the run\'s password')
+
+
+# ---- The card ----
+
+MEDIA = re.compile(r'^(TP|CD)[0-9A-Fa-f]', re.I)
+
+
+def put_back():
+    """Undoes what a run left: test files deleted, held entries renamed back."""
+    for e in entries():
+        if e['n'].startswith(TRASH):
+            if e['d']:
+                for f in entries('/' + e['n']):
+                    delete(f'/{e["n"]}/{f["n"]}')
+            delete('/' + e['n'])
+    for e in entries():
+        if e['n'].startswith(HELD):
+            rename('/' + e['n'], e['n'][len(HELD):])
+
+
+def hold():
+    held = []
+    for e in entries():
+        if MEDIA.match(e['n']):
+            rename('/' + e['n'], HELD + e['n'])
+            held.append(e['n'])
+    return held
+
+
+def retire(*paths):
+    """Renames test images out of the target's way (renaming works on an
+    open image; it reloads), for deletion at the end."""
+    for p in paths:
+        rename(p, TRASH + os.path.basename(p))
+
+
+# ---- The host side ----
+
+SDEV = None
+
+
+def host():
+    for p in glob.glob('/sys/class/scsi_host/host*/proc_name'):
+        if open(p).read().strip() == 'aic7xxx':
+            return p.split('/')[4][4:]
+    raise RigFailure('no aic7xxx adapter')
+
+
+def attach():
+    """Rescans ID 5; returns (sr device, sg device)."""
+    priv('--id', '5', 'delete')
+    time.sleep(1)
+    priv('--id', '5', 'scan')
+    end = time.time() + 20
+    while time.time() < end:
+        sr = glob.glob(f'{SDEV}/block/sr*')
+        sg = glob.glob(f'{SDEV}/scsi_generic/sg*')
+        if sr and sg:
+            sr, sg = '/dev/' + os.path.basename(sr[0]), '/dev/' + os.path.basename(sg[0])
+            if os.access(sr, os.R_OK) and os.access(sg, os.R_OK | os.W_OK):
+                return sr, sg
+        time.sleep(0.5)
+    raise RigFailure('ID 5 did not attach as a CD-ROM drive the hil user can open')
+
+
+def raw(sg, cdb, read=0):
+    """A raw command; returns (data, sense text)."""
+    with tempfile.NamedTemporaryFile() as f:
+        a = ['sg_raw', '-t', '30']
+        if read:
+            a += ['-r', str(read), '-o', f.name]
+        r = sh(*a, sg, *[f'{b:02x}' for b in cdb])
+        data = open(f.name, 'rb').read() if read else b''
+    return data, r.stdout + r.stderr
+
+
+def ready(sg):
+    """TEST UNIT READY until it reports GOOD (a disc change reports NOT
+    READY once, CDR-64)."""
+    for _ in range(10):
+        _, out = raw(sg, [0, 0, 0, 0, 0, 0])
+        if 'Good' in out:
+            return
+        time.sleep(0.3)
+    raise AssertionError('TEST UNIT READY does not report GOOD')
+
+
+def toc(sg):
+    data, out = raw(sg, [0x43, 0, 0, 0, 0, 0, 0, 0x03, 0x24, 0], 804)
+    assert 'Good' in out, f'READ TOC failed: {out.strip()[-120:]}'
+    n = int.from_bytes(data[:2], 'big') + 2
+    tracks = []
+    for i in range(4, n, 8):
+        d = data[i:i + 8]
+        tracks.append((d[2], int.from_bytes(d[4:8], 'big'), 'data' if d[1] & 4 else 'audio'))
+    return tracks
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def read_dev(sr, count):
+    r = subprocess.run(['dd', f'if={sr}', 'bs=2048', f'count={count}', 'iflag=direct', 'status=none'],
+                       capture_output=True, timeout=120)
+    assert r.returncode == 0, f'reading {sr}: {r.stderr.decode().strip()}'
+    return r.stdout
+
+
+def volume(sg):
+    data, out = raw(sg, [0x28, 0, 0, 0, 0, 16, 0, 0, 1, 0], 2048)
+    assert 'Good' in out, f'READ(10) of sector 16 failed: {out.strip()[-120:]}'
+    return data[40:72].decode(errors='replace').strip()
+
+
+# ---- The images ----
+
+def msf(lba):
+    lba += 150
+    b = lambda v: (v // 10) << 4 | v % 10  # noqa: E731
+    return bytes([b(lba // 4500), b(lba // 75 % 60), b(lba % 75)])
+
+
+def make_images(d):
+    exp = {}
+    for name, vol, n in (('A', 'SPORKA', 5), ('B', 'SPORKB', 3)):
+        src = os.path.join(d, 'src' + name)
+        os.makedirs(os.path.join(src, 'sub'))
+        files = {}
+        for i in range(n):
+            rel = f'sub/f{i}.bin' if i % 2 else f'f{i}.bin'
+            data = os.urandom(37000 + i * 91011)
+            open(os.path.join(src, rel), 'wb').write(data)
+            files[rel] = sha(data)
+        iso = os.path.join(d, name + '.iso')
+        r = sh('xorriso', '-as', 'mkisofs', '-quiet', '-V', vol, '-o', iso, src)
+        if r.returncode != 0:
+            raise RigFailure(f'xorriso: {r.stderr.strip()[-200:]}')
+        exp[name] = {'volume': vol, 'files': files, 'iso': open(iso, 'rb').read()}
+    iso = exp['A']['iso']
+    raw_data = b''.join(b'\x00' + b'\xff' * 10 + b'\x00' + msf(i) + b'\x01' + iso[i * 2048:(i + 1) * 2048] + bytes(288)
+                        for i in range(len(iso) // 2048))
+    t1 = len(iso) // 2048
+    a2, gap, a3 = os.urandom(300 * 2352), os.urandom(150 * 2352), os.urandom(200 * 2352)
+    open(os.path.join(d, 'CD5.bin'), 'wb').write(raw_data + a2 + gap + a3)
+
+    def mm(lba):
+        return f'{lba // 4500:02d}:{lba // 75 % 60:02d}:{lba % 75:02d}'
+    open(os.path.join(d, 'CD5.cue'), 'w').write(
+        'FILE "CD5.bin" BINARY\n'
+        '  TRACK 01 MODE1/2352\n    INDEX 01 00:00:00\n'
+        f'  TRACK 02 AUDIO\n    INDEX 01 {mm(t1)}\n'
+        f'  TRACK 03 AUDIO\n    INDEX 00 {mm(t1 + 300)}\n    INDEX 01 {mm(t1 + 450)}\n')
+    exp['T'] = {'toc': [(1, 0, 'data'), (2, t1, 'audio'), (3, t1 + 450, 'audio'),
+                       # The lead-out takes the last track's control (CDR-25).
+                       (0xAA, t1 + 650, 'audio')],
+                'audio': {t1: a2[:2352], t1 + 299: a2[-2352:], t1 + 450: a3[:2352]}}
+    return exp
+
+
+# ---- The checks ----
+
+def check(name, f):
+    global failures
+    try:
+        detail = f()
+        print(f'| {name} | PASS | {detail} |', flush=True)
+    except AssertionError as e:
+        failures += 1
+        print(f'| {name} | **FAIL** | {e} |', flush=True)
+
+
+def phase_a(d, exp):
+    upload(os.path.join(d, 'A.iso'), '/CD5.iso')
+    call('/api/reload')
+    sr, sg = attach()
+    a = exp['A']
+    blocks = len(a['iso']) // 2048
+
+    def inquiry():
+        typ = open(f'{SDEV}/type').read().strip()
+        vendor = open(f'{SDEV}/vendor').read().strip()
+        model = open(f'{SDEV}/model').read().strip()
+        assert typ == '5', f'peripheral device type {typ}, expected 5'
+        r = sh('sg_readcap', sg)
+        assert f'Last LBA={blocks - 1} ' in r.stdout and 'block length=2048' in r.stdout, r.stdout.strip()
+        return f'type 5, {vendor} {model}, {blocks} blocks of 2048 bytes'
+
+    def sectors():
+        ready(sg)
+        got = read_dev(sr, blocks)
+        assert sha(got) == sha(a['iso']), f'{len(got)} bytes read, contents differ from the image'
+        return f'{blocks} sectors equal to the image'
+
+    def files():
+        priv('--id', '5', 'cd-mount')
+        try:
+            mnt = '/run/spork-hil/mnt'
+            got = {}
+            for root, _, names in os.walk(mnt):
+                for n in names:
+                    p = os.path.join(root, n)
+                    got[os.path.relpath(p, mnt)] = sha(open(p, 'rb').read())
+        finally:
+            priv('--id', '5', 'umount')
+        assert got == a['files'], f'files differ: {sorted(got)} against {sorted(a["files"])}'
+        return f'ISO 9660 mounted, {len(got)} files equal, volume {a["volume"]}'
+
+    def read_toc():
+        t = toc(sg)
+        assert t == [(1, 0, 'data'), (0xAA, blocks, 'data')], f'TOC {t}'
+        return f'one data track, lead-out at {blocks}'
+
+    def writes():
+        _, out = raw(sg, [0x2A, 0, 0, 0, 0, 0, 0, 0, 1, 0])
+        assert 'Data Protect' in out, f'WRITE(10): {out.strip()[-120:]}'
+        return 'WRITE(10) fails with DATA PROTECT'
+
+    check('CDR-1 INQUIRY and READ CAPACITY of an ISO image', inquiry)
+    check('CDR-11 every sector of an ISO image', sectors)
+    check('CDR-1 files of an ISO image through the Linux driver', files)
+    check('CDR-24 READ TOC of an ISO image', read_toc)
+    check('CDR-40 writes refused', writes)
+    retire('/CD5.iso')
+
+
+def phase_b(d, exp):
+    upload(os.path.join(d, 'CD5.bin'), '/CD5.bin')
+    upload(os.path.join(d, 'CD5.cue'), '/CD5.cue')
+    call('/api/reload')
+    sr, sg = attach()
+    t = exp['T']
+
+    def read_toc():
+        ready(sg)
+        got = toc(sg)
+        assert got == t['toc'], f'TOC {got}, expected {t["toc"]}'
+        return 'tracks ' + ', '.join(f'{n} {k} at {lba}' for n, lba, k in got[:-1]) + f', lead-out at {got[-1][1]}'
+
+    def audio():
+        for lba, want in t['audio'].items():
+            h = lba.to_bytes(4, 'big')
+            data, out = raw(sg, [0xBE, 0x04, *h, 0, 0, 1, 0x10, 0, 0], 2352)
+            assert 'Good' in out and data == want, f'READ CD of LBA {lba}: {out.strip()[-100:]}'
+        return f'READ CD of {len(t["audio"])} audio sectors equal to the image'
+
+    def data_track():
+        blocks = len(exp['A']['iso']) // 2048
+        got = read_dev(sr, blocks)
+        assert sha(got) == sha(exp['A']['iso']), 'the data track differs from its image'
+        return f'{blocks} sectors of the MODE1/2352 track equal to the ISO image'
+
+    check('CDR-7 CDR-25 READ TOC of a cue sheet with audio tracks', read_toc)
+    check('CDR-16 READ CD of audio tracks', audio)
+    check('CDR-11 the data track of a cue sheet', data_track)
+    retire('/CD5.cue', '/CD5.bin')
+
+
+def phase_c(d, exp):
+    call('/api/files/mkdir?path=' + q('/CD5'))
+    upload(os.path.join(d, 'A.iso'), '/CD5/1-A.iso')
+    upload(os.path.join(d, 'B.iso'), '/CD5/2-B.iso')
+    call('/api/reload')
+    _, sg = attach()
+
+    def first():
+        ready(sg)
+        v = volume(sg)
+        assert v == 'SPORKA', f'volume {v}, expected SPORKA'
+        return 'the image directory serves 1-A.iso first'
+
+    def prevented():
+        raw(sg, [0x1E, 0, 0, 0, 1, 0])
+        _, out = raw(sg, [0x1B, 0, 0, 0, 2, 0])
+        raw(sg, [0x1E, 0, 0, 0, 0, 0])
+        assert 'Medium removal prevented' in out, f'eject while prevented: {out.strip()[-120:]}'
+        return 'eject after PREVENT MEDIUM REMOVAL fails with 05/5302'
+
+    def eject():
+        _, out = raw(sg, [0x1B, 0, 0, 0, 2, 0])
+        assert 'Good' in out, f'eject: {out.strip()[-120:]}'
+        _, out = raw(sg, [0, 0, 0, 0, 0, 0])
+        assert 'Medium not present' in out, f'TEST UNIT READY after eject: {out.strip()[-120:]}'
+        ready(sg)
+        v = volume(sg)
+        assert v == 'SPORKB', f'volume {v} after eject, expected SPORKB'
+        lines = log_tail(10)
+        assert any('disc /CD5/2-B.iso' in l for l in lines), 'the log does not name 2-B.iso'
+        return 'eject GOOD, then 02/3A00, then the next disc 2-B.iso'
+
+    check('CFG-090 CD-ROM image directory', first)
+    check('CDR-60 eject refused while removal is prevented', prevented)
+    check('CDR-61 CDR-63 CFG-092 eject moves to the next disc', eject)
+    retire('/CD5')
+
+
+def main():
+    global SDEV
+    SDEV = f'/sys/bus/scsi/devices/{host()}:0:5:0'
+    if not shutil.which('xorriso'):
+        raise RigFailure('xorriso is not installed')
+    # The password takes effect after a restart (BCF-80).
+    board_set(('web.password', PASSWORD))
+    restart()
+    wait_web()
+    put_back()
+    held = hold()
+    d = tempfile.mkdtemp()
+    try:
+        exp = make_images(d)
+        for phase in (phase_a, phase_b, phase_c):
+            phase(d, exp)
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+        try:
+            priv('--id', '5', 'umount')
+            priv('--id', '5', 'delete')
+        except RigFailure:
+            pass
+        put_back()
+        back = {e['n'] for e in entries()}
+        missing = [h for h in held if h not in back]
+        if missing:
+            raise RigFailure(f'not renamed back: {missing}')
+    return 1 if failures else 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except RigFailure as e:
+        print(f'| CD-ROM suite | RIG FAILURE | {e} |')
+        sys.exit(2)

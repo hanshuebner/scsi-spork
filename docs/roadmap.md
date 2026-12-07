@@ -262,8 +262,9 @@ lands.
      folders; the next image on eject, the first after a reset, a web
      apply mounting another image as a newly selected disc (CDR-64), the
      eject buttons and the log lines of the `Events`. PLAY AUDIO ends with
-     `05/0000` on these boards (no audio output, CDR-42). Not yet run
-     against a host.
+     `05/0000` on these boards (no audio output, CDR-42). Run against
+     the Linux host in the CD-ROM suite (TST-10): ISO images, a cue sheet
+     with audio tracks, eject and the next disc of an image directory.
    - Open: the audio outputs (I2S, S/PDIF) and the one-player rule
      across targets (CDR-50); a CD-ROM beside a tape; removable, MO and
      floppy; the SASI

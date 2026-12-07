@@ -73,6 +73,12 @@ jobs:
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/wifi.sh hil-out/wifi
 
+      # CD images through the web interface, read by the host at SCSI ID 5
+      # (TST-10); skipped when the board is not on the lab network.
+      - name: CD-ROM suite
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/cdrom.sh hil-out/cdrom
+
       - uses: actions/upload-artifact@v3
         if: always()
         with:

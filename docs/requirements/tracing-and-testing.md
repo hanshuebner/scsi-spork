@@ -98,3 +98,18 @@ suite that checks the requirements.
   after the suite. CI runs it after the smoke suite. Rationale: the house
   access point limited the board's throughput to a tenth of what the lab
   access point gives on the same table, and hid a WPA-only join failure.
+- TST-10: A CD-ROM suite (`hil/cdrom.sh`, `hil/cdrom.py`) puts CD images
+  made for the run on the board's SD card through the web interface and
+  reads them as the Linux host at SCSI ID 5, through the CD-ROM driver and
+  raw commands: an ISO 9660 image (INQUIRY, READ CAPACITY, every sector
+  and every file against the image, READ TOC, writes refused), a cue
+  sheet with a data track and two audio tracks (READ TOC against the cue
+  sheet, READ CD of audio sectors, the data track), and an image
+  directory of two discs (eject refused while removal is prevented,
+  eject, the empty drive, the next disc). The card's tape and CD entries
+  are renamed aside for the run, since a board serves one tape or CD-ROM
+  at a time, and back afterwards; the test images are deleted. The web
+  interface gets a password made for the run; the board's configuration
+  is saved before and written back after the suite. CI runs it after the
+  WiFi suite. Rationale: the CD-ROM unit had only been tested on the host
+  against its own reading of the standard.

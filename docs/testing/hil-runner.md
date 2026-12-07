@@ -142,6 +142,31 @@ starts the lab access point again, so the board returns to the lab
 network. Network names of the lab access point and its password never
 appear in the output. The suite takes about twenty minutes.
 
+## CD-ROM suite (TST-10)
+
+`hil/cdrom.sh OUTDIR` runs after the WiFi suite in CI, with the firmware
+the smoke suite flashed. Like the WiFi suite it needs the board on the
+lab network (10.99.0.2) and its USB console; without either it is
+skipped. It takes about a minute.
+
+`hil/cdrom.py` sets a web password made for the run over the USB console
+and restarts the board, renames the card's tape and CD entries (`TPn`,
+`CDn`) to `hilheld-<name>`, and makes its images with `xorriso`: two ISO
+9660 images of random files and a cue sheet with a MODE1/2352 data track
+and two audio tracks. It uploads them through the web interface and
+serves them at SCSI ID 5 in three phases, `CD5.iso`, `CD5.cue` with
+`CD5.bin`, and the image directory `CD5/`, each followed by a rename to
+`hilcd-<name>` (renaming works on an open image and reloads). The host
+attaches ID 5 through the privileged helper (`--id 5 delete`, `scan`,
+`cd-mount`, `umount`); udev gives group `spork` the drive's `sr` and `sg`
+devices. Raw commands go to the `sg` device: the Linux CD-ROM driver
+locks the tray while its `sr` device is open, so an eject through it
+fails with `05/5302`, which the suite checks on purpose with PREVENT
+MEDIUM REMOVAL. At the end the `hilcd-` entries are deleted and the
+`hilheld-` entries renamed back; a run that died leaves them for the
+next run to clean up first. `cdrom.sh` writes the board configuration
+back, which restores the web password.
+
 ## Board lock
 
 Board, debug probe, RTT, SCSI rescan and the emulated disk are used by one
