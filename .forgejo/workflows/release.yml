@@ -73,6 +73,11 @@ jobs:
             echo "for its chip onto the RPI-RP2 (Pico, Pico W) or RP2350 (Pico 2, Pico 2 W)"
             echo "drive. The ELF files are for a debug probe."
             echo
+            echo "Problems and questions: the issue tracker,"
+            echo "https://code.netzhansa.com/hanshuebner/scsi-spork/issues. The README's"
+            echo "\"Reporting problems\" section says what a report needs and how to turn"
+            echo "on debug logging."
+            echo
             if [ -n "$prev" ]; then
               echo "Changes since $prev:"
               echo

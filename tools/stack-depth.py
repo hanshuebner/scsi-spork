@@ -47,7 +47,7 @@ MAIN_ROOTS = [
 # Settings and discovery at a load (RP2350): the idle region after the
 # configuration texts and their work area, 64 KiB - CONFIG_BYTES -
 # INI_BYTES - PLAN_WORK_BYTES (`boot::run_load`).
-PLAN_ROOT = r"^spork::stack::on_stack::<\(\), spork::boot::run_load::\{closure#0\}::\{closure#2\}>::\{closure#0\}$"
+PLAN_ROOT = r"^spork::stack::on_stack::<\(\), spork::boot::run_load::\{closure#0\}::\{closure#3\}>::\{closure#0\}$"
 CHECKS = {
     "rp2040": [("main", r) for r in MAIN_ROOTS],
     "rp2350": [("main", r) for r in MAIN_ROOTS]
@@ -56,7 +56,7 @@ CHECKS = {
         # The other work `boot::on_idle_stack` and the conversions run on
         # the 32 KiB of chunk buffers, through `stack::on_stack`'s
         # trampoline.
-        (32 * 1024, r"^spork::stack::on_stack::<(?!\(\), spork::boot::run_load::\{closure#0\}::\{closure#2\}>).*>::\{closure#0\}$"),
+        (32 * 1024, r"^spork::stack::on_stack::<(?!\(\), spork::boot::run_load::\{closure#0\}::\{closure#3\}>).*>::\{closure#0\}$"),
     ],
 }
 
@@ -67,7 +67,7 @@ MARGIN = 1.25
 # are checked against the whole stack.
 OPEN = [
     # Opening a tape (`tapes::load`) on the RP2350's chunk buffers.
-    r"^spork::stack::on_stack::<bool, spork::boot::run_load::\{closure#0\}::\{closure#6\}::\{closure#0\}>::\{closure#0\}$",
+    r"^spork::stack::on_stack::<bool, spork::boot::run_load::\{closure#0\}::\{closure#7\}::\{closure#0\}>::\{closure#0\}$",
     r"^spork::stack::on_stack::<\(\), spork::tapes::after_command::\{closure#1\}>::\{closure#0\}$",
     # `:convert` on the console and the card listing of the web page.
     r"^spork::stack::on_stack::<bool, spork::bcf::cmd::convert_line::\{closure#0\}>::\{closure#0\}$",

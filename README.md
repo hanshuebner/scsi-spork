@@ -109,6 +109,40 @@ Download the UF2 file for your chip from the
 BOOTSEL while plugging the Pico into USB and copy the file onto the drive
 that appears.
 
+## Reporting problems
+
+Problems and questions go to the
+[issue tracker](https://code.netzhansa.com/hanshuebner/scsi-spork/issues).
+Anyone can read it; opening an issue takes an account on
+code.netzhansa.com.
+
+A report that can be acted on holds:
+
+- the firmware version: the web page's status view and the first line of
+  `log.txt` show it;
+- `log.txt` from the card, and `lastlog.txt` when the problem came before
+  a restart: each start renames `log.txt` to `lastlog.txt`, so copy both
+  before restarting the board twice. The web page's file view downloads
+  them while the board runs;
+- the configuration: `spork.toml` or `bluescsi.ini` from the card, and the
+  board settings ("Download the board configuration" on the web page;
+  it leaves out the passwords);
+- the host: machine, operating system, SCSI controller, the other devices
+  on the bus, and the steps that lead to the problem.
+
+**Debug logging** adds every command and the sense data of every error to
+the log, which is what most problems need. Turn it on with one of:
+
+- `Debug = Yes` in `bluescsi.ini`;
+- `debug = true` in the `[system]` table of `spork.toml`;
+- the board setting `debug` on the web page's settings view, or
+  `:set system.debug true` on the USB console;
+- `d` on the USB console, until the next restart.
+
+With debug on, small transfers take about a quarter longer (4 KiB
+commands); large ones are hardly slower. The `MacPlus` preset keeps it
+off.
+
 ## Documentation
 
 - Configuration: [docs/configuration.md](docs/configuration.md)

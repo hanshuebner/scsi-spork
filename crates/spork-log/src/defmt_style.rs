@@ -136,10 +136,25 @@ mod tests {
         let buf = [0x12u8, 0, 0, 0, 0x24, 0, 0, 0];
         let len = 6;
         let id = 3u8;
-        let initiator = Some(7u8);
+        let initiator = 7u8;
         assert_eq!(
             text!("ID {} from {}: CDB {=[u8]:02x}", id, initiator, &buf[..len]),
-            "ID 3 from Some(7): CDB 12 00 00 00 24 00"
+            "ID 3 from 7: CDB 12 00 00 00 24 00"
+        );
+        let (key, asc, ascq, info) = (2u8, 0x3Au8, 0u8, 0u32);
+        assert_eq!(
+            text!(
+                "ID {}: CHECK CONDITION, sense key {=u8:02x} ASC {=u8:02x} ASCQ {=u8:02x}, filemark {} EOM {} ILI {}, information {=u32}",
+                id,
+                key,
+                asc,
+                ascq,
+                false,
+                false,
+                false,
+                info
+            ),
+            "ID 3: CHECK CONDITION, sense key 0x02 ASC 0x3A ASCQ 0x00, filemark false EOM false ILI false, information 0"
         );
         assert_eq!(
             text!(

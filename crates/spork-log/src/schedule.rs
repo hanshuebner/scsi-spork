@@ -2,7 +2,8 @@
 //! PLT-073a). The firmware asks for the next step while the bus is free,
 //! performs it, and looks for a selection before asking again.
 
-/// Lines that have waited this long are written (PLT-073).
+/// Lines that have waited this long are written, or once they fill a
+/// quarter of the ring (PLT-073).
 pub const PENDING_MS: u64 = 1000;
 /// Without a command for this long, pending lines are written and the
 /// directory entry records the file size (PLT-073).
@@ -21,6 +22,8 @@ pub struct FileState {
     pub cluster_bytes: u64,
     /// Bytes of the ring not yet in the file.
     pub unwritten: u64,
+    /// Bytes the ring holds (PLT-070).
+    pub ring_bytes: u64,
 }
 
 impl FileState {
@@ -78,17 +81,18 @@ impl Schedule {
         now >= self.last_command.saturating_add(IDLE_MS)
     }
 
-    fn lines_due(&self, now: u64) -> bool {
+    fn lines_due(&self, now: u64, file: &FileState) -> bool {
         self.idle(now)
             || self
                 .pending_since
                 .is_some_and(|t| now >= t.saturating_add(PENDING_MS))
+            || file.unwritten >= file.ring_bytes / 4
     }
 
     /// The step due at `now`, if any.
     pub fn next(&self, now: u64, file: &FileState) -> Option<Step> {
         if file.unwritten > 0 {
-            return self.lines_due(now).then(|| step(file));
+            return self.lines_due(now, file).then(|| step(file));
         }
         (file.recorded != file.written && self.idle(now)).then_some(Step::Record)
     }
@@ -133,6 +137,7 @@ mod tests {
     use super::*;
 
     const CLUSTER: u64 = 4096;
+    const RING: u64 = 16 * 1024;
 
     fn file(written: u64, recorded: u64, unwritten: u64) -> FileState {
         FileState {
@@ -140,6 +145,7 @@ mod tests {
             recorded,
             cluster_bytes: CLUSTER,
             unwritten,
+            ring_bytes: RING,
         }
     }
 
@@ -147,6 +153,19 @@ mod tests {
         let mut s = Schedule::new();
         s.command_ended(at);
         s
+    }
+
+    #[test]
+    fn plt_073_a_quarter_of_the_ring_is_written_at_once() {
+        // Debug lines of back-to-back 4 KiB reads fill the 16 KiB ring in
+        // about a second; waiting that second lost the oldest of them.
+        let mut s = after_command(10_000);
+        s.line_added(10_000);
+        assert_eq!(s.next(10_100, &file(0, 0, RING / 4 - 1)), None);
+        assert_eq!(
+            s.next(10_100, &file(0, 0, RING / 4)),
+            Some(Step::Grow { size: 512 })
+        );
     }
 
     #[test]

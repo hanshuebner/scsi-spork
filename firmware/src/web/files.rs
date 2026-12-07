@@ -485,9 +485,14 @@ fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     };
     let offset = query::number(q, b"offset").unwrap_or(0);
     let r = block_on(async {
-        let e = vol.lookup(&mut dev, &path).await.ok()??;
+        let mut e = vol.lookup(&mut dev, &path).await.ok()??;
         if e.attributes.is_dir() {
             return None;
+        }
+        // PLT-073b: the open log with every line written so far.
+        if let Some(size) = crate::textlog::written_size(&e) {
+            e.size = e.size.max(size);
+            e.valid_size = e.size;
         }
         let n = (e.size.saturating_sub(offset) as usize).min(mb.len());
         let file: File<{ crate::storage::EXTENTS }> = File::open(&vol, &mut dev, &e).await.ok()?;
@@ -1066,6 +1071,9 @@ fn mkdir(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
         Err(spork_fs::Error::Exists) => {
             fail(mb, format_args!("a file or folder of that name exists"))
         }
-        Err(_) => fail(mb, format_args!("the folder cannot be made")),
+        Err(e) => {
+            log_warn!("Folder {} not made: {:?}", spork_log::Text(&path), e);
+            fail(mb, format_args!("the folder cannot be made: {e:?}"))
+        }
     }
 }

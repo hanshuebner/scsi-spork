@@ -113,3 +113,13 @@ suite that checks the requirements.
   is saved before and written back after the suite. CI runs it after the
   WiFi suite. Rationale: the CD-ROM unit had only been tested on the host
   against its own reading of the standard.
+- TST-11: A debug pass (`hil/debug.sh`, `hil/debug.py`) runs with debug
+  logging on (PLT-074): the CD-ROM suite of TST-10, then 2048 writes and
+  2048 reads of 4 KiB at SCSI ID 4, compared. It checks that `log.txt`
+  holds a command line for every one of those writes and reads
+  (PLT-073, PLT-073b) and that the host's kernel log has no SCSI errors
+  (bus free, parity, time-out, bus reset). CI runs it after the CD-ROM
+  suite. Rationale: testers are asked to turn debug on; the first run
+  of this pass found command lines lost from the log, and, through the
+  host's kernel log, the stall of TGT-42c that the CD-ROM suite had
+  passed over.

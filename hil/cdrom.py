@@ -45,6 +45,8 @@ HELD = 'hilheld-'
 TRASH = 'hilcd-'
 PASSWORD = secrets.token_urlsafe(15)
 failures = 0
+# Put before every check name; hil/debug.py runs the suite with debug on.
+PREFIX = ''
 
 
 # ---- The web interface ----
@@ -87,8 +89,28 @@ def entries(d='/'):
     return call(f'/api/files?dir={q(d)}', None)['entries']
 
 
-def log_tail(n=40):
-    return call('/api/log', None)['text'].splitlines()[-n:]
+def download(path, timeout=120):
+    req = urllib.request.Request(f'{BOARD}/api/files/download?path={q(path)}')
+    req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + PASSWORD.encode()).decode())
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+START = time.time()
+# Linux reads ahead into the audio tracks of a mixed disc and gets the
+# Blank Check of CDR-12; these lines belong to that and are expected.
+EXPECTED = re.compile(r'critical target error, dev sr|Buffer I/O error on dev sr')
+
+
+def host_errors():
+    """SCSI errors in the host's kernel log since the suite started."""
+    r = subprocess.run(['journalctl', '-k', '-q', '--no-pager', '--since', f'@{int(START)}'],
+                       capture_output=True, text=True)
+    bad = [l for l in r.stdout.splitlines()
+           if re.search(r'parity|busfree|bus reset|offline|dropping|timed out|timeout|error', l, re.I)
+           and 'usb' not in l.lower() and not EXPECTED.search(l)]
+    assert not bad, f'{len(bad)} SCSI error lines in the kernel log: {bad[0][-120:]}'
+    return 'none'
 
 
 def wait_web():
@@ -267,10 +289,10 @@ def check(name, f):
     global failures
     try:
         detail = f()
-        print(f'| {name} | PASS | {detail} |', flush=True)
+        print(f'| {PREFIX}{name} | PASS | {detail} |', flush=True)
     except AssertionError as e:
         failures += 1
-        print(f'| {name} | **FAIL** | {e} |', flush=True)
+        print(f'| {PREFIX}{name} | **FAIL** | {e} |', flush=True)
 
 
 def phase_a(d, exp):
@@ -387,13 +409,20 @@ def phase_c(d, exp):
         ready(sg)
         v = volume(sg)
         assert v == 'SPORKB', f'volume {v} after eject, expected SPORKB'
-        lines = log_tail(10)
-        assert any('disc /CD5/2-B.iso' in l for l in lines), 'the log does not name 2-B.iso'
+        # log.txt holds every line of this boot (PLT-073); the ring the
+        # log API serves is short with debug on. Lines wait up to 2 s.
+        named = False
+        for _ in range(10):
+            time.sleep(1)
+            if b'disc /CD5/2-B.iso' in download('/log.txt'):
+                named = True
+                break
+        assert named, 'log.txt does not name 2-B.iso'
         return 'eject GOOD, then 02/3A00, then the next disc 2-B.iso'
 
     check('CFG-090 CD-ROM image directory', first)
     check('CDR-60 eject refused while removal is prevented', prevented)
-    check('CDR-61 CDR-63 CFG-092 eject moves to the next disc', eject)
+    check('CDR-61 CDR-63 CFG-092 PLT-073b eject moves to the next disc', eject)
     retire('/CD5')
 
 
@@ -413,6 +442,7 @@ def main():
         exp = make_images(d)
         for phase in (phase_a, phase_b, phase_c):
             phase(d, exp)
+        check('TST-10 TGT-42c no bus errors on the host', host_errors)
     finally:
         shutil.rmtree(d, ignore_errors=True)
         try:

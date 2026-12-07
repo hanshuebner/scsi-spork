@@ -736,8 +736,13 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     if let Some(vol) = vol.filter(|_| !crate::convert::running()) {
         // SAFETY: no disk runs a command and no bus phase runs while the
         // card is loaded.
+        // On the RP2350 it runs on the chunk buffers as its stack, with
+        // the transfer buffer behind them as its work area.
+        #[cfg(feature = "rp2040")]
         let buf = unsafe { SharedBuffer::scratch() };
-        crate::convert::complete_at_load(vol, handle, buf);
+        #[cfg(feature = "rp2350")]
+        let buf = unsafe { SharedBuffer::transfer_scratch() };
+        on_idle_stack(None, || crate::convert::complete_at_load(vol, handle, buf));
     }
     if let Some(vol) = &vol {
         on_idle_stack(Some("Board configuration files"), || {

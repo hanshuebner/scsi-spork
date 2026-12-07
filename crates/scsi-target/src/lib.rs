@@ -25,6 +25,10 @@ macro_rules! trace {
         if spork_log::debug_active() {
             text_log!(Debug, $fmt $(, $arg)*);
         }
+        #[cfg(not(any(feature = "defmt", feature = "text-log")))]
+        {
+            $(let _ = &$arg;)*
+        }
     }};
 }
 

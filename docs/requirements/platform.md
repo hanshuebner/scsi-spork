@@ -521,14 +521,23 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 - **PLT-073** Writing the log to `log.txt` in target mode:
   - Pending log lines shall be written while the bus is free, in the
     steps of PLT-073a. Writing starts once lines have been pending for
-    1 s, or once no command has arrived for 2 s, with debug on and off
-    alike, and goes on step by step until the file holds every line.
+    1 s, once they fill a quarter of the ring buffer (PLT-070), or once
+    no command has arrived for 2 s, with debug on and off alike, and
+    goes on step by step until the file holds every line. Rationale: with
+    debug on, back-to-back 4 KiB reads fill the 16 KiB ring in about a
+    second, and waiting that second lost the oldest lines on the rig.
   - The size in the directory entry shall be updated when the file
     needs another cluster and after 2 s without a command.
   - At start-up, before the targets answer, and before a board
     configuration reset restarts the board, all pending lines shall be
     written at once.
   - In initiator mode it shall flush at most once per second.
+- **PLT-073b** A download of `log.txt` through the web interface
+  (WEB-171) shall hold every line written to the card so far, also
+  those past the size its directory entry records. Rationale: a host
+  that polls a drive every 2 s (Linux with a CD-ROM attached) keeps the
+  2 s without a command of PLT-073 from coming, and a download stopped
+  at the recorded size, without the latest lines.
 - **PLT-073a** Logging shall add no time to any phase of a command. One
   step of writing the log either writes one 512-byte sector of log text,
   records the file size in the directory entry, or links the next

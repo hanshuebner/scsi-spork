@@ -481,6 +481,9 @@ impl<'d> V2TargetPhy<'d> {
                     if data & ids != 0 {
                         break Ok(data);
                     }
+                    // TGT-42c: the selection of an ID without a target
+                    // times out.
+                    crate::agreements::forget(data);
                 }
                 Either::Second(()) => {
                     self.rst_held = true;

@@ -283,6 +283,16 @@ Conventions:
   SELECT arrived one byte short ("parameter list length error") and a
   tape label was written as `OL1LABEL`. The first update to a version
   with the fixed address still starts without agreements.
+- TGT-42c: A selection of an ID that has no target (its image removed or
+  renamed, a configuration without it) ends the kept agreements of that
+  ID: the initiator's selection times out, and it continues with that ID
+  asynchronously without an SDTR, so a target built at the ID later
+  starts asynchronous too. Rationale: on the rig, a CD image was renamed
+  and uploaded again while the Linux host polled the drive every two
+  seconds; one poll timed out, the host's next INQUIRY came without an
+  SDTR, the new target sent its data synchronously, the transfer stalled
+  and the host reported "Unexpected busfree in Data-in phase" and reset
+  the bus.
 
 ### WDTR
 

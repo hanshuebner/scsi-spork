@@ -92,6 +92,27 @@ pub fn save(id: u8, a: &Agreements) {
     }
 }
 
+/// A selection of the IDs in `ids` timed out: none of them has a target
+/// now. The initiator starts over asynchronous with them, so their kept
+/// agreements end (TGT-42c).
+pub fn forget(ids: u8) {
+    let s = saved();
+    if !s.valid() {
+        return;
+    }
+    let mut changed = false;
+    for i in (0..8).filter(|&i| ids & 1 << i != 0) {
+        if s.agreed_by[i] != NONE || s.modes[i] != [[0; 3]; AGREEMENT_SLOTS] {
+            s.agreed_by[i] = NONE;
+            s.modes[i] = [[0; 3]; AGREEMENT_SLOTS];
+            changed = true;
+        }
+    }
+    if changed {
+        s.seal();
+    }
+}
+
 /// A bus reset ends every agreement (TGT-42).
 pub fn clear() {
     let s = saved();

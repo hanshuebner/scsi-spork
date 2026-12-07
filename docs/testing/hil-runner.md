@@ -165,7 +165,22 @@ fails with `05/5302`, which the suite checks on purpose with PREVENT
 MEDIUM REMOVAL. At the end the `hilcd-` entries are deleted and the
 `hilheld-` entries renamed back; a run that died leaves them for the
 next run to clean up first. `cdrom.sh` writes the board configuration
-back, which restores the web password.
+back, which restores the web password. The last check reads the host's
+kernel log since the start of the suite: a bus free, parity error,
+time-out or bus reset fails it. Lines of the Linux driver reading ahead
+into the audio tracks (`critical target error`, `Buffer I/O error` on
+the `sr` device) belong to CDR-12 and are allowed.
+
+## Debug pass (TST-11)
+
+`hil/debug.sh OUTDIR` runs after the CD-ROM suite in CI, with the same
+conditions. `hil/debug.py` sets `system.debug` over the USB console, runs
+the CD-ROM suite with its checks prefixed `debug:`, then writes and reads
+2048 blocks of 4 KiB at ID 4 with `dd` (direct I/O, one command each) and
+compares them. It downloads `log.txt` and counts the WRITE(10) and
+READ(10) lines of ID 4, which have to cover every command, and reads the
+host's kernel log again. `debug.sh` writes the board configuration back,
+which turns debug off.
 
 ## Board lock
 

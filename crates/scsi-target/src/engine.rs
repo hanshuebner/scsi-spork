@@ -482,12 +482,19 @@ impl<L: LogicalUnit> Target<L> {
                     return Ok(());
                 }
             }
-            trace!(
-                "ID {} from {}: CDB {=[u8]:02x}",
-                self.config.id,
-                sel.initiator,
-                &buf[..len]
-            );
+            match sel.initiator {
+                Some(from) => trace!(
+                    "ID {} from {}: CDB {=[u8]:02x}",
+                    self.config.id,
+                    from,
+                    &buf[..len]
+                ),
+                None => trace!(
+                    "ID {} from an unknown initiator: CDB {=[u8]:02x}",
+                    self.config.id,
+                    &buf[..len]
+                ),
+            }
             let cdb = Cdb::new(&buf[..len]).expect("length checked");
             let lun = lun.unwrap_or_else(|| cdb.cdb_lun());
             // TGT-118, TGT-121: control bytes that carry vendor options
@@ -556,10 +563,19 @@ impl<L: LogicalUnit> Target<L> {
             a.last_opcode = buf[0];
             if status == Status::CheckCondition {
                 a.checks = a.checks.wrapping_add(1);
-                trace!(
-                    "ID {}: CHECK CONDITION, sense {}",
-                    self.config.id, self.sense[slot]
-                );
+                if let Some(s) = &self.sense[slot] {
+                    trace!(
+                        "ID {}: CHECK CONDITION, sense key {=u8:02x} ASC {=u8:02x} ASCQ {=u8:02x}, filemark {} EOM {} ILI {}, information {=u32}",
+                        self.config.id,
+                        s.key as u8,
+                        s.asc.asc,
+                        s.asc.ascq,
+                        s.filemark,
+                        s.eom,
+                        s.ili,
+                        s.information.unwrap_or(0)
+                    );
+                }
             }
             phy.send(Phase::Status, &[self.status_byte(status, lun, &cdb)])
                 .await?;

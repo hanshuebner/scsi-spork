@@ -79,6 +79,10 @@ jobs:
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/cdrom.sh hil-out/cdrom
 
+      - name: Debug pass
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/debug.sh hil-out/debug
+
       - uses: actions/upload-artifact@v3
         if: always()
         with:

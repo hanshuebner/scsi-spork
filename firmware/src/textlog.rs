@@ -208,7 +208,16 @@ fn file_state() -> Option<FileState> {
         recorded: o.entry.size,
         cluster_bytes: o.vol.cluster_bytes(),
         unwritten: critical_section::with(|_| ring_end()) - start,
+        ring_bytes: RING_BYTES as u64,
     })
+}
+
+/// The bytes of `log.txt` on the card when `e` is its entry: the written
+/// text reaches past the size the entry records until the next record
+/// step (PLT-073), and a download reads all of it (PLT-073b).
+pub fn written_size(e: &DirEntry) -> Option<u64> {
+    let o = state().open.as_ref()?;
+    (o.entry.first_cluster == e.first_cluster && e.first_cluster != 0).then_some(o.size)
 }
 
 /// A connection ended (PLT-073).
