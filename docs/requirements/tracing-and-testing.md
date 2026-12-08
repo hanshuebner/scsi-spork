@@ -107,12 +107,13 @@ suite that checks the requirements.
   sheet, READ CD of audio sectors, the data track), and an image
   directory of two discs (eject refused while removal is prevented,
   eject, the empty drive, the next disc), and an ISO image at ID 5 with
-  a tape at ID 6 (the tape shows "no room" on the SD card tab and stays
-  closed, WEB-104e; while the host sends TEST UNIT READY every 0.5 s,
+  a tape at ID 6, on the RP2040 also a tape at ID 2 (the tape at ID 2
+  and the CD-ROM fill the slots of PLT-155, the tape at ID 6 shows "no
+  room" on the SD card tab and stays closed, WEB-104e; while the host sends TEST UNIT READY every 0.5 s,
   `log.txt`'s directory entry records the text written 6.5 s before,
   PLT-073). The card's tape and CD entries
-  are renamed aside for the run, since a board serves one tape or CD-ROM
-  at a time, and back afterwards; the test images are deleted. The web
+  are renamed aside for the run, since a board serves one or two tapes or
+  CD-ROMs at a time, and back afterwards; the test images are deleted. The web
   interface gets a password made for the run; the board's configuration
   is saved before and written back after the suite. CI runs it after the
   WiFi suite. Rationale: the CD-ROM unit had only been tested on the host

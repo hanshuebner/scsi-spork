@@ -427,13 +427,18 @@ def phase_c(d, exp):
 
 
 def phase_d(d, exp):
-    """A tape and a CD-ROM at once, one media slot (WEB-104e); a host that
+    """More tapes and CD-ROMs than media slots (PLT-155, WEB-104e): the
+    RP2040 serves the tape at ID 2 and the CD-ROM at ID 5, the RP2350 the
+    CD-ROM alone; the tape at ID 6 finds no room on both. A host that
     polls the drive keeps 2 s without a command from coming (PLT-073)."""
+    two = call('/api/status', None)['chip'] == 'RP2040'
     # Its own name: phase A's CD5.iso waits as hilcd-CD5.iso.
     upload(os.path.join(d, 'A.iso'), '/CD5-d.iso')
     rec = (512).to_bytes(4, 'little')
     open(os.path.join(d, 'TP6.tap'), 'wb').write(rec + bytes(512) + rec + bytes(4) + b'\xff' * 4)
-    upload(os.path.join(d, 'TP6.tap'), '/TP6.tap')
+    tapes = ['/TP2.tap', '/TP6.tap'] if two else ['/TP6.tap']
+    for t in tapes:
+        upload(os.path.join(d, 'TP6.tap'), t)
     call('/api/reload')
     _, sg = attach()
 
@@ -443,9 +448,13 @@ def phase_d(d, exp):
         assert (t['state'], t['type'], t['image']) == ('noroom', 'tape', '/TP6.tap'), \
             f'ID 6: {t["state"]}, {t["type"]}, {t["image"]}'
         assert devs[5]['state'] == 'name', f'ID 5: {devs[5]["state"]}'
-        e = next(x for x in entries() if x['n'] == 'TP6.tap')
-        assert e['open'] is None, f'TP6.tap open by ID {e["open"]}'
-        return 'ID 6: no room, tape, /TP6.tap; the image is not open'
+        e = {x['n']: x for x in entries()}
+        assert e['TP6.tap']['open'] is None, f'TP6.tap open by ID {e["TP6.tap"]["open"]}'
+        if not two:
+            return 'one slot: ID 5 CD-ROM; ID 6: no room, tape, /TP6.tap, not open'
+        assert devs[2]['state'] == 'name', f'ID 2: {devs[2]["state"]}'
+        assert e['TP2.tap']['open'] == 2, f'TP2.tap open by {e["TP2.tap"]["open"]}'
+        return 'two slots: ID 2 tape and ID 5 CD-ROM; ID 6: no room, tape, /TP6.tap, not open'
 
     def recorded():
         # TEST UNIT READY every 0.5 s: the bus never idles for 2 s. The
@@ -463,9 +472,9 @@ def phase_d(d, exp):
         assert e['s'] >= written, f'directory entry {e["s"]} bytes, {written} written 6.5 s before'
         return f'{e["s"]} bytes recorded while the host polls every 0.5 s ({written} written 6.5 s before)'
 
-    check('WEB-104e a tape without a media slot shows no room', no_room)
+    check('PLT-155 WEB-104e media slots; a tape without one shows no room', no_room)
     check('PLT-073 the size is recorded while a host polls', recorded)
-    retire('/CD5-d.iso', '/TP6.tap')
+    retire('/CD5-d.iso', *tapes)
 
 
 def main():

@@ -1254,6 +1254,15 @@ absent is left out of the snapshot.
   the CD-ROM and tape adapters and log formatting. The selection, command,
   data transfer and SD card paths stay in SRAM. Each figure is recorded
   in OQ-PLT-17.
+- **PLT-155** Media slots: the firmware shall serve two tapes or CD-ROMs
+  at a time on the RP2040 and one on the RP2350; each has a slot of
+  RAM set aside when the firmware is built (6,664 bytes). A tape or
+  CD-ROM image beyond them, in the order of the IDs, logs "No room for
+  another tape or CD-ROM, N at a time" and its ID stays off the bus
+  (WEB-104e). Rationale: on the RP2040 the main stack keeps its 25 %
+  (PLT-154) with a second slot; on the RP2350 the code in SRAM and the
+  larger buffers leave no room for one. A VAX with a tape at ID 3 and a
+  CD-ROM at ID 4 needs two.
 
 ## 15. Performance
 

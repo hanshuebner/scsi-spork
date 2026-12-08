@@ -35,7 +35,11 @@ pub const CD_FILES: usize = spork_cdrom::cue::MAX_FILES;
 pub type CdFiles = CardCd<SdHandle, { crate::storage::EXTENTS }, CD_FILES>;
 pub type CdUnit = CdRom<CdFiles, TimerDelay, SharedBuffer>;
 
-/// Tapes and CD-ROMs served at the same time; each has a slot in RAM.
+/// Tapes and CD-ROMs served at the same time; each has a slot in RAM
+/// (PLT-155). The RP2350's main stack has no room for a second one.
+#[cfg(feature = "rp2040")]
+pub const MEDIA_SLOTS: usize = 2;
+#[cfg(not(feature = "rp2040"))]
 pub const MEDIA_SLOTS: usize = 1;
 
 /// What a media slot holds.

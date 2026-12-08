@@ -156,7 +156,8 @@ and restarts the board, renames the card's tape and CD entries (`TPn`,
 and two audio tracks. It uploads them through the web interface and
 serves them at SCSI ID 5 in four phases, `CD5.iso`, `CD5.cue` with
 `CD5.bin`, the image directory `CD5/`, and `CD5-d.iso` with a one-record
-tape `TP6.tap` that finds no media slot, each followed by a rename to
+tape `TP6.tap` that finds no media slot (on the RP2040 a copy `TP2.tap`
+takes the second slot), each followed by a rename to
 `hilcd-<name>` (renaming works on an open image and reloads). The host
 attaches ID 5 through the privileged helper (`--id 5 delete`, `scan`,
 `cd-mount`, `umount`); udev gives group `spork` the drive's `sr` and `sg`
