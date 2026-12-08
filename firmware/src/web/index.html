@@ -491,6 +491,11 @@ function cell(label, html) {
   const tip = m[1].replace(/<[^>]*>/g, "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
   return `<td data-l="${label}" title="${esc(tip)}">${html.slice(0, m.index)}</td>`;
 }
+// Why a tape or CD-ROM is not served (PLT-155, WEB-104e).
+function noRoom(n) {
+  return "not served: not enough system RAM for another tape or CD-ROM" + (n ? ` (this board serves ${n} at a time)` : "");
+}
+const unserved = (s) => (s && s.load && s.load.unserved) || [];
 function deviceRows(s) {
   const acts = Object.fromEntries((s.activity || []).map((a) => [a.id, a]));
   const src = s.config ? s.config.source : "defaults";
@@ -502,6 +507,17 @@ function deviceRows(s) {
     ${cell("Capacity", capacity(t))}
     ${cell("Transfer", transfer(t.sync))}
     ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`);
+  // Tapes and CD-ROMs without a media slot (WEB-81a), in ID order.
+  for (const u of unserved(s)) {
+    const row = `<tr>
+    <td data-l="ID" class="dim"><b>${u.id}</b></td>
+    <td data-l="Device" class="dim">${esc(DEVICE[u.device] || u.device)}</td>
+    <td data-l="Reports as" class="dim">–</td>
+    <td data-l="Medium">${filePath(u.path)}</td>
+    <td data-l="Status" colspan="3"><span class="warn">⚠ ${esc(noRoom(s.load.media_slots))}</span></td></tr>`;
+    const at = (s.targets || []).filter((t) => t.id < u.id).length + unserved(s).filter((x) => x.id < u.id).length;
+    rows.splice(at, 0, row);
+  }
   return rows.join("") || '<tr><td colspan="7" class="dim">No devices</td></tr>';
 }
 // A board value that the card configuration overrides (BCF-34) says so.
@@ -511,7 +527,9 @@ function boardRows(s) {
   const rows = [];
   const answered = (s.targets || []).map((t) => t.id).sort((a, b) => a - b);
   rows.push(["Role", "target, emulates SCSI devices"]);
-  rows.push(["SCSI IDs", answered.length ? answered.join(", ") : "none"]);
+  const off = unserved(s).map((u) => u.id);
+  rows.push(["SCSI IDs", (answered.length ? answered.join(", ") : "none") +
+    (off.length ? ` <span class="warn">· ${off.join(", ")} not served: not enough system RAM</span>` : "")]);
   const h = ids(s.bus ? s.bus.hosts : 0);
   rows.push(["Hosts seen", h.length ? h.map((i) => "ID " + i).join(", ") : "none"]);
   rows.push(["Bus resets", num(s.bus ? s.bus.resets : 0)]);
@@ -520,7 +538,8 @@ function boardRows(s) {
     const what = src === "spork.toml" ? "on the SD card"
       : src === "bluescsi.ini" ? 'converted from <span class="mono">bluescsi.ini</span>' : "built-in defaults";
     const mode = s.config && s.config.mode ? ` · ${esc(s.config.mode)} mode` : "";
-    const m = s.load ? s.load.messages : 0;
+    // Configuration problems plus the IDs left without a media slot.
+    const m = (s.load ? s.load.messages : 0) + unserved(s).length;
     rows.push(["Card configuration", `<a href="#card">${what}${mode}</a>` + (m ? ` <a class="warn" href="#card" title="The last load of the configuration found ${plural(m, "problem")}; the SD card tab shows each at its setting">⚠ ${plural(m, "problem")}</a>` : ' <span class="ok">✓</span>')]);
   }
   const b = s.board;
@@ -2014,7 +2033,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
   const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? 'not used<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
-    : d.state === "noroom" ? `<span class="warn">not in use: no room for another tape or CD-ROM</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
+    : d.state === "noroom" ? `<span class="warn">${esc(noRoom(status && status.load && status.load.media_slots))}</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
     : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
   const ram = d.state === "ram" && c.board ? ramdiskSection(schema, c.board, status) : "";
   if (c.nocard) {
@@ -2109,6 +2128,7 @@ function cardSubList(schema, c) {
 }
 function cardSubtabs(schema, c, sel) {
   const marked = markedSubs(c.messages, subOfMode(c));
+  for (const d of c.model.devices || []) if (d.state === "noroom") marked.add(String(d.id));
   const rid = c.board ? ramdiskId(c.board) : null;
   if (rid != null && (c.board.messages || []).some((m) => m.t === "ramdisk")) marked.add(String(rid));
   return subtabsHtml("card", ["ID", ...(c.model.devices || []).map((d) => [String(d.id), String(d.id),

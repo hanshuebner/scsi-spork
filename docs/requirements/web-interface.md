@@ -450,7 +450,8 @@ Hence:
   label and value per line:
   - Role: target (emulates SCSI devices) or initiator at its ID with the
     initiator job's state;
-  - SCSI IDs: the IDs it answers, or "none";
+  - SCSI IDs: the IDs it answers, or "none", followed by the IDs of
+    tapes and CD-ROMs not served for lack of system RAM (WEB-81a);
   - Hosts seen: the initiator IDs seen selecting since power-up, or
     "none";
   - Bus resets: the count since power-up;
@@ -458,7 +459,8 @@ Hence:
     `bluescsi.ini`" or "built-in defaults", followed by the card mode
     ("compatible mode", "native mode", SCF-53), with a check mark, or the
     number of problems the last load found (SCF-10) linking to the SD card
-    tab, which shows each at its setting. Notices of the load (the system
+    tab, which shows each at its setting. A tape or CD-ROM not served
+    for lack of system RAM (WEB-81a) counts as a problem. Notices of the load (the system
     preset in use, CFG-041) go to the log and count as no problem;
   - RAM disk and Passthrough: on with ID and size, or off; "set by
     the card configuration" when the card overrides the board's value
@@ -489,6 +491,14 @@ Hence:
   Each cell shows its main value; the detail (where the image came from,
   the block count, the negotiation, the command counts) is the cell's
   tooltip. CHECK CONDITION replies stay visible beside the last command.
+- WEB-81a: A tape or CD-ROM the last load found no media slot for
+  (PLT-155) has its row in the table of WEB-81 too, at its ID: device,
+  image path, and in place of capacity, transfer and activity "⚠ not
+  served: not enough system RAM for another tape or CD-ROM (this board
+  serves N at a time)". The status snapshot lists these IDs with their
+  device and path (`load.unserved`) and the slot count
+  (`load.media_slots`). Rationale: on a VAX the CD-ROM at ID 4 was
+  missing from the table without a word.
 - WEB-82: The Medium column names the image by its path on the card, the
   directory part dimmed, and states special cases in words:
   - passthrough (CFG-110): "Whole SD card (passthrough, no image files
@@ -699,12 +709,12 @@ Hence:
   shows the menu and again after each load of the card configuration and
   each change of the card's files.
 - WEB-104e: A tape or CD-ROM image that found no free media slot at the
-  load of the card configuration (the firmware serves a fixed number of
-  tapes and CD-ROMs at a time) shows in its ID's status line as "not in
-  use: no room for another tape or CD-ROM", with the device type its
-  name or the configuration gives and the image path; its ID sub-tab is
-  dimmed like an unused one, and the Images sub-tab does not count the
-  image as in use. Rationale: on a VAX with a tape at ID 3 and a CD-ROM
+  load of the card configuration (PLT-155) shows in its ID's status
+  line the reason of WEB-81a, "not served: not enough system RAM for
+  another tape or CD-ROM (this board serves N at a time)", with the
+  device type its name or the configuration gives and the image path;
+  its ID sub-tab is dimmed and marked like one with a problem, and the
+  Images sub-tab does not count the image as in use. Rationale: on a VAX with a tape at ID 3 and a CD-ROM
   at ID 4, the sub-tab of ID 4 said "hard disk, configured", the type
   of an ID without a device.
 - WEB-104c: LUNs (SCF-70, SCF-71): below the status line each ID sub-tab

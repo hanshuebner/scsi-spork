@@ -130,17 +130,29 @@ def wait_web():
 MEDIA = re.compile(r'^(TP|CD)[0-9A-Fa-f]', re.I)
 
 
-def put_back():
-    """Undoes what a run left: test files deleted, held entries renamed back."""
+def put_back(leftovers=False):
+    """Undoes what a run left: test files deleted, held entries renamed back.
+    With `leftovers`, at the end of a run, while the card's own tape and CD
+    entries are held, any other one is a test file a failed check did not
+    retire, and goes too."""
+    delete_trash()
+    if leftovers:
+        for e in entries():
+            if MEDIA.match(e['n']):
+                retire('/' + e['n'])
+        delete_trash()
+    for e in entries():
+        if e['n'].startswith(HELD):
+            rename('/' + e['n'], e['n'][len(HELD):])
+
+
+def delete_trash():
     for e in entries():
         if e['n'].startswith(TRASH):
             if e['d']:
                 for f in entries('/' + e['n']):
                     delete(f'/{e["n"]}/{f["n"]}')
             delete('/' + e['n'])
-    for e in entries():
-        if e['n'].startswith(HELD):
-            rename('/' + e['n'], e['n'][len(HELD):])
 
 
 def hold():
@@ -448,13 +460,17 @@ def phase_d(d, exp):
         assert (t['state'], t['type'], t['image']) == ('noroom', 'tape', '/TP6.tap'), \
             f'ID 6: {t["state"]}, {t["type"]}, {t["image"]}'
         assert devs[5]['state'] == 'name', f'ID 5: {devs[5]["state"]}'
+        load = call('/api/status', None)['load']
+        un = [(u['id'], u['device'], u['path']) for u in load['unserved']]
+        assert un == [(6, 'tape', '/TP6.tap')], f'status lists as not served: {un}'
+        assert load['media_slots'] == (2 if two else 1), f'{load["media_slots"]} media slots'
         e = {x['n']: x for x in entries()}
         assert e['TP6.tap']['open'] is None, f'TP6.tap open by ID {e["TP6.tap"]["open"]}'
         if not two:
-            return 'one slot: ID 5 CD-ROM; ID 6: no room, tape, /TP6.tap, not open'
+            return 'one slot: ID 5 CD-ROM; ID 6 not served, tape, /TP6.tap, not open, listed on the status page'
         assert devs[2]['state'] == 'name', f'ID 2: {devs[2]["state"]}'
         assert e['TP2.tap']['open'] == 2, f'TP2.tap open by {e["TP2.tap"]["open"]}'
-        return 'two slots: ID 2 tape and ID 5 CD-ROM; ID 6: no room, tape, /TP6.tap, not open'
+        return 'two slots: ID 2 tape and ID 5 CD-ROM; ID 6 not served, tape, /TP6.tap, not open, listed on the status page'
 
     def recorded():
         # TEST UNIT READY every 0.5 s: the bus never idles for 2 s. The
@@ -472,7 +488,7 @@ def phase_d(d, exp):
         assert e['s'] >= written, f'directory entry {e["s"]} bytes, {written} written 6.5 s before'
         return f'{e["s"]} bytes recorded while the host polls every 0.5 s ({written} written 6.5 s before)'
 
-    check('PLT-155 WEB-104e media slots; a tape without one shows no room', no_room)
+    check('PLT-155 WEB-81a WEB-104e media slots; a tape without one is listed as not served', no_room)
     check('PLT-073 the size is recorded while a host polls', recorded)
     retire('/CD5-d.iso', *tapes)
 
@@ -501,7 +517,7 @@ def main():
             priv('--id', '5', 'delete')
         except RigFailure:
             pass
-        put_back()
+        put_back(leftovers=True)
         back = {e['n'] for e in entries()}
         missing = [h for h in held if h not in back]
         if missing:

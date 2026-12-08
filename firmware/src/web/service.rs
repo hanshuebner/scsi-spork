@@ -47,6 +47,8 @@ struct Noted {
     source: Option<Origin>,
     /// A tape or CD-ROM without a free media slot (WEB-104e).
     no_room: bool,
+    /// That device is a tape, else a CD-ROM.
+    tape: bool,
 }
 
 /// State only the main task (core 0) uses.
@@ -76,6 +78,7 @@ static mut LOCAL: Local = Local {
             path: heapless::Vec::new(),
             source: None,
             no_room: false,
+            tape: false,
         }
     }; 8],
     card: String::new(),
@@ -123,10 +126,12 @@ pub fn note_image(id: u8, slot: &Slot) {
     }
 }
 
-/// The tape or CD-ROM image of `id` found no free media slot (WEB-104e).
-pub fn note_no_room(id: u8) {
+/// The tape (`tape`) or CD-ROM image of `id` found no free media slot
+/// (WEB-104e).
+pub fn note_no_room(id: u8, tape: bool) {
     if let Some(n) = local().images.get_mut(usize::from(id)) {
         n.no_room = true;
+        n.tape = tape;
     }
 }
 
@@ -469,13 +474,33 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
     let _ = write!(
         s,
         ",\"bus\":{{\"ids\":{},\"hosts\":{},\"resets\":{}}},\
-         \"load\":{{\"messages\":{},\"no_images\":{}}},\"targets\":[",
+         \"load\":{{\"messages\":{},\"no_images\":{},\"media_slots\":{},\"unserved\":[",
         crate::BOARD.ids,
         l.hosts,
         BUS_RESETS.load(Ordering::Relaxed).saturating_sub(1),
         l.messages,
-        l.no_images
+        l.no_images,
+        crate::unit::MEDIA_SLOTS
     );
+    // Tapes and CD-ROMs without a media slot (WEB-104e, WEB-81a).
+    for (n, (id, x)) in l
+        .images
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.no_room)
+        .enumerate()
+    {
+        let _ = write!(
+            s,
+            "{}{{\"id\":{},\"device\":\"{}\",\"path\":",
+            if n > 0 { "," } else { "" },
+            id,
+            if x.tape { "tape" } else { "cdrom" }
+        );
+        json::string(s, &x.path);
+        let _ = s.push_str("}");
+    }
+    let _ = s.push_str("]},\"targets\":[");
     // Ascending ID order (WEB-81): each ID with the index of its target.
     let order =
         (0..16u8).filter_map(|id| targets.ids.iter().position(|&x| x == id).map(|i| (id, i)));
@@ -540,6 +565,7 @@ static NO_IMAGE: Noted = Noted {
     path: heapless::Vec::new(),
     source: None,
     no_room: false,
+    tape: false,
 };
 
 /// Publishes the status snapshot and its generation. The card part is

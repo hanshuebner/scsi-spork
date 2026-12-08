@@ -140,6 +140,18 @@ test("web_81_rows_in_id_order_with_words", () => {
   assert.match(raw[0], /title="2,097,152 blocks of 512 bytes">1 GiB/);
 });
 
+test("web_81a_web_80_a_tape_without_system_ram_is_listed_with_the_reason", () => {
+  const s = data("status.json");
+  s.load = Object.assign({}, s.load, {media_slots: 2, unserved: [{id: 2, device: "tape", path: "/TP2.tap"}]});
+  const rows = page.deviceRows(s).split("<tr>").slice(1).map(text);
+  assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "2", "3", "4", "5", "6"]);
+  assert.match(rows[1], /Tape drive – \/TP2\.tap ⚠ not served: not enough system RAM for another tape or CD-ROM \(this board serves 2 at a time\)/);
+  const b = text(page.boardRows(s));
+  assert.match(b, /SCSI IDs0, 3, 4, 5, 6 · 2 not served: not enough system RAM/);
+  // The fixture's one configuration problem and the unserved tape.
+  assert.match(b, /⚠ 2 problems/);
+});
+
 test("web_82_media_in_words", () => {
   const rows = page.deviceRows(data("status.json")).split("<tr>").slice(1);
   assert.match(rows[0], /<span class="dim">images\/<\/span>HD0_512\.hda/);

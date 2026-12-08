@@ -879,10 +879,10 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
             UnitConfig::Tape(_) | UnitConfig::Cd(_) => {
                 if targets.media.full() {
                     log_warn!(
-                        "---- No room for another tape or CD-ROM, {} at a time",
+                        "---- Not served: not enough system RAM for another tape or CD-ROM; this board serves {} at a time",
                         crate::unit::MEDIA_SLOTS
                     );
-                    crate::web::note_no_room(id);
+                    crate::web::note_no_room(id, matches!(config, UnitConfig::Tape(_)));
                     no_room |= 1 << id;
                     continue;
                 }

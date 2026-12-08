@@ -164,8 +164,10 @@ attaches ID 5 through the privileged helper (`--id 5 delete`, `scan`,
 devices. Raw commands go to the `sg` device: the Linux CD-ROM driver
 locks the tray while its `sr` device is open, so an eject through it
 fails with `05/5302`, which the suite checks on purpose with PREVENT
-MEDIUM REMOVAL. At the end the `hilcd-` entries are deleted and the
-`hilheld-` entries renamed back; a run that died leaves them for the
+MEDIUM REMOVAL. At the end the `hilcd-` entries are deleted, and so is
+any other tape or CD entry in the card root (the card's own are held at
+that point, so it is a test file a failed check left), and the
+`hilheld-` entries are renamed back; a run that died leaves them for the
 next run to clean up first. `cdrom.sh` writes the board configuration
 back, which restores the web password. The last check reads the host's
 kernel log since the start of the suite: a bus free, parity error,
