@@ -45,6 +45,8 @@ const PATH_BYTES: usize = 64;
 struct Noted {
     path: heapless::Vec<u8, PATH_BYTES>,
     source: Option<Origin>,
+    /// A tape or CD-ROM without a free media slot (WEB-104e).
+    no_room: bool,
 }
 
 /// State only the main task (core 0) uses.
@@ -73,6 +75,7 @@ static mut LOCAL: Local = Local {
         Noted {
             path: heapless::Vec::new(),
             source: None,
+            no_room: false,
         }
     }; 8],
     card: String::new(),
@@ -116,6 +119,14 @@ pub fn note_image(id: u8, slot: &Slot) {
             Source::Scan => Some(Origin::Name),
             Source::RawFallback => None,
         };
+        n.no_room = false;
+    }
+}
+
+/// The tape or CD-ROM image of `id` found no free media slot (WEB-104e).
+pub fn note_no_room(id: u8) {
+    if let Some(n) = local().images.get_mut(usize::from(id)) {
+        n.no_room = true;
     }
 }
 
@@ -148,6 +159,9 @@ pub fn renamed(old: &[u8], new: &[u8]) {
 pub fn open_slots(out: &mut [Option<Slot>; 16], answers: &mut u16) {
     for (id, n) in local().images.iter().enumerate() {
         out[id] = None;
+        if n.no_room {
+            continue;
+        }
         let Some(source) = n.source else { continue };
         let Ok(path) = spork_config::discovery::Path::from_slice(&n.path) else {
             continue;
@@ -178,6 +192,7 @@ pub fn keep_images(ids: u16) {
         if ids & 1 << id == 0 {
             n.path.clear();
             n.source = None;
+            n.no_room = false;
         }
     }
 }
@@ -524,6 +539,7 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
 static NO_IMAGE: Noted = Noted {
     path: heapless::Vec::new(),
     source: None,
+    no_room: false,
 };
 
 /// Publishes the status snapshot and its generation. The card part is
@@ -802,6 +818,7 @@ fn present(id: u8, answers: u16) -> spork_config::card_form::Present<'static> {
         // which has no source, or with no slot on a card without a file
         // system (BCF-47).
         passthrough: answers && !ram && n.source.is_none(),
+        no_room: n.no_room,
         geometry: l.geometry.get(usize::from(id)).copied().flatten(),
     }
 }

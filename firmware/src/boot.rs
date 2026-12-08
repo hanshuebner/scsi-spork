@@ -825,6 +825,8 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     });
     // The page shows the images of this load only (WEB-104).
     crate::web::keep_images(plan.images.iter().fold(0, |m, i| m | 1 << i.0));
+    // Tapes and CD-ROMs without a free media slot stay shown (WEB-104e).
+    let mut no_room = 0u16;
     for (id, slot, config, target) in plan.images.iter() {
         let (id, config, target) = (*id, *config, *target);
         let image = slot_crc(slot);
@@ -880,6 +882,8 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                         "---- No room for another tape or CD-ROM, {} at a time",
                         crate::unit::MEDIA_SLOTS
                     );
+                    crate::web::note_no_room(id);
+                    no_room |= 1 << id;
                     continue;
                 }
                 let Some(vol) = vol else { continue };
@@ -899,7 +903,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         }
     }
     // An image whose target did not come up is not open (WEB-104, WEB-165).
-    crate::web::keep_images(targets.ids.iter().fold(0, |m, &id| m | 1 << id));
+    crate::web::keep_images(targets.ids.iter().fold(no_room, |m, &id| m | 1 << id));
     targets.assign_buttons(plan.eject, plan.disable_i2c);
     if ready {
         crate::led::loaded(plan.no_images);

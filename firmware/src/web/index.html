@@ -2014,6 +2014,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
   const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? 'not used<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
+    : d.state === "noroom" ? `<span class="warn">not in use: no room for another tape or CD-ROM</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
     : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
   const ram = d.state === "ram" && c.board ? ramdiskSection(schema, c.board, status) : "";
   if (c.nocard) {
@@ -2111,7 +2112,7 @@ function cardSubtabs(schema, c, sel) {
   const rid = c.board ? ramdiskId(c.board) : null;
   if (rid != null && (c.board.messages || []).some((m) => m.t === "ramdisk")) marked.add(String(rid));
   return subtabsHtml("card", ["ID", ...(c.model.devices || []).map((d) => [String(d.id), String(d.id),
-    "id" + (d.state === "unused" ? " dim" : "") + (marked.has(String(d.id)) ? " mark" : "")]), "",
+    "id" + (d.state === "unused" || d.state === "noroom" ? " dim" : "") + (marked.has(String(d.id)) ? " mark" : "")]), "",
   ...cardSubList(schema, c).map(([s, l]) => [s, l, marked.has(s) ? "mark" : ""])], sel);
 }
 // The SD card form; `sub` picks one sub-tab, without it every one.

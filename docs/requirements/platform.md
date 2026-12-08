@@ -527,7 +527,10 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     debug on, back-to-back 4 KiB reads fill the 16 KiB ring in about a
     second, and waiting that second lost the oldest lines on the rig.
   - The size in the directory entry shall be updated when the file
-    needs another cluster and after 2 s without a command.
+    needs another cluster, after 2 s without a command, and 5 s after
+    the first text past the recorded size was written. Rationale: a VAX
+    polls its tape every second, so the 2 s never came and a card
+    reader saw only the text up to the last whole cluster.
   - At start-up, before the targets answer, and before a board
     configuration reset restarts the board, all pending lines shall be
     written at once.

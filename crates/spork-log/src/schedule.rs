@@ -8,6 +8,9 @@ pub const PENDING_MS: u64 = 1000;
 /// Without a command for this long, pending lines are written and the
 /// directory entry records the file size (PLT-073).
 pub const IDLE_MS: u64 = 2000;
+/// A file size the directory entry has not recorded for this long is
+/// recorded also while commands keep arriving (PLT-073).
+pub const RECORD_MS: u64 = 5000;
 /// Bytes of a card sector, the most log text one step writes.
 pub const SECTOR: u64 = 512;
 
@@ -52,6 +55,7 @@ pub enum Step {
 pub struct Schedule {
     pending_since: Option<u64>,
     last_command: u64,
+    unrecorded_since: Option<u64>,
 }
 
 impl Schedule {
@@ -59,6 +63,7 @@ impl Schedule {
         Self {
             pending_since: None,
             last_command: 0,
+            unrecorded_since: None,
         }
     }
 
@@ -70,6 +75,23 @@ impl Schedule {
     /// The file holds every line of the ring.
     pub fn caught_up(&mut self) {
         self.pending_since = None;
+    }
+
+    /// A step ended at `now`, leaving the file as `file` describes.
+    pub fn performed(&mut self, now: u64, file: &FileState) {
+        if file.recorded == file.written {
+            self.unrecorded_since = None;
+        } else {
+            self.unrecorded_since.get_or_insert(now);
+        }
+    }
+
+    /// When the size in the directory entry falls due: after 2 s without
+    /// a command, or 5 s after the first text past it was written.
+    fn record_at(&self) -> u64 {
+        let idle = self.last_command.saturating_add(IDLE_MS);
+        self.unrecorded_since
+            .map_or(idle, |t| idle.min(t.saturating_add(RECORD_MS)))
     }
 
     /// A connection ended at `now`.
@@ -94,7 +116,7 @@ impl Schedule {
         if file.unwritten > 0 {
             return self.lines_due(now, file).then(|| step(file));
         }
-        (file.recorded != file.written && self.idle(now)).then_some(Step::Record)
+        (file.recorded != file.written && now >= self.record_at()).then_some(Step::Record)
     }
 
     /// The next step regardless of time, to write everything at once.
@@ -115,7 +137,7 @@ impl Schedule {
                 None => idle,
             })
         } else {
-            (file.recorded != file.written).then_some(idle)
+            (file.recorded != file.written).then_some(self.record_at())
         }
     }
 }
@@ -206,6 +228,31 @@ mod tests {
         assert_eq!(s.next(2_999, &f), None);
         assert_eq!(s.deadline(&f), Some(3_000));
         assert_eq!(s.next(3_000, &f), Some(Step::Record));
+    }
+
+    #[test]
+    fn plt_073_size_is_recorded_five_seconds_after_a_write_while_a_host_polls() {
+        // A VAX polls its tape every second, so 2 s without a command
+        // never come; the entry recorded only whole clusters.
+        let mut s = after_command(1_000);
+        let f = file(1_200, 1_000, 0);
+        s.performed(1_500, &f);
+        s.command_ended(2_000);
+        s.command_ended(3_000);
+        s.command_ended(4_000);
+        s.command_ended(5_000);
+        s.command_ended(6_000);
+        assert_eq!(s.deadline(&f), Some(6_500));
+        assert_eq!(s.next(6_499, &f), None);
+        assert_eq!(s.next(6_500, &f), Some(Step::Record));
+        // Later writes keep the time of the first unrecorded one.
+        s.performed(3_000, &file(1_700, 1_000, 0));
+        assert_eq!(s.deadline(&f), Some(6_500));
+        // Once recorded, the next write starts a new wait.
+        s.performed(6_500, &file(1_700, 1_700, 0));
+        s.performed(7_000, &file(2_000, 1_700, 0));
+        s.command_ended(7_500);
+        assert_eq!(s.deadline(&file(2_000, 1_700, 0)), Some(9_500));
     }
 
     #[test]

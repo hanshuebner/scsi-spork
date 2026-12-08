@@ -358,9 +358,14 @@ fn perform(step: Step) -> bool {
         log_warn!("Writing log.txt failed: {:?}; the log stays in RAM", e);
         return false;
     }
+    let now = Instant::now().as_millis();
+    let f = file_state();
     critical_section::with(|cs| {
         if state().flushed == ring_end() {
             schedule(cs).caught_up();
+        }
+        if let Some(f) = &f {
+            schedule(cs).performed(now, f);
         }
     });
     true

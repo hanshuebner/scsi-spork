@@ -427,3 +427,24 @@ fn web_102_model_carries_the_mode_and_the_name_derived_keys() {
         "{m}"
     );
 }
+
+#[test]
+fn web_104e_a_cd_rom_without_a_media_slot_shows_its_type_and_no_room() {
+    // A VAX card: the tape at ID 3 took the slot, the CD-ROM at ID 4 got
+    // none, and bluescsi.ini has a section for ID 4.
+    let present = |id: u8| match id {
+        4 => Present {
+            path: b"/CD40_512.iso",
+            by_name: true,
+            no_room: true,
+            ..Present::default()
+        },
+        _ => Present::default(),
+    };
+    let m = model("[device.4]\nvendor = \"DEC\"\n", &present);
+    assert!(
+        m.contains("{\"id\":4,\"state\":\"noroom\",\"type\":\"cdrom\",\"block_size\":512"),
+        "{m}"
+    );
+    assert!(m.contains("\"/CD40_512.iso\""), "{m}");
+}

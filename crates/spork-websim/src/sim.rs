@@ -2524,6 +2524,7 @@ pub fn present(sim: &Sim, id: u8) -> spork_config::card_form::Present<'static> {
         // which has no source, or with no slot on a card without a file
         // system (BCF-47).
         passthrough: answers && !ram && n.source.is_none(),
+        no_room: false,
         geometry: sim.targets.iter().find(|t| t.id == id).and_then(geometry),
     }
 }

@@ -698,6 +698,15 @@ Hence:
   `image`, "↺" removes it. The page reads the list when an ID sub-tab
   shows the menu and again after each load of the card configuration and
   each change of the card's files.
+- WEB-104e: A tape or CD-ROM image that found no free media slot at the
+  load of the card configuration (the firmware serves a fixed number of
+  tapes and CD-ROMs at a time) shows in its ID's status line as "not in
+  use: no room for another tape or CD-ROM", with the device type its
+  name or the configuration gives and the image path; its ID sub-tab is
+  dimmed like an unused one, and the Images sub-tab does not count the
+  image as in use. Rationale: on a VAX with a tape at ID 3 and a CD-ROM
+  at ID 4, the sub-tab of ID 4 said "hard disk, configured", the type
+  of an ID without a device.
 - WEB-104c: LUNs (SCF-70, SCF-71): below the status line each ID sub-tab
   has a row "LUN 0" followed by each configured LUN from 1 to 7 and "Add
   LUN", which writes the empty table `[device.<id>.lun.<n>]` of the

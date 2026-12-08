@@ -426,6 +426,48 @@ def phase_c(d, exp):
     retire('/CD5')
 
 
+def phase_d(d, exp):
+    """A tape and a CD-ROM at once, one media slot (WEB-104e); a host that
+    polls the drive keeps 2 s without a command from coming (PLT-073)."""
+    # Its own name: phase A's CD5.iso waits as hilcd-CD5.iso.
+    upload(os.path.join(d, 'A.iso'), '/CD5-d.iso')
+    rec = (512).to_bytes(4, 'little')
+    open(os.path.join(d, 'TP6.tap'), 'wb').write(rec + bytes(512) + rec + bytes(4) + b'\xff' * 4)
+    upload(os.path.join(d, 'TP6.tap'), '/TP6.tap')
+    call('/api/reload')
+    _, sg = attach()
+
+    def no_room():
+        devs = {x['id']: x for x in call('/api/config/check', b'\n\n')['model']['devices']}
+        t = devs[6]
+        assert (t['state'], t['type'], t['image']) == ('noroom', 'tape', '/TP6.tap'), \
+            f'ID 6: {t["state"]}, {t["type"]}, {t["image"]}'
+        assert devs[5]['state'] == 'name', f'ID 5: {devs[5]["state"]}'
+        e = next(x for x in entries() if x['n'] == 'TP6.tap')
+        assert e['open'] is None, f'TP6.tap open by ID {e["open"]}'
+        return 'ID 6: no room, tape, /TP6.tap; the image is not open'
+
+    def recorded():
+        # TEST UNIT READY every 0.5 s: the bus never idles for 2 s. The
+        # text written after 6 s is recorded 5 s later at the latest;
+        # with debug on, every command adds a line meanwhile.
+        def poll(seconds):
+            end = time.time() + seconds
+            while time.time() < end:
+                raw(sg, [0, 0, 0, 0, 0, 0])
+                time.sleep(0.5)
+        poll(6)
+        written = len(download('/log.txt'))
+        poll(6.5)
+        e = next(x for x in entries() if x['n'] == 'log.txt')
+        assert e['s'] >= written, f'directory entry {e["s"]} bytes, {written} written 6.5 s before'
+        return f'{e["s"]} bytes recorded while the host polls every 0.5 s ({written} written 6.5 s before)'
+
+    check('WEB-104e a tape without a media slot shows no room', no_room)
+    check('PLT-073 the size is recorded while a host polls', recorded)
+    retire('/CD5-d.iso', '/TP6.tap')
+
+
 def main():
     global SDEV
     SDEV = f'/sys/bus/scsi/devices/{host()}:0:5:0'
@@ -440,7 +482,7 @@ def main():
     d = tempfile.mkdtemp()
     try:
         exp = make_images(d)
-        for phase in (phase_a, phase_b, phase_c):
+        for phase in (phase_a, phase_b, phase_c, phase_d):
             phase(d, exp)
         check('TST-10 TGT-42c no bus errors on the host', host_errors)
     finally:
