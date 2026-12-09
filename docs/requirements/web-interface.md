@@ -1425,7 +1425,10 @@ Hence:
   connection to the internet. It reads it when the Firmware sub-tab
   opens and once per page load for WEB-172b, while `[web] update-check`
   is `true` (WEB-172i). Without an answer the sub-tab says "The update
-  server is not reachable from this computer" and offers WEB-172e. Rationale: an HTTPS
+  server is not reachable from this computer"; an error answer gives
+  "The update server has no list of releases (HTTP n)", an answer that
+  is not JSON "The update server's list of releases is not readable".
+  Each offers WEB-172e. Rationale: an HTTPS
   connection from the board needs TLS buffers the RP2040 does not have
   next to WiFi and the SCSI buffers; the computer showing the page
   reaches the internet in most setups.

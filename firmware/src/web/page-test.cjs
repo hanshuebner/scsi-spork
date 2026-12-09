@@ -1185,6 +1185,14 @@ const FEED = {releases: [
   {version: "0.1.6", date: "2026-12-11", notes: ["Only the RP2350"], images: {rp2350: {url: "d.bin", size: 10, sha256: "w"}}},
 ]};
 
+test("web_62_fallback_address_of_the_link_the_page_came_over", () => {
+  const {linkIp} = page;
+  assert.strictEqual(linkIp({via: "wifi", wifi: {ip: "10.99.0.2"}, network: {ip: "0.0.0.0"}}), "10.99.0.2");
+  assert.strictEqual(linkIp({via: "usb", wifi: {ip: "10.99.0.2"}, network: {ip: "10.83.0.1"}}), "10.83.0.1");
+  assert.strictEqual(linkIp({via: "wifi", wifi: {ip: "0.0.0.0"}, network: {ip: "10.83.0.1"}}), null);
+  assert.strictEqual(linkIp({via: "usb", network: {ip: "0.0.0.0"}}), null);
+});
+
 test("web_172_releases_newer_than_the_running_one", () => {
   assert.ok(page.verCmp("0.2.0", "0.2.0-rc1") > 0 && page.verCmp("0.1.10", "0.1.9") > 0 && page.verCmp("0.1.4", "0.1.4") === 0);
   const r = page.fwReleases(FEED, fwStatus("0.1.4", true));

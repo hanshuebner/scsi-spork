@@ -1131,9 +1131,9 @@ async function loadFeed() {
   try {
     const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
     const r = await fetch(url, {cache: "no-store", signal: ctl.signal}).finally(() => clearTimeout(t));
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    fw.feed = await r.json(); fw.error = "";
-  } catch (e) { fw.feed = null; fw.error = "The update server is not reachable from this computer"; }
+    if (!r.ok) { fw.feed = null; fw.error = `The update server has no list of releases (HTTP ${r.status})`; }
+    else { fw.feed = await r.json(); fw.error = ""; }
+  } catch (e) { fw.feed = null; fw.error = e instanceof SyntaxError ? "The update server's list of releases is not readable" : "The update server is not reachable from this computer"; }
   fw.loading = false; fw.at = Date.now();
   renderStatus(status);
   if (tab === "board" && subs.board === "firmware") renderBoard();
@@ -1193,7 +1193,8 @@ function fwPanel(s, f) {
     }
     html += group("Releases", body);
   }
-  html += group("Install from a file", `<p><label class="chk"><input type="file" id="fwFile" accept=".uf2,.bin"${busy || !card ? " disabled" : ""}> Install from a file…</label></p>` +
+  html += group("Install from a file", `<p><button id="fwPick"${busy || !card ? " disabled" : ""}>Install from a file…</button>` +
+    '<input type="file" id="fwFile" accept=".uf2,.bin" hidden></p>' +
     '<p class="note">A release\'s .uf2 or .bin file for this chip.</p>');
   return html;
 }
@@ -1280,7 +1281,7 @@ async function fwRun(t, body) {
   fw.task = t; renderFw();
   try { await body(); }
   catch (e) {
-    if (["download", "send", "check"].includes(t.step)) await api("/api/firmware/cancel", {method: "POST"}, 5000).catch(() => {});
+    if (["download", "send", "check", "ask"].includes(t.step)) await api("/api/firmware/cancel", {method: "POST"}, 5000).catch(() => {});
     if (t.cancel) { fw.task = null; renderFw(); return; }
     t.error = e.message || String(e); restarting = false; if (noticeKind === "fw") $("notice").hidden = true;
   }
@@ -1327,7 +1328,7 @@ async function fwInstallFile(file) {
     t.version = c.version;
     const unsigned = c.signed !== "release";
     if (unsigned && !c.allowed) throw new Error("This image is not signed as a scsi-spork release");
-    renderFw();
+    t.step = "ask"; renderFw();
     if (!await ask(installQuestion(c.version, unsigned), "Install", true)) { t.cancel = true; throw new Error("cancelled"); }
     await fwInstallNow(t);
   });
@@ -1376,6 +1377,7 @@ function fwEvents() {
   form.addEventListener("click", (e) => {
     const t = e.target, i = t.dataset && t.dataset.fwi;
     if (t.id === "fwOthers") { fw.others = !fw.others; renderFw(); }
+    if (t.id === "fwPick") $("fwFile").click();
     if (t.id === "fwCancel" && fw.task) { fw.task.cancel = true; if (fw.task.xhr) fw.task.xhr.abort(); }
     if (i && fw.feed) {
       const {newer, rest} = fwReleases(fw.feed, status);
@@ -1390,7 +1392,7 @@ function fwEvents() {
   });
   // WEB-172d: leaving the page before "installing" cancels the update.
   window.addEventListener("pagehide", () => {
-    if (fw.task && ["download", "send", "check"].includes(fw.task.step) && !fw.task.error && typeof fetch === "function")
+    if (fw.task && ["download", "send", "check", "ask"].includes(fw.task.step) && !fw.task.error && typeof fetch === "function")
       fetch(base + "/api/firmware/cancel", {method: "POST", keepalive: true}).catch(() => {});
   });
 }
@@ -1659,8 +1661,8 @@ function heartbeat() {
 function reconnected() { if (tab === "board" && !boardDirty()) loadBoard(); }
 function restarted() {
   gen = null; logPos = 0; restarting = false; wifiScan = null; needRestart.clear();
-  noticeKind = ""; $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span>${NOTICE_X}`;
-  showNotice();
+  if (fw.task && fw.task.step === "wait") { if (noticeKind === "fw") $("notice").hidden = true; }
+  else { noticeKind = ""; $("notice").innerHTML = `<span>The device restarted at about ${hhmmss(new Date())}; the page shows its new state.</span>${NOTICE_X}`; showNotice(); }
   if (tab === "log") loadLog(true);
   if (cfgLoaded && !cardDirty()) loadConfig();
   if (!boardDirty()) loadBoard();
@@ -1683,13 +1685,20 @@ function ask(msg, verb, safe) {
   });
 }
 
+// The board's address on the link the page came over, for the fallback
+// of WEB-62: the WiFi address over WiFi, the USB one otherwise; never
+// 0.0.0.0, an address not given yet.
+function linkIp(s) {
+  const ip = s && (s.via === "wifi" ? s.wifi && s.wifi.ip : s.network && s.network.ip);
+  return ip && ip !== "0.0.0.0" ? ip : null;
+}
 // Status.
 async function loadStatus() {
   const s = await api("/api/status");
   online(s.boot);
   const before = status;
   status = s;
-  if (s.network && s.network.ip) deviceIp = s.network.ip;
+  deviceIp = linkIp(s) || deviceIp;
   if (s.gen != null) gen = s.gen;
   renderStatus(s);
   cardChanged(before, s);
@@ -3957,7 +3966,7 @@ if (typeof module === "object" && module.exports) {
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable};
+    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp};
 } else {
   paletteChoice();
   start();

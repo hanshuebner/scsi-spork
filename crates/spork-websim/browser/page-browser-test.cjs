@@ -545,6 +545,31 @@ test("web_172i_web_172j_web_172c_web_172d_opt_in_and_install_from_the_feed",
     return problems.filter((p) => p.startsWith("page error"));
   });
 
+// WEB-172e, WEB-172d: a file from the computer is sent and checked, the
+// question names its version and that it is not signed; the restart the
+// installation expects brings no restart notice. A feed without a list
+// says so (WEB-172a).
+test("web_172e_web_172d_web_172a_install_from_a_file",
+  {args: ["--chip", "rp2040", "--scenario", "disks", "--update-check", "on", "--board", unsignedBoard()], problems: false},
+  async ({base, ctx}) => {
+    const seen = [];
+    await ctx.route(/updates\.netzhansa\.com/, (route) => { seen.push(route.request().url()); route.fulfill({status: 404, headers: {"Access-Control-Allow-Origin": "*"}, body: ""}); });
+    const img = Buffer.from(await (await fetch(base + "/sim/firmware-image?version=0.3.0")).arrayBuffer());
+    const {page, problems} = await open(ctx, base, "board/firmware");
+    await waitFor(page, () => /has no list of releases \(HTTP 404\)/.test((document.getElementById("b-firmware") || {}).textContent || ""));
+    const chooser = page.waitForEvent("filechooser");
+    await page.click("#fwPick");
+    await (await chooser).setFiles({name: "spork-0.3.0.bin", mimeType: "application/octet-stream", buffer: img});
+    await waitFor(page, () => /Install firmware 0\.3\.0\?.*not a signed release/.test((document.querySelector("#ask p") || {}).textContent || ""), 20000);
+    assert.doesNotMatch(await text(page, ".fwtask"), /<b>/);
+    assert.strictEqual(await page.locator(".fwtask b").count(), 0, "no step is current while the question is open");
+    await page.click('#ask button:has-text("Install")');
+    await waitFor(page, () => /Firmware 0\.3\.0 installed/.test(document.getElementById("b-firmware").textContent), 40000);
+    assert.doesNotMatch(await page.locator("#notice").textContent(), /restarted at about/);
+    assert.ok(seen.length > 0);
+    return problems.filter((p) => p.startsWith("page error"));
+  });
+
 // WEB-172i: no asks nothing of the update server and stores no number.
 test("web_172i_no_keeps_the_page_off_the_update_server", {args: ["--scenario", "disks", "--update-check", "ask"]}, async ({base, ctx}) => {
   const seen = [];
