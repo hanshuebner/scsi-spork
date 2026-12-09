@@ -62,9 +62,10 @@ their `spork.toml` equivalents (SCF-30).
   3. Global keys in `[SCSI]`. These include the device defaults that apply
      to every ID.
   4. For each SCSI ID n, a copy of the device defaults from step 3.
-  5. The device preset named by `[SCSIn] Device` (§6). If none is named,
-     the default drive identity for the device type (§7), which depends
-     on the quirks setting.
+  5. The drive personality named by `drive` (DRV-50, `spork.toml`
+     only), else the device preset named by `[SCSIn] Device` (§6). If
+     neither is named, the default drive identity for the device type
+     (§7), which depends on the quirks setting.
   6. Keys in `[SCSIn]`.
   7. Values encoded in the image file name. These are the block size (§8)
      and, where no `Type` key is present, the device type.
@@ -662,8 +663,9 @@ writes it.
 | `[timing]` | Custom speed grade | `bluescsi_timings.ini` |
 | `[mechanics.<name>]` | Drive timing profile (MEC-2, MEC-3) | none |
 
-  The device keys `mechanics` (MEC-1), `sound`, `sound-volume` and
-  `sound-pan` (SND-2, SND-3) have no CFG- equivalent.
+  The device keys `mechanics` (MEC-1), `sound`, `sound-volume`,
+  `sound-pan` (SND-2, SND-3), `drive` and `drive-file` (DRV-50) have no
+  CFG- equivalent.
 
   The tables `[web]`, `[ramdisk]`, `[passthrough]` and `[board]` are board
   configuration (BCF-11); on the card they are reported and ignored

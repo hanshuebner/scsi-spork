@@ -114,6 +114,9 @@ devices and the host system.
   | `[wifi]` | `password` | string ≤ 64 | empty | Passphrase or PSK (NET-6) |
   | `[wifi]` | `security` | mode name | `"wpa2"` | NET-7 |
   | `[wifi]` | `mac-address` | `xx:xx:xx:xx:xx:xx` | NET-9 default | NET-8 |
+  | `[time]` | `ntp` | bool | `true` | Set the time from NTP (PLT-192) |
+  | `[time]` | `ntp-servers` | array of host names or IPv4 addresses | empty | NTP servers; empty uses DHCP option 42, then `pool.ntp.org` (PLT-192) |
+  | `[time]` | `timezone` | POSIX TZ string | `"UTC0"` | Time zone of file timestamps (PLT-197) |
   | `[board]` | `reset-sensing` | mode name | board default | Bus reset sensing mode on the BlueSCSI v2 Desktop board (BRD-1a) |
   | `[board]` | `export-on-change` | bool | `true` | Write `spork-board.toml` after each change (BCF-61) |
 
@@ -245,6 +248,10 @@ devices and the host system.
   take effect after a restart (BCF-51). They apply on boards with an
   Ethernet controller (HW-44); on other boards they are kept, shown as
   not applicable, and have no effect.
+- BCF-55: The time settings (`[time]`) are board configuration: the
+  time zone and the servers belong to where the board is, not to the
+  card. A change takes effect at once; a new server list starts a new
+  NTP round (PLT-194).
 
 ## 8. Export and import through the SD card
 

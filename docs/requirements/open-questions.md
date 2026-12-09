@@ -785,6 +785,12 @@ before implementing the affected requirement.
 - Options: a) keep holding the bus; b) disconnect and reselect for COPY, using the reselection support of the mixed initiator/target work (MIX-3).
 - Decision (adopted recommendation): a) until a long TAMOS backup shows a timeout, then b).
 
+### OQ-DRV-1: Saved mode page values of a personality
+- Document: drive-library.md (DRV-62)
+- Question: MODE SELECT with SP = 1 saves pages on a real drive across power cycles. Where does the emulation keep saved values of an ID with a personality?
+- Options: a) until the board restarts only; b) in a file next to the image (`<image>.mode.toml`), so they belong to the image; c) in the board configuration per ID.
+- Decision (2026-12-09): b). Saved values belong to the image and move with the card: `<image>.mode.toml` holds the saved pages of the personality (DRV-62a).
+
 ### OQ-NET-1: WiFi vendor commands on a network device that uses Ethernet
 - Document: tape-printer-network.md (NET-30 to NET-37, NET-49)
 - Question: Host software for the WiFi variant of the DaynaPORT (scan, join, info) may run against a device whose link is Ethernet. What does it see?

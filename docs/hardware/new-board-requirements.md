@@ -256,7 +256,9 @@ in `mixed-initiator-target.md`.
   firmware runs (HW-81: drive power off when the firmware resets; an SD
   card in 1.8 V signalling is power-cycled).
 - HW-63: Battery-backed RTC on I²C (optional population) for file timestamps
-  and trace time.
+  and trace time, with an oscillator-stop flag so the firmware knows
+  whether its time survived. NTP sets it (PLT-195); the firmware reads it
+  at start-up (PLT-191).
 - HW-67: A 4-channel I²C ADC (ADS1015 class) for TERMPWR, the terminator
   supply, the hold-up capacitor voltage (HW-56), and DIFFSENS on 68-pin
   variants (HW-22, HW-23).

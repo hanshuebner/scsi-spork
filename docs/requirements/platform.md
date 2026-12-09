@@ -834,11 +834,13 @@ one (WEB-45).
   a numeric tail: `OPEN-S~1.HTM` for `OPEN-SPORK.html`, `SPORK-~1.TOM`
   for `spork-board.toml`, `SPORK~1.TOM` for `spork.toml`, `BLUESC~1.INI`
   for `bluescsi.ini`. Every file has the read-only attribute.
-- USB-7: Timestamps: the board has no real-time clock. Creation,
-  modification and access dates of every file are the date of the
-  firmware build (the commit date of its source); the modification time
-  of day is 2 s times the snapshot count (USB-31), modulo one day, so
-  tools that watch modification times see a new snapshot.
+- USB-7: Timestamps: while the board has no valid time (PLT-190),
+  creation, modification and access dates of every file are the date of
+  the firmware build (the commit date of its source); the modification
+  time of day is 2 s times the snapshot count (USB-31), modulo one day,
+  so tools that watch modification times see a new snapshot. With a
+  valid time, each file carries the time of the snapshot that last
+  changed it (PLT-198).
 - USB-8: Text files use CRLF line endings and ASCII or UTF-8. Padding
   (USB-30) is spaces followed by CRLF as the last two bytes.
 
@@ -1463,3 +1465,76 @@ data the firmware holds in RAM, and the log lines not yet written.
   When drive power or USB appears, the firmware selects the full limit
   and lifts these limits without a restart; when they go and TERMPWR
   remains, it returns to this profile.
+
+## 18. Time of day (PLT-TIM)
+
+The board keeps the time of day so that the files it creates and changes
+on the SD card carry correct timestamps. The time comes from NTP over the
+network links, and on the scsi-spork board also from its battery-backed
+RTC (HW-63). Without a time source, timestamps stay as before: the FAT
+epoch for SD card files (1980-01-01 00:00) and USB-7 for the launch
+drive.
+
+- **PLT-190** The firmware shall keep the time of day as UTC: an offset
+  added to the monotonic microsecond count (PLT-163). Setting the time
+  changes only the offset; timeouts and elapsed times never see a step.
+  The time is valid from the first successful source (PLT-191) until the
+  board restarts without one.
+- **PLT-191** Time sources, in order of preference:
+  1. NTP (PLT-192), when a network link (WiFi, Ethernet) reaches a
+     server;
+  2. the battery-backed RTC on the scsi-spork board (HW-63), read at
+     start-up when the RTC reports that its oscillator ran without
+     stopping;
+  3. on the RP2350, the time kept across a restart without power loss
+     in a counter that runs through the restart, where the chip has one.
+  A source of lower preference never overwrites the time a source of
+  higher preference set since start-up.
+- **PLT-192** NTP client: SNTP version 4 (RFC 4330) over UDP port 123 on
+  every network link that has an address from DHCP or a static
+  configuration, not on the USB network link, whose computer offers no
+  NTP server. Servers, tried in this order:
+  - the `[time] ntp-servers` list (BCF-55), when it is not empty;
+  - otherwise the NTP servers of DHCP option 42, then `pool.ntp.org`.
+  A server given by name is resolved through the DNS servers of DHCP
+  option 6 or of the static configuration (PLT-196).
+- **PLT-193** A reply is accepted when its mode is 4 (server), its
+  stratum is 1 to 15, its leap indicator is not 3 (unsynchronized), its
+  originate timestamp equals the transmit timestamp of the request, and
+  the round trip took at most 1 s. The clock offset is ((t2 − t1) +
+  (t3 − t4)) / 2 of RFC 4330. NTP era 1 (after 2036) is handled: a
+  timestamp below 2^31 seconds counts in era 1.
+- **PLT-194** Schedule: a request when a link gets its address, then
+  every hour. A failed attempt (no reply within 2 s, or a reply refused
+  by PLT-193) tries the next server; when all fail, the next round
+  starts after 1 min, doubling up to 1 h. NTP traffic runs on core 1 and
+  never delays a SCSI command.
+- **PLT-195** The first accepted time after start-up shall be logged as
+  `Time set from <source>: <ISO 8601 UTC time>`; later NTP corrections
+  are applied at once and logged when they exceed 1 s. On the scsi-spork
+  board each accepted NTP time is written to the RTC (HW-63).
+- **PLT-196** DNS resolver: queries of type A to the configured DNS
+  servers over UDP, one outstanding query, 2 s per try, three tries per
+  server, answers cached for their TTL up to 1 h. It serves PLT-192 only.
+- **PLT-197** Time zone: `[time] timezone` (BCF-55) is a POSIX TZ string
+  (`CET-1CEST,M3.5.0,M10.5.0/3`), default `UTC0`. FAT and FAT32 store
+  local time; exFAT stores local time with its UTC offset field set.
+  An invalid string is a problem and UTC applies.
+- **PLT-198** Timestamps written while the time is valid:
+  - a file or directory the board creates (image creation CFG-101, the
+    log, uploads and saves through the web interface, the board
+    configuration export) gets the current time as its creation,
+    modification and access time;
+  - a file whose data the board changes gets the current modification
+    time and access date with the directory entry update it writes
+    anyway (the size record of PLT-073, a save, an upload). An image
+    the host writes gets its modification time at most once a minute
+    while the writes go on and once when they stop (2 s without a
+    write, as PLT-073), and only while the bus is free;
+  - a rename keeps the timestamps.
+  The FAT layer (`crates/spork-fs`) takes the time as a parameter, so
+  host tests set it.
+- **PLT-199** The web status page and the console command `i` show the
+  time of day with the time zone, the source, the time of the last NTP
+  exchange and its server, or that the time is not set.
+

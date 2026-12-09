@@ -360,6 +360,18 @@ requirements do not depend on them.
   question OQ-PLT-7).
 - **INI-045** Imaging start shall be logged as `Starting to copy drive data
   to <name>`.
+- **INI-046** Before the copy, the initiator shall capture the target's
+  personality (DRV-30 to DRV-37) for direct-access, optical, write-once
+  and CD-ROM targets, and write it next to the image and into the library
+  (DRV-41). `[initiator] capture-drive = false` (`InitiatorCaptureDrive =
+  No`) turns this off. A failed capture is logged and the copy goes on.
+- **INI-047** Capture-only run: with `[initiator] capture-only = true`
+  (`InitiatorCaptureOnly = Yes`) the initiator captures the personality of
+  each target and images nothing: no image file, no copy, no free-space
+  check, and START STOP UNIT only when the probe needed it. A drive owner
+  collects personalities for the library in seconds per drive.
+- **INI-048** `[initiator] capture-timing` (`InitiatorCaptureTiming`,
+  default true) turns the timing measurement of DRV-36 on or off.
 
 ### 3.2 Copy loop
 

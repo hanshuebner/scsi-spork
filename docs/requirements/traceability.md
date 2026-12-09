@@ -30,6 +30,7 @@ listed here, or carries a removed prefix.
 | INI- | [initiator.md](initiator.md) | §1 to §8 |
 | MIX- | [initiator.md](initiator.md) | §9 |
 | WEB- | [web-interface.md](web-interface.md) | whole document |
+| DRV- | [drive-library.md](drive-library.md) | whole document |
 | MEC- | [mechanics-and-sound.md](mechanics-and-sound.md) | §1 |
 | SND- | [mechanics-and-sound.md](mechanics-and-sound.md) | §2 |
 | TRC- | [tracing-and-testing.md](tracing-and-testing.md) | §1 |
