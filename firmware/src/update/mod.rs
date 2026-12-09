@@ -90,6 +90,9 @@ const EXPECT: Expect<'static> = Expect {
 /// The running firmware's version (PLT-001a).
 pub const VERSION: &str = env!("SPORK_VERSION");
 
+/// The web interface installs firmware on this chip (WEB-172k).
+pub const INSTALLS: bool = cfg!(feature = "rp2040");
+
 static mut UPDATE: Option<Session> = None;
 
 fn update() -> &'static mut Option<Session> {
@@ -181,7 +184,7 @@ static CARD: core::sync::atomic::AtomicPtr<crate::storage::SharedCard> =
 pub fn request_install(
     shared: &'static crate::storage::SharedCard,
 ) -> Result<spork_update::Record, &'static str> {
-    if cfg!(not(feature = "rp2040")) {
+    if !INSTALLS {
         return Err("installing from the web interface is not available on the RP2350 yet");
     }
     let r = ready()?;

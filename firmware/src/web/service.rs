@@ -484,9 +484,10 @@ fn update_part(out: &mut String<SNAPSHOT_BYTES>) {
     spork_web::json::string(out, str_of(Key::WebUpdateId));
     let _ = write!(
         out,
-        ",\"family\":\"{}\",\"chip\":\"{}\"}}",
+        ",\"family\":\"{}\",\"chip\":\"{}\",\"install\":{}}}",
         crate::update::FAMILY,
-        crate::update::CHIP
+        crate::update::CHIP,
+        crate::update::INSTALLS
     );
 }
 

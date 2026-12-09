@@ -1158,11 +1158,13 @@ absent is left out of the snapshot.
     {"releases": [
       {"version": "0.1.5", "date": "2026-12-10", "prerelease": false,
        "notes": ["One user-facing change.", "Another."],
+       "page": "https://github.com/hanshuebner/scsi-spork/releases/tag/v0.1.5",
        "images": {"rp2040": {"url": "scsi-spork-0.1.5-rp2040.bin",
                              "size": 1654316, "sha256": "<64 hex digits>",
                              "start": 268435456}}}]}
     ```
 
+    `page` is the release's page with its `.uf2` files (WEB-172k);
     `url` is relative to the feed's own URL; `start` is the image's
     flash address (0x10000000). A version with a `-` suffix
     (`0.2.0-rc1`) is a prerelease. The notes are plain text.

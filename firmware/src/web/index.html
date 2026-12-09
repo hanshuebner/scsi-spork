@@ -1147,10 +1147,14 @@ function fwPrivacy(s) {
     "the server keeps them for 90 days to count the boards and the versions in use."};
 }
 // A release with its notes, and its Install button.
-function releaseHtml(r, i, label, busy) {
+// `usb`: the board installs over USB only (WEB-172k); the release links
+// to its page instead.
+function releaseHtml(r, i, label, busy, usb) {
   const notes = (r.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  const act = usb ? (/^https:\/\//.test(r.page || "") ? ` <a href="${esc(r.page)}" target="_blank" rel="noopener">Release page</a>` : "")
+    : ` <button data-fwi="${i}"${busy ? " disabled" : ""}>${esc(label)}</button>`;
   return `<div class="rel"><p><b>${esc(r.version)}</b> <span class="dim">${esc(r.date || "")}</span>${r.prerelease ? ' <span class="pill">prerelease</span>' : ""}` +
-    ` <button data-fwi="${i}"${busy ? " disabled" : ""}>${esc(label)}</button></p>${notes ? `<ul>${notes}</ul>` : ""}</div>`;
+    `${act}</p>${notes ? `<ul>${notes}</ul>` : ""}</div>`;
 }
 const FW_STEPS = [["download", "Downloading from the update server"], ["send", "Sending to the board"], ["check", "Checking"],
   ["install", "Installing"], ["wait", "Waiting for the board"]];
@@ -1175,25 +1179,27 @@ function fwPanel(s, f) {
   html += group("Check for new versions", `<p><label class="chk"><input type="checkbox" id="fwCheck"${u.check === true ? " checked" : ""}> Check for new versions</label></p>` +
     `<p class="note">${esc(pv.text)} ${pv.link ? `<a href="${esc(pv.link)}" target="_blank" rel="noopener">Privacy statement</a>` : ""}</p>` +
     (u.check === true && u.id ? `<p class="note">Board number <span class="mono">${esc(u.id)}</span></p>` : ""));
-  const card = s.card && s.card.present;
+  const card = s.card && s.card.present, usb = u.install === false;
   if (u.check === true) {
     let body = "";
-    if (!card) body += '<p class="warn">The update needs an SD card with room for the image.</p>';
+    if (usb) body += `<p class="note">This board installs firmware over USB: download the release's .uf2 for the ${esc(String(u.chip).toUpperCase())} ` +
+      "from its release page, hold BOOTSEL while plugging the Pico in and copy the file onto the drive that appears.</p>";
+    else if (!card) body += '<p class="warn">The update needs an SD card with room for the image.</p>';
     if (f.loading && !f.feed) body += '<p class="note">Reading the list of releases…</p>';
     else if (f.error) body += `<p class="warn">${esc(f.error)}.</p>`;
     else if (f.feed) {
       const {newer, rest} = fwReleases(f.feed, s);
       if (devBuild(run)) body += '<p class="note">This is a development build; any release replaces it.</p>';
-      body += newer.length ? newer.map((r, i) => releaseHtml(r, "n" + i, i === 0 ? `Install ${r.version}` : "Install", busy || !card)).join("")
+      body += newer.length ? newer.map((r, i) => releaseHtml(r, "n" + i, i === 0 ? `Install ${r.version}` : "Install", busy || !card, usb)).join("")
         : '<p>This is the newest release.</p>';
       if (rest.length) {
         body += `<p><button class="link" id="fwOthers">${f.others ? "Hide other versions" : "Show other versions"}</button></p>`;
-        if (f.others) body += rest.map((r, i) => releaseHtml(r, "r" + i, "Install", busy || !card)).join("");
+        if (f.others) body += rest.map((r, i) => releaseHtml(r, "r" + i, "Install", busy || !card, usb)).join("");
       }
     }
     html += group("Releases", body);
   }
-  html += group("Install from a file", `<p><button id="fwPick"${busy || !card ? " disabled" : ""}>Install from a file…</button>` +
+  if (!usb) html += group("Install from a file", `<p><button id="fwPick"${busy || !card ? " disabled" : ""}>Install from a file…</button>` +
     '<input type="file" id="fwFile" accept=".uf2,.bin" hidden></p>' +
     '<p class="note">A release\'s .uf2 or .bin file for this chip.</p>');
   return html;

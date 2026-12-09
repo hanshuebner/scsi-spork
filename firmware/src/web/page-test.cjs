@@ -1185,6 +1185,20 @@ const FEED = {releases: [
   {version: "0.1.6", date: "2026-12-11", notes: ["Only the RP2350"], images: {rp2350: {url: "d.bin", size: 10, sha256: "w"}}},
 ]};
 
+test("web_172k_rp2350_links_the_release_page", () => {
+  const s = fwStatus("0.1.4", true);
+  s.chip = "RP2350";
+  s.update.chip = "rp2350"; s.update.install = false;
+  const feed = {releases: [{version: "0.1.6", date: "2026-12-11", notes: ["Faster tapes"], page: "https://github.com/hanshuebner/scsi-spork/releases/tag/v0.1.6",
+    images: {rp2350: {url: "d.bin", size: 10, sha256: "w"}}}]};
+  const html = page.fwPanel(s, {feed, error: "", others: false, task: null});
+  assert.match(html, /href="https:\/\/github\.com\/hanshuebner\/scsi-spork\/releases\/tag\/v0\.1\.6"/);
+  assert.match(words(html), /installs firmware over USB: download the release's \.uf2 for the RP2350/);
+  assert.doesNotMatch(html, /data-fwi|fwPick|Install from a file/);
+  // The RP2040 keeps its buttons.
+  assert.match(page.fwPanel(fwStatus("0.1.4", true), {feed: FEED, error: "", others: false, task: null}), /data-fwi="n0"[\s\S]*fwPick/);
+});
+
 test("web_172c_question_names_the_led_or_the_page", () => {
   assert.match(page.installQuestion("0.1.5", false, {wifi: {module: false}}), /while the status LED flashes fast\.$/);
   assert.match(page.installQuestion("0.1.5", false, {wifi: {module: true}}), /until this page reports the board back\.$/);

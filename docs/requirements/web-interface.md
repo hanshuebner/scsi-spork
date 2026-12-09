@@ -1506,6 +1506,16 @@ Hence:
   Rationale: the project counts the boards in use and the versions they
   run from the update server's log (OQ-PLT-19); the id counts a board
   once however many computers open its page.
+- WEB-172k: A board whose firmware cannot install from the web
+  interface (the RP2350 until its installer exists) reports so in its
+  status (`update.install`). Its Firmware sub-tab lists the releases
+  with their notes as WEB-172 does, each with a link to its release
+  page (`page` in the feed, PLT-119) instead of "Install", says
+  "This board installs firmware over USB: download the release's .uf2
+  for the RP2350 from its release page, hold BOOTSEL while plugging the
+  Pico in and copy the file onto the drive that appears.", and has no
+  "Install from a file…". The status page's "available" link (WEB-172b)
+  stays. The firmware refuses `POST /api/firmware/install` there.
 - WEB-172h: While an installation runs, the other tabs show the notice
   "Installing firmware <version>; the board restarts" and send no
   requests that change the card or the configuration.

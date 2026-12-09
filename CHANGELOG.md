@@ -11,6 +11,7 @@ section `Unreleased` collects changes until the release renames it to
 
 - The web interface lists new firmware versions with their changes and installs one after a confirmation, over USB or WiFi.
 - Firmware from a .uf2 or .bin file installs from the web interface as well.
+- On the RP2350 the web interface lists the new versions with a link to each release page; it installs over USB.
 - The web interface checks for new versions only after you agree to it; the question comes once, on first use of the web interface.
 - Releases are signed, and the web interface installs only signed releases unless you allow other firmware over the USB link.
 - After a restart over WiFi, the web interface no longer tries the USB link's address.

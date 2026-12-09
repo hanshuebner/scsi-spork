@@ -141,6 +141,11 @@ impl Sim {
 
     /// `POST /api/firmware/install`: the board restarts into the image.
     pub fn fw_install(&mut self) -> Done {
+        if !self.installs() {
+            return Done::failed(
+                "installing from the web interface is not available on the RP2350 yet",
+            );
+        }
         let ready = match &self.fw.session {
             Some(s) => s.ready(self.unsigned_allowed()),
             None => Err("no firmware image was uploaded in this power-up"),
@@ -200,8 +205,9 @@ impl Sim {
         spork_web::json::string(out, &str_of(Key::WebUpdateId));
         let _ = write!(
             out,
-            ",\"family\":\"{FAMILY}\",\"chip\":\"{}\"}}",
-            self.chip_key()
+            ",\"family\":\"{FAMILY}\",\"chip\":\"{}\",\"install\":{}}}",
+            self.chip_key(),
+            self.installs()
         );
     }
 
@@ -233,6 +239,11 @@ impl Sim {
         let r = spork_update::Record::bytes(e.chip, FAMILY, version, e.region_start, LEN as u32);
         b[0x1C0..0x1C0 + r.len()].copy_from_slice(&r);
         b
+    }
+
+    /// The web interface installs firmware on this chip (WEB-172k).
+    pub fn installs(&self) -> bool {
+        self.chip_key() == "rp2040"
     }
 
     /// A new update id: 16 hex digits (WEB-172j).

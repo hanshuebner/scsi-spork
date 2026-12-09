@@ -18,6 +18,7 @@ The feed:
   {"releases": [
     {"version": "0.1.5", "date": "2026-12-10", "prerelease": false,
      "notes": ["...", "..."],
+     "page": "https://github.com/hanshuebner/scsi-spork/releases/tag/v0.1.5",
      "images": {"rp2040": {"url": "scsi-spork-0.1.5-rp2040.bin",
                            "size": 1654316, "sha256": "<64 hex>",
                            "start": 268435456}}}]}
@@ -36,6 +37,8 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CHIPS = ("rp2040", "rp2350")
 START = 0x10000000
+# The release's page with its UF2 files, for boards that install over USB.
+PAGE = "https://github.com/hanshuebner/scsi-spork/releases/tag/v{version}"
 
 
 def notes(version, changelog):
@@ -88,7 +91,7 @@ def feed(version, date, out, feed_file, images, changelog):
     if not imgs:
         sys.exit(f"no image scsi-spork-{version}-<chip>.bin in {images}")
     entry = {"version": version, "date": date, "prerelease": "-" in version,
-             "notes": n, "images": imgs}
+             "notes": n, "page": PAGE.format(version=version), "images": imgs}
     rels = [r for r in old.get("releases", []) if r.get("version") != version]
     rels.append(entry)
     rels.sort(key=lambda r: version_key(r.get("version", "")), reverse=True)
