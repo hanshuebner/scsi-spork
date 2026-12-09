@@ -33,6 +33,12 @@ pub enum Api {
     Delete,
     Mkdir,
     Rom,
+    /// `GET /api/firmware/check` (WEB-172f).
+    FirmwareCheck,
+    /// `POST /api/firmware/install` (WEB-172f).
+    FirmwareInstall,
+    /// `POST /api/firmware/cancel` (WEB-172f).
+    FirmwareCancel,
 }
 
 /// A failure whose JSON `{"error":"…"}` is in the mailbox.
@@ -162,6 +168,12 @@ pub fn card_changed() {
 pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
     if matches!(api, Api::ConvertPlan | Api::ConvertRun) {
         return serve_convert(shared, api, mb, qlen);
+    }
+    if matches!(
+        api,
+        Api::FirmwareCheck | Api::FirmwareInstall | Api::FirmwareCancel
+    ) {
+        return firmware(shared, api, mb);
     }
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return fail(mb, format_args!("no SD card"));
@@ -671,6 +683,23 @@ pub fn upload_piece(
         return fail(mb, format_args!("the piece goes past the file's size"));
     }
     let done = end == total;
+    // The firmware update's image is checked as it arrives (WEB-172f).
+    if path.as_slice() == crate::update::FILE
+        && let Err(why) = crate::update::piece(received, body, total, q)
+    {
+        forget_part();
+        for slot in uploads().iter_mut() {
+            if slot.as_ref().is_some_and(|u| u.path == path) {
+                *slot = None;
+            }
+        }
+        if let Ok(vol) = block_on(Volume::mount(&mut dev)) {
+            let mut part = path.clone();
+            let _ = part.extend_from_slice(b".part");
+            let _ = CardFs::new(SdHandle(shared), vol).remove(&part);
+        }
+        return fail(mb, format_args!("{why}"));
+    }
     let t0 = embassy_time::Instant::now();
     let mut written = write_part(&mut dev, &path, received, body, last || done);
     if written.is_none() {
@@ -855,6 +884,55 @@ fn cancel(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let _ = fs.remove(&part);
     super::images::files_changed();
     ok(mb, format_args!("{{\"cancelled\":true}}"))
+}
+
+/// The firmware update's requests (WEB-172f).
+#[inline(never)]
+fn firmware(shared: &'static SharedCard, api: Api, mb: &mut [u8]) -> Done {
+    match api {
+        Api::FirmwareCheck => {
+            let mut w = SliceWriter { buf: mb, len: 0 };
+            let _ = crate::update::check_json(&mut w);
+            Done {
+                len: w.len,
+                ..Done::default()
+            }
+        }
+        Api::FirmwareInstall => match crate::update::request_install(shared) {
+            Ok(r) => {
+                let mut w = SliceWriter { buf: mb, len: 0 };
+                let _ = w.write_str("{\"installing\":");
+                spork_web::json::string(&mut w, r.version().as_bytes());
+                let _ = w.write_str("}");
+                Done {
+                    len: w.len,
+                    ..Done::default()
+                }
+            }
+            Err(why) => fail(mb, format_args!("{why}")),
+        },
+        _ => {
+            crate::update::cancel();
+            forget_part();
+            let fw = Path::from_slice(crate::update::FILE).unwrap_or_default();
+            for slot in uploads().iter_mut() {
+                if slot.as_ref().is_some_and(|u| u.path == fw) {
+                    *slot = None;
+                }
+            }
+            if matches!(&*shared.borrow(), CardState::Ready(_)) {
+                let mut dev = SdHandle(shared);
+                if let Ok(vol) = block_on(Volume::mount(&mut dev)) {
+                    let mut fs = CardFs::new(dev, vol);
+                    let mut part = fw.clone();
+                    let _ = part.extend_from_slice(b".part");
+                    let _ = fs.remove(&part);
+                    let _ = fs.remove(&fw);
+                }
+            }
+            ok(mb, format_args!("{{\"cancelled\":true}}"))
+        }
+    }
 }
 
 /// `POST /api/files/rename?path=…&to=<name>` (WEB-171): references in

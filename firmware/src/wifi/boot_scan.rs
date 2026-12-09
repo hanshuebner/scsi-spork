@@ -140,7 +140,9 @@ pub async fn task() {
     let mut region = Region::new(p.work);
     let list: *mut List = Region::new(p.list).take(List::new);
     let state = region.take(cyw43::State::new);
-    let scan: *mut _ = region.take(|| run(state, p.pwr, p.spi, list));
+    // SAFETY: zero bytes are a valid buffer.
+    let buf = unsafe { region.take_zeroed::<Aligned<A4, [u8; spork_inflate::BLOCK]>>() };
+    let scan: *mut _ = region.take(|| run(state, p.pwr, p.spi, list, buf));
     let used = region.used();
     // SAFETY: the future stays in the region until it is dropped in
     // place below, so it is pinned.
@@ -187,11 +189,12 @@ async fn run(
     pwr: Output<'static>,
     spi: Spi,
     list: *mut List,
+    buf: &'static mut Aligned<A4, [u8; spork_inflate::BLOCK]>,
 ) -> Result<(), &'static str> {
     cyw43::set_ie_summary(spork_web::wifi::ie_summary);
-    let fw = no_alloc(&super::link::FW);
+    let mut fw = super::link::Packed::new(no_alloc(&super::link::FW), buf);
     let nvram = no_alloc(&super::link::NVRAM);
-    let (_device, mut control, runner) = cyw43::new(state, pwr, spi, fw, nvram)
+    let (_device, mut control, runner) = cyw43::new(state, pwr, spi, &mut fw, nvram)
         .await
         .map_err(|()| "the chip did not start")?;
     let scan = async {

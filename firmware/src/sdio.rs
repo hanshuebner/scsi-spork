@@ -365,6 +365,21 @@ impl<'d> Sdio<'d> {
         self.tx.set_enable(true);
     }
 
+    /// Leaves the bus ready for the firmware update's installer (PLT-115),
+    /// which reads blocks by itself from RAM: no DMA, the transmitter
+    /// stopped with DAT0–3 released, the clock at 10 MHz, the receiver
+    /// waiting for the count of a data block.
+    #[cfg(feature = "rp2040")]
+    pub fn prepare_installer(&mut self) {
+        dma_abort(1 << DATA | 1 << CRC | 1 << COUNT);
+        self.reset_tx();
+        self.tx.set_enable(false);
+        // The installer takes each word from the FIFO with the CPU: at
+        // 10 MHz a word arrives every 800 ns.
+        self.set_clock(10_000_000, false);
+        self.start_rx(false);
+    }
+
     /// Starts the receiver for data blocks or for a CRC status token.
     fn start_rx(&mut self, status: bool) {
         self.rx.set_enable(false);

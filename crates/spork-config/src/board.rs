@@ -48,6 +48,8 @@ pub enum Kind {
     Name(&'static [&'static str]),
     /// A POSIX TZ string (PLT-197).
     Tz,
+    /// Exactly this many hexadecimal digits.
+    Hex(usize),
 }
 
 /// One key of the board configuration (BCF-21, BCF-22).
@@ -101,6 +103,10 @@ keys! {
     WebWifiAddress: "web" "wifi-address" Kind::Ipv4, false;
     WebWifiNetmask: "web" "wifi-netmask" Kind::Ipv4, false;
     WebWifiGateway: "web" "wifi-gateway" Kind::Ipv4, false;
+    WebUpdateCheck: "web" "update-check" Kind::Bool, false;
+    WebUpdateFeed: "web" "update-feed" Kind::Str { max: 64, hostname: false }, false;
+    WebUpdateId: "web" "update-id" Kind::Hex(16), false;
+    WebAllowUnsignedFirmware: "web" "allow-unsigned-firmware" Kind::Bool, false;
     WifiSsid: "wifi" "ssid" Kind::Str { max: 32, hostname: false }, false;
     WifiPassword: "wifi" "password" Kind::Str { max: 64, hostname: false }, true;
     WifiSecurity: "wifi" "security" Kind::Name(WIFI_SECURITY), false;
@@ -121,7 +127,7 @@ keys! {
 }
 
 impl Key {
-    pub const COUNT: usize = 32;
+    pub const COUNT: usize = 36;
 
     pub fn def(self) -> &'static KeyDef {
         &KEYS[self as usize]
@@ -149,6 +155,8 @@ impl Key {
             Key::WifiPassword => 3,
             Key::SpeedGrade => 4,
             Key::TimeZone => 5,
+            Key::WebUpdateFeed => 6,
+            Key::WebUpdateId => 7,
             _ => return None,
         })
     }
@@ -194,7 +202,7 @@ enum Small {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardConfig {
     vals: [Option<Small>; Key::COUNT],
-    strs: [Vec<u8, 64>; 6],
+    strs: [Vec<u8, 64>; 8],
 }
 
 impl Default for BoardConfig {
@@ -208,10 +216,13 @@ impl BoardConfig {
     pub const fn new() -> Self {
         BoardConfig {
             vals: [None; Key::COUNT],
-            strs: [const { Vec::new() }; 6],
+            strs: [const { Vec::new() }; 8],
         }
     }
 }
+
+/// The update feed of the project's releases (PLT-119, OQ-PLT-19).
+pub const UPDATE_FEED: &str = "https://updates.netzhansa.com/scsi-spork/releases.json";
 
 /// The factory default of `k` (BCF-20, BCF-21); `None` for keys without
 /// one (the RAM disk ID, static addresses, the MAC address).
@@ -219,6 +230,9 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
     use Key::*;
     Some(match k {
         RamdiskId | WebWifiAddress | WebWifiNetmask | WebWifiGateway | WifiMac => return None,
+        // Unset until the opt-in question is answered (WEB-172i, WEB-172j).
+        WebUpdateCheck | WebUpdateId => return None,
+        WebUpdateFeed => Val::Str(UPDATE_FEED.as_bytes()),
         RamdiskSize => Val::Int(hw.ramdisk_max),
         RamdiskType | WifiSecurity | ResetSensing => Val::Name(0),
         RamdiskBlockSize => Val::Int(512),
@@ -233,8 +247,13 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         WebUsbAddress => Val::Ip([10, 83, 0, 1]),
         WebPassword | WifiSsid | WifiPassword => Val::Str(b""),
         SpeedGrade => Val::Str(b"Default"),
-        InvertStatusLed | DisableStatusLed | ScaModelLedEnable | Debug | DisableI2c
-        | EnableFrontPanel => Val::Bool(false),
+        InvertStatusLed
+        | DisableStatusLed
+        | ScaModelLedEnable
+        | Debug
+        | DisableI2c
+        | EnableFrontPanel
+        | WebAllowUnsignedFirmware => Val::Bool(false),
     })
 }
 
@@ -272,6 +291,9 @@ pub fn check<'a>(k: Key, v: Value<'a>, hw: Hw) -> Result<Val<'a>, Bad<'a>> {
         (Kind::Ipv4, Value::Str(s)) => parse_ipv4(s).map(Val::Ip).ok_or(Bad::Value),
         (Kind::Mac, Value::Str(s)) => parse_mac(s).map(Val::Mac).ok_or(Bad::Value),
         (Kind::Tz, Value::Str(s)) if s.len() <= 64 && spork_time::Tz::parse(s).is_some() => {
+            Ok(Val::Str(s))
+        }
+        (Kind::Hex(n), Value::Str(s)) if s.len() == n && s.iter().all(u8::is_ascii_hexdigit) => {
             Ok(Val::Str(s))
         }
         (Kind::Name(names), Value::Str(s)) => {
@@ -438,6 +460,7 @@ impl BoardConfig {
                 let max = match k.def().kind {
                     Kind::Str { max, .. } => max,
                     Kind::Tz => 64,
+                    Kind::Hex(n) => n,
                     _ => 0,
                 };
                 if s.len() > max {
@@ -808,10 +831,18 @@ impl CardWifi {
 
 /// The lines of the card configuration that set board-default keys
 /// (BCF-22) and WiFi keys, for the sources of effective values (BCF-34).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CardLines {
     /// Per key of [`KEYS`]; only `[system]` and `[wifi]` keys are filled.
     lines: [Option<u16>; Key::COUNT],
+}
+
+impl Default for CardLines {
+    fn default() -> Self {
+        CardLines {
+            lines: [None; Key::COUNT],
+        }
+    }
 }
 
 impl CardLines {
@@ -959,6 +990,10 @@ pub fn write_export(
             table = d.table;
             writeln!(out, "\n[{table}]")?;
         }
+        if k == Key::WebUpdateId {
+            // The board's own number (BCF-62a).
+            continue;
+        }
         match (c.get(k), d.secret && !secrets) {
             (Some(_), true) => writeln!(out, "# {} = (set, not exported)", d.key)?,
             (Some(v), false) => writeln!(out, "{} = {}", d.key, Toml(k, v))?,
@@ -1105,6 +1140,8 @@ pub fn import(
     let mut new = BoardConfig::default();
     let mut given = [false; Key::COUNT];
     entries(&doc, hw, |r| match r {
+        // The board keeps its own number (BCF-62a).
+        Ok((Key::WebUpdateId, _, _)) => {}
         Ok((k, v, line)) => {
             given[k as usize] = true;
             if new.set(k, v).is_ok() {
@@ -1125,7 +1162,10 @@ pub fn import(
     });
     for k in Key::ALL {
         let d = k.def();
-        if rejected_tables.contains(&Some(d.table)) || (d.secret && !given[k as usize]) {
+        if rejected_tables.contains(&Some(d.table))
+            || (d.secret && !given[k as usize])
+            || k == Key::WebUpdateId
+        {
             new.copy_key(current, k);
         }
     }
@@ -1370,6 +1410,7 @@ impl fmt::Display for Expected {
             Kind::Tz => f.write_str(
                 "a POSIX time zone in double quotes, like \"CET-1CEST,M3.5.0,M10.5.0/3\"",
             ),
+            Kind::Hex(n) => write!(f, "{n} hexadecimal digits in double quotes"),
             Kind::Name(names) => {
                 f.write_str("one of ")?;
                 for (i, n) in names.iter().enumerate() {
@@ -1461,7 +1502,9 @@ mod tests {
              [passthrough]\nenabled = true\nid = 2\nread-only = true\n\
              [web]\nenabled = false\nusb = false\nhostname = \"lab-1\"\nusb-address = \"10.9.0.1\"\n\
              password = \"pw\"\nwifi-address = \"192.168.1.2\"\nwifi-netmask = \"255.255.255.0\"\n\
-             wifi-gateway = \"192.168.1.1\"\n\
+             wifi-gateway = \"192.168.1.1\"\nupdate-check = true\n\
+             update-feed = \"https://example.org/releases.json\"\nupdate-id = \"0123456789abcdef\"\n\
+             allow-unsigned-firmware = true\n\
              [wifi]\nssid = \"lab\"\npassword = \"secret\"\nsecurity = \"WPA3\"\nmac-address = \"02:00:00:00:00:01\"\n\
              [board]\nreset-sensing = \"gpio17\"\nexport-on-change = false\n\
              [system]\ninvert-status-led = true\ndisable-status-led = true\nsca-model-led-enable = true\n\
@@ -1720,6 +1763,9 @@ mod tests {
         );
         assert!(!s.contains("secret"));
         for d in KEYS.iter() {
+            if d.name == "web.update-id" {
+                continue;
+            }
             assert!(
                 s.contains(&format!(" {} = ", d.key)) || s.contains(&format!("\n{} = ", d.key)),
                 "{}",
@@ -1767,6 +1813,42 @@ mod tests {
             })
         });
         (c, n, ev)
+    }
+
+    #[test]
+    fn bcf_62a_update_id_is_neither_exported_nor_imported() {
+        let (board, d) = parse("[web]\nupdate-check = true\nupdate-id = \"0123456789abcdef\"\n");
+        assert!(d.is_empty());
+        // The board's own saves keep it.
+        let mut compact = String::new();
+        write_compact(&mut compact, &board).unwrap();
+        assert!(compact.contains("update-id = \"0123456789abcdef\""));
+        let info = ExportInfo {
+            firmware: "0.1.5",
+            unique_name: "spork-1",
+            saves: 1,
+        };
+        for secrets in [false, true] {
+            let mut s = String::new();
+            write_export(&mut s, &board, HW, &info, secrets).unwrap();
+            assert!(!s.contains("update-id"), "{s}");
+            assert!(s.contains("update-check = true"));
+        }
+        // An import keeps the board's number, whatever the file says.
+        let (c, n, _) = import_text(
+            "[web]\nupdate-check = true\nupdate-id = \"fedcba9876543210\"\n",
+            &board,
+        );
+        assert_eq!(c.get(Key::WebUpdateId), Some(Val::Str(b"0123456789abcdef")));
+        assert_eq!(n.applied, 1);
+        let (none, _) = parse("");
+        let (c, _, _) = import_text("[web]\nupdate-id = \"fedcba9876543210\"\n", &none);
+        assert_eq!(c.get(Key::WebUpdateId), None);
+        // Only 16 hex digits.
+        let (_, d) = parse("[web]\nupdate-id = \"0123\"\n");
+        assert_eq!(d.len(), 1);
+        let (_, d) = parse("[web]\nupdate-id = \"0123456789abcdeg\"\n");
+        assert_eq!(d.len(), 1);
     }
 
     #[test]

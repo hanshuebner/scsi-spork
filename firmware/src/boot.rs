@@ -814,6 +814,11 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
             embassy_futures::block_on(crate::clock::estimate(&vol, &mut h))
         });
         textlog::attach(vol, handle, plan.raw);
+        // PLT-116: the update's image file after an installation.
+        let mut h = handle;
+        on_idle_stack(Some("Firmware update file"), || {
+            embassy_futures::block_on(crate::update::startup(&vol, &mut h))
+        });
     }
     crate::media::set_card(vol.map(|v| (v, handle)));
     let kept = if keep {

@@ -606,6 +606,8 @@ pub enum Restart {
     Normal,
     /// Into the ROM's USB (UF2) bootloader.
     Bootloader,
+    /// Through the installation of the checked firmware image (PLT-115).
+    Install,
 }
 
 static RESTART: embassy_sync::signal::Signal<
@@ -631,6 +633,11 @@ pub fn restart(r: Restart) -> ! {
     });
     crate::textlog::flush();
     crate::wifi::leave_before_restart();
+    if r == Restart::Install {
+        // Returns only when the installation cannot start; the board then
+        // restarts with the firmware it has.
+        crate::update::install_now();
+    }
     let watchdog = embassy_rp::pac::WATCHDOG;
     if r == Restart::Bootloader {
         // The console's fallback timer stops; the ROM takes over.

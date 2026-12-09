@@ -301,6 +301,22 @@ impl Region {
         }
     }
 
+    /// The free memory after the last placement as a `T` of the caller,
+    /// for a use that ends before the next placement: it stays free.
+    ///
+    /// # Safety
+    ///
+    /// Any bytes must be a valid `T`.
+    pub unsafe fn scratch<T>(&mut self) -> &mut T {
+        let at = self.base as usize + self.used;
+        let start = at.next_multiple_of(align_of::<T>()) - self.base as usize;
+        assert!(start + size_of::<T>() <= self.len, "RAM region full");
+        // SAFETY: the bytes lie in the region after every placement and
+        // are aligned for T; the borrow of `self` ends the use before the
+        // next placement; the caller vouches for the bytes.
+        unsafe { &mut *self.base.add(start).cast::<T>() }
+    }
+
     /// Bytes placed so far, with alignment padding.
     pub fn used(&self) -> usize {
         self.used

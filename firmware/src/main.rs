@@ -30,6 +30,7 @@ mod storage;
 mod tapes;
 mod textlog;
 mod unit;
+mod update;
 mod usb;
 mod web;
 mod wifi;
@@ -642,6 +643,15 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                     if s.publish {
                         web::publish(card, targets);
                     }
+                    away.done(Step::Background, t);
+                    break 'work true;
+                }
+            }
+            // PLT-114b: the uploaded firmware image's signature, a step at
+            // a time.
+            if !phy.bus_wanted() {
+                let t = Instant::now();
+                if update::step() {
                     away.done(Step::Background, t);
                     break 'work true;
                 }

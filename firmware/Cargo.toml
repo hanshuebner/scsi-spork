@@ -56,6 +56,8 @@ spork-log.workspace = true
 spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }
 spork-time = { workspace = true, features = ["defmt"] }
+spork-update = { workspace = true, features = ["defmt"] }
+spork-inflate.workspace = true
 spork-web = { workspace = true, optional = true }
 embassy-rp = { version = "0.10", features = ["defmt", "time-driver", "critical-section-impl", "unstable-pac"] }
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "executor-interrupt", "defmt"] }
@@ -90,3 +92,5 @@ flate2 = "1.1"
 spork-config.workspace = true
 # The page is stored without comment lines and indentation (WEB-10).
 spork-web.workspace = true
+# The WiFi chip's firmware is stored packed (PLT-120).
+spork-inflate = { workspace = true, features = ["std"] }

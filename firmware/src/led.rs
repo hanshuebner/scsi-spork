@@ -60,6 +60,13 @@ fn now_ms() -> u32 {
     (Instant::now().as_ticks() / (embassy_time::TICK_HZ / 1000)) as u32
 }
 
+#[cfg(feature = "rp2040")]
+/// The LED is GPIO25 (a module without WiFi), which the firmware update's
+/// installer drives itself (PLT-115).
+pub fn on_gpio() -> bool {
+    OUT.load(Relaxed) == GPIO
+}
+
 /// GPIO25 is the LED: a module without WiFi.
 pub fn attach_gpio(pin: Peri<'_, PIN_25>) {
     // The pin stays an SIO GPIO for the firmware's lifetime; its output

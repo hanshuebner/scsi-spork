@@ -33,3 +33,7 @@ leaves the rest of the firmware running (WEB-39):
 - The queue of frames to send holds three frames instead of four, which
   leaves the region of the RP2040 room for larger TCP receive windows
   (WEB-170).
+- The WiFi firmware comes in pieces through the trait `Firmware` (`new`
+  takes `&mut dyn Firmware`; `Whole` passes one held whole), so the
+  firmware keeps it packed in flash and unpacks a block at a time
+  (PLT-120).

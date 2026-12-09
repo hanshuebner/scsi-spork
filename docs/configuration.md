@@ -192,6 +192,10 @@ keys; `[system]` holds the board defaults listed above.
 | `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` |
 | `[web]` | `password` | string up to 64 | empty |
 | `[web]` | `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 addresses, all three or none | DHCP |
+| `[web]` | `update-check` | boolean; the page asks on first use (WEB-172i) | unset |
+| `[web]` | `update-feed` | URL of the release list, up to 64 | `"https://updates.netzhansa.com/scsi-spork/releases.json"` |
+| `[web]` | `update-id` | 16 hex digits, set by the opt-in; not exported or imported | unset |
+| `[web]` | `allow-unsigned-firmware` | boolean; not settable over WiFi | `false` |
 | `[wifi]` | `ssid`, `password`, `security`, `mac-address` | as on the card | none |
 | `[board]` | `reset-sensing` | `"shared"`, `"gpio17"`, `"off"` | `"shared"` |
 | `[board]` | `export-on-change` | boolean | `true` |

@@ -1,0 +1,18 @@
+[package]
+name = "spork-update"
+description = "Firmware update for scsi-spork: the image's identification record and release signature, the check of an image as it arrives, and version order"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+sha2 = { version = "0.10", default-features = false }
+ed25519-compact = { version = "2", default-features = false }
+
+[features]
+defmt = ["dep:defmt"]

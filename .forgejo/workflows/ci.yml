@@ -60,6 +60,14 @@ jobs:
           cargo fw-rp2040 --locked
           cargo fw-rp2350 --locked
 
+      # The images as a release publishes them (PLT-114a, PLT-119): the
+      # identification record covers the whole image, and the RP2040's
+      # installer reaches nothing in the flash (PLT-115).
+      - name: Firmware images
+        run: |
+          python3 tools/release-image.py rp2040 target/thumbv6m-none-eabi/release/spork /tmp/check-rp2040
+          python3 tools/release-image.py rp2350 target/thumbv8m.main-none-eabihf/release/spork /tmp/check-rp2350
+
       # The deepest stack paths of both builds against their budgets
       # (PLT-154).
       - name: Stack depth

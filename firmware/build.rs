@@ -44,7 +44,12 @@ fn main() {
     let pkg = env::var("CARGO_PKG_VERSION").unwrap();
     let tagged = git(&["tag", "--points-at", "HEAD"])
         .is_some_and(|t| t.lines().any(|l| l == format!("v{pkg}")));
-    let version = if tagged && !dirty {
+    // `SPORK_VERSION` in the environment names it instead, for tests of
+    // the firmware update (a second image with another version).
+    println!("cargo:rerun-if-env-changed=SPORK_VERSION");
+    let version = if let Ok(v) = env::var("SPORK_VERSION") {
+        v
+    } else if tagged && !dirty {
         pkg
     } else {
         format!("dev-{commit}{suffix}")
@@ -89,5 +94,19 @@ fn main() {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         gz.write_all(schema.as_bytes()).unwrap();
         fs::write(out.join("schema.json.gz"), gz.finish().unwrap()).unwrap();
+    }
+
+    // The WiFi chip's firmware, packed in blocks (PLT-120): 231 KB raw,
+    // about 153 KB packed; src/wifi/link.rs unpacks it a block at a time.
+    {
+        use std::io::Write as _;
+        let fw = fs::read("cyw43/43439A0.bin").unwrap();
+        let packed = spork_inflate::pack(&fw, |block| {
+            let mut z = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::best());
+            z.write_all(block).unwrap();
+            z.finish().unwrap()
+        });
+        fs::write(out.join("43439A0.pack"), packed).unwrap();
+        println!("cargo:rerun-if-changed=cyw43/43439A0.bin");
     }
 }

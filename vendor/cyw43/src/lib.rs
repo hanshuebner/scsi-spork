@@ -269,6 +269,31 @@ impl PowerManagementMode {
 /// Embassy-net driver.
 pub type NetDriver<'a> = ch::Device<'a, MTU>;
 
+/// The chip's firmware as the start-up loads it, in pieces (scsi-spork):
+/// the firmware can keep it packed and unpack one piece at a time.
+pub trait Firmware {
+    /// The next piece, 4-byte aligned, or `None` after the last; every
+    /// piece but the last is a multiple of 4 bytes long. `Err` ends the
+    /// start-up with a failure.
+    fn next(&mut self) -> Option<Result<&[u8], ()>>;
+}
+
+/// A firmware held whole, as one piece.
+pub struct Whole<'a>(Option<&'a Aligned<A4, [u8]>>);
+
+impl<'a> Whole<'a> {
+    /// The firmware `firmware`, held whole.
+    pub fn new(firmware: &'a Aligned<A4, [u8]>) -> Self {
+        Whole(Some(firmware))
+    }
+}
+
+impl Firmware for Whole<'_> {
+    fn next(&mut self) -> Option<Result<&[u8], ()>> {
+        self.0.take().map(|f| Ok(&**f))
+    }
+}
+
 /// Create a new instance of the CYW43 driver.
 ///
 /// Returns a handle to the network device, control handle and a runner for driving the low level
@@ -277,7 +302,7 @@ pub async fn new<'a, PWR, SPI>(
     state: &'a mut State,
     pwr: PWR,
     spi: SPI,
-    firmware: &Aligned<A4, [u8]>,
+    firmware: &mut dyn Firmware,
     nvram: &Aligned<A4, [u8]>,
 ) -> Result<(NetDriver<'a>, Control<'a>, Runner<'a, SpiBus<PWR, SPI>>), ()>
 where
@@ -340,7 +365,7 @@ where
         None,
     );
 
-    runner.init(firmware, nvram, None).await.unwrap();
+    runner.init(&mut Whole::new(firmware), nvram, None).await.unwrap();
     let control = Control::new(
         state_ch,
         &state.net.events,
@@ -391,7 +416,7 @@ where
     );
 
     runner
-        .init(wifi_firmware, nvram, Some(bluetooth_firmware))
+        .init(&mut Whole::new(wifi_firmware), nvram, Some(bluetooth_firmware))
         .await
         .unwrap();
     let control = Control::new(

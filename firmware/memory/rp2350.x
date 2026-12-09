@@ -264,3 +264,19 @@ SECTIONS {
     __sifast = LOADADDR(.fast_text);
 } INSERT AFTER .ram_text;
 
+
+/* The identification record (src/update.rs, PLT-114a) after the vector
+ * table, within the first 4 KiB. */
+SECTIONS {
+    .spork_id : ALIGN(16)
+    {
+        KEEP(*(.spork_id));
+    } > FLASH
+} INSERT AFTER .vector_table;
+
+/* After the image's last byte: the latest of .data's load image in the
+ * first megabyte and the load images of .ram_text and .fast_text beyond
+ * it (tools/release-image.py checks it against the ELF). */
+__spork_image_end = MAX(LOADADDR(.data) + SIZEOF(.data),
+    MAX(LOADADDR(.ram_text) + SIZEOF(.ram_text), LOADADDR(.fast_text) + SIZEOF(.fast_text)));
+__spork_image_len = ABSOLUTE(__spork_image_end - 0x10000000);

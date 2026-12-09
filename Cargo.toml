@@ -16,6 +16,8 @@ members = [
     "crates/spork-sd",
     "crates/spork-tape",
     "crates/spork-time",
+    "crates/spork-inflate",
+    "crates/spork-update",
     "crates/spork-web",
     "crates/spork-websim",
     "firmware",
@@ -37,6 +39,8 @@ default-members = [
     "crates/spork-sd",
     "crates/spork-tape",
     "crates/spork-time",
+    "crates/spork-inflate",
+    "crates/spork-update",
     "crates/spork-web",
     "crates/spork-websim",
 ]
@@ -62,6 +66,8 @@ spork-pio = { path = "crates/spork-pio" }
 spork-sd = { path = "crates/spork-sd" }
 spork-tape = { path = "crates/spork-tape" }
 spork-time = { path = "crates/spork-time" }
+spork-inflate = { path = "crates/spork-inflate" }
+spork-update = { path = "crates/spork-update" }
 spork-web = { path = "crates/spork-web" }
 defmt = "1.0"
 heapless = "0.9"
@@ -80,6 +86,20 @@ opt-level = 3
 # Configuration parsing runs at start-up and on changes; built for size,
 # it leaves room in the RP2040's main firmware region (PLT-120).
 [profile.release.package.spork-config]
+opt-level = "s"
+
+# The firmware update's check runs once per update (PLT-114, PLT-114b);
+# built for size, it leaves room in the RP2040's main firmware region.
+[profile.release.package.spork-update]
+opt-level = "s"
+
+[profile.release.package.edge-mdns]
+opt-level = "s"
+
+[profile.release.package.edge-dhcp]
+opt-level = "s"
+
+[profile.release.package.domain]
 opt-level = "s"
 
 [profile.dev]

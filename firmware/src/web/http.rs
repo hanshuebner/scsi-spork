@@ -754,6 +754,9 @@ fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
         ("POST", "/api/files/delete") => Api::Delete,
         ("POST", "/api/files/mkdir") => Api::Mkdir,
         ("POST", "/api/rom") => Api::Rom,
+        ("GET", "/api/firmware/check") => Api::FirmwareCheck,
+        ("POST", "/api/firmware/install") => Api::FirmwareInstall,
+        ("POST", "/api/firmware/cancel") => Api::FirmwareCancel,
         _ => return None,
     })
 }
@@ -1055,6 +1058,19 @@ async fn serve(
     let _ = write!(what, "{} {}", req.method, req.path);
     if (req.method, req.path) == ("POST", "/api/files/upload") {
         let keep = upload_route(sock, &req, body_have).await?;
+        let _ = write!(what, " {} bytes", req.content_length);
+        return Ok((what, keep));
+    }
+    // The firmware update's image is an upload of spork-update.bin in the
+    // SD root (WEB-172f).
+    if (req.method, req.path) == ("POST", "/api/firmware/upload") {
+        let mut q = String::<{ upload::QUERY_MAX }>::new();
+        let _ = write!(q, "path=/spork-update.bin&replace=1&{}", req.query);
+        let fw = Request {
+            query: q.as_str(),
+            ..req
+        };
+        let keep = upload_route(sock, &fw, body_have).await?;
         let _ = write!(what, " {} bytes", req.content_length);
         return Ok((what, keep));
     }

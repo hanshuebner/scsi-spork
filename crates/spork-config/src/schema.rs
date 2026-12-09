@@ -258,7 +258,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 119] = [
+pub const FIELDS: [Field; 123] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -1270,6 +1270,41 @@ pub const FIELDS: [Field; 119] = [
     )
     .short("Gateway")
     .restart()
+    .adv(),
+    brd(
+        "web",
+        "update-check",
+        "Check for new versions",
+        "The page asks the update server for new firmware releases; unset until answered",
+        Ty::Bool,
+    ),
+    brd(
+        "web",
+        "update-feed",
+        "Update feed",
+        "Address of the list of firmware releases",
+        Ty::Str,
+    )
+    .range(1, 64)
+    .def("\"https://updates.netzhansa.com/scsi-spork/releases.json\"")
+    .adv(),
+    brd(
+        "web",
+        "update-id",
+        "Board number",
+        "Anonymous number sent with the update check; set while the check is on",
+        Ty::Str,
+    )
+    .range(16, 16)
+    .adv(),
+    brd(
+        "web",
+        "allow-unsigned-firmware",
+        "Allow unsigned firmware",
+        "Install images without a release signature from the web interface; not settable over WiFi",
+        Ty::Bool,
+    )
+    .def("false")
     .adv(),
     brd("wifi", "ssid", "Network", "WiFi network to join", Ty::Str)
         .range(0, 32)

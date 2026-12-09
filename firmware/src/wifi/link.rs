@@ -30,17 +30,51 @@ use crate::web::http::{Buffers, WIFI_RX_BUF, WIFI_TX_BUF, worker};
 use crate::web::net::link_local;
 use crate::web::{CsCell, Identity, note};
 
-/// The chip's firmware, its regulatory data and the module's NVRAM
-/// (`firmware/cyw43/`), read from the flash.
+/// The chip's firmware, packed in blocks by `build.rs` (PLT-120), its
+/// regulatory data and the module's NVRAM (`firmware/cyw43/`), read from
+/// the flash.
 #[unsafe(link_section = ".flash_rodata.cyw43_fw")]
-pub(super) static FW: Aligned<A4, [u8; include_bytes!("../../cyw43/43439A0.bin").len()]> =
-    Aligned(*include_bytes!("../../cyw43/43439A0.bin"));
+pub(super) static FW: Aligned<
+    A4,
+    [u8; include_bytes!(concat!(env!("OUT_DIR"), "/43439A0.pack")).len()],
+> = Aligned(*include_bytes!(concat!(env!("OUT_DIR"), "/43439A0.pack")));
 #[unsafe(link_section = ".flash_rodata.cyw43_clm")]
 pub(super) static CLM: Aligned<A4, [u8; include_bytes!("../../cyw43/43439A0_clm.bin").len()]> =
     Aligned(*include_bytes!("../../cyw43/43439A0_clm.bin"));
 #[unsafe(link_section = ".flash_rodata.cyw43_nvram")]
 pub(super) static NVRAM: Aligned<A4, [u8; include_bytes!("../../cyw43/nvram_rp2040.bin").len()]> =
     Aligned(*include_bytes!("../../cyw43/nvram_rp2040.bin"));
+
+/// The chip's firmware for the start-up, unpacked a block at a time
+/// into `buf`, which is free memory of the region while the chip starts.
+pub(super) struct Packed<'a> {
+    blocks: spork_inflate::Blocks<'static>,
+    buf: &'a mut Aligned<A4, [u8; spork_inflate::BLOCK]>,
+}
+
+impl<'a> Packed<'a> {
+    pub(super) fn new(
+        packed: &'static [u8],
+        buf: &'a mut Aligned<A4, [u8; spork_inflate::BLOCK]>,
+    ) -> Self {
+        Packed {
+            blocks: spork_inflate::Blocks::new(packed),
+            buf,
+        }
+    }
+}
+
+impl cyw43::Firmware for Packed<'_> {
+    fn next(&mut self) -> Option<Result<&[u8], ()>> {
+        Some(match self.blocks.next(self.buf)? {
+            Ok(n) => Ok(&self.buf[..n]),
+            Err(e) => {
+                defmt::error!("WiFi: the chip's firmware does not unpack: {}", e as u8);
+                Err(())
+            }
+        })
+    }
+}
 
 /// Sockets of the WiFi stack: the HTTP workers, mDNS and the DHCP client.
 const SOCKETS: usize = HTTP_WORKERS + 2;
@@ -261,8 +295,11 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     // A chip that does not answer or start leaves WiFi off; dropping the
     // driver returns WL_ON to its reset state, input with pull-down, which
     // powers the chip down (WEB-39).
+    // SAFETY: any bytes are a valid buffer.
+    let buf = unsafe { region.scratch::<Aligned<A4, [u8; spork_inflate::BLOCK]>>() };
+    let mut fw = Packed::new(&FW[..], buf);
     let (device, mut control, runner) =
-        match with_timeout(START_TIMEOUT, cyw43::new(state, pwr, spi, &FW, &NVRAM)).await {
+        match with_timeout(START_TIMEOUT, cyw43::new(state, pwr, spi, &mut fw, &NVRAM)).await {
             Ok(Ok(parts)) => parts,
             Ok(Err(())) => return chip_fault(WHY_NO_START),
             Err(_) => return chip_fault(WHY_NO_ANSWER),

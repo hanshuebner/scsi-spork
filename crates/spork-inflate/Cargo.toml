@@ -1,0 +1,17 @@
+[package]
+name = "spork-inflate"
+description = "A small DEFLATE decoder (RFC 1951) for data the scsi-spork firmware keeps packed in flash, unpacked in blocks"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+flate2 = "1.1"
+
+[features]
+# `pack`, for build scripts.
+std = []

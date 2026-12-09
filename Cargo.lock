@@ -429,6 +429,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "ed25519-compact"
+version = "2.6.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9547879431a90e352a35863a54416d92898a787b9af09e6ae2e09a96bd78be80"
+
+[[package]]
 name = "edge-dhcp"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1627,6 +1633,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "388a1df253eca08550bef6c72392cfe7c30914bf41df5269b68cbd6ff8f570a3"
 
 [[package]]
+name = "sha2"
+version = "0.10.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7507d819769d01a365ab707794a4084392c824f54a7a6a7862f8c3d0892b283"
+dependencies = [
+ "cfg-if",
+ "cpufeatures",
+ "digest",
+]
+
+[[package]]
 name = "sha2-const-stable"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1784,12 +1801,14 @@ dependencies = [
  "spork-config",
  "spork-disk",
  "spork-fs",
+ "spork-inflate",
  "spork-led",
  "spork-log",
  "spork-pio",
  "spork-sd",
  "spork-tape",
  "spork-time",
+ "spork-update",
  "spork-web",
  "static_cell",
 ]
@@ -1813,6 +1832,13 @@ dependencies = [
 [[package]]
 name = "spork-fuzz"
 version = "0.1.4"
+
+[[package]]
+name = "spork-inflate"
+version = "0.1.4"
+dependencies = [
+ "flate2",
+]
 
 [[package]]
 name = "spork-led"
@@ -1860,6 +1886,15 @@ name = "spork-time"
 version = "0.1.4"
 dependencies = [
  "defmt 1.2.0",
+]
+
+[[package]]
+name = "spork-update"
+version = "0.1.4"
+dependencies = [
+ "defmt 1.2.0",
+ "ed25519-compact",
+ "sha2",
 ]
 
 [[package]]

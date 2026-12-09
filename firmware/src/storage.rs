@@ -129,6 +129,13 @@ fn idle() -> *mut u8 {
     (&raw mut IDLE).cast::<u8>()
 }
 
+/// The idle buffers' start and length, for the firmware update's
+/// installer once the bus has stopped for good (PLT-115).
+#[cfg(feature = "rp2040")]
+pub fn idle_region() -> (*mut u8, usize) {
+    (idle(), SCRATCH)
+}
+
 /// A place for a `T` at the first aligned byte of `buf`, and the bytes
 /// after it; `None` when `buf` is too short. For work areas in the idle
 /// region, which keep large values out of the stack frames (SCF-91).

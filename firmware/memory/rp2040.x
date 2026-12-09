@@ -62,3 +62,29 @@ SECTIONS {
 
 /* .text follows the load image of .ram_text in the flash. */
 _stext = ALIGN(LOADADDR(.ram_text) + SIZEOF(.ram_text), 16);
+
+/* The identification record (src/update.rs, PLT-114a) after the vector
+ * table, within the first 4 KiB. */
+SECTIONS {
+    .spork_id : ALIGN(16)
+    {
+        KEEP(*(.spork_id));
+    } > FLASH
+} INSERT AFTER .vector_table;
+
+/* After the image's last byte: .data's load image comes last in the
+ * flash (tools/release-image.py checks it against the ELF). */
+__spork_image_end = LOADADDR(.data) + SIZEOF(.data);
+__spork_image_len = ABSOLUTE(__spork_image_end - 0x10000000);
+
+/* The firmware update's installer (src/update/installer.rs, PLT-115):
+ * copied into RAM and run there, so its code stays together. */
+SECTIONS {
+    .spork_installer : ALIGN(4)
+    {
+        __spork_installer_start = .;
+        KEEP(*(.spork_installer .spork_installer.*));
+        . = ALIGN(4);
+        __spork_installer_end = .;
+    } > FLASH
+} INSERT AFTER .text;
