@@ -1381,17 +1381,27 @@ board configuration saves are power-fail safe (BCF-4); what a power
 failure can still lose is the SD card write in flight, the file system
 data the firmware holds in RAM, and the log lines not yet written.
 
-- **PLT-180** Detection: the power-fail signal (HW-54) shall interrupt
-  core 0 at the highest interrupt priority. A signal that stays asserted
-  for 100 µs starts the power-failure sequence; a shorter pulse is
-  counted and logged. Once started, the sequence ends in a restart or in
-  the loss of power, never in a return to service without a restart.
+- **PLT-180** Detection: the power-fail signal (HW-54) and the reserve
+  signal (HW-54a) shall interrupt core 0 at the highest interrupt
+  priority. With the hold-up ready (PLT-186a), an asserted power-fail
+  signal starts a ride-through: the board keeps serving from the bank,
+  completes no flash erase or program it has not started, and takes no
+  new data into the write cache (PLT-187). The power-failure sequence
+  starts when
+  - the reserve signal asserts, or
+  - the power-fail signal stays asserted for 50 ms.
+  When the power-fail signal releases before that, the ride-through
+  ends and the log gets `Power dip of <n> ms ridden through`. Without a
+  ready hold-up, a power-fail signal that stays asserted for 100 µs
+  starts the sequence. Once started, the sequence ends in a restart or
+  in the loss of power, never in a return to service without a
+  restart. The RP2350's brownout reset stays the last resort below
+  both signals.
 - **PLT-181** Within 1 ms of the start:
   - the targets stop answering selections (the host sees a selection
     time-out);
-  - core 1 stops the network, USB and web work and drives no pin toward
-    the unbacked rail (HW-55): the network GPIOs and the I²S pins become
-    inputs;
+  - core 1 stops the network, USB and web work, and the I²S pins, which
+    lead to the unbacked rail (HW-55), become inputs;
   - core 1 sets the expander outputs to their safe states (HW-62), ahead
     of all other I²C work: RM2 off, Ethernet in reset, amplifier shut
     down, TERMPWR off, drive power off, LEDs off.
@@ -1438,3 +1448,18 @@ data the firmware holds in RAM, and the log lines not yet written.
   power failure and whether its flush completed, from the power-failure
   line in the previous log (`lastlog.txt`), and show it on the status
   page.
+- **PLT-189** Power profile: the firmware reads the power sources
+  (HW-57) at start-up and when one changes, logs the profile and shows
+  it on the status page and with `i`. With TERMPWR as the only source
+  (HW-58):
+  - the input limit is the TERMPWR value (HW-53a);
+  - the board's TERMPWR supply (HW-21) stays off;
+  - the speaker amplifier stays shut down and sound is off, logged once
+    (SND-1);
+  - WiFi or Ethernet starts only once the hold-up is ready (PLT-186a),
+    so its transmit peaks come from the bank;
+  - the targets answer selections from the start, before the bank is
+    charged (PLT-162).
+  When drive power or USB appears, the firmware selects the full limit
+  and lifts these limits without a restart; when they go and TERMPWR
+  remains, it returns to this profile.

@@ -137,38 +137,75 @@ in `mixed-initiator-target.md`.
 ## Power
 
 - HW-50: Power from the internal drive power connector (Molex and Berg
-  footprints), from TERMPWR where the host supplies enough current, and from
-  USB-C, combined through ideal-diode OR-ing.
+  footprints), from USB-C, and optionally from TERMPWR (HW-58), combined
+  through ideal-diode OR-ing. Nothing on the board feeds current back into
+  an input: not the hold-up, and not one input into another.
 - HW-51: Input over-voltage and reverse-polarity protection; polyfuses on the
   inputs.
-- HW-52: Supply sized for WiFi transmit peaks with SD writes, termination,
-  Ethernet at 100 Mbit/s, the speaker amplifier and the hold-up charger
-  (HW-53) active.
+- HW-52: From drive power or USB, the supply is sized for WiFi transmit
+  peaks with SD writes, termination, Ethernet at 100 Mbit/s, the speaker
+  amplifier and the hold-up charger (HW-53) active. From TERMPWR alone,
+  HW-58 applies.
 - HW-53: Hold-up: a supercapacitor bank keeps the backed rail (HW-55)
   running after all inputs fail, for at least 1 s at the backed rail's
   maximum load (MCU at its highest clock, SD card writing at its rated
-  maximum current, PSRAM and flash active), with the capacitors at 70 %
-  of their rated capacitance. It is charged from the input rail through
-  a current-limited charger, so it adds no inrush beyond HW-52's budget,
-  with cell balancing when cells are in series and a voltage rating of
-  at least 1.2 times the charge voltage. Assembly-optional: without it
+  maximum current, PSRAM and flash active, the network chip shed within
+  1 ms by PLT-181), with the capacitors at 70 % of their rated
+  capacitance. Cell balancing when cells are in series, a voltage rating
+  of at least 1.2 times the charge voltage. Assembly-optional: without it
   the firmware still detects power failure (PLT-180) and has only the
   time the input capacitors give.
+- HW-53a: Power path: the input feeds the backed rail through a current
+  limiter, and the bank sits on the load side of the limiter and supplies
+  whatever the load draws above the limit (a supercapacitor backup
+  manager or bidirectional buck-boost). The input never sees more than
+  the limit, during load peaks and while the bank charges, so a
+  discharged bank causes no inrush. The firmware selects the limit
+  through an expander output: the full value for drive power and USB,
+  the TERMPWR value of HW-58 otherwise. The limiter is at the TERMPWR
+  value while the expanders are in reset (HW-62b).
+- HW-53b: The cells are low-ESR types (cylindrical EDLC, ESR at most
+  0.5 Ω for the bank), so a 300 mA load step drops the bank by at most
+  150 mV. Coin-type supercapacitors (ESR of tens of ohms) are not
+  suitable. Ceramic and bulk capacitors on each rail cover the time until
+  the converter responds.
 - HW-54: Power-fail signal: a comparator or supervisor on the input rail
-  (after the OR-ing of HW-50, before the hold-up) asserts an open-drain
-  power-fail output on a GPIO when the input falls below its threshold,
-  and releases it with hysteresis. Its threshold leaves the full hold-up
-  time of HW-53 after it asserts. It is asserted while the input is
-  below the threshold at power-up. Power-fail needs a GPIO: the firmware
-  must hear of it within microseconds, without the I²C bus.
+  (after the OR-ing of HW-50, before the limiter of HW-53a) asserts an
+  open-drain power-fail output on a GPIO when the input falls below its
+  threshold, and releases it with hysteresis. The threshold is the input
+  level below which the terminator regulator (HW-20) can no longer hold
+  2.85 V, about 4.0 V: below it the bus degrades even while the board
+  runs. It is asserted while the input is below the threshold at
+  power-up. Power-fail needs a GPIO: the firmware must hear of it within
+  microseconds, without the I²C bus.
+- HW-54a: Reserve signal: a second comparator on the bank voltage asserts
+  an open-drain output on a GPIO when the bank holds only the energy for
+  the flush of PLT-184 at the backed rail's maximum load (HW-53), with
+  the capacitors at 70 % of their rating. It is asserted while the bank
+  charges up to that level.
 - HW-55: Two rails: the backed rail (MCU, flash, PSRAM, SD card and its
   level shifters, expanders, ADC, RTC, the logic side of the SCSI
-  transceivers) runs from the hold-up; the unbacked rail (WiFi or
-  Ethernet, DAC and amplifier, TERMPWR supply, LEDs of the jack) and the
-  drive power output (HW-81) do not. The SCSI drivers release the bus
-  when their enables fall.
+  transceivers, WiFi or Ethernet) runs from the hold-up and is 3.3 V
+  only, so it runs from TERMPWR, which arrives at 4.2–4.7 V and allows
+  no regulated 5 V. The unbacked rail (DAC and amplifier) and the drive
+  power output (HW-81) do not run from the hold-up. The network chip on
+  the backed rail takes its transmit peaks from the bank (HW-53a); the
+  firmware sheds it at a power failure (PLT-181). The SCSI drivers
+  release the bus when their enables fall.
 - HW-56: The hold-up capacitor voltage is measured by the I²C ADC
-  (HW-67), so the firmware knows when the hold-up is charged (PLT-186).
+  (HW-67), so the firmware knows when the hold-up is charged (PLT-186a).
+- HW-57: Power source sensing: drive power present and USB VBUS present
+  on expander inputs (HW-62); TERMPWR on the I²C ADC (HW-22). The
+  firmware chooses the power profile from them (PLT-189).
+- HW-58: Running from TERMPWR is an option, enabled by a jumper or
+  solder bridge in the TERMPWR input path. From TERMPWR alone:
+  - the limiter of HW-53a holds the board's draw at 400 mA, so the
+    host's TERMPWR, which also feeds the terminators at both ends of the
+    bus, does not sag;
+  - the bank charges within that limit, after the load;
+  - the board's own TERMPWR supply (HW-21) is fed from drive power or
+    USB only, never from TERMPWR or the bank;
+  - the speaker amplifier stays shut down (PLT-189).
 
 ## User interface and debugging
 
@@ -179,7 +216,7 @@ in `mixed-initiator-target.md`.
 - HW-62: Every signal that changes slower than about once per millisecond
   and need not follow the MCU's reset by itself is on I²C I/O expanders,
   so the GPIOs carry only the bus, the SD card, the memory, the serial
-  links and the signals of HW-62a, HW-62b and HW-54. The expanders hold at least these
+  links and the signals of HW-62a, HW-62b, HW-54 and HW-54a. The expanders hold at least these
   signals and 4 spare pins, which go to the expansion header (HW-65):
 
 | Signal | Direction | Requirement |
@@ -195,10 +232,12 @@ in `mixed-initiator-target.md`.
 | Drive power enables, 5 V and 12 V | out | HW-81 |
 | SD card detect | in | HW-31 |
 | User/eject button | in | HW-61 |
+| Drive power present, USB VBUS present | in | HW-57 |
+| Input current limit select | out | HW-53a |
 | DIP switch or jumper inputs (4) | in | |
 | Board revision strap (3) | in | HW-72 |
 
-  That is 23 signals: two 16-bit expanders with interrupt outputs and a
+  That is 26 signals: two 16-bit expanders with interrupt outputs and a
   reset input (for example two TCA6416A or PCAL6416A). Expander outputs
   are inputs while the expanders are in reset, so every output has a
   pull resistor to its safe state: termination off, TERMPWR off, drive
@@ -223,7 +262,7 @@ in `mixed-initiator-target.md`.
   variants (HW-22, HW-23).
 - HW-64: SWD header and UART console header.
 - HW-65: Expansion header with I²C, the shared interrupt line, the spare
-  expander pins (HW-62), the spare GPIO of the pin budget, the UART TX,
+  expander pins (HW-62), the UART TX,
   3.3 V and 5 V, for a front panel and add-ons. A front panel on this
   header is an I²C device of the board, which is the bus master
   (PNL-004b).
@@ -270,11 +309,12 @@ operation.
 | Shared interrupt (HW-62a) | 1 |
 | Expander reset (HW-62b) | 1 |
 | Power-fail (HW-54) | 1 |
+| Hold-up reserve (HW-54a) | 1 |
 | PSRAM CS1 (GPIO 47) | 1 |
 | UART TX, log output for early boot debugging without SWD | 1 |
-| **Total** | **47** |
+| **Total** | **48** |
 
-One GPIO is spare and goes to the expansion header (HW-65). LEDs,
+All 48 GPIOs are used. LEDs,
 buttons, card detect, the revision strap, power enables and the module
 resets are on the expanders (HW-62); the analog measurements are on the
 I²C ADC (HW-67). The arbitration decoder address stays on the expanders:
@@ -300,6 +340,11 @@ pin table.
     decision is revisited.
   - HW-23 (DIFFSENS) stays for a 68-pin connector variant of the narrow
     board.
+- Running from TERMPWR is an option (decided 2026-12-09, HW-58): the
+  core (MCU, PSRAM, SD card, bus) runs within a 400 mA input limit, the
+  supercapacitor bank supplies load peaks above it and rides through
+  dips, WiFi or Ethernet waits for the bank, and the speaker amplifier
+  stays off.
 
 ## Open questions
 
@@ -307,6 +352,5 @@ pin table.
   Centronics, as for BlueSCSI v2.
 - Form factor and mounting: 3.5" drive-bay footprint, or the v2 Desktop
   outline so existing brackets fit.
-- Whether bus power from TERMPWR is a goal, given WiFi current.
 - Choice of terminator implementation (dedicated SE terminator IC, or
   regulator plus resistors as on v2) after checking parts availability.
