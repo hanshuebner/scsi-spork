@@ -18,6 +18,7 @@ pub mod jobs;
 pub mod json;
 pub mod rom;
 pub mod sim;
+pub mod update;
 
 use std::path::PathBuf;
 
@@ -124,6 +125,9 @@ pub struct Options {
     pub device_ip: String,
     /// Seed of the simulator's random numbers; 0 takes the clock.
     pub seed: u64,
+    /// The answer to the update question (WEB-172i) the board starts
+    /// with; `None` leaves it to the stored configuration.
+    pub update_check: Option<bool>,
 }
 
 impl Default for Options {
@@ -141,6 +145,7 @@ impl Default for Options {
             board: None,
             device_ip: String::new(),
             seed: 0,
+            update_check: None,
         }
     }
 }

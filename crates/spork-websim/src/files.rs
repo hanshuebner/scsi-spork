@@ -686,6 +686,16 @@ impl Sim {
         if end > total {
             return (Done::failed("the piece goes past the file's size"), false);
         }
+        // The firmware image is checked as it arrives (WEB-172f).
+        if key.eq_ignore_ascii_case(crate::update::FILE)
+            && let Err(why) = self.fw_piece(received, body, total, q)
+        {
+            self.uploads.remove(&key);
+            if let Some(v) = self.volume_mut() {
+                v.remove(&part);
+            }
+            return (Done::failed(&why), false);
+        }
         if let Some(e) = self.volume_mut().and_then(|v| {
             let i = v
                 .entries

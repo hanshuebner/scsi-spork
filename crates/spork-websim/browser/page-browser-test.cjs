@@ -47,7 +47,9 @@ function findChromium() {
 function startSim(args) {
   return new Promise((resolve, reject) => {
     const page = process.env.SPORK_PAGE ? ["--page", process.env.SPORK_PAGE] : [];
-    const p = spawn(bin, ["--port", "0", "--seed", "7", ...page, ...args], {stdio: ["ignore", "pipe", "pipe"]});
+    // The update question (WEB-172i) is answered "off" unless a test asks for it.
+    const upd = args.includes("--update-check") ? [] : ["--update-check", "off"];
+    const p = spawn(bin, ["--port", "0", "--seed", "7", ...page, ...upd, ...args], {stdio: ["ignore", "pipe", "pipe"]});
     let out = "", err = "";
     p.on("error", reject);
     p.on("exit", (code) => reject(new Error(`spork-websim ended (${code}): ${err}`)));
@@ -476,6 +478,90 @@ test("web_110_web_100a_quirk_checkbox_and_file_only_keys", {args: ["--scenario",
   await waitFor(page, () => !!document.querySelector('[data-k="system.debug"]'));
   assert.strictEqual(await page.locator('[data-k="system.speed-grade"], [data-k="system.max-volume"], [data-k="system.map-luns-to-ids"]').count(), 0);
   assert.strictEqual(await page.locator('#cSubs a[data-sub="initiator"], #cSubs a[data-sub="wifi"], #cSubs a[data-sub="timing"]').count(), 0);
+  return problems;
+});
+
+// ---- Firmware update (WEB-172) ----
+
+// A feed on updates.netzhansa.com, answered by the browser context: two
+// releases, the newer with an unsigned image of the simulator.
+async function fakeFeed(ctx, base, seen) {
+  const img = Buffer.from(await (await fetch(base + "/sim/firmware-image?version=0.2.0")).arrayBuffer());
+  const sha256 = require("crypto").createHash("sha256").update(img).digest("hex");
+  const feed = {releases: [
+    {version: "0.2.0", date: "2026-12-09", notes: ["Tapes rewind faster"], images: {rp2040: {url: "images/0.2.0.bin", size: img.length, sha256}}},
+    {version: "0.1.9", date: "2026-11-30", notes: ["Older"], images: {rp2040: {url: "images/0.1.9.bin", size: 1, sha256: "00"}}},
+  ]};
+  const cors = {"Access-Control-Allow-Origin": "*"};
+  await ctx.route(/updates\.netzhansa\.com/, (route) => {
+    const u = new URL(route.request().url());
+    seen.push(u);
+    if (u.pathname.endsWith("/releases.json")) return route.fulfill({status: 200, headers: cors, contentType: "application/json", body: JSON.stringify(feed)});
+    if (u.pathname.endsWith("/images/0.2.0.bin")) return route.fulfill({status: 200, headers: cors, contentType: "application/octet-stream", body: img});
+    return route.fulfill({status: 404, headers: cors, body: ""});
+  });
+}
+
+function unsignedBoard() {
+  const f = require("path").join(require("os").tmpdir(), `spork-board-${process.pid}.toml`);
+  require("fs").writeFileSync(f, "[web]\nallow-unsigned-firmware = true\n");
+  return f;
+}
+
+// WEB-172i, WEB-172j, WEB-172c, WEB-172d: the question comes first and
+// Escape leaves it open; yes stores the check with a board number, the
+// feed request carries version, chip, family and number; a release
+// installs after a confirmation and the board returns with it.
+test("web_172i_web_172j_web_172c_web_172d_opt_in_and_install_from_the_feed",
+  {args: ["--chip", "rp2040", "--scenario", "disks", "--update-check", "ask", "--board", unsignedBoard()], problems: false},
+  async ({base, ctx}) => {
+    const seen = [];
+    await fakeFeed(ctx, base, seen);
+    const {page, problems} = await open(ctx, base, "board/firmware");
+    await waitFor(page, () => !!document.getElementById("fwOptIn"));
+    assert.match(await text(page, "#fwOptIn p"), /random board number/);
+    assert.strictEqual(await page.locator('#fwOptIn a[href="https://updates.netzhansa.com/datenschutz.html"]').count(), 1);
+    await page.keyboard.press("Escape");
+    assert.ok(!await page.locator("#ask").evaluate((e) => e.hidden));
+    assert.strictEqual(seen.length, 0, "no request to the update server before the answer");
+    await page.click('#fwOptIn button:has-text("Check for updates")');
+    await waitFor(page, () => document.getElementById("ask").hidden);
+    let st;
+    for (let i = 0; i < 20 && !(st && st.update.check !== null); i++) { if (st) await sleep(100); st = await api(base, "/api/status"); }
+    assert.strictEqual(st.update.check, true);
+    assert.match(st.update.id, /^[0-9a-f]{16}$/);
+    await waitFor(page, () => !!document.querySelector('#b-firmware button[data-fwi="n0"]'));
+    const q = seen.find((u) => u.pathname.endsWith("/releases.json")).searchParams;
+    assert.deepStrictEqual([...q.keys()].sort(), ["board", "chip", "id", "v"]);
+    assert.strictEqual(q.get("id"), st.update.id);
+    assert.strictEqual(q.get("chip"), "rp2040");
+    assert.match(await text(page, "#b-firmware .rel"), /0\.2\.0[\s\S]*Tapes rewind faster/);
+    await page.click('#b-firmware button[data-fwi="n0"]');
+    await waitFor(page, () => /Install firmware 0\.2\.0\?/.test(document.querySelector("#ask p").textContent));
+    await page.click('#ask button:has-text("Install")');
+    await waitFor(page, () => /Firmware 0\.2\.0 installed/.test(document.getElementById("b-firmware").textContent), null, 40000);
+    assert.strictEqual((await api(base, "/api/status")).firmware.version, "0.2.0");
+    await waitFor(page, () => /This is the newest release/.test(document.getElementById("b-firmware").textContent));
+    return problems.filter((p) => p.startsWith("page error"));
+  });
+
+// WEB-172i: no asks nothing of the update server and stores no number.
+test("web_172i_no_keeps_the_page_off_the_update_server", {args: ["--scenario", "disks", "--update-check", "ask"]}, async ({base, ctx}) => {
+  const seen = [];
+  await fakeFeed(ctx, base, seen);
+  const {page, problems} = await open(ctx, base, "");
+  await waitFor(page, () => !!document.getElementById("fwOptIn"));
+  await page.click('#fwOptIn button:has-text("Don\'t check")');
+  await waitFor(page, () => document.getElementById("ask").hidden);
+  let st;
+  for (let i = 0; i < 20 && !(st && st.update.check !== null); i++) { if (st) await sleep(100); st = await api(base, "/api/status"); }
+  assert.strictEqual(st.update.check, false);
+  assert.strictEqual(st.update.id, "");
+  await page.reload();
+  await connected(page);
+  await sleep(500);
+  assert.ok(await page.locator("#ask").evaluate((e) => e.hidden));
+  assert.strictEqual(seen.length, 0);
   return problems;
 });
 

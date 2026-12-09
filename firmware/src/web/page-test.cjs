@@ -9,7 +9,7 @@ const assert = require("assert");
 
 const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
 const script = html.match(/<script>([\s\S]*)<\/script>/)[1];
-const sandbox = {module: {exports: {}}, AbortController, setTimeout, Date, Promise, TextEncoder, TextDecoder};
+const sandbox = {module: {exports: {}}, AbortController, setTimeout, Date, Promise, TextEncoder, TextDecoder, URL, URLSearchParams};
 vm.runInNewContext(script, sandbox);
 const page = sandbox.module.exports;
 const data = (name) =>
@@ -1168,6 +1168,94 @@ test("scf_15_web_104f_an_id_off_the_bus", () => {
   const rows = text(page.deviceRows(s));
   assert.match(rows, / 2 Tape drive off the bus · \/TP2\.tap 3 CD-ROM/);
   assert.match(text(page.boardRows(s)), /2 off the bus/);
+});
+
+// The status of a board with the update fields (WEB-172).
+function fwStatus(version, check) {
+  const s = JSON.parse(JSON.stringify(data("status.json")));
+  s.firmware = {version, commit: "abc"};
+  s.chip = "RP2040";
+  s.update = {check, feed: "https://updates.example.org/scsi-spork/releases.json", id: check ? "0123456789abcdef" : "", family: "v2", chip: "rp2040"};
+  return s;
+}
+const FEED = {releases: [
+  {version: "0.1.5", date: "2026-12-10", prerelease: false, notes: ["Log rotation"], images: {rp2040: {url: "a.bin", size: 10, sha256: "x"}}},
+  {version: "0.2.0-rc1", date: "2026-12-20", prerelease: true, notes: ["New page"], images: {rp2040: {url: "b.bin", size: 10, sha256: "y"}}},
+  {version: "0.1.3", date: "2026-12-01", notes: ["Older"], images: {rp2040: {url: "c.bin", size: 10, sha256: "z"}}},
+  {version: "0.1.6", date: "2026-12-11", notes: ["Only the RP2350"], images: {rp2350: {url: "d.bin", size: 10, sha256: "w"}}},
+]};
+
+test("web_172_releases_newer_than_the_running_one", () => {
+  assert.ok(page.verCmp("0.2.0", "0.2.0-rc1") > 0 && page.verCmp("0.1.10", "0.1.9") > 0 && page.verCmp("0.1.4", "0.1.4") === 0);
+  const r = page.fwReleases(FEED, fwStatus("0.1.4", true));
+  assert.deepStrictEqual(r.newer.map((x) => x.version), ["0.2.0-rc1", "0.1.5"]);
+  assert.deepStrictEqual(r.rest.map((x) => x.version), ["0.1.3"]);
+  // A development build lists every release of its chip.
+  assert.deepStrictEqual(page.fwReleases(FEED, fwStatus("dev-0123456789", true)).newer.map((x) => x.version), ["0.2.0-rc1", "0.1.5", "0.1.3"]);
+  const h = page.fwPanel(fwStatus("0.1.4", true), {feed: FEED, others: false});
+  const w = words(h);
+  assert.match(w, /0\.2\.0-rc1 2026-12-20 prerelease Install 0\.2\.0-rc1 New page/);
+  assert.match(w, /0\.1\.5 2026-12-10 Install Log rotation/);
+  assert.match(w, /Show other versions/);
+  assert.doesNotMatch(w, /Only the RP2350|Older/);
+  assert.match(words(page.fwPanel(fwStatus("0.1.4", true), {feed: FEED, others: true})), /0\.1\.3 .*Install Older/);
+  assert.match(words(page.fwPanel(fwStatus("dev-0123456789", true), {feed: FEED})), /This is a development build; any release replaces it/);
+});
+
+test("web_172a_web_172g_no_server_and_no_card", () => {
+  const s = fwStatus("0.1.4", true);
+  assert.match(words(page.fwPanel(s, {error: "The update server is not reachable from this computer"})),
+    /The update server is not reachable from this computer\..*Install from a file/);
+  s.card = {present: false};
+  const h = page.fwPanel(s, {feed: FEED});
+  assert.match(words(h), /The update needs an SD card with room for the image/);
+  assert.match(h, /data-fwi="n0" disabled/);
+});
+
+test("web_172i_web_172j_opt_in_text_and_board_number", () => {
+  const on = words(page.fwPanel(fwStatus("0.1.4", true), {feed: FEED}));
+  assert.match(on, /asks the update server \(updates\.example\.org\).*90 days.*Privacy statement/);
+  assert.match(on, /Board number 0123456789abcdef/);
+  // With the check off: the running version and the file alone.
+  const off = words(page.fwPanel(fwStatus("0.1.4", false), {feed: FEED}));
+  assert.doesNotMatch(off, /Board number|Releases|0\.1\.5/);
+  assert.match(off, /Install from a file/);
+  // The feed request carries version, chip, family and board number only.
+  const u = new URL(page.feedUrl(fwStatus("0.1.4", true)));
+  assert.deepStrictEqual([...u.searchParams.keys()], ["v", "chip", "board", "id"]);
+  assert.strictEqual(u.searchParams.get("id"), "0123456789abcdef");
+});
+
+test("web_172b_status_names_the_newer_release", () => {
+  const s = fwStatus("0.1.4", true);
+  page.fw.feed = FEED;
+  assert.match(text(page.fwRows(s)), /firmware 0\.1\.4 · 0\.2\.0-rc1 available/);
+  page.fw.feed = null;
+  assert.doesNotMatch(text(page.fwRows(s)), /available/);
+});
+
+test("web_172e_uf2_to_image_and_other_chip", () => {
+  // Two blocks of 256 bytes at 0x10000000 and 0x10000200: the gap is 0xFF.
+  const block = (addr, fam, fill) => {
+    const b = new ArrayBuffer(512), v = new DataView(b);
+    v.setUint32(0, 0x0A324655, true); v.setUint32(4, 0x9E5D5157, true); v.setUint32(8, 0x2000, true);
+    v.setUint32(12, addr, true); v.setUint32(16, 256, true); v.setUint32(28, fam, true); v.setUint32(508, 0x0AB16F30, true);
+    new Uint8Array(b, 32, 256).fill(fill);
+    return new Uint8Array(b);
+  };
+  const file = (blocks) => { const u = new Uint8Array(512 * blocks.length); blocks.forEach((b, i) => u.set(b, i * 512)); return u.buffer; };
+  const r = page.uf2Image(file([block(0x10000000, 0xe48bff56, 1), block(0x10000200, 0xe48bff56, 2)]), "rp2040");
+  assert.strictEqual(r.image.length, 0x300);
+  assert.deepStrictEqual([r.image[0], r.image[0x100], r.image[0x200]], [1, 0xff, 2]);
+  assert.strictEqual(page.uf2Image(file([block(0x10000000, 0xe48bff59, 1)]), "rp2040").error, "This file is for the RP2350");
+});
+
+test("web_172_update_keys_on_the_firmware_sub_tab", () => {
+  assert.ok(page.BOARD_SUBS.some(([s, l]) => s === "firmware" && l === "Firmware"));
+  const schema = data("schema.json"), b = data("board.json");
+  const web = page.renderBoardForm(schema, b, null, "web");
+  assert.doesNotMatch(web, /update-feed|allow-unsigned-firmware|update-check/);
+  assert.match(page.renderBoardForm(schema, b, null, "firmware"), /update-feed/);
 });
 
 let failed = 0;

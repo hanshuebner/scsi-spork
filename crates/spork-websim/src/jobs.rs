@@ -18,6 +18,10 @@ use crate::sim::{
     BOARD, Create, Done, FORMATTED, Free, PLATFORM, Phase, Sim, TEXT_MAX, present, reloads,
 };
 
+/// PLT-114b: the key is set over the USB link or the console only.
+const UNSIGNED_OVER_WIFI: &str =
+    "web.allow-unsigned-firmware is set over the USB link or the console, not over WiFi";
+
 /// Which configuration file `GET /api/config` reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConfigFile {
@@ -225,7 +229,41 @@ impl Sim {
         let mut c = a[..n].to_vec();
         let mut w = self.mb();
         let _ = w.write_str("{");
-        let (new, errors) = self.check_and_model(&mut w, &b[..shown], &mut c);
+        let (mut new, mut errors) = self.check_and_model(&mut w, &b[..shown], &mut c);
+        // WEB-172j: the update id follows the check.
+        let mut n = n;
+        if errors == 0
+            && let Some(create) = new.update_id_due()
+        {
+            let op = if create {
+                format!("set web update-id \"{}\"\n", self.new_update_id())
+            } else {
+                "unset web update-id\n".to_string()
+            };
+            n = match form::apply_ops(op.as_bytes(), &mut a, n) {
+                Ok(n) => n,
+                Err(_) => return too_long(),
+            };
+            let shown = match self.hidden(&a[..n], &mut b) {
+                Ok(s) => s,
+                Err(d) => return d,
+            };
+            let mut c = a[..n].to_vec();
+            w = self.mb();
+            let _ = w.write_str("{");
+            (new, errors) = self.check_and_model(&mut w, &b[..shown], &mut c);
+        }
+        // PLT-114b: unsigned firmware is allowed over the USB link only.
+        if self.opts.link == crate::Link::Wifi
+            && new.get(Key::WebAllowUnsignedFirmware)
+                != self.board.cfg.get(Key::WebAllowUnsignedFirmware)
+        {
+            let _ = w.write_str("}");
+            return Done {
+                body: w.s,
+                error: UNSIGNED_OVER_WIFI.into(),
+            };
+        }
         if errors > 0 {
             let _ = w.write_str("}");
             return Done {
@@ -301,6 +339,28 @@ impl Sim {
             }
         });
         let (mut new, mut counts) = (new, counts);
+        // PLT-114b: over WiFi the key keeps its board value.
+        if self.opts.link == crate::Link::Wifi
+            && new.get(Key::WebAllowUnsignedFirmware)
+                != self.board.cfg.get(Key::WebAllowUnsignedFirmware)
+        {
+            new.copy_key(&self.board.cfg, Key::WebAllowUnsignedFirmware);
+            counts.rejected += 1;
+            let _ = w.write_str(if first { "" } else { "," });
+            first = false;
+            let _ = w.write_str("{\"sev\":\"e\",\"m\":");
+            spork_web::json::string(&mut w, UNSIGNED_OVER_WIFI.as_bytes());
+            let _ = w.write_str("}");
+        }
+        // WEB-172j: an imported check without a board number gets one.
+        match new.update_id_due() {
+            Some(true) => {
+                let id = self.new_update_id();
+                let _ = new.set(Key::WebUpdateId, board::Val::Str(id.as_bytes()));
+            }
+            Some(false) => new.unset(Key::WebUpdateId),
+            None => {}
+        }
         if let Some(k) = self.shared_buffer_conflict(&new) {
             new.copy_key(&self.board.cfg, k);
             counts.rejected += 1;

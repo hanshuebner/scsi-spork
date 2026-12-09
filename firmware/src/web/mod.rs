@@ -276,7 +276,12 @@ pub enum Job {
     CancelImage,
     /// Imports the board configuration in the first `len` mailbox bytes;
     /// with `apply` it is saved (WEB-152, BCF-64).
-    BoardImport { len: usize, apply: bool },
+    BoardImport {
+        len: usize,
+        apply: bool,
+        /// The request came over WiFi (PLT-114b).
+        wifi: bool,
+    },
     /// Returns the board configuration to factory defaults and restarts
     /// (WEB-152, BCF-70).
     BoardReset,
@@ -295,7 +300,13 @@ pub enum Job {
     /// Saves the first `len` mailbox bytes as the board configuration
     /// when its revision is `rev` (WEB-116, WEB-130); with `join`, WiFi
     /// joins the saved network at once (WEB-156).
-    BoardSave { len: usize, rev: u32, join: bool },
+    BoardSave {
+        len: usize,
+        rev: u32,
+        join: bool,
+        /// The request came over WiFi (PLT-114b).
+        wifi: bool,
+    },
     /// Restarts the device (WEB-134).
     Restart,
     /// A request of the conversion dialog or the Images sub-tab: its

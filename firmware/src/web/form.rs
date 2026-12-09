@@ -121,6 +121,39 @@ fn working(req: &[u8], a: &mut [u8]) -> Result<usize, Done> {
     })
 }
 
+const UNSIGNED_OVER_WIFI: &str =
+    "web.allow-unsigned-firmware is set over the USB link or the console, not over WiFi";
+
+/// `web.allow-unsigned-firmware` differs from the board's (PLT-114b).
+fn unsigned_changed(new: &BoardConfig) -> bool {
+    new.get(Key::WebAllowUnsignedFirmware) != bcf::board().get(Key::WebAllowUnsignedFirmware)
+}
+
+/// A new update id: 16 hex digits from the ring oscillator's random bit
+/// (WEB-172j).
+fn new_update_id() -> Option<heapless::String<16>> {
+    let mut s = heapless::String::new();
+    let (hi, lo) = (
+        embassy_rp::clocks::RoscRng.next_u32(),
+        embassy_rp::clocks::RoscRng.next_u32(),
+    );
+    write!(s, "{hi:08x}{lo:08x}").ok()?;
+    Some(s)
+}
+
+/// The operation that makes `web.update-id` follow `web.update-check`
+/// (WEB-172j) into `op`: a new id when the check is on without one, its
+/// removal when the check is off with one. False when none is due.
+fn update_id_op(new: &BoardConfig, op: &mut heapless::String<48>) -> bool {
+    match new.update_id_due() {
+        Some(true) => new_update_id()
+            .and_then(|id| writeln!(op, "set web update-id \"{id}\"").ok())
+            .is_some(),
+        Some(false) => op.push_str("unset web update-id\n").is_ok(),
+        None => false,
+    }
+}
+
 /// `GET /api/board`: the working copy's text (WEB-120), its messages and
 /// model.
 #[inline(never)]
@@ -186,7 +219,7 @@ pub fn check(mb: &mut [u8], len: usize) -> Done {
 /// WEB-131). With `join`, WiFi joins the saved network at once while it
 /// serves the page (WEB-156).
 #[inline(never)]
-pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
+pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool, wifi: bool) -> (Done, bool) {
     if rev != bcf::revision() {
         let mut w = SliceWriter { buf: mb, len: 0 };
         let _ = pieces!(
@@ -205,18 +238,49 @@ pub fn save(mb: &mut [u8], len: usize, rev: u32, join: bool) -> (Done, bool) {
         );
     }
     let [a, b, c] = texts();
-    let n = match working(&mb[..len], a) {
+    let mut n = match working(&mb[..len], a) {
         Ok(n) => n,
         Err(d) => return (d, false),
     };
-    let shown = match hidden(&a[..n], b) {
-        Ok(s) => s,
+    let once = |mb: &mut [u8], a: &[u8], b: &mut [u8], c: &mut [u8], n: usize| {
+        let shown = hidden(&a[..n], b)?;
+        c[..n].copy_from_slice(&a[..n]);
+        let mut w = SliceWriter { buf: mb, len: 0 };
+        let _ = w.write_str("{");
+        let (new, errors) = check_and_model(&mut w, &b[..shown], &mut c[..n]);
+        Ok::<_, Done>((new, errors, w.len))
+    };
+    let (mut new, mut errors, mut wlen) = match once(mb, a, b, c, n) {
+        Ok(r) => r,
         Err(d) => return (d, false),
     };
-    c[..n].copy_from_slice(&a[..n]);
-    let mut w = SliceWriter { buf: mb, len: 0 };
-    let _ = w.write_str("{");
-    let (new, errors) = check_and_model(&mut w, &b[..shown], &mut c[..n]);
+    // WEB-172j: the update id follows the check: created when it is
+    // turned on, removed when it is turned off.
+    let mut op = heapless::String::<48>::new();
+    if errors == 0 && update_id_op(&new, &mut op) {
+        n = match form::apply_ops(op.as_bytes(), a, n) {
+            Ok(n) => n,
+            Err(_) => return (too_long(), false),
+        };
+        (new, errors, wlen) = match once(mb, a, b, c, n) {
+            Ok(r) => r,
+            Err(d) => return (d, false),
+        };
+    }
+    let mut w = SliceWriter { buf: mb, len: wlen };
+    // PLT-114b: unsigned firmware is allowed over the USB link and the
+    // console only.
+    if wifi && unsigned_changed(&new) {
+        let _ = w.write_str("}");
+        return (
+            Done {
+                error: UNSIGNED_OVER_WIFI,
+                len: w.len,
+                ..Done::default()
+            },
+            false,
+        );
+    }
     if errors > 0 {
         let _ = w.write_str("}");
         return (
@@ -749,7 +813,7 @@ pub async fn images(
 /// is saved. Returns the answer and whether the targets are to be set up
 /// again.
 #[inline(never)]
-pub fn board_import(mb: &mut [u8], len: usize, apply: bool) -> (Done, bool) {
+pub fn board_import(mb: &mut [u8], len: usize, apply: bool, wifi: bool) -> (Done, bool) {
     let [a, b, _] = texts();
     if len > a.len() {
         return (too_long(), false);
@@ -798,6 +862,29 @@ pub fn board_import(mb: &mut [u8], len: usize, apply: bool) -> (Done, bool) {
     // The RAM disk and WiFi share one buffer (BCF-49): the key the board
     // lacks keeps its board value.
     let (mut new, mut counts) = (new, counts);
+    // PLT-114b: over WiFi the key keeps its board value.
+    if wifi && unsigned_changed(&new) {
+        new.copy_key(bcf::board(), Key::WebAllowUnsignedFirmware);
+        counts.rejected += 1;
+        let _ = w.write_str(if first { "" } else { "," });
+        first = false;
+        let _ = w.write_str("{\"sev\":\"e\",\"m\":");
+        spork_web::json::string(&mut w, UNSIGNED_OVER_WIFI.as_bytes());
+        let _ = w.write_str("}");
+    }
+    // WEB-172j: an imported check without a board number gets one.
+    match new.update_id_due() {
+        Some(true) => {
+            if let Some(id) = new_update_id() {
+                let _ = new.set(
+                    Key::WebUpdateId,
+                    spork_config::board::Val::Str(id.as_bytes()),
+                );
+            }
+        }
+        Some(false) => new.unset(Key::WebUpdateId),
+        None => {}
+    }
     if let Some(k) = bcf::shared_buffer_conflict(&new) {
         new.copy_key(bcf::board(), k);
         counts.rejected += 1;

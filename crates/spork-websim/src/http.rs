@@ -574,6 +574,21 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         ("GET", "/api/files/download") => shared.job(|s| s.download(q, &req.head)),
         ("GET", "/api/files/upload") => shared.job(|s| s.upload_state(q)).answer("409 Conflict"),
         ("POST", "/api/files/upload") => return upload(shared, stream, req),
+        // The firmware image is an upload of spork-update.bin (WEB-172f).
+        ("POST", "/api/firmware/upload") => {
+            let fw = Request {
+                query: format!("path=/spork-update.bin&replace=1&{}", req.query),
+                method: req.method.clone(),
+                path: req.path.clone(),
+                head: req.head.clone(),
+                content_length: req.content_length,
+                have: req.have.clone(),
+            };
+            return upload(shared, stream, &fw);
+        }
+        ("GET", "/api/firmware/check") => shared.job(|s| s.fw_check()).answer("409 Conflict"),
+        ("POST", "/api/firmware/install") => shared.job(|s| s.fw_install()).answer("409 Conflict"),
+        ("POST", "/api/firmware/cancel") => shared.job(|s| s.fw_cancel()).answer("409 Conflict"),
         ("POST", "/api/files/cancel") => shared.job(|s| s.upload_cancel(q)).answer("409 Conflict"),
         ("POST", "/api/files/rename") => shared.job(|s| s.file_rename(q)).answer("409 Conflict"),
         ("POST", "/api/files/delete") => shared.job(|s| s.file_delete(q)).answer("409 Conflict"),
@@ -667,6 +682,11 @@ fn control(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Reply {
     }
     if req.method == "GET" && req.path == "/sim/state" {
         return Reply::ok(shared.lock().sim_json());
+    }
+    if req.method == "GET" && req.path == "/sim/firmware-image" {
+        let v = query_text(q, "version").unwrap_or_else(|| "0.0.1".into());
+        let img = shared.lock().test_image(&v);
+        return Reply::text("200 OK", "application/octet-stream", img);
     }
     if req.method != "POST" {
         return Reply::text(

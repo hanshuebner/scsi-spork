@@ -317,6 +317,7 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
 
 #[cfg(test)]
 mod tests {
+    extern crate std;
     use super::*;
     use ed25519_compact::{KeyPair, Seed};
 
@@ -384,6 +385,54 @@ mod tests {
         assert_eq!(&v.version[..6], b"0.1.5\0");
         // Pieces of another size give the same verdict.
         assert_eq!(run(&file, 4096, None).unwrap().signed, Signed::Release(1));
+    }
+
+    #[test]
+    fn web_172f_session_from_pieces_to_the_verdict() {
+        use crate::session::{Session, Step};
+        let img = image(10000, "0.1.5");
+        let mut file = img[..10000].to_vec();
+        file.extend_from_slice(&signed(&img[..10000], 1));
+        let mut s = Session::new(file.len() as u64, Some(sha256(&file)));
+        for (i, p) in file.chunks(3584).enumerate() {
+            s.piece(&EXPECT, &keys(), (i * 3584) as u64, p).unwrap();
+        }
+        let mut json = std::string::String::new();
+        s.json(&mut json, "0.1.4", false).unwrap();
+        assert!(json.starts_with("{\"state\":\"checking\""), "{json}");
+        assert!(s.ready(true).is_err());
+        let mut steps = 0;
+        let verdict = loop {
+            steps += 1;
+            match s.step() {
+                Step::Busy => continue,
+                Step::Done(v) => break v,
+                Step::Idle => panic!("idle while verifying"),
+            }
+        };
+        assert_eq!(verdict, Signed::Release(1));
+        assert!(steps > 250, "{steps} steps");
+        assert_eq!(s.step(), Step::Idle);
+        assert_eq!(s.ready(false).unwrap().version(), "0.1.5");
+        json.clear();
+        s.json(&mut json, "0.1.4", false).unwrap();
+        assert!(json.contains("\"version\":\"0.1.5\""), "{json}");
+        assert!(
+            json.contains("\"signed\":\"release\",\"key\":1,\"allowed\":true"),
+            "{json}"
+        );
+        // A piece after the end, and an unsigned image without permission.
+        assert!(s.piece(&EXPECT, &keys(), 0, &file[..10]).is_err());
+        let mut u = Session::new(10000, None);
+        for (i, p) in img[..10000].chunks(4096).enumerate() {
+            u.piece(&EXPECT, &keys(), (i * 4096) as u64, p).unwrap();
+        }
+        assert_eq!(u.step(), Step::Idle);
+        assert_eq!(
+            u.ready(false).unwrap_err(),
+            "This image is not signed as a scsi-spork release"
+        );
+        assert!(u.ready(true).is_ok());
     }
 
     #[test]

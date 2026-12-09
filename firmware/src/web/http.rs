@@ -1213,7 +1213,13 @@ async fn serve(
             let join = query_value(req.query, "join") == Some("1");
             let _lock = MAILBOX_LOCK.lock().await;
             let len = read_body(sock, &req, body_have).await?;
-            let done = run_job(Job::BoardSave { len, rev, join }).await;
+            let done = run_job(Job::BoardSave {
+                len,
+                rev,
+                join,
+                wifi: password.is_some(),
+            })
+            .await;
             answer_job(sock, done, "409 Conflict").await?;
         }
         ("OPTIONS", _) => {
@@ -1337,7 +1343,12 @@ async fn serve(
             let apply = query_value(req.query, "apply") == Some("1");
             let _lock = MAILBOX_LOCK.lock().await;
             let len = read_body(sock, &req, body_have).await?;
-            let done = run_job(Job::BoardImport { len, apply }).await;
+            let done = run_job(Job::BoardImport {
+                len,
+                apply,
+                wifi: password.is_some(),
+            })
+            .await;
             answer_job(sock, done, "400 Bad Request").await?;
         }
         ("POST", "/api/board/reset") => {

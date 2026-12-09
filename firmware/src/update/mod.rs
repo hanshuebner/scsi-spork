@@ -71,8 +71,8 @@ mod installer;
 
 use core::fmt::Write;
 
-use spork_update::ed25519::Verify;
-use spork_update::{Check, Expect, Signed, Verdict};
+use spork_update::session::{self, Step};
+use spork_update::{Expect, Session};
 
 use crate::textlog::{log_info, log_warn};
 
@@ -90,49 +90,13 @@ const EXPECT: Expect<'static> = Expect {
 /// The running firmware's version (PLT-001a).
 pub const VERSION: &str = env!("SPORK_VERSION");
 
-/// Where the image of [`FILE`] stands (WEB-172f).
-// One instance, in a static: the verifier's state stays inline (no heap).
-#[allow(clippy::large_enum_variant)]
-enum Stage {
-    /// Pieces arrive.
-    Receiving,
-    /// Every byte is in; the signature is checked a step at a time.
-    Verifying(u32, Verify),
-    /// Checked.
-    Checked(Signed),
-    /// Refused, with the reason.
-    Refused(&'static str),
-}
+static mut UPDATE: Option<Session> = None;
 
-struct Update {
-    check: Check,
-    total: u64,
-    sha256: Option<[u8; 32]>,
-    verdict: Option<Verdict>,
-    stage: Stage,
-}
-
-static mut UPDATE: Option<Update> = None;
-
-fn update() -> &'static mut Option<Update> {
+fn update() -> &'static mut Option<Session> {
     let p = &raw mut UPDATE;
     // SAFETY: the main task alone uses it: the web jobs and the bus
     // loop's steps run there, one at a time.
     unsafe { &mut *p }
-}
-
-/// The SHA-256 the query `sha256=` gives (WEB-172f).
-fn sha256_of(q: &[u8]) -> Option<[u8; 32]> {
-    let hex = spork_web::query::raw(q, b"sha256").next()?;
-    if hex.len() != 64 {
-        return None;
-    }
-    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
-    let mut out = [0u8; 32];
-    for (i, o) in out.iter_mut().enumerate() {
-        *o = digit(hex[2 * i])? << 4 | digit(hex[2 * i + 1])?;
-    }
-    Some(out)
 }
 
 /// Takes the piece at `at` of the upload of [`FILE`] before it is
@@ -141,42 +105,17 @@ fn sha256_of(q: &[u8]) -> Option<[u8; 32]> {
 pub fn piece(at: u64, body: &[u8], total: u64, q: &[u8]) -> Result<(), &'static str> {
     let u = update();
     if at == 0 {
-        *u = Some(Update {
-            check: Check::new(),
-            total,
-            sha256: sha256_of(q),
-            verdict: None,
-            stage: Stage::Receiving,
-        });
+        let sha = spork_web::query::raw(q, b"sha256")
+            .next()
+            .and_then(session::sha256_of_hex);
+        *u = Some(Session::new(total, sha));
     }
     let Some(u) = u.as_mut() else {
         return Err("the upload of the image started before this power-up; start again");
     };
-    if !matches!(u.stage, Stage::Receiving) {
-        return Err("the image is already complete; start again");
-    }
-    if let Err(p) = u.check.feed(&EXPECT, at, body, total) {
-        u.stage = Stage::Refused(p.text());
-        log_warn!("Invalid firmware file spork-update.bin: {}", p.text());
-        return Err(p.text());
-    }
-    if u.check.pos() == total {
-        match u.check.finish(u.sha256.as_ref()) {
-            Ok(v) => {
-                u.stage = match v.verifier(&KEYS) {
-                    Ok((key, verify)) => Stage::Verifying(key, verify),
-                    Err(s) => Stage::Checked(s),
-                };
-                u.verdict = Some(v);
-            }
-            Err(p) => {
-                u.stage = Stage::Refused(p.text());
-                log_warn!("Invalid firmware file spork-update.bin: {}", p.text());
-                return Err(p.text());
-            }
-        }
-    }
-    Ok(())
+    u.piece(&EXPECT, &KEYS, at, body).inspect_err(|why| {
+        log_warn!("Invalid firmware file spork-update.bin: {}", why);
+    })
 }
 
 /// One step of the signature check, between commands (PLT-114b); `true`
@@ -185,32 +124,19 @@ pub fn step() -> bool {
     let Some(u) = update().as_mut() else {
         return false;
     };
-    let Stage::Verifying(key, v) = &mut u.stage else {
-        return false;
-    };
-    if let Some(ok) = v.step(1) {
-        let signed = if ok {
-            Signed::Release(*key)
-        } else {
-            Signed::Invalid
-        };
-        u.stage = Stage::Checked(signed);
-        if let Some(v) = &u.verdict {
-            log_info!(
-                "Firmware {} in spork-update.bin, {}",
-                v.record.version(),
-                signed_text(signed)
-            );
+    match u.step() {
+        Step::Idle => false,
+        Step::Busy => true,
+        Step::Done(signed) => {
+            if let Some(r) = u.record() {
+                log_info!(
+                    "Firmware {} in spork-update.bin, {}",
+                    r.version(),
+                    session::signed_text(signed)
+                );
+            }
+            true
         }
-    }
-    true
-}
-
-fn signed_text(s: Signed) -> &'static str {
-    match s {
-        Signed::Release(_) => "signed release",
-        Signed::Unsigned => "not signed",
-        Signed::Invalid => "signature not valid",
     }
 }
 
@@ -224,51 +150,10 @@ fn unsigned_allowed() -> bool {
 
 /// The answer of `GET /api/firmware/check` (WEB-172f).
 pub fn check_json(w: &mut impl Write) -> core::fmt::Result {
-    let Some(u) = update().as_ref() else {
-        return w.write_str("{\"state\":\"none\"}");
-    };
-    let state = match u.stage {
-        Stage::Receiving => "receiving",
-        Stage::Verifying(..) => "checking",
-        Stage::Checked(_) => "checked",
-        Stage::Refused(_) => "refused",
-    };
-    write!(
-        w,
-        "{{\"state\":\"{state}\",\"received\":{},\"size\":{},\"running\":",
-        u.check.pos(),
-        u.total
-    )?;
-    spork_web::json::string(w, VERSION.as_bytes());
-    if let Some(r) = u.check.record() {
-        w.write_str(",\"version\":")?;
-        spork_web::json::string(w, r.version().as_bytes());
-        w.write_str(",\"chip\":")?;
-        spork_web::json::string(w, r.chip().as_bytes());
-        w.write_str(",\"family\":")?;
-        spork_web::json::string(w, r.family().as_bytes());
-        write!(w, ",\"length\":{}", r.len)?;
+    match update().as_ref() {
+        Some(u) => u.json(w, VERSION, unsigned_allowed()),
+        None => w.write_str(session::NONE_JSON),
     }
-    match u.stage {
-        Stage::Checked(s) => {
-            let (signed, key) = match s {
-                Signed::Release(k) => ("release", k),
-                Signed::Unsigned => ("unsigned", 0),
-                Signed::Invalid => ("invalid", 0),
-            };
-            let allowed = matches!(s, Signed::Release(_)) || unsigned_allowed();
-            write!(
-                w,
-                ",\"signed\":\"{signed}\",\"key\":{key},\"allowed\":{allowed}"
-            )?;
-        }
-        Stage::Refused(why) => {
-            w.write_str(",\"error\":")?;
-            spork_web::json::string(w, why.as_bytes());
-        }
-        _ => {}
-    }
-    w.write_str("}")
 }
 
 /// Forgets the image (WEB-172f, `POST /api/firmware/cancel`); the caller
@@ -280,22 +165,9 @@ pub fn cancel() {
 /// The image is ready to install (PLT-114, PLT-114b): its record, or why
 /// not.
 pub fn ready() -> Result<spork_update::Record, &'static str> {
-    let Some(u) = update().as_ref() else {
-        return Err("no firmware image was uploaded in this power-up");
-    };
-    let Some(v) = u.verdict.as_ref() else {
-        return Err(match u.stage {
-            Stage::Refused(why) => why,
-            _ => "the image is not complete",
-        });
-    };
-    match u.stage {
-        Stage::Checked(Signed::Release(_)) => Ok(v.record),
-        Stage::Checked(_) if unsigned_allowed() => Ok(v.record),
-        Stage::Checked(_) => Err("This image is not signed as a scsi-spork release"),
-        Stage::Verifying(..) => Err("the signature is still being checked"),
-        Stage::Refused(why) => Err(why),
-        Stage::Receiving => Err("the image is not complete"),
+    match update().as_ref() {
+        Some(u) => u.ready(unsigned_allowed()),
+        None => Err("no firmware image was uploaded in this power-up"),
     }
 }
 

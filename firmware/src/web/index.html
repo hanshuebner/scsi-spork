@@ -118,6 +118,7 @@ td { overflow-wrap: anywhere; }
 .sub2 { display: block; color: var(--muted); font-size: 12.5px; }
 .ln { display: block; padding-left: 1.2em; text-indent: -1.2em; }
 .ln .pill { text-indent: 0; }
+.rel p { margin: 6px 0 2px; } .rel ul { margin: 0 0 8px; padding-left: 22px; } .fwtask b { font-weight: 600; }
 .pill { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
 .badge.card { border-color: var(--ok); color: var(--ok); }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
@@ -653,7 +654,8 @@ function timeText(t) {
 }
 function fwRows(s) {
   const rows = [
-    ["Version", esc(fwName(s.firmware))],
+    ["Version", esc(fwName(s.firmware)) + (typeof fwAvailable === "function" && fwAvailable(s)
+      ? ` · <a href="#board/firmware">${esc(fwAvailable(s))} available</a>` : "")],
     ["Uptime", dur(s.uptime_ms)],
     ["Time", timeText(s.time)],
   ];
@@ -975,7 +977,7 @@ function systemGroups(fs, one, led, quirks, sca) {
 
 // The board's sub-tabs (WEB-103, WEB-150 to WEB-154).
 const BOARD_SUBS = [["passthrough", "Passthrough"], ["web", "Web interface"], ["wifi", "WiFi"],
-  ["settings", "Board settings"], ["backup", "Import, export, reset"]];
+  ["settings", "Board settings"], ["firmware", "Firmware"], ["backup", "Import, export, reset"]];
 const boardSubOf = (t) => t === "board" || t === "system" || t === "ramdisk" || t === "time" || t === "log" ? "settings" : t;
 const boardFields = (schema) => schema.fields.filter((f) => f.s === "b" || f.s === "bd")
   .map((f) => f.s === "bd" ? Object.assign({}, f, {t: "system"}) : f);
@@ -1041,7 +1043,7 @@ function renderBoardForm(schema, b, status, sub) {
     html.push(`<div id="b-passthrough">${group(sub ? "" : "SD card passthrough", what + of("passthrough").map(one({marks: ram, propose: freeId(ids, ram)})).join("") + (imgs ? `<p class="note">${imgs}</p>` : ""))}</div>`);
   }
   if (want("web")) {
-    const fs = of("web");
+    const fs = of("web").filter((f) => !FW_KEYS.includes(f.k));
     // One of WiFi and the USB link runs on the RP2040 (BCF-48); the
     // setting says the link may run, the note why it does not.
     const r = status && status.region, why = r && r.usb_off && r.now !== "unused"
@@ -1062,12 +1064,335 @@ function renderBoardForm(schema, b, status, sub) {
       '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
+  if (want("firmware")) {
+    const via = status && status.via;
+    const fs = of("web").filter((f) => FW_KEYS.includes(f.k) && f.k !== "update-check" && f.k !== "update-id");
+    const unsignedTip = via === "wifi" ? {disabled: true} : {};
+    html.push(`<div id="b-firmware">${fwPanel(status, fw)}` +
+      group("Update settings", fs.map((f) => one(f.k === "allow-unsigned-firmware" ? unsignedTip : {})(f)).join("") +
+        (via === "wifi" ? '<p class="note">web.allow-unsigned-firmware is set over the USB link or the console.</p>' : "")) + "</div>");
+  }
   if (want("backup")) {
     html.push(`<div id="b-backup">${group("Export", '<p><button id="bDownload">Download the board configuration</button> <span class="note">without passwords</span></p>')}` +
       group("Import", '<p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a downloaded board configuration</label></p><div id="bImport"></div>') +
       group("Reset", '<p><button id="bReset">Reset to factory defaults…</button></p>') + "</div>");
   }
   return html.join("");
+}
+// ---- Firmware update (WEB-172 to WEB-172j) ----
+// The board keys the Firmware sub-tab shows instead of the Web interface one.
+const FW_KEYS = ["update-check", "update-feed", "update-id", "allow-unsigned-firmware"];
+// The feed as read (`feed`, or `error`), the list of other versions
+// shown, and the installation in progress (`task`).
+const fw = {feed: null, error: "", loading: false, at: 0, others: false, task: null, asked: false};
+// A version's parts, for ordering: numbers, then a prerelease suffix that
+// sorts before the release itself (0.2.0-rc1 < 0.2.0).
+function verKey(v) {
+  const m = /^v?(\d+(?:\.\d+)*)(?:-(.+))?$/.exec(v || "");
+  return m ? {n: m[1].split(".").map(Number), pre: m[2] || ""} : null;
+}
+function verCmp(a, b) {
+  const x = verKey(a), y = verKey(b);
+  if (!x || !y) return !x && !y ? 0 : x ? 1 : -1;
+  for (let i = 0; i < Math.max(x.n.length, y.n.length); i++) {
+    const d = (x.n[i] || 0) - (y.n[i] || 0);
+    if (d) return d;
+  }
+  if (x.pre === y.pre) return 0;
+  return !x.pre ? 1 : !y.pre ? -1 : x.pre < y.pre ? -1 : 1;
+}
+const devBuild = (v) => /^dev-/.test(v || "");
+// The feed request (WEB-172j): version, chip, family and board number, nothing else.
+function feedUrl(s) {
+  const u = s && s.update;
+  if (!u || !u.feed) return "";
+  const q = new URLSearchParams({v: s.firmware.version, chip: u.chip, board: u.family, id: u.id || ""});
+  return u.feed + (u.feed.includes("?") ? "&" : "?") + q;
+}
+// The releases of the feed for this chip, newest first: `newer` than the
+// running version (every one for a development build) and the `rest`.
+function fwReleases(feed, s) {
+  const chip = s && s.update && s.update.chip, run = s && s.firmware && s.firmware.version;
+  const all = ((feed && feed.releases) || []).filter((r) => r && r.version && r.images && r.images[chip])
+    .sort((a, b) => verCmp(b.version, a.version));
+  const newer = all.filter((r) => devBuild(run) || verCmp(r.version, run) > 0);
+  return {newer, rest: all.filter((r) => !newer.includes(r))};
+}
+// WEB-172b: the newest release, when it is newer than the running one.
+function fwAvailable(s) {
+  if (!s || !s.update || s.update.check !== true || !fw.feed) return null;
+  const n = fwReleases(fw.feed, s).newer;
+  return n.length ? n[0].version : null;
+}
+async function loadFeed() {
+  const url = feedUrl(status);
+  if (!url || status.update.check !== true || fw.loading || typeof fetch !== "function") return;
+  fw.loading = true;
+  try {
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 10000);
+    const r = await fetch(url, {cache: "no-store", signal: ctl.signal}).finally(() => clearTimeout(t));
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    fw.feed = await r.json(); fw.error = "";
+  } catch (e) { fw.feed = null; fw.error = "The update server is not reachable from this computer"; }
+  fw.loading = false; fw.at = Date.now();
+  renderStatus(status);
+  if (tab === "board" && subs.board === "firmware") renderBoard();
+}
+// The privacy question's text (WEB-172i), with the feed's host.
+function fwPrivacy(s) {
+  let host = "", link = "";
+  try { const u = new URL(s.update.feed); host = u.host; link = `${u.protocol}//${u.host}/datenschutz.html`; } catch (e) { host = s.update.feed; }
+  return {host, link, text: `The page then asks the update server (${host}) for the list of releases each time it is opened. ` +
+    "The request tells the server this board's firmware version, chip and family and a random board number, not the address of this computer; " +
+    "the server keeps them for 90 days to count the boards and the versions in use."};
+}
+// A release with its notes, and its Install button.
+function releaseHtml(r, i, label, busy) {
+  const notes = (r.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  return `<div class="rel"><p><b>${esc(r.version)}</b> <span class="dim">${esc(r.date || "")}</span>${r.prerelease ? ' <span class="pill">prerelease</span>' : ""}` +
+    ` <button data-fwi="${i}"${busy ? " disabled" : ""}>${esc(label)}</button></p>${notes ? `<ul>${notes}</ul>` : ""}</div>`;
+}
+const FW_STEPS = [["download", "Downloading from the update server"], ["send", "Sending to the board"], ["check", "Checking"],
+  ["install", "Installing"], ["wait", "Waiting for the board"]];
+// The installation's steps in one line (WEB-172d).
+function fwTaskHtml(t) {
+  if (!t) return "";
+  if (t.done) return `<p class="ok">Firmware ${esc(t.version)} installed</p>`;
+  const steps = FW_STEPS.filter(([k]) => k !== "download" || t.feed).map(([k, l]) => {
+    const pct = k === t.step && t.total ? ` ${Math.floor(t.have * 100 / t.total)} %` : "";
+    return k === t.step ? `<b>${esc(l)}${pct}</b>` : `<span class="dim">${esc(l)}</span>`;
+  }).join(" → ");
+  const err = t.error ? `<br><span class="bad">${esc((FW_STEPS.find(([k]) => k === t.step) || [, ""])[1])} failed: ${esc(t.error)}</span>` : "";
+  const cancel = !t.error && ["download", "send", "check"].includes(t.step) ? ' <button id="fwCancel">Cancel</button>' : "";
+  return `<p class="fwtask">${t.version ? `Firmware ${esc(t.version)}: ` : ""}${steps}${cancel}${err}</p>`;
+}
+// The Firmware sub-tab (WEB-172).
+function fwPanel(s, f) {
+  if (!s || !s.update) return group("", '<p class="note">Reading the board state…</p>');
+  const u = s.update, run = s.firmware.version, busy = !!(f.task && !f.task.error && !f.task.done);
+  let html = group("Running", `<p>${esc(fwName(s.firmware))} on the ${esc(String(s.chip || u.chip).toUpperCase())}</p>` + fwTaskHtml(f.task));
+  const pv = fwPrivacy(s);
+  html += group("Check for new versions", `<p><label class="chk"><input type="checkbox" id="fwCheck"${u.check === true ? " checked" : ""}> Check for new versions</label></p>` +
+    `<p class="note">${esc(pv.text)} ${pv.link ? `<a href="${esc(pv.link)}" target="_blank" rel="noopener">Privacy statement</a>` : ""}</p>` +
+    (u.check === true && u.id ? `<p class="note">Board number <span class="mono">${esc(u.id)}</span></p>` : ""));
+  const card = s.card && s.card.present;
+  if (u.check === true) {
+    let body = "";
+    if (!card) body += '<p class="warn">The update needs an SD card with room for the image.</p>';
+    if (f.loading && !f.feed) body += '<p class="note">Reading the list of releases…</p>';
+    else if (f.error) body += `<p class="warn">${esc(f.error)}.</p>`;
+    else if (f.feed) {
+      const {newer, rest} = fwReleases(f.feed, s);
+      if (devBuild(run)) body += '<p class="note">This is a development build; any release replaces it.</p>';
+      body += newer.length ? newer.map((r, i) => releaseHtml(r, "n" + i, i === 0 ? `Install ${r.version}` : "Install", busy || !card)).join("")
+        : '<p>This is the newest release.</p>';
+      if (rest.length) {
+        body += `<p><button class="link" id="fwOthers">${f.others ? "Hide other versions" : "Show other versions"}</button></p>`;
+        if (f.others) body += rest.map((r, i) => releaseHtml(r, "r" + i, "Install", busy || !card)).join("");
+      }
+    }
+    html += group("Releases", body);
+  }
+  html += group("Install from a file", `<p><label class="chk"><input type="file" id="fwFile" accept=".uf2,.bin"${busy || !card ? " disabled" : ""}> Install from a file…</label></p>` +
+    '<p class="note">A release\'s .uf2 or .bin file for this chip.</p>');
+  return html;
+}
+// The image in a UF2 file (WEB-172e): its blocks for `chip`'s family,
+// from the start of the flash; an error for another chip or no image.
+const UF2_FAMILY = {0xe48bff56: "rp2040", 0xe48bff59: "rp2350", 0xe48bff5a: "rp2350", 0xe48bff58: "rp2350"};
+function uf2Image(buf, chip) {
+  const v = new DataView(buf), parts = [];
+  let other = "";
+  for (let o = 0; o + 512 <= buf.byteLength; o += 512) {
+    if (v.getUint32(o, true) !== 0x0A324655 || v.getUint32(o + 4, true) !== 0x9E5D5157 || v.getUint32(o + 508, true) !== 0x0AB16F30) continue;
+    const flags = v.getUint32(o + 8, true), addr = v.getUint32(o + 12, true), n = v.getUint32(o + 16, true);
+    const fam = flags & 0x2000 ? v.getUint32(o + 28, true) >>> 0 : 0;
+    if (flags & 1) continue;
+    const c = UF2_FAMILY[fam];
+    if (c !== chip) { if (c) other = c; continue; }
+    if (addr < 0x10000000 || n > 476) continue;
+    parts.push([addr - 0x10000000, new Uint8Array(buf, o + 32, n)]);
+  }
+  if (!parts.length) return {error: other ? `This file is for the ${other.toUpperCase()}` : "This file holds no firmware image"};
+  const end = Math.max(...parts.map(([a, d]) => a + d.length));
+  const img = new Uint8Array(end).fill(0xff);
+  for (const [a, d] of parts) img.set(d, a);
+  return {image: img};
+}
+// The board's verdict on the uploaded image (WEB-172f).
+async function fwChecked(t) {
+  for (let i = 0; i < 120; i++) {
+    const c = await api("/api/firmware/check", null, 5000);
+    if (c.state === "checked" || c.state === "refused" || c.state === "none") return c;
+    t.have = c.state === "checking" ? i : 0; renderFw();
+    await sleep(500);
+  }
+  return {state: "refused", error: "the check does not end"};
+}
+function renderFw() { if (tab === "board" && subs.board === "firmware") renderBoard(); }
+const fwSteps = () => !!(fw.task && !fw.task.error && !fw.task.done);
+// Sends the image in pieces as an upload (WEB-170), then waits for the check.
+async function fwSend(t, img, sha) {
+  t.step = "send"; t.have = 0; t.total = img.length; renderFw();
+  let off = 0, tries = 0;
+  const q = (o) => `/api/firmware/upload?offset=${o}&size=${img.length}${sha ? "&sha256=" + sha : ""}`;
+  while (off < img.length) {
+    if (t.cancel) throw new Error("cancelled");
+    const n = uploadLen(off, img.length, piece()), from = off;
+    let j;
+    try {
+      uploading++;
+      try { j = await sendPart(q(off), img.subarray(off, off + n), (b) => { t.have = from + Math.min(b, n); renderFw(); }, t); }
+      finally { uploading--; }
+    } catch (e) {
+      if (t.cancel || ++tries > 5) throw new Error(t.cancel ? "cancelled" : "not connected");
+      await sleep(1500); continue;
+    }
+    if (j.error) throw new Error(j.error);
+    off = j.received; tries = 0;
+    if (j.done) break;
+  }
+  t.step = "check"; t.total = 0; renderFw();
+  const c = await fwChecked(t);
+  if (c.state !== "checked") throw new Error(c.error || "the image was not accepted");
+  return c;
+}
+// The installation itself, after the question: the board restarts, the
+// page waits for it to answer with the new version (WEB-172d).
+async function fwInstallNow(t) {
+  t.step = "install"; renderFw();
+  note(`Installing firmware ${t.version}; the board restarts`, "fw");
+  const j = await api("/api/firmware/install", {method: "POST"}, 5000).catch(() => ({error: "not connected"}));
+  if (j.error) throw new Error(j.error);
+  t.step = "wait"; restarting = true; showConn(); renderFw();
+  const until = Date.now() + 180000;
+  while (Date.now() < until) {
+    await sleep(2000);
+    const s = await api("/api/status", null, 3000).catch(() => null);
+    if (s && s.firmware && s.firmware.version === t.version) { t.done = true; restarting = false; await loadStatus().catch(() => {}); renderFw(); return; }
+    if (s && s.firmware && s.boot !== status.boot) throw new Error(`the board restarted with ${fwName(s.firmware)}`);
+  }
+  throw new Error("the board does not answer; it may have stopped in its USB drive mode (BOOTSEL)");
+}
+const installQuestion = (v, unsigned) => `Install firmware ${v}? The board stops answering on the SCSI bus while it installs and restarts; ` +
+  "stop the host's work with its disks first. Do not switch the power off while the status LED flashes fast." + (unsigned ? " This image is not a signed release." : "");
+async function fwRun(t, body) {
+  fw.task = t; renderFw();
+  try { await body(); }
+  catch (e) {
+    if (["download", "send", "check"].includes(t.step)) await api("/api/firmware/cancel", {method: "POST"}, 5000).catch(() => {});
+    if (t.cancel) { fw.task = null; renderFw(); return; }
+    t.error = e.message || String(e); restarting = false; if (noticeKind === "fw") $("notice").hidden = true;
+  }
+  renderFw();
+}
+// A release of the feed (WEB-172c, WEB-172d).
+async function fwInstallRelease(r) {
+  const chip = status.update.chip, im = r.images[chip];
+  if (!await ask(installQuestion(r.version), "Install", true)) return;
+  const t = {version: r.version, feed: true, step: "download", have: 0, total: im.size || 0};
+  await fwRun(t, async () => {
+    const url = new URL(im.url, status.update.feed).href;
+    const res = await fetch(url, {cache: "no-store"});
+    if (!res.ok) throw new Error("HTTP " + res.status);
+    const chunks = [], rd = res.body.getReader();
+    for (;;) {
+      if (t.cancel) throw new Error("cancelled");
+      const {done, value} = await rd.read();
+      if (done) break;
+      chunks.push(value); t.have += value.length; renderFw();
+    }
+    const img = new Uint8Array(t.have);
+    let o = 0;
+    for (const c of chunks) { img.set(c, o); o += c.length; }
+    if (im.size && img.length !== im.size) throw new Error("the download is incomplete");
+    const c = await fwSend(t, img, im.sha256);
+    if (c.version !== r.version) throw new Error(`the image is firmware ${c.version}, not ${r.version}`);
+    if (c.signed !== "release" && !c.allowed) throw new Error("This image is not signed as a scsi-spork release");
+    await fwInstallNow(t);
+  });
+}
+// A file from the computer (WEB-172e).
+async function fwInstallFile(file) {
+  const t = {version: "", feed: false, step: "send", have: 0, total: file.size};
+  await fwRun(t, async () => {
+    const buf = await file.arrayBuffer();
+    let img = new Uint8Array(buf);
+    if (/\.uf2$/i.test(file.name) || (buf.byteLength >= 512 && new DataView(buf).getUint32(0, true) === 0x0A324655)) {
+      const u = uf2Image(buf, status.update.chip);
+      if (u.error) throw new Error(u.error);
+      img = u.image;
+    }
+    const c = await fwSend(t, img, "");
+    t.version = c.version;
+    const unsigned = c.signed !== "release";
+    if (unsigned && !c.allowed) throw new Error("This image is not signed as a scsi-spork release");
+    renderFw();
+    if (!await ask(installQuestion(c.version, unsigned), "Install", true)) { t.cancel = true; throw new Error("cancelled"); }
+    await fwInstallNow(t);
+  });
+}
+// The opt-in's answer (WEB-172i), stored right away in the board's flash.
+async function fwSetCheck(on) {
+  const b = await api("/api/board", null, 5000).catch(() => ({error: "not connected"}));
+  if (b.error) { note("Not saved: " + b.error); return false; }
+  const j = await api("/api/board?rev=" + b.rev, {method: "PUT", body: `set web update-check ${on}\n\n` + b.text}, 15000).catch(() => ({error: "not connected"}));
+  if (j.error) { note("Not saved: " + j.error); return false; }
+  if (!boardDirty()) await loadBoard();
+  await loadStatus().catch(() => {});
+  if (on) loadFeed(); else { fw.feed = null; fw.error = ""; renderStatus(status); }
+  renderFw();
+  return true;
+}
+// WEB-172i: the question before anything else while the check is unset;
+// no Cancel, no close, Escape does nothing.
+function fwOptIn() {
+  if (fw.asked || !status || !status.update || status.update.check !== null) return;
+  fw.asked = true;
+  const pv = fwPrivacy(status), d = $("ask");
+  d.innerHTML = `<div role="dialog" aria-modal="true" id="fwOptIn"><p>Check for new firmware versions? ${esc(pv.text)}</p>` +
+    (pv.link ? `<p><a href="${esc(pv.link)}" target="_blank" rel="noopener">Privacy statement</a></p>` : "") +
+    '<p class="acts"><button data-c="0">Don\'t check</button> <button class="primary" data-c="1">Check for updates</button></p></div>';
+  d.hidden = false;
+  const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); } };
+  addEventListener("keydown", key, true);
+  d.onclick = async (e) => {
+    const c = e.target.dataset && e.target.dataset.c;
+    if (c == null) return;
+    d.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+    if (await fwSetCheck(c === "1")) { d.hidden = true; d.innerHTML = ""; d.onclick = null; removeEventListener("keydown", key, true); }
+    else d.querySelectorAll("button").forEach((b) => { b.disabled = false; });
+  };
+  d.querySelectorAll("button")[1].focus();
+}
+// After each status: the opt-in, and the feed once per page load (WEB-172a).
+function fwStatus(s) {
+  if (!s || !s.update) return;
+  fwOptIn();
+  if (s.update.check === true && !fw.at && !fw.loading) loadFeed();
+}
+function fwEvents() {
+  const form = $("bForm");
+  form.addEventListener("click", (e) => {
+    const t = e.target, i = t.dataset && t.dataset.fwi;
+    if (t.id === "fwOthers") { fw.others = !fw.others; renderFw(); }
+    if (t.id === "fwCancel" && fw.task) { fw.task.cancel = true; if (fw.task.xhr) fw.task.xhr.abort(); }
+    if (i && fw.feed) {
+      const {newer, rest} = fwReleases(fw.feed, status);
+      const r = (i[0] === "n" ? newer : rest)[+i.slice(1)];
+      if (r) fwInstallRelease(r);
+    }
+  });
+  form.addEventListener("change", (e) => {
+    const t = e.target;
+    if (t.id === "fwCheck") { t.disabled = true; fwSetCheck(t.checked); }
+    if (t.id === "fwFile" && t.files.length) { const f = t.files[0]; t.value = ""; fwInstallFile(f); }
+  });
+  // WEB-172d: leaving the page before "installing" cancels the update.
+  window.addEventListener("pagehide", () => {
+    if (fw.task && ["download", "send", "check"].includes(fw.task.step) && !fw.task.error && typeof fetch === "function")
+      fetch(base + "/api/firmware/cancel", {method: "POST", keepalive: true}).catch(() => {});
+  });
 }
 // The WiFi link's live state (WEB-80).
 const WHYS = ["network not found", "wrong password, or the security setting does not match the network",
@@ -1227,6 +1552,9 @@ const sent = new Set();
 // The event request passes its own `ctl`; every other request takes a
 // turn, and its time limit starts when it is sent.
 async function api(path, opts, ms, ctl) {
+  // WEB-172h: while the board installs, the page changes nothing on it.
+  if (opts && opts.method && opts.method !== "GET" && fw.task && ["install", "wait"].includes(fw.task.step) && !fw.task.error && !fw.task.done
+      && !path.startsWith("/api/firmware")) return {error: `the board installs firmware ${fw.task.version}`};
   const own = !ctl;
   ctl = ctl || new AbortController();
   const once = async (p) => {
@@ -1365,6 +1693,7 @@ async function loadStatus() {
   if (s.gen != null) gen = s.gen;
   renderStatus(s);
   cardChanged(before, s);
+  fwStatus(s);
   if (tab === "card" && !hasCard()) renderCard();
 }
 const hasCard = () => !status || !!(status.card && status.card.present);
@@ -3601,7 +3930,8 @@ function start() {
   pickerEvents();
   filesEvents();
   boardEvents();
-  window.addEventListener("beforeunload", (e) => { if (cardDirty() || boardDirty()) e.preventDefault(); });
+  fwEvents();
+  window.addEventListener("beforeunload", (e) => { if (cardDirty() || boardDirty() || fwSteps()) e.preventDefault(); });
   show(location.hash.slice(1));
   events();
   heartbeat();
@@ -3627,7 +3957,7 @@ if (typeof module === "object" && module.exports) {
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName, api};
+    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable};
 } else {
   paletteChoice();
   start();

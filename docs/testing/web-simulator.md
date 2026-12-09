@@ -38,6 +38,7 @@ windows side by side.
 | `--workers N` | another number of HTTP workers |
 | `--all-devices` | serves CD-ROM images too, which the firmware lists as not served yet |
 | `--seed N` | fixed boot identifiers and activity, for tests |
+| `--update-check on\|off\|ask` | answers the update question (WEB-172i) at start; `ask`, the default, leaves it to the stored configuration, so a new board asks |
 
 Without `--state` everything stays in memory for the run: saves of the
 Board tab, `spork.toml`, blank images and the log.
@@ -67,6 +68,7 @@ not count against the workers.
 | Request | Effect |
 |---|---|
 | `POST /sim/scenario?name=N` | inserts the card of scenario N |
+| `GET /sim/firmware-image?version=V` | an unsigned firmware image of version V for the simulated chip, for a test feed (WEB-172c) |
 | `POST /sim/card?present=0\|1` | pulls the card; inserts it again |
 | `POST /sim/ramdisk?id=N[&size=64K]`, `?id=off` | sets or removes `[ramdisk] id` as the console's `:set` does |
 | `POST /sim/passthrough?on=1\|0` | `[passthrough] enabled` |

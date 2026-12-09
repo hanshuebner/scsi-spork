@@ -28,6 +28,9 @@ usage: spork-websim [options]
                          default)
   --all-devices          serves CD-ROM images too
   --seed N               seed of the simulated randomness
+  --update-check on|off|ask
+                         answers the update question at start (default
+                         ask: the stored configuration decides)
 ";
 
 fn main() -> ExitCode {
@@ -90,6 +93,14 @@ fn main() -> ExitCode {
                     opts.seed = value("--seed")?
                         .parse()
                         .map_err(|_| "--seed takes a number".to_string())?
+                }
+                "--update-check" => {
+                    opts.update_check = match value("--update-check")?.as_str() {
+                        "on" => Some(true),
+                        "off" => Some(false),
+                        "ask" => None,
+                        _ => return Err("--update-check takes on, off or ask".into()),
+                    }
                 }
                 "-h" | "--help" => {
                     print!("{USAGE}");

@@ -460,6 +460,34 @@ fn board_part(out: &mut String<SNAPSHOT_BYTES>) {
         },
     );
     rom_part(out);
+    update_part(out);
+}
+
+/// What the page needs for the firmware update on every load (WEB-172a,
+/// WEB-172b, WEB-172i, WEB-172j): the check's answer (`null` before the
+/// opt-in), the feed, the board number and the board family.
+fn update_part(out: &mut String<SNAPSHOT_BYTES>) {
+    let b = crate::bcf::board();
+    let _ = out.push_str(",\"update\":{\"check\":");
+    let _ = out.push_str(match b.get(Key::WebUpdateCheck) {
+        Some(board::Val::Bool(true)) => "true",
+        Some(_) => "false",
+        None => "null",
+    });
+    let str_of = |k| match b.value(k, crate::HW) {
+        Some(board::Val::Str(v)) => v,
+        _ => &[][..],
+    };
+    let _ = out.push_str(",\"feed\":");
+    spork_web::json::string(out, str_of(Key::WebUpdateFeed));
+    let _ = out.push_str(",\"id\":");
+    spork_web::json::string(out, str_of(Key::WebUpdateId));
+    let _ = write!(
+        out,
+        ",\"family\":\"{}\",\"chip\":\"{}\"}}",
+        crate::update::FAMILY,
+        crate::update::CHIP
+    );
 }
 
 /// The ROM drive (WEB-80, PLT-121, PLT-122).
@@ -712,9 +740,9 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
             })
         }
         Job::CancelImage => super::images::cancel_job(mb),
-        Job::BoardImport { len, apply } => {
+        Job::BoardImport { len, apply, wifi } => {
             let (done, reload) = on_idle_stack(Some("Web board import"), || {
-                super::form::board_import(mb, len, apply)
+                super::form::board_import(mb, len, apply, wifi)
             });
             if reload {
                 local().after_reload = Some(done);
@@ -760,9 +788,14 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         Job::BoardCheck { len } => {
             on_idle_stack(Some("Web board check"), || super::form::check(mb, len))
         }
-        Job::BoardSave { len, rev, join } => {
+        Job::BoardSave {
+            len,
+            rev,
+            join,
+            wifi,
+        } => {
             let (done, reload) = on_idle_stack(Some("Web board save"), || {
-                super::form::save(mb, len, rev, join)
+                super::form::save(mb, len, rev, join, wifi)
             });
             if reload {
                 local().after_reload = Some(done);

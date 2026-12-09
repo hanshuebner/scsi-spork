@@ -238,7 +238,7 @@ pub struct Region {
 pub struct BoardStore {
     pub cfg: BoardConfig,
     /// The stored text; `None` before the first save.
-    stored: Option<Vec<u8>>,
+    pub(crate) stored: Option<Vec<u8>>,
     pub saves: u32,
     revision: u32,
     /// A change waits to be saved; `true` writes the text anew.
@@ -489,6 +489,8 @@ pub struct Sim {
     pub upload_stats: UploadStats,
     /// The ROM drive in the board's flash (DSK-44).
     pub rom: crate::rom::RomSim,
+    /// The firmware update (WEB-172f, PLT-115).
+    pub fw: crate::update::FwSim,
 }
 
 /// Paths the card model refers to live as long as the program: each one
@@ -689,11 +691,15 @@ impl Sim {
             uploads: Default::default(),
             upload_stats: UploadStats::default(),
             rom: Default::default(),
+            fw: Default::default(),
             opts,
         };
         if let Some(t) = board_text {
             sim.board.saves = 1;
             sim.board.stored = Some(t);
+        }
+        if let Some(on) = sim.opts.update_check {
+            sim.answer_update_check(on);
         }
         sim.boot();
         sim
@@ -794,9 +800,11 @@ impl Sim {
         self.free = Free::Unknown;
         self.create = None;
         self.board.pending = None;
+        self.fw_boot();
         let chip = self.opts.chip;
         self.log(&format!(
-            "scsi-spork {VERSION}, web simulator, {} at {} MHz",
+            "scsi-spork {}, web simulator, {} at {} MHz",
+            self.fw.version,
             chip.name(),
             chip.clock_khz() / 1000
         ));
@@ -813,6 +821,7 @@ impl Sim {
         self.decide_region();
         self.start_wifi();
         self.load_card();
+        self.fw_startup();
         self.publish();
     }
 
@@ -1305,7 +1314,7 @@ impl Sim {
 
     pub fn export_text(&self, secrets: bool) -> String {
         let info = board::ExportInfo {
-            firmware: VERSION,
+            firmware: &self.fw.version,
             unique_name: &self.unique_name(),
             saves: self.board.saves,
         };
@@ -1967,6 +1976,7 @@ impl Sim {
             },
         );
         self.rom_part(out);
+        self.update_part(out);
     }
 
     /// The blank image being written: `{"path","size","done","state",
@@ -2107,7 +2117,7 @@ impl Sim {
         let ip6 = spork_web::net::link_local([0x02, 0x53, 0x50, 0x4b, 0xb3, 0xc4]);
         let _ = write!(
             w,
-            "{{\"via\":\"{}\",\"firmware\":{{\"version\":\"{VERSION}\",\"commit\":\"{COMMIT}\"}},\
+            "{{\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
              \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
              \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"E6614103E7A2B3C4\",\
              \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"10.83.0.2\",\"leased\":\"10.83.0.2\",\
@@ -2119,6 +2129,7 @@ impl Sim {
             } else {
                 "usb"
             },
+            self.fw.version,
             self.boot_id,
             chip.name(),
             chip.clock_khz(),
@@ -2188,6 +2199,7 @@ impl Sim {
 
     /// Moves time on: called every 100 ms.
     pub fn tick(&mut self) {
+        self.fw_tick();
         let now = Instant::now();
         if self.ctl.restart_at.is_some_and(|t| now >= t) {
             self.ctl.restart_at = None;
@@ -2346,6 +2358,15 @@ impl Sim {
 
     /// The board restarts after the answer has left (WEB-134); the link
     /// is gone meanwhile, as while the USB device enumerates again.
+    /// The restart of an installation (PLT-115): longer away than a plain
+    /// restart.
+    pub fn restart_for_install(&mut self) {
+        let now = Instant::now();
+        self.ctl.restart_at = Some(now + Duration::from_millis(1500));
+        self.ctl.down_until = Some(now + Duration::from_millis(4000));
+        self.ctl.reset_board = false;
+    }
+
     pub fn restart(&mut self, reset_board: bool) {
         self.log(if reset_board {
             "Board configuration reset to defaults (web interface)"

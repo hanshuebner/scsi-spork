@@ -445,6 +445,18 @@ impl BoardConfig {
         self.vals[k as usize].is_some()
     }
 
+    /// What `web.update-id` needs to follow `web.update-check` (WEB-172j):
+    /// `Some(true)` a new id (the check is on without one), `Some(false)`
+    /// its removal (the check is off with one), `None` nothing.
+    pub fn update_id_due(&self) -> Option<bool> {
+        let on = self.get(Key::WebUpdateCheck) == Some(Val::Bool(true));
+        match (on, self.is_set(Key::WebUpdateId)) {
+            (true, false) => Some(true),
+            (false, true) => Some(false),
+            _ => None,
+        }
+    }
+
     /// The effective value of `k`: set on the board, else its default.
     pub fn value(&self, k: Key, hw: Hw) -> Option<Val<'_>> {
         self.get(k).or_else(|| default_value(k, hw))
@@ -1813,6 +1825,20 @@ mod tests {
             })
         });
         (c, n, ev)
+    }
+
+    #[test]
+    fn web_172j_update_id_follows_the_check() {
+        let (on, _) = parse("[web]\nupdate-check = true\n");
+        assert_eq!(on.update_id_due(), Some(true));
+        let (with, _) = parse("[web]\nupdate-check = true\nupdate-id = \"0123456789abcdef\"\n");
+        assert_eq!(with.update_id_due(), None);
+        let (off, _) = parse("[web]\nupdate-check = false\nupdate-id = \"0123456789abcdef\"\n");
+        assert_eq!(off.update_id_due(), Some(false));
+        let (unset, _) = parse("[web]\nupdate-id = \"0123456789abcdef\"\n");
+        assert_eq!(unset.update_id_due(), Some(false));
+        let (none, _) = parse("");
+        assert_eq!(none.update_id_due(), None);
     }
 
     #[test]
