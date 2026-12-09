@@ -117,6 +117,10 @@ devices and the host system.
   | `[time]` | `ntp` | bool | `true` | Set the time from NTP (PLT-192) |
   | `[time]` | `ntp-servers` | array of host names or IPv4 addresses | empty | NTP servers; empty uses DHCP option 42, then `pool.ntp.org` (PLT-192) |
   | `[time]` | `timezone` | POSIX TZ string | `"UTC0"` | Time zone of file timestamps (PLT-197) |
+  | `[web]` | `update-check` | bool | unset | The web page looks for new releases in the update feed (WEB-172a); unset until the user answers the opt-in question (WEB-172i) |
+  | `[web]` | `update-feed` | URL | `https://updates.netzhansa.com/scsi-spork/releases.json` | Update feed the web page reads (PLT-119, OQ-PLT-19) |
+  | `[web]` | `allow-unsigned-firmware` | bool | `false` | The web interface installs images without a release signature (PLT-114b); not settable over the WiFi link |
+  | `[web]` | `update-id` | 16 hex digits | unset | Anonymous board number sent with the feed request; set and removed by the opt-in (WEB-172j) |
   | `[time]` | `from-browser` | bool | `true` | Take the time from the browser showing the page until NTP succeeds (PLT-191a) |
   | `[log]` | `time-of-day` | bool | `false` | Prefix every log line with the time of day as well as the milliseconds since start-up (PLT-071) |
   | `[board]` | `reset-sensing` | mode name | board default | Bus reset sensing mode on the BlueSCSI v2 Desktop board (BRD-1a) |
@@ -270,6 +274,9 @@ board uses them as a backup.
   with `[board] export-on-change = true`, after each save while a card
   with a writable file system is present and no RAW mapping is active
   (CFG-111).
+- BCF-62a: `[web] update-id` (WEB-172j) is neither exported nor taken
+  from an import, so a configuration copied to another board does not
+  share its number.
 - BCF-62: Secrets (`[wifi] password`, `[web] password`) are exported as a
   comment `# password = (set, not exported)` unless the export request
   asks for them (console `:export secrets`, a checkbox in the web

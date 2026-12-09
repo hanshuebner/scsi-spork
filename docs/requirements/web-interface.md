@@ -26,8 +26,8 @@ configuration (`board-configuration.md`).
   file management (list, upload, download, delete, create blank), log view,
   trace control and download, initiator job control, and firmware update.
   Status, configuration, the card modes and the image file management
-  are WEB-60 to WEB-171; firmware update, trace control and initiator
-  jobs are later work (WEB-172, WEB-173).
+  are WEB-60 to WEB-171, firmware update WEB-172 to WEB-172h; trace
+  control and initiator jobs are later work (WEB-173).
 - WEB-3: Web access to the SD card shall never delay SCSI commands
   (see core-allocation note). The HTTP server runs on core 1.
 
@@ -665,8 +665,8 @@ Hence:
     USB network link is off: WiFi is in use. It starts when no WiFi
     network is set."), WiFi (WEB-154), Board settings (`[board]`, the group "Time and log" with
     `[time]` and `[log]` (BCF-21), and the board defaults of BCF-22,
-    grouped as in WEB-106), and Import, export, reset
-    (WEB-152).
+    grouped as in WEB-106), Firmware (WEB-172), and Import, export,
+    reset (WEB-152).
     The Board tab holds the settings of the board itself; devices,
     including the RAM disk the board defines, are on the SD card tab.
 
@@ -1408,7 +1408,102 @@ Hence:
   for the duration (DSK-111). The ID page has the `overlay` switch
   (DSK-100).
 
-## 20. Later
+## 20. Firmware update
+
+- WEB-172: The Board tab has the sub-tab "Firmware": the version running
+  (PLT-001a), the chip, and the releases of the update feed (PLT-119)
+  for this chip that are newer than the running one, newest first, each
+  with its version, date, a "prerelease" pill for a prerelease, and its
+  notes. The notes of every newer release show, so the list says what an
+  update brings. "Install <version>" stands at the newest. "Show other
+  versions" lists the remaining releases, older ones included, each with
+  its own "Install" (a reinstall or a downgrade). A development build
+  (PLT-001a) lists every release with the line "This is a development
+  build; any release replaces it."
+- WEB-172a: The page reads the feed from the browser, directly from the
+  feed's URL (`[web] update-feed`, BCF-21); the board makes no
+  connection to the internet. It reads it when the Firmware sub-tab
+  opens and once per page load for WEB-172b, while `[web] update-check`
+  is `true` (WEB-172i). Without an answer the sub-tab says "The update
+  server is not reachable from this computer" and offers WEB-172e. Rationale: an HTTPS
+  connection from the board needs TLS buffers the RP2040 does not have
+  next to WiFi and the SCSI buffers; the computer showing the page
+  reaches the internet in most setups.
+- WEB-172b: With a newer release in the feed, the status page's
+  Firmware group shows "<version> available" next to the running version
+  (WEB-86), linked to the Firmware sub-tab.
+- WEB-172c: "Install" asks in the requester (WEB-63e), with Cancel as
+  the default button: "Install firmware <version>? The board stops
+  answering on the SCSI bus while it installs and restarts; stop the
+  host's work with its disks first. Do not switch the power off while
+  the status LED flashes fast." with the action "Install".
+- WEB-172d: The installation shows its steps in one line with the
+  progress of each, as the upload does (WEB-170): downloading from the
+  update server, sending to the board, checking, installing, waiting for
+  the board, then "Firmware <version> installed" once the board answers
+  with the new version (WEB-62), or the step that failed and why. The
+  download and the sending run while the board serves the bus; the
+  board is off the bus from "installing" until it restarts. Leaving the
+  page before "installing" cancels the update and removes the partial
+  file.
+- WEB-172e: "Install from a file…" takes a release's `.uf2` or `.bin`
+  file from the computer. The page converts a `.uf2` into the image
+  (its blocks for this chip's UF2 family; a file for another chip is
+  refused with "This file is for the <chip>"), sends it, and after the
+  check (WEB-172f) asks WEB-172c with the version the image's record
+  names (PLT-114a). Reinstalling the running version is allowed here.
+  An image without a valid release signature (PLT-114b) is refused with
+  "This image is not signed as a scsi-spork release" unless
+  `[web] allow-unsigned-firmware` is on (BCF-21); then the requester
+  adds "This image is not a signed release." to its question.
+- WEB-172f: The API: `POST /api/firmware/upload?offset=&size=&sha256=`
+  takes the image in pieces of the upload's size (WEB-56) into
+  `spork-update.bin` in the SD root, allocated contiguous where the
+  card allows; the SHA-256 is the feed's, absent for a file from the
+  computer. `GET /api/firmware/check` answers the record's version,
+  chip and size, and the problems of PLT-114. `POST
+  /api/firmware/install` starts PLT-115 and answers before the board
+  stops. `POST /api/firmware/cancel` removes the file. Each needs the
+  password on the WiFi link (WEB-32), as every request does.
+- WEB-172g: The update needs an SD card with room for the image; without
+  one the Firmware sub-tab says so and keeps the list.
+- WEB-172i: The version check is opt-in, and the page asks before
+  anything else: `[web] update-check` is unset on a new board and after a
+  reset to factory defaults, and while it is unset the page reads no
+  feed and opens, on its first load on any computer, a requester that
+  covers the page and has no Cancel and no close (Escape does nothing):
+  "Check for new firmware versions? The page then asks the update
+  server (<host of the feed URL>) for the list of releases each time it
+  is opened. The request tells the server this board's firmware
+  version, chip and family and a random board number, not the address
+  of this computer; the server keeps them for 90 days to count the
+  boards and the versions in use." with the link "Privacy statement"
+  (the feed host's `/datenschutz.html`, in a new window) and the
+  buttons "Check for updates" and "Don't check". The answer sets the key
+  to `true` or `false`; the page then works as usual and does not ask
+  again. The Firmware sub-tab keeps the switch "Check for new versions"
+  with the same text and link, and shows the board number while the
+  check is on, so its owner can name it for a request under the privacy
+  statement. With `false` the sub-tab shows the running version and
+  WEB-172e alone.
+- WEB-172j: The feed request carries the query
+  `?v=<version>&chip=<chip>&board=<board family>&id=<update id>`:
+  the running version (PLT-001a), the chip, the board family (PLT-001)
+  and `[web] update-id`, and nothing else; no serial number, MAC
+  address, host name, network address or configuration. The update
+  server keeps no client addresses or headers in its log, and keeps a
+  log line for 90 days; its privacy statement says so. Turning the
+  check on creates the update id, 16 random hex digits from the chip's
+  random source (the RP2350's TRNG, the RP2040's ring oscillator);
+  turning it off removes it, so a later opt-in counts as a new board.
+  Rationale: the project counts the boards in use and the versions they
+  run from the update server's log (OQ-PLT-19); the id counts a board
+  once however many computers open its page.
+- WEB-172h: While an installation runs, the other tabs show the notice
+  "Installing firmware <version>; the board restarts" and send no
+  requests that change the card or the configuration.
+
+## 21. Later
 
 These are planned after the configuration UI and are not part of it:
 
@@ -1426,6 +1521,5 @@ These are planned after the configuration UI and are not part of it:
   card's part took about 19 ms of core 0 after each 8 KiB download
   piece, and the next piece waited for it; without it a download of a
   tape image went from 350 to over 500 KB/s over WiFi.
-- WEB-172 (later): Firmware update over the web interface.
 - WEB-173 (later): Trace control and download (TRC-), initiator job
   control (INI-).

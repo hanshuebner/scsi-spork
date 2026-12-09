@@ -385,8 +385,11 @@ lands.
      shows content and progress in the status; the simulator mirrors it.
    - Open: transfer rates per link for OQ-WEB-21; all of it waits for
      tests on the board.
-   - Later: firmware update, trace and initiator job control (WEB-172,
-     WEB-173).
+   - Next: firmware update from the web interface (WEB-172 to
+     WEB-172h): the page reads the release feed (PLT-119), sends the
+     image to the card and the firmware installs it from RAM (PLT-115);
+     the feed's host is OQ-PLT-19.
+   - Later: trace and initiator job control (WEB-173).
    - WiFi on the RP2040, step 1: the web interface over WiFi on the
      Pico W (WEB-1, WEB-34 to WEB-39), the same page and API as on the
      RP2350:
@@ -432,7 +435,7 @@ lands.
      Pico 1 W soldered to his board; RP2040 WiFi verification depends on
      him or on acquiring a Pico 1 W.
    - Later, on the same base (not yet specified): the network device
-     (NET-) on the Pico 1 W, NTP time, firmware update over WiFi.
+     (NET-) on the Pico 1 W, NTP time.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,

@@ -1024,17 +1024,15 @@ absent is left out of the snapshot.
      detail.
   - If no matching entry exists, the firmware logs `A firmware file for
     this board model was not found in <name>` and continues booting.
-- **PLT-113** Bootloader:
-  - The first 128 KiB of flash holds a bootloader that runs at every
-    reset.
-  - It mounts the SD card over SDIO, with one retry and the no-partition
-    fallback.
-  - It looks in the SD root for the first file whose name is either
-    `<prefix>.bin` or `<prefix>` followed by exactly 23 characters ending
-    in `.bin` (the naming rule of PLT-111), case-insensitively. Names of
-    any other length are not candidates, so another build's image with a
-    longer prefix never matches. It logs `Bootloader version: <date> <time>
-    <platform>` and `Looking for firmware: <prefix>*.bin`.
+- **PLT-113** Firmware image on the card: at start-up, before the
+  configuration is read, the firmware looks in the SD root for the first
+  file whose name is `<prefix>.bin` or `<prefix>` followed by exactly 23
+  characters ending in `.bin` (the naming rule of PLT-111),
+  case-insensitively, and installs it (PLT-115) after the checks of
+  PLT-114. It logs `Looking for firmware: <prefix>*.bin` and, for a
+  match, `Found firmware file <name>`. The web interface's update
+  (WEB-172 to WEB-172h) writes its image as `spork-update.bin` in the
+  SD root and installs it the same way.
 - **PLT-113a** At start-up the firmware logs every `.bin` and `.zip`
   file in the SD root whose name starts with `scsi-spork` and that this
   board does not take as its firmware (PLT-111, PLT-113): `<name> is not
@@ -1042,34 +1040,118 @@ absent is left out of the snapshot.
   or <prefix>.bin`, with the board's own prefix (PLT-001). The web
   interface's log shows the line, so a renamed or wrong file is found
   without a debugger.
-- **PLT-114** Firmware image layout:
-  - The `.bin` is a raw image of flash starting at flash offset 0, with
-    the bootloader in the first 128 KiB.
-  - The bootloader shall program only the part from offset 128 KiB on, in
-    4 KiB sectors (erase, program, read back and verify). The final short
-    page is padded with 0xFF.
-  - The LED toggles on every page.
-  - It shall reject a file that is not larger than 128 KiB, or larger
-    than the build's main firmware region (PLT-120).
-  - It shall reject an image whose first word at offset 128 KiB is not an
-    initial stack pointer in SRAM (byte 3 = 0x20) or whose second word is
-    not a reset vector in flash (byte 7 = 0x10). It logs `Invalid firmware
-    file, starts with: ...`.
-  - USB shall be turned off while flashing.
-- **PLT-115** After a successful flash the bootloader shall delete the
-  `.bin` file. After a failure it shall rename it to `<name>.bad`, or delete
-  it if the rename fails, so it is not retried. It also logs `Copy the
-  firmware .zip to the SD card again to retry the update` and writes
-  `err.txt`. In both cases it then starts the main firmware.
-- **PLT-116** The bootloader shall start the main firmware with a system
-  reset request, plus a flag in RAM that sends the reset vector straight to
-  the application at flash offset 128 KiB. This guarantees clean
-  peripheral state.
+- **PLT-114** Firmware image layout and checks:
+  - The `.bin` is a raw image of the main firmware region (PLT-120): the
+    bytes from its start address, which the image's identification
+    record names (PLT-114a). The final short sector is padded with 0xFF.
+  - An image is rejected, with a log line and in the web interface's
+    words, when it is empty or larger than the build's main firmware
+    region; when its first words are not the start of a firmware for the
+    chip (the RP2040's boot2 block followed by a vector table whose
+    initial stack pointer lies in SRAM and whose reset vector lies in
+    flash; the RP2350's image definition block); when its
+    identification record is missing or names another chip or board
+    family; or when a SHA-256 was given with it (WEB-172f) and does not
+    match. `Invalid firmware file <name>: <reason>`.
+  - An image whose version equals the running firmware's is installed
+    only on an explicit request (WEB-172e), not from the card at
+    start-up: the file is deleted with `Firmware <version> is already
+    installed`.
+- **PLT-114a** Identification record: every firmware image carries a
+  record in its first 4 KiB, aligned to 16 bytes, starting with the
+  8-byte magic `SPORKFW1`, followed by the chip (`rp2040`, `rp2350`),
+  the board family (PLT-001), the version of PLT-001a, the image's start
+  address in flash and its length. The web interface shows the version
+  of an uploaded image from this record before the installation is
+  confirmed.
+- **PLT-114b** Release signature: a release image ends in a signature
+  block: the 8-byte magic `SPORKSIG`, a key number and an Ed25519
+  signature over the SHA-256 of the image up to the block (which covers
+  the identification record, PLT-114a). The firmware holds the public
+  keys of the release key and of its successor, so a key can be
+  replaced by a release signed with the old one. The `.bin` and the
+  `.uf2` of a release carry the same block, so either file installs the
+  same way.
+  - An image that arrives over the web interface (WEB-172f) is installed
+    only with a valid signature, or with `[web] allow-unsigned-firmware`
+    on (BCF-21). That key cannot be set over the WiFi link: only over
+    the USB link, the USB console (BCF-81) or the card's
+    `spork-board-import.toml` (BCF-63), which need access to the board.
+    The web interface shows it read-only over WiFi.
+  - The update package on the card (PLT-110, PLT-113), the UF2 drive
+    (PLT-117) and a debug probe need access to the board as well and
+    install any image; the log names whether it was signed
+    (`Firmware <version>, signed release` or `…, not signed`).
+  - The firmware checks the SHA-256 piece by piece as the image arrives
+    and the signature once at the end; neither needs the image in RAM.
+
+  Rationale: the board's password travels as HTTP basic authentication
+  on the WiFi link and can be read on the network, and the update
+  server can be broken into; with signatures neither is enough to put
+  other firmware on a board. Development builds and the owner's own
+  builds stay installable by every path that needs access to the
+  board, and over the web after the owner allows it there.
+- **PLT-115** Installation, run from RAM:
+  1. The firmware waits until no command is in progress on the bus, then
+     stops answering selection on every ID, writes the log line
+     `Installing firmware <version>, the board restarts`, flushes the
+     log and closes the open images.
+  2. It turns off WiFi, the USB link and the SCSI PIO programs, stops
+     core 1 and resolves the image file into its card sector ranges (at
+     most 32; the web interface's upload writes the file contiguous where
+     the card allows, WEB-172f). A file with more ranges is rejected
+     before the bus is stopped.
+  3. It copies the installer and the sector list into RAM that the
+     stopped WiFi driver and SCSI buffers have freed, turns interrupts
+     off and runs it. The installer reads the card sectors with its own
+     minimal SD read routine (no file system) and uses the boot ROM's
+     flash functions. It needs no RAM while the board runs normally.
+  4. It erases the first 4 KiB sector of the main firmware region
+     first, then writes every other sector (erase, program, read back
+     and compare, up to 3 tries), and the first sector last. The status
+     LED flashes fast while it writes.
+  5. It restarts the chip with a watchdog reset.
+
+  Rationale: the 2 MiB flash of a Pico W holds one firmware image of
+  about 1.5 MiB beside the ROM drive and the board configuration, so
+  there is no room for a second image; the SD card holds it instead.
+  Writing the first sector last means an interrupted installation
+  leaves no valid start block, and the boot ROM then starts its USB
+  bootloader (PLT-116).
+- **PLT-116** Outcome:
+  - The new firmware, finding `spork-update.bin` or the card's image
+    file with its own version, deletes it and logs `Firmware <version>
+    installed`; the web interface shows it (WEB-172d).
+  - A sector that does not compare after 3 tries ends the installation
+    with the first sector left erased. A power failure during the
+    installation leaves the same state. The boot ROM then presents the
+    USB drive of PLT-117 at the next power-up, and the board is restored
+    by copying the release's `.uf2` onto it; the ROM drive and the board
+    configuration stay, as the installer writes only the main firmware
+    region (PLT-120).
+  - An image file that fails the checks of PLT-114 is renamed to
+    `<name>.bad` (deleted when the rename fails), so it is not tried
+    again, and the firmware starts normally.
 - **PLT-117** Updates can also be done over USB: the `b` console command or
   the BOOTSEL button starts the ROM UF2 bootloader, and the user drags the
   build's `.uf2` file onto it.
 - **PLT-118** On builds with front panel support the update package may
   also carry the panel firmware (PNL-089).
+- **PLT-119** Release publication: the release build publishes, beside
+  the `.uf2` and `.elf` files of each chip, the main firmware region's
+  image `scsi-spork-<version>-<chip>.bin` (PLT-114) and an update feed,
+  `releases.json`: per release its version (PLT-001a), date, whether it
+  is a prerelease, its notes and, per chip, the image's URL, size,
+  SHA-256 and start address. The notes are the user-facing changes of
+  that version, one short sentence each, taken from the version's
+  section in `CHANGELOG.md`; the release build fails without that
+  section. The release build signs each image (PLT-114b) with the
+  release key, which the web server does not hold (OQ-PLT-21). The feed
+  and the images are served with
+  `Access-Control-Allow-Origin: *`, so the web page can read them from
+  the browser (WEB-172a). They are hosted on the project's own server
+  (OQ-PLT-19), which logs each feed request with its query (WEB-172j)
+  for counting boards and versions.
 
 ## 11. Flash layout
 
@@ -1077,7 +1159,6 @@ absent is left out of the snapshot.
 
 | Region | Range |
 |---|---|
-| Bootloader | 0 – 128 KiB |
 | Main firmware | from offset 0: 1,664 KiB on RP2040 builds, 3 MiB on RP2350 builds (Pico, Pico W, Pico 2, Pico 2 W); up to 4 MiB on Ultra builds |
 | ROM drive (DSK-44) | from the end of the main firmware region to the start of the board configuration region |
 | Board configuration (BCF-1) | the last 8 KiB (two 4 KiB sectors) of the flash chip |

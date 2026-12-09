@@ -724,6 +724,41 @@ Questions raised while implementing, with the source that resolved them.
   TODO on the board: the `Stack: … never used` lines of the log after
   start-up, a web conversion retry and a slot reload, for both chips.
 
+- OQ-PLT-19 (PLT-119, WEB-172a, WEB-172j, BCF-21 `[web] update-feed`):
+  where the update feed and the images are hosted. The page reads them
+  from the browser, so they need `Access-Control-Allow-Origin: *`.
+  Measured on 2026-12-09: the Forgejo instance sends no such header on
+  its API or its release downloads; GitHub's API sends it for the
+  release list, but its release asset downloads do not. Resolved by the
+  user: the project's own server, set up in the `netzhansa-infra`
+  repository: a static directory served by Caddy with the header, which
+  the release build fills over SSH with a key whose forced command only
+  accepts the release's files, and a script that counts boards (by
+  update id) and versions per day from Caddy's access log. GitHub Pages
+  stays a possible mirror. The host is `updates.netzhansa.com`
+  (`netzhansa-infra`, `docs/updates-site.md`); its access log keeps no
+  addresses or headers and is kept 90 days, as its privacy statement
+  (`/datenschutz.html`) says.
+- OQ-PLT-21 (PLT-114b, PLT-119): where the release signing key lives.
+  The Forgejo instance, its CI orchestrator and the update host share
+  one server (outpost), so a key kept as an Actions secret falls with
+  that server. Decided for now: the key is an Actions secret of the
+  release workflow, separate from the update host's deploy key. That
+  keeps releases automatic and protects against a read password on the
+  WiFi link and against a break-in limited to the update host's files.
+  Open: signing on a machine apart from outpost (the owner's computer,
+  or a hardware token) for protection against a break-in into the
+  server itself, at the cost of a manual step per release.
+- OQ-PLT-20 (PLT-113 to PLT-116, PLT-120): the update package's
+  bootloader. The firmware described a 128 KiB bootloader at the start
+  of flash that installs a `.bin` from the card at every reset; the
+  flash layout (PLT-120) has the main firmware from offset 0 and no
+  room for it on a 2 MiB flash beside the ROM drive. Resolved: the
+  firmware installs the image itself with an installer run from RAM
+  (PLT-115); writing the first flash sector last makes an interrupted
+  installation fall back to the boot ROM's USB bootloader (PLT-116), so
+  no bootloader region is needed. On the project's own board (HW-1,
+  16 MB flash) a second image slot can replace this later.
 - OQ-PLT-18 (platform PLT-081, PLT-083, NET-14): the status LED of a
   wireless module after initialization, and the timeline of a blink
   code. PLT-081 asked for the CYW43 LED to go off after initialization,
