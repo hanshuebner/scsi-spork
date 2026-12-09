@@ -538,6 +538,7 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
                 id,
                 commands: a.commands,
                 checks: a.checks,
+                faults: a.faults,
                 last_opcode: a.last_opcode,
                 at_ms: l.clock.observe(id, a.commands, now),
                 bytes_in: a.bytes_in,

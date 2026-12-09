@@ -32,6 +32,9 @@ const CHUNK: usize = if crate::storage::TRANSFER < 16 * 1024 {
 #[derive(Clone, Copy)]
 enum Free {
     Unknown,
+    /// Asked for by a listing: the next background piece reads the FSInfo
+    /// count or starts counting.
+    Wanted,
     Counting(FreeCounter),
     /// Free bytes.
     Known(u64),
@@ -100,10 +103,16 @@ fn current() -> &'static mut State {
     s
 }
 
-/// The free space while it is known (WEB-164).
-pub fn known_free() -> Option<u64> {
-    match current().free {
+/// The free space for a folder listing (WEB-164): known, or `None`
+/// with the count started in the background when it is unknown.
+pub fn free_for_listing() -> Option<u64> {
+    let s = current();
+    match s.free {
         Free::Known(n) => Some(n),
+        Free::Unknown => {
+            s.free = Free::Wanted;
+            None
+        }
         _ => None,
     }
 }
@@ -132,7 +141,7 @@ async fn free_json(shared: &'static SharedCard, w: &mut SliceWriter<'_>) {
         return;
     };
     let s = current();
-    if let Free::Unknown = s.free {
+    if let Free::Unknown | Free::Wanted = s.free {
         // SAFETY: jobs run while the bus is free and no disk runs a command.
         let buf = unsafe { SharedBuffer::transfer_scratch() };
         let sector: &mut [u8; 512] = (&mut buf[..512]).try_into().expect("512 bytes");
@@ -317,7 +326,7 @@ pub fn cancel_job(mb: &mut [u8]) -> Done {
 pub fn background(shared: &'static SharedCard) -> bool {
     let s = current();
     let writing = s.create.as_ref().is_some_and(|c| c.phase == Phase::Writing);
-    if !writing && !matches!(s.free, Free::Counting(_)) {
+    if !writing && !matches!(s.free, Free::Counting(_) | Free::Wanted) {
         return false;
     }
     crate::boot::on_idle_stack(None, || block_on(piece(shared, writing)));
@@ -341,6 +350,14 @@ async fn piece(shared: &'static SharedCard, writing: bool) {
     let start = Instant::now();
     if writing {
         zero_piece(&vol, &mut dev, buf, start).await;
+        return;
+    }
+    if let Free::Wanted = current().free {
+        let sector: &mut [u8; 512] = (&mut buf[..512]).try_into().expect("512 bytes");
+        current().free = match FreeCounter::hint(&vol, &mut dev, sector).await {
+            Ok(Some(n)) => Free::Known(u64::from(n) * vol.cluster_bytes()),
+            _ => Free::Counting(FreeCounter::new()),
+        };
         return;
     }
     while start.elapsed() < SLICE {

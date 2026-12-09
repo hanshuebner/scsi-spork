@@ -481,7 +481,12 @@ function activity(a, t, uptime) {
   if (!a || !a.n) return '<span class="dim">no commands yet</span>';
   const when = a.at == null ? "" : ", " + ago(Math.max(0, uptime - a.at));
   const parts = [plural(a.n, "command"), bytes(a.rd) + " read", bytes(a.wr) + " written"];
-  const chk = a.chk ? ` <span class="warn">⚠ ${plural(a.chk, "CHECK CONDITION")}</span>` : "";
+  // WEB-84: faults warn; the other CHECK CONDITIONs (filemarks, short
+  // tape blocks, no medium, unit attention, refused requests) are part of
+  // normal operation and only counted.
+  const flt = a.flt || 0, other = (a.chk || 0) - flt;
+  const chk = flt ? ` <span class="warn">⚠ ${plural(flt, "CHECK CONDITION")} reporting a fault</span>` : "";
+  if (other) parts.push(plural(other, "other CHECK CONDITION"));
   return `${esc(opName(a.op, t.device))}${when}${chk}<span class="sub2">${parts.join(" · ")}</span>`;
 }
 // A table cell whose detail line becomes its tooltip (WEB-81).
@@ -499,26 +504,33 @@ const unserved = (s) => (s && s.load && s.load.unserved) || [];
 function deviceRows(s) {
   const acts = Object.fromEntries((s.activity || []).map((a) => [a.id, a]));
   const src = s.config ? s.config.source : "defaults";
-  const rows = (s.targets || []).slice().sort((a, b) => a.id - b.id).map((t) => `<tr>
+  const rows = (s.targets || []).slice().sort((a, b) => a.id - b.id).map((t) => [t.id, `<tr>
     <td data-l="ID"><b>${t.id}</b></td>
     <td data-l="Device">${esc(DEVICE[t.device] || t.device)}</td>
     <td data-l="Reports as"><span class="mono inq">${esc(t.vendor)} ${esc(t.product)} ${esc(t.revision)}</span></td>
     ${cell("Medium", medium(t.medium, src))}
     ${cell("Capacity", capacity(t))}
     ${cell("Transfer", transfer(t.sync))}
-    ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`);
-  // Tapes and CD-ROMs without a media slot (WEB-81a), in ID order.
+    ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`]);
+  // Tapes and CD-ROMs without a media slot (WEB-81a).
   for (const u of unserved(s)) {
-    const row = `<tr>
+    rows.push([u.id, `<tr>
     <td data-l="ID" class="dim"><b>${u.id}</b></td>
     <td data-l="Device" class="dim">${esc(DEVICE[u.device] || u.device)}</td>
     <td data-l="Reports as" class="dim">–</td>
     <td data-l="Medium">${filePath(u.path)}</td>
-    <td data-l="Status" colspan="3"><span class="warn">⚠ ${esc(noRoom(s.load.media_slots))}</span></td></tr>`;
-    const at = (s.targets || []).filter((t) => t.id < u.id).length + unserved(s).filter((x) => x.id < u.id).length;
-    rows.splice(at, 0, row);
+    <td data-l="Status" colspan="3"><span class="warn">⚠ ${esc(noRoom(s.load.media_slots))}</span></td></tr>`]);
   }
-  return rows.join("") || '<tr><td colspan="7" class="dim">No devices</td></tr>';
+  // Hosts seen selecting at IDs the board does not answer (WEB-81b).
+  const taken = new Set(rows.map((r) => r[0]));
+  for (const id of ids(s.bus ? s.bus.hosts : 0).filter((i) => !taken.has(i))) {
+    rows.push([id, `<tr>
+    <td data-l="ID"><b>${id}</b></td>
+    <td data-l="Device">Host</td>
+    <td data-l="Reports as" class="dim">–</td>
+    <td data-l="Status" colspan="4" class="dim">initiator, seen selecting devices on the bus</td></tr>`]);
+  }
+  return rows.sort((a, b) => a[0] - b[0]).map((r) => r[1]).join("") || '<tr><td colspan="7" class="dim">No devices</td></tr>';
 }
 // A board value that the card configuration overrides (BCF-34) says so.
 const badge = (src) => src === "card" ? ' <span class="dim">· set by the card configuration</span>' : "";
@@ -2032,7 +2044,9 @@ function sourceOps(t, m, to) {
 function devicePanel(schema, c, d, ids, dirty, status) {
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
-  const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? 'not used<span class="sub2">Set an image or a device type to put a device at this ID.</span>'
+  const host = status && status.bus && (status.bus.hosts & (1 << d.id));
+  const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? (host ? "host" : "not used") + '<span class="sub2">' +
+    (host ? "An initiator selects devices from this ID; a device here would collide with it. " : "") + 'Set an image or a device type to put a device at this ID.</span>'
     : d.state === "noroom" ? `<span class="warn">${esc(noRoom(status && status.load && status.load.media_slots))}</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
     : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
   const ram = d.state === "ram" && c.board ? ramdiskSection(schema, c.board, status) : "";
@@ -3229,6 +3243,8 @@ async function loadFiles() {
   if (j.error) { files.error = j.error; files.entries = null; }
   else { files.error = ""; files.entries = all; files.size = j.size; files.free = j.free; }
   renderFiles();
+  // WEB-164: the listing started the count; the state says when it is done.
+  if (!j.error && j.free == null && !files.polling) filesState();
 }
 function renderFiles() {
   const el = $("cFiles");
@@ -3357,16 +3373,20 @@ async function dialogAction(a) {
     fileMsg(`<p class="ok">${esc(d.p)} is set for <a href="#card/${id}${lun ? "/lun/" + lun : ""}">ID ${id}${lun ? " LUN " + lun : ""}</a>; Save writes the change.</p>`);
   }
 }
-// Blank image progress while its dialog is open (WEB-163).
+// Blank image progress while its dialog is open (WEB-163), and the free
+// space while it is counted (WEB-164).
 async function filesState() {
-  try { const j = await api("/api/images/state"); if (!j.error) files.state = j; } catch (e) { return; }
+  files.polling = true;
+  try { const j = await api("/api/images/state"); if (!j.error) files.state = j; } catch (e) { files.polling = false; return; }
+  files.polling = false;
+  if (files.state && files.state.free != null && files.free !== files.state.free) { files.free = files.state.free; renderFiles(); }
   const c = files.state && files.state.create, writing = !!c && c.state === "writing";
   if (files.dialog && files.dialog.kind === "blank" && $("fDlg")) {
     const keep = $("nName") && [$("nName").value, $("nSize").value, $("nUnit").value];
     $("fDlg").innerHTML = fileDialogHtml(files.dialog, fileCtx());
     if (keep && $("nName")) [$("nName").value, $("nSize").value, $("nUnit").value] = keep;
   }
-  if (writing || (files.state && files.state.counting)) { files.wasWriting = files.wasWriting || writing; setTimeout(filesState, 1000); }
+  if (writing || (files.state && files.state.counting)) { files.wasWriting = files.wasWriting || writing; files.polling = true; setTimeout(filesState, 1000); }
   else if (files.wasWriting) { files.wasWriting = false; loadFiles(); }
 }
 // Uploads (WEB-170): queued, one at a time (two on the RP2350), in

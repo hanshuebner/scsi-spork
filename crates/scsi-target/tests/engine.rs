@@ -805,6 +805,8 @@ fn web_84_activity_counts_commands_checks_and_data() {
     let a = t.activity();
     assert_eq!(a.commands, 3);
     assert_eq!(a.checks, 1);
+    // ILLEGAL REQUEST is a refused request, not a fault.
+    assert_eq!(a.faults, 0);
     assert_eq!(a.last_opcode, 0x08);
     assert_eq!(a.bytes_in, 1024);
     assert_eq!(a.bytes_out, 0);

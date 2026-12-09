@@ -119,6 +119,7 @@ pub struct ActivityInfo {
     pub id: u8,
     pub commands: u32,
     pub checks: u32,
+    pub faults: u32,
     pub last_opcode: u8,
     pub at_ms: Option<u64>,
     pub bytes_in: u64,
@@ -358,8 +359,8 @@ pub fn target(out: &mut impl Write, t: &TargetInfo<'_>) {
 pub fn activity(out: &mut impl Write, a: &ActivityInfo) {
     let _ = write!(
         out,
-        "{{\"id\":{},\"n\":{},\"chk\":{},\"op\":{},\"at\":",
-        a.id, a.commands, a.checks, a.last_opcode
+        "{{\"id\":{},\"n\":{},\"chk\":{},\"flt\":{},\"op\":{},\"at\":",
+        a.id, a.commands, a.checks, a.faults, a.last_opcode
     );
     json::opt(out, a.at_ms);
     let _ = write!(out, ",\"rd\":{},\"wr\":{}}}", a.bytes_in, a.bytes_out);
@@ -601,6 +602,7 @@ mod tests {
                 id: 1,
                 commands: 12,
                 checks: 1,
+                faults: 0,
                 last_opcode: 0x28,
                 at_ms: Some(5000),
                 bytes_in: 4096,
@@ -609,7 +611,7 @@ mod tests {
         );
         assert_eq!(
             s,
-            "{\"id\":1,\"n\":12,\"chk\":1,\"op\":40,\"at\":5000,\"rd\":4096,\"wr\":512}"
+            "{\"id\":1,\"n\":12,\"chk\":1,\"flt\":0,\"op\":40,\"at\":5000,\"rd\":4096,\"wr\":512}"
         );
     }
 
@@ -639,6 +641,7 @@ mod tests {
                 id: 0,
                 commands: 1203,
                 checks: 1,
+                faults: 0,
                 last_opcode: 0x28,
                 at_ms: Some(123_500),
                 bytes_in: 52_428_800,

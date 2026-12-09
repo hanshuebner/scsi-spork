@@ -313,6 +313,7 @@ impl OwnedMedium {
 pub struct Counters {
     pub commands: u32,
     pub checks: u32,
+    pub faults: u32,
     pub last_opcode: u8,
     pub bytes_in: u64,
     pub bytes_out: u64,
@@ -2033,6 +2034,7 @@ impl Sim {
                     id,
                     commands: c.commands,
                     checks: c.checks,
+                    faults: c.faults,
                     last_opcode: c.last_opcode,
                     at_ms: at,
                     bytes_in: c.bytes_in,
@@ -2262,6 +2264,10 @@ impl Sim {
             }
             if r % 97 == 0 {
                 c.checks += 1;
+            }
+            if r % 997 == 0 {
+                c.checks += 1;
+                c.faults += 1;
             }
         }
         t.counters.initiators |= 1 << 7;

@@ -22,6 +22,24 @@ pub enum SenseKey {
     Miscompare = 0xE,
 }
 
+impl SenseKey {
+    /// The key reports a fault of the device, the medium or the transfer,
+    /// rather than a condition of normal operation (filemark, end of
+    /// medium, incorrect length, not ready, unit attention, a refused
+    /// request, blank check).
+    pub const fn is_fault(self) -> bool {
+        matches!(
+            self,
+            SenseKey::MediumError
+                | SenseKey::HardwareError
+                | SenseKey::CopyAborted
+                | SenseKey::AbortedCommand
+                | SenseKey::VolumeOverflow
+                | SenseKey::Miscompare
+        )
+    }
+}
+
 /// Additional sense code and qualifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
@@ -235,6 +253,31 @@ fn four_byte(code: u8, unit: u8, address: Option<u32>) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_84_fault_keys_are_faults_and_tape_conditions_are_not() {
+        for k in [
+            SenseKey::MediumError,
+            SenseKey::HardwareError,
+            SenseKey::CopyAborted,
+            SenseKey::AbortedCommand,
+            SenseKey::VolumeOverflow,
+            SenseKey::Miscompare,
+        ] {
+            assert!(k.is_fault(), "{k:?}");
+        }
+        for k in [
+            SenseKey::NoSense,
+            SenseKey::RecoveredError,
+            SenseKey::NotReady,
+            SenseKey::IllegalRequest,
+            SenseKey::UnitAttention,
+            SenseKey::DataProtect,
+            SenseKey::BlankCheck,
+        ] {
+            assert!(!k.is_fault(), "{k:?}");
+        }
+    }
 
     #[test]
     fn fixed_format_layout() {

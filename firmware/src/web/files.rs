@@ -411,7 +411,7 @@ fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
         db.cmp(&da)
             .then_with(|| spork_config::discovery::name_cmp(na, nb))
     });
-    let free = super::images::known_free();
+    let free = super::images::free_for_listing();
     let size = vol.size_bytes();
     let names = &*names;
     with_settings(vol, dev, text, doc, |settings, text, open| {

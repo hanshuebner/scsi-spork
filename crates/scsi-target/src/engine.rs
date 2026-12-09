@@ -192,6 +192,10 @@ pub struct Activity {
     pub commands: u32,
     /// Commands that ended with CHECK CONDITION.
     pub checks: u32,
+    /// Those of them whose sense key reports a fault: medium or hardware
+    /// error, aborted command, copy aborted, volume overflow, miscompare
+    /// (WEB-84).
+    pub faults: u32,
     /// Operation code of the last command.
     pub last_opcode: u8,
     /// Bytes sent to the initiators in DATA IN.
@@ -563,6 +567,9 @@ impl<L: LogicalUnit> Target<L> {
             a.last_opcode = buf[0];
             if status == Status::CheckCondition {
                 a.checks = a.checks.wrapping_add(1);
+                if self.sense[slot].as_ref().is_some_and(|s| s.key.is_fault()) {
+                    a.faults = a.faults.wrapping_add(1);
+                }
                 if let Some(s) = &self.sense[slot] {
                     trace!(
                         "ID {}: CHECK CONDITION, sense key {=u8:02x} ASC {=u8:02x} ASCQ {=u8:02x}, filemark {} EOM {} ILI {}, information {=u32}",

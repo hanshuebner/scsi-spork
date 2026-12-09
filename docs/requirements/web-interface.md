@@ -512,7 +512,13 @@ Hence:
   - Activity (WEB-84).
   Each cell shows its main value; the detail (where the image came from,
   the block count, the negotiation, the command counts) is the cell's
-  tooltip. CHECK CONDITION replies stay visible beside the last command.
+  tooltip. CHECK CONDITION replies that report a fault stay visible
+  beside the last command (WEB-84).
+- WEB-81b: Each ID seen selecting as an initiator (WEB-80, "Hosts seen")
+  that the board does not answer has a row of its own in ID order:
+  "Host", "initiator, seen selecting devices on the bus". Its ID sub-tab
+  on the SD card tab says "host" instead of "not used" and notes that a
+  device at the ID would collide with the initiator.
 - WEB-81a: A tape or CD-ROM the last load found no media slot for
   (PLT-155) has its row in the table of WEB-81 too, at its ID: device,
   image path, and in place of capacity, transfer and activity "⚠ not
@@ -544,7 +550,14 @@ Hence:
   its age ("3 s ago"), the number of commands, bytes read and written, and
   CHECK CONDITION replies since power-up. Core 0 keeps these as counters
   per target, updated once per command, and publishes them with the status
-  snapshot.
+  snapshot. CHECK CONDITION replies count in two groups: faults, whose
+  sense key is MEDIUM ERROR, HARDWARE ERROR, COPY ABORTED, ABORTED COMMAND
+  (a parity error among them), VOLUME OVERFLOW or MISCOMPARE, show as a
+  warning beside the last command ("⚠ 2 CHECK CONDITIONs reporting a
+  fault"); the others are part of normal operation (a filemark, the end of
+  the medium, a block of another length than asked for on a tape, no
+  medium, unit attention, a refused request, blank check) and are counted
+  in the cell's detail ("38,135 other CHECK CONDITIONs").
 - WEB-85: When CFG-110 leaves the card off the bus, a note above the
   device table says "No images found on the SD card. The card is not presented
   on the SCSI bus because SD card passthrough is off.", lists the names
@@ -1205,6 +1218,9 @@ Hence:
   Hidden and system entries show with the switch "Show hidden files".
   Above the list it shows the card's size and free space, counted as
   WEB-161 says and updated after each upload, deletion and blank image.
+  A listing while the free space is unknown starts the count; the page
+  asks for the state each second until the count is done and then shows
+  it.
   The folder is part of the URL fragment (`#card/images/<path>`). The
   listing comes in pages of 128 entries (WEB-160), which the page loads
   until the folder is complete. Actions: upload (WEB-170), download,

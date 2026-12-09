@@ -131,7 +131,9 @@ test("web_81_rows_in_id_order_with_words", () => {
   s.targets.reverse();
   const raw = page.deviceRows(s).split("<tr>").slice(1);
   const rows = raw.map(text);
-  assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "3", "4", "5", "6"]);
+  assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "3", "4", "5", "6", "7"]);
+  // WEB-81b: the host seen selecting at ID 7 has a row of its own.
+  assert.match(rows[5], /^7 Host – initiator, seen selecting devices on the bus/);
   assert.match(rows[0], /Hard disk QUANTUM FIREBALL 1080S 1\.0/);
   // Inner runs of spaces stay as INQUIRY returns them.
   assert.match(raw[0], /QUANTUM FIREBALL {2}1080S 1\.0/);
@@ -144,7 +146,7 @@ test("web_81a_web_80_a_tape_without_system_ram_is_listed_with_the_reason", () =>
   const s = data("status.json");
   s.load = Object.assign({}, s.load, {media_slots: 2, unserved: [{id: 2, device: "tape", path: "/TP2.tap"}]});
   const rows = page.deviceRows(s).split("<tr>").slice(1).map(text);
-  assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "2", "3", "4", "5", "6"]);
+  assert.deepStrictEqual(rows.map((r) => r.split(" ")[0]), ["0", "2", "3", "4", "5", "6", "7"]);
   assert.match(rows[1], /Tape drive – \/TP2\.tap ⚠ not served: not enough system RAM for another tape or CD-ROM \(this board serves 2 at a time\)/);
   const b = text(page.boardRows(s));
   assert.match(b, /SCSI IDs0, 3, 4, 5, 6 · 2 not served: not enough system RAM/);
@@ -185,8 +187,13 @@ test("web_83_transfer", () => {
 
 test("web_84_activity", () => {
   const raw = page.deviceRows(data("status.json")).split("<tr>").slice(1), rows = raw.map(text);
-  assert.match(rows[0], /READ\(10\), 2 s ago ⚠ 1 CHECK CONDITION/);
-  assert.match(tips(raw[0]), /1,203 commands · 50 MiB read · 0 bytes written/);
+  // A CHECK CONDITION without a fault is counted, not warned about.
+  assert.match(rows[0], /READ\(10\), 2 s ago$/);
+  assert.match(tips(raw[0]), /1,203 commands · 50 MiB read · 0 bytes written · 1 other CHECK CONDITION/);
+  const t = {device: "tape"};
+  const a = {n: 40000, chk: 38137, flt: 2, op: 0x08, at: 1000, rd: 0, wr: 0};
+  assert.match(text(page.activity(a, t, 3000)), /^READ, 2 s ago ⚠ 2 CHECK CONDITIONs reporting a fault40,000/);
+  assert.match(text(page.activity(a, t, 3000)), /40,000 commands · 0 bytes read · 0 bytes written · 38,135 other CHECK CONDITIONs$/);
   assert.match(rows[1], /no commands yet/);
   assert.strictEqual(page.opName(0x01, "tape"), "REWIND");
   assert.strictEqual(page.opName(0x01, "fixed"), "REZERO UNIT");
