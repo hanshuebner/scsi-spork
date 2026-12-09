@@ -55,6 +55,7 @@ spork-led.workspace = true
 spork-log.workspace = true
 spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }
+spork-time = { workspace = true, features = ["defmt"] }
 spork-web = { workspace = true, optional = true }
 embassy-rp = { version = "0.10", features = ["defmt", "time-driver", "critical-section-impl", "unstable-pac"] }
 embassy-executor = { version = "0.10", features = ["platform-cortex-m", "executor-thread", "executor-interrupt", "defmt"] }

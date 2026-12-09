@@ -12,20 +12,35 @@ pub struct Line<const L: usize> {
     len: usize,
 }
 
-/// The prefix of a line with debug on (PLT-071): `[<ms>ms] `, and `DBG `
-/// for a debug line.
-pub fn prefix(level: Level, ms: u64) -> impl fmt::Display {
-    struct Prefix(Level, u64);
+/// The prefix of a line with debug or the time of day on (PLT-071):
+/// `[<ms>ms] `, with the local time `[<ms>ms 2026-12-09 14:35:12.345] `
+/// and `~` after it while the time is estimated, and `DBG ` for a debug
+/// line.
+pub fn prefix(
+    level: Level,
+    ms: u64,
+    local: Option<(spork_time::DateTime, bool)>,
+) -> impl fmt::Display {
+    struct Prefix(Level, u64, Option<(spork_time::DateTime, bool)>);
     impl fmt::Display for Prefix {
         fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            write!(f, "[{}ms] ", self.1)?;
+            write!(f, "[{}ms", self.1)?;
+            if let Some((t, estimated)) = self.2 {
+                write!(
+                    f,
+                    " {}{}",
+                    spork_time::Local(t),
+                    if estimated { "~" } else { "" }
+                )?;
+            }
+            f.write_str("] ")?;
             if self.0 == Level::Debug {
                 f.write_str("DBG ")?;
             }
             Ok(())
         }
     }
-    Prefix(level, ms)
+    Prefix(level, ms, local)
 }
 
 impl<const L: usize> Line<L> {
@@ -133,17 +148,28 @@ mod tests {
     #[test]
     fn plt_071_prefix_with_debug_on() {
         let mut l = Line::<64>::new();
-        write!(l, "{}", prefix(Level::Info, 1234)).unwrap();
+        write!(l, "{}", prefix(Level::Info, 1234, None)).unwrap();
         let at = l.len();
         write!(l, "ready").unwrap();
         l.finish();
         assert_eq!(l.bytes(), b"[1234ms] ready\r\n");
         assert_eq!(l.text(at), "ready");
         l.clear();
-        write!(l, "{}CDB", prefix(Level::Debug, 5)).unwrap();
+        write!(l, "{}CDB", prefix(Level::Debug, 5, None)).unwrap();
         assert_eq!(l.bytes(), b"[5ms] DBG CDB");
         l.clear();
-        write!(l, "{}x", prefix(Level::Warn, 0)).unwrap();
+        write!(l, "{}x", prefix(Level::Warn, 0, None)).unwrap();
         assert_eq!(l.bytes(), b"[0ms] x");
+    }
+
+    #[test]
+    fn plt_071_prefix_with_the_time_of_day() {
+        let t = spork_time::DateTime::from_unix_ms(1_796_826_912_345);
+        let mut l = Line::<96>::new();
+        write!(l, "{}x", prefix(Level::Debug, 9014282, Some((t, false)))).unwrap();
+        assert_eq!(l.bytes(), b"[9014282ms 2026-12-09 14:35:12.345] DBG x");
+        l.clear();
+        write!(l, "{}x", prefix(Level::Info, 7, Some((t, true)))).unwrap();
+        assert_eq!(l.bytes(), b"[7ms 2026-12-09 14:35:12.345~] x");
     }
 }

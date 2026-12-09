@@ -1514,7 +1514,8 @@ drive.
   written to the RTC (HW-63), which then holds a usable time across a
   power-off on a board without network access to an NTP server.
 - **PLT-191b** Start-up estimate, used when no other source applies: the
-  later of the firmware's build time and the newest modification time
+  later of the time of the commit the firmware was built from and the
+  newest modification time
   among the entries of the SD card's root directory. The board updates
   `log.txt`'s directory entry while it logs (PLT-073) and stamps it with
   the time while the time is valid (PLT-198), so after a restart the

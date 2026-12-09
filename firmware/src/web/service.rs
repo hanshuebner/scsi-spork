@@ -49,6 +49,9 @@ struct Noted {
     no_room: bool,
     /// That device is a tape, else a CD-ROM.
     tape: bool,
+    /// `enabled = false` took the ID off the bus; the device it would be
+    /// (SCF-15).
+    off: Option<DeviceType>,
 }
 
 /// State only the main task (core 0) uses.
@@ -79,6 +82,7 @@ static mut LOCAL: Local = Local {
             source: None,
             no_room: false,
             tape: false,
+            off: None,
         }
     }; 8],
     card: String::new(),
@@ -123,6 +127,16 @@ pub fn note_image(id: u8, slot: &Slot) {
             Source::RawFallback => None,
         };
         n.no_room = false;
+        n.off = None;
+    }
+}
+
+/// `enabled = false` took `id` off the bus; `slot` is the image it would
+/// serve (SCF-15, WEB-104f).
+pub fn note_off(id: u8, slot: &Slot) {
+    note_image(id, slot);
+    if let Some(n) = local().images.get_mut(usize::from(id)) {
+        n.off = Some(slot.device_type);
     }
 }
 
@@ -171,6 +185,7 @@ pub fn open_slots(out: &mut [Option<Slot>; 16], answers: &mut u16) {
         let Ok(path) = spork_config::discovery::Path::from_slice(&n.path) else {
             continue;
         };
+        let off = n.off.is_some();
         let (dir, _) = spork_config::discovery::split_path(&path);
         let source = match source {
             Origin::Configured { index } => Source::List(index),
@@ -179,7 +194,9 @@ pub fn open_slots(out: &mut [Option<Slot>; 16], answers: &mut u16) {
             ),
             Origin::Name => Source::Scan,
         };
-        *answers |= 1 << id;
+        if !off {
+            *answers |= 1 << id;
+        }
         out[id] = Some(Slot {
             path,
             device_type: DeviceType::Fixed,
@@ -198,6 +215,7 @@ pub fn keep_images(ids: u16) {
             n.path.clear();
             n.source = None;
             n.no_room = false;
+            n.off = None;
         }
     }
 }
@@ -500,6 +518,25 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
         json::string(s, &x.path);
         let _ = s.push_str("}");
     }
+    // IDs taken off the bus (SCF-15, WEB-104f).
+    let _ = s.push_str("],\"off\":[");
+    for (n, (id, x, t)) in l
+        .images
+        .iter()
+        .enumerate()
+        .filter_map(|(id, x)| x.off.map(|t| (id, x, t)))
+        .enumerate()
+    {
+        let _ = write!(
+            s,
+            "{}{{\"id\":{},\"device\":\"{}\",\"path\":",
+            if n > 0 { "," } else { "" },
+            id,
+            device(t).code()
+        );
+        json::string(s, &x.path);
+        let _ = s.push_str("}");
+    }
     let _ = s.push_str("]},\"targets\":[");
     // Ascending ID order (WEB-81): each ID with the index of its target.
     let order =
@@ -567,6 +604,7 @@ static NO_IMAGE: Noted = Noted {
     source: None,
     no_room: false,
     tape: false,
+    off: None,
 };
 
 /// Publishes the status snapshot and its generation. The card part is
@@ -846,6 +884,7 @@ fn present(id: u8, answers: u16) -> spork_config::card_form::Present<'static> {
         // system (BCF-47).
         passthrough: answers && !ram && n.source.is_none(),
         no_room: n.no_room,
+        off: n.off.is_some(),
         geometry: l.geometry.get(usize::from(id)).copied().flatten(),
     }
 }

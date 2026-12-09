@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+spork-time.workspace = true
 
 [features]
 # `hook::emit`: lines from library crates go to `spork_log`, a function

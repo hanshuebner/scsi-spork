@@ -58,6 +58,9 @@ pub struct DirEntry {
     pub contiguous: bool,
     /// Length of the UTF-8 name in bytes.
     pub name_len: usize,
+    /// Last modification (PLT-198); [`spork_time::UNSET_STAMP`] where the
+    /// entry has none.
+    pub modified: spork_time::FatStamp,
     /// Where the entry lies in its directory.
     pub(crate) loc: Loc,
 }
@@ -390,6 +393,12 @@ impl DirIter {
                 first_cluster: high | u32::from(le16(&e, 26)),
                 contiguous: false,
                 name_len,
+                modified: spork_time::FatStamp {
+                    date: le16(&e, 24),
+                    time: le16(&e, 22),
+                    centis: 0,
+                    utc: 0,
+                },
                 loc,
             }));
         }
@@ -476,6 +485,12 @@ impl DirIter {
                 first_cluster,
                 contiguous: flags & 0x02 != 0,
                 name_len,
+                modified: spork_time::FatStamp {
+                    date: (le32(&e, 12) >> 16) as u16,
+                    time: le32(&e, 12) as u16,
+                    centis: e[21],
+                    utc: e[23],
+                },
                 loc,
             }));
         }

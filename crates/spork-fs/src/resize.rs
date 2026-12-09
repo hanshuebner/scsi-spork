@@ -213,6 +213,59 @@ impl Volume {
 
     /// Writes the size, valid data length, first cluster and NoFatChain
     /// flag of `entry` into its directory entry.
+    /// Writes `stamp` as the entry's modification and access time
+    /// (PLT-198); the creation time stays.
+    pub async fn set_modified<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        entry: &mut DirEntry,
+        stamp: spork_time::FatStamp,
+    ) -> Result<(), Error<D::Error>> {
+        if self.fs_type() == FsType::ExFat {
+            let word = (u32::from(stamp.date) << 16 | u32::from(stamp.time)).to_le_bytes();
+            self.update_set(dev, entry.loc, |set| {
+                let f = &mut set[0];
+                f[12..16].copy_from_slice(&word);
+                f[16..20].copy_from_slice(&word);
+                f[21] = stamp.centis;
+                f[23] = stamp.utc;
+                f[24] = stamp.utc;
+            })
+            .await?;
+        } else {
+            let count = usize::from(entry.loc.count);
+            if count == 0 {
+                return Err(Error::Corrupt);
+            }
+            let mut short = [[0u8; ENTRY]; 1];
+            let loc = crate::dir::Loc {
+                index: entry.loc.index + (count as u32 - 1),
+                count: 1,
+                ..entry.loc
+            };
+            self.read_slots(dev, loc, &mut short).await?;
+            let s = &mut short[0];
+            s[18..20].copy_from_slice(&stamp.date.to_le_bytes());
+            s[22..24].copy_from_slice(&stamp.time.to_le_bytes());
+            s[24..26].copy_from_slice(&stamp.date.to_le_bytes());
+            self.write_slots(dev, loc, &short).await?;
+        }
+        entry.modified = spork_time::FatStamp {
+            centis: if self.fs_type() == FsType::ExFat {
+                stamp.centis
+            } else {
+                0
+            },
+            utc: if self.fs_type() == FsType::ExFat {
+                stamp.utc
+            } else {
+                0
+            },
+            ..stamp
+        };
+        Ok(())
+    }
+
     pub(crate) async fn write_size<D: BlockDevice>(
         &self,
         dev: &mut D,

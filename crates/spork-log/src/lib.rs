@@ -37,6 +37,20 @@ pub enum Level {
 
 /// `Debug = Yes` (PLT-074).
 static DEBUG: AtomicBool = AtomicBool::new(false);
+/// `[log] time-of-day` (PLT-071).
+static TIME_OF_DAY: AtomicBool = AtomicBool::new(false);
+
+/// Sets `[log] time-of-day`: every line gets the prefix of [`prefix`]
+/// with the local time (PLT-071).
+pub fn set_time_of_day(on: bool) {
+    TIME_OF_DAY.store(on, Ordering::Relaxed);
+}
+
+/// `[log] time-of-day` is on.
+#[inline(always)]
+pub fn time_of_day() -> bool {
+    TIME_OF_DAY.load(Ordering::Relaxed)
+}
 /// `DebugLogMask`: the target IDs whose debug lines are logged.
 static MASK: AtomicU16 = AtomicU16::new(0xFFFF);
 /// Debug lines are logged now: debug is on and no target is selected, or

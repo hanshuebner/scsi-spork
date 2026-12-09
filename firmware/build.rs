@@ -60,6 +60,12 @@ fn main() {
     // (TGT-97).
     let yymmdd = format!("{}{}", &date[4..6], &date[0..4]);
     println!("cargo:rustc-env=SPORK_BUILD_YYMMDD={yymmdd}");
+    // The commit's time in seconds since 1970: the floor of the start-up
+    // time estimate (PLT-191b).
+    let commit_time = git(&["log", "-1", "--format=%ct"])
+        .filter(|t| t.parse::<u64>().is_ok())
+        .unwrap_or_else(|| "0".into());
+    println!("cargo:rustc-env=SPORK_COMMIT_TIME={commit_time}");
     println!("cargo:rerun-if-changed=../.git/HEAD");
     println!("cargo:rerun-if-changed=../.git/index");
     println!("cargo:rerun-if-changed=../.git/refs");

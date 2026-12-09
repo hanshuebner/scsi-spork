@@ -461,6 +461,8 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         ("GET", "/api/ping") => {
             Reply::ok(format!("{{\"boot\":\"{:08x}\"}}", shared.lock().boot_id))
         }
+        // PLT-191a: the simulated board keeps no clock; it takes the time.
+        ("POST", "/api/time") => Reply::ok("{\"taken\":true}".to_string()),
         ("GET", "/api/config/schema") => {
             let mut s = String::new();
             let _ = spork_config::schema::write_json(&mut s);

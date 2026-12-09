@@ -236,6 +236,7 @@ impl Volume {
                 first_cluster,
                 contiguous: no_fat_chain,
                 name_len: name.len(),
+                modified: spork_time::UNSET_STAMP,
                 loc,
             },
             fragments: data.map_or(0, |a| a.fragments),
@@ -823,6 +824,18 @@ impl Volume {
         loc: Loc,
         patch: impl FnOnce(&mut [u8; ENTRY]),
     ) -> Result<(), Error<D::Error>> {
+        self.update_set(dev, loc, |set| patch(&mut set[1])).await
+    }
+
+    /// Rewrites the exFAT entry set at `loc` after `patch` changed it
+    /// (`set[0]` the file entry, `set[1]` the stream extension), with its
+    /// checksum.
+    pub(crate) async fn update_set<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        loc: Loc,
+        patch: impl FnOnce(&mut [[u8; ENTRY]]),
+    ) -> Result<(), Error<D::Error>> {
         let mut set = [[0u8; ENTRY]; MAX_SLOTS];
         let count = usize::from(loc.count);
         if !(3..=19).contains(&count) {
@@ -833,7 +846,7 @@ impl Volume {
         if set[0][0] != 0x85 || usize::from(set[0][1]) + 1 != count || set[1][0] != 0xC0 {
             return Err(Error::Corrupt);
         }
-        patch(&mut set[1]);
+        patch(set);
         let sum = exfat_set_checksum(set);
         set[0][2..4].copy_from_slice(&sum.to_le_bytes());
         self.write_slots(dev, loc, set).await

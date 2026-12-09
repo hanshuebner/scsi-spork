@@ -1,0 +1,14 @@
+[package]
+name = "spork-time"
+description = "Time of day for scsi-spork: the clock's sources and their preference, calendar arithmetic, POSIX time zones, and FAT and exFAT timestamps"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+defmt = { workspace = true, optional = true }
+
+[features]
+defmt = ["dep:defmt"]

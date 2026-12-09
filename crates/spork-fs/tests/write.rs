@@ -1200,3 +1200,36 @@ fn web_171_failed_make_dir_leaves_no_file() {
         assert!(n > 2, "{name}: only {n} writes");
     }
 }
+
+#[test]
+fn plt_198_modification_time_is_written_and_read_back() {
+    let tz = spork_time::Tz::parse(b"CET-1CEST,M3.5.0,M10.5.0/3").unwrap();
+    // 2026-12-09 14:35:13.34 local.
+    let stamp = spork_time::FatStamp::of(&tz, 1_796_823_313_345).unwrap();
+    for name in FIXTURES {
+        if name == "fat12-raw" {
+            continue;
+        }
+        let mut card = Card::fixture(name);
+        let mut c = create(&mut card, "/", "log.txt", 1000).unwrap();
+        let vol = mount(&mut card);
+        block_on(vol.set_modified(&mut card, &mut c.entry, stamp)).unwrap();
+        // A fresh lookup also checks the exFAT entry set checksum.
+        let e = lookup(&mut card, "/log.txt").unwrap().unwrap();
+        assert_eq!(e.modified, c.entry.modified, "{name}");
+        assert_eq!(
+            (e.modified.date, e.modified.time),
+            (stamp.date, stamp.time),
+            "{name}"
+        );
+        let back = e.modified.utc_ms(&tz).unwrap();
+        if name.starts_with("exfat") {
+            assert_eq!(back, 1_796_823_313_340, "{name}");
+        } else {
+            // FAT keeps even seconds of local time.
+            assert_eq!(back, 1_796_823_312_000, "{name}");
+        }
+        assert_eq!(e.size, 1000, "{name}");
+        check(&mut card);
+    }
+}

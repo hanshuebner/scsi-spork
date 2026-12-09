@@ -47,6 +47,7 @@ impl FileRef {
             first_cluster: self.first_cluster,
             contiguous: self.contiguous,
             name_len: 0,
+            modified: spork_time::UNSET_STAMP,
             loc: Loc {
                 chain: Chain::Fixed { lba: 0, sectors: 0 },
                 index: 0,

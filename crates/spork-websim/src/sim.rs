@@ -342,6 +342,8 @@ pub struct Target {
 pub struct Noted {
     pub path: Vec<u8>,
     pub source: Option<Origin>,
+    /// `enabled = false` took the ID off the bus (SCF-15).
+    pub off: Option<DeviceType>,
 }
 
 /// The card's free space (WEB-161).
@@ -1680,6 +1682,20 @@ impl Sim {
             let Some(slot) = slot else { continue };
             let id = id as u8;
             let device = &settings.devices[usize::from(id)];
+            if !device.enabled {
+                lines.push(format!("SCSI ID {id}: off the bus (enabled = false)"));
+                noted[usize::from(id)] = Noted {
+                    path: slot.path.to_vec(),
+                    source: match slot.source {
+                        Source::List(index) => Some(Origin::Configured { index }),
+                        Source::Directory(_) => Some(Origin::Directory),
+                        Source::Scan => Some(Origin::Name),
+                        Source::RawFallback => None,
+                    },
+                    off: Some(slot.device_type),
+                };
+                continue;
+            }
             let name = slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
             let ident = identity(device, slot.device_type, device.profile(), PLATFORM, name);
             let path = String::from_utf8_lossy(&slot.path).into_owned();
@@ -1714,6 +1730,7 @@ impl Sim {
             noted[usize::from(id)] = Noted {
                 path: slot.path.to_vec(),
                 source: origin,
+                off: None,
             };
             lines.push(format!(
                 "SCSI ID {id}: {path}, {:?}, {}-byte blocks",
@@ -1989,13 +2006,30 @@ impl Sim {
         let _ = write!(
             s,
             ",\"bus\":{{\"ids\":{},\"hosts\":{},\"resets\":{}}},\
-             \"load\":{{\"messages\":{},\"no_images\":{}}},\"targets\":[",
+             \"load\":{{\"messages\":{},\"no_images\":{},\"off\":[",
             BOARD.ids,
             self.hosts,
             self.bus_resets.saturating_sub(1),
             self.load_messages,
             self.no_images
         );
+        // IDs taken off the bus (SCF-15, WEB-104f).
+        let off = self
+            .noted
+            .iter()
+            .enumerate()
+            .filter_map(|(id, n)| n.off.map(|t| (id, n, t)));
+        for (i, (id, n, t)) in off.enumerate() {
+            let _ = write!(
+                s,
+                "{}{{\"id\":{id},\"device\":\"{}\",\"path\":",
+                if i > 0 { "," } else { "" },
+                device_of(t).code()
+            );
+            spork_web::json::string(&mut s, &n.path);
+            let _ = s.write_str("}");
+        }
+        let _ = s.write_str("]},\"targets\":[");
         for (n, t) in self.targets.iter().enumerate() {
             if n > 0 {
                 let _ = s.write_str(",");
@@ -2531,6 +2565,7 @@ pub fn present(sim: &Sim, id: u8) -> spork_config::card_form::Present<'static> {
         // system (BCF-47).
         passthrough: answers && !ram && n.source.is_none(),
         no_room: false,
+        off: n.off.is_some(),
         geometry: sim.targets.iter().find(|t| t.id == id).and_then(geometry),
     }
 }

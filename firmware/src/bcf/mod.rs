@@ -312,6 +312,7 @@ pub fn saves() -> u32 {
 /// With `replace` the saved text is written anew from the configuration.
 pub fn changed(replace: bool) {
     crate::region::board_changed(board(), crate::HW);
+    crate::clock::configure(board());
     advance();
     let p = pending();
     let replace = replace || p.is_some_and(|p| p.replace);
@@ -521,6 +522,7 @@ fn load_text(text: &mut [u8]) -> u32 {
         log_warn!("Board configuration: {}", d)
     });
     *board_mut() = c;
+    crate::clock::configure(board());
     messages
 }
 

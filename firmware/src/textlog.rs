@@ -81,8 +81,12 @@ pub fn log(level: Level, args: Arguments<'_>, rtt: bool) {
     let (line, buf) = unsafe { (&mut *line, &mut *buf) };
     line.clear();
     let now = Instant::now().as_millis();
-    if spork_log::debug_on() {
-        let _ = write!(line, "{}", spork_log::prefix(level, now));
+    // PLT-071: the milliseconds with debug on, and with the time of day
+    // on also the local time while it is valid.
+    let tod = spork_log::time_of_day();
+    if spork_log::debug_on() || tod {
+        let local = if tod { crate::clock::local_now() } else { None };
+        let _ = write!(line, "{}", spork_log::prefix(level, now, local));
     }
     let at = line.len();
     let _ = line.write_fmt(args);
@@ -395,6 +399,7 @@ async fn write_step(
     match step {
         Step::Grow { size } => {
             o.vol.set_size(&mut o.dev, &mut o.entry, size).await?;
+            stamp(o).await?;
             o.map = map_clusters(&o.vol, &mut o.dev, &o.entry).await?;
         }
         Step::Write { at, len } => {
@@ -409,9 +414,25 @@ async fn write_step(
             o.size = at + len;
             state().flushed = start + len;
         }
-        Step::Record => o.vol.set_size(&mut o.dev, &mut o.entry, o.size).await?,
+        Step::Record => {
+            o.vol.set_size(&mut o.dev, &mut o.entry, o.size).await?;
+            stamp(o).await?;
+        }
     }
     Ok(())
+}
+
+/// PLT-198: the size record gives `log.txt` the current modification
+/// time while the time is valid, at most once a minute; the start-up
+/// estimate reads it back (PLT-191b).
+async fn stamp(o: &mut Open) -> Result<(), Error<<SdHandle as BlockDevice>::Error>> {
+    let Some(s) = crate::clock::stamp() else {
+        return Ok(());
+    };
+    if (s.date, s.time >> 5) == (o.entry.modified.date, o.entry.modified.time >> 5) {
+        return Ok(());
+    }
+    o.vol.set_modified(&mut o.dev, &mut o.entry, s).await
 }
 
 /// The device sector of file sector `sector`.

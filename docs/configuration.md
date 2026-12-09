@@ -20,7 +20,7 @@ lists the `spork.toml` names, value types and the mapping (SCF-30).
 | `[initiator]` | Initiator mode |
 | `[timing]` | Custom speed grade: the `[settings]` keys of `bluescsi_timings.ini`, its other sections as `[timing.pll]`, `[timing.scsi]`, `[timing.scsi-20]`, `[timing.scsi-10]`, `[timing.scsi-5]`, `[timing.sdio]`, `[timing.audio]`; names in kebab case |
 
-`[web]`, `[ramdisk]`, `[passthrough]` and `[board]` are board
+`[web]`, `[ramdisk]`, `[passthrough]`, `[board]`, `[time]` and `[log]` are board
 configuration: they are stored in the board's flash, not on the card
 (`requirements/board-configuration.md`), and are edited in the web
 interface, with the console's `:set` command or through
@@ -89,9 +89,16 @@ images = ["discs/a.iso", { path = "discs/b.bin", block-size = 2352 }]
 An `images` entry is a path or an inline table with its own
 `block-size` (SCF-61); the images of an `image-dir` take the device's.
 
+`enabled = false` in `[device.<id>]` takes the ID off the bus (SCF-15):
+it does not answer, its image stays on the card unused and no image
+found by its file name takes the ID. A tape or CD-ROM taken off the bus
+frees its media slot. The other keys of the table stay and apply again
+with `enabled = true` or the key removed. The web interface's ID
+sub-tab writes it with the switch "On the bus".
+
 LUN tables `[device.<id>.lun.<n>]` (n 1 to 7) take every key they do not
 set from `[device.<id>]`, their image source excepted; `max-sync-speed`
-belongs to the ID and is ignored there. The target serves LUN 0 only:
+and `enabled` belong to the ID and are ignored there. The target serves LUN 0 only:
 each load logs `SCSI ID <id> LUN <n> configured, not served: only LUN 0
 is supported` once per LUN (a notice, no problem).
 
@@ -188,6 +195,9 @@ keys; `[system]` holds the board defaults listed above.
 | `[wifi]` | `ssid`, `password`, `security`, `mac-address` | as on the card | none |
 | `[board]` | `reset-sensing` | `"shared"`, `"gpio17"`, `"off"` | `"shared"` |
 | `[board]` | `export-on-change` | boolean | `true` |
+| `[time]` | `timezone` | POSIX TZ string, like `"CET-1CEST,M3.5.0,M10.5.0/3"` | `"UTC0"` |
+| `[time]` | `from-browser` | boolean | `true` |
+| `[log]` | `time-of-day` | boolean | `false` |
 
 ## Value types
 

@@ -10,6 +10,7 @@ mod boot;
 mod buttons;
 mod cardfile;
 mod cdroms;
+mod clock;
 mod convert;
 #[allow(dead_code, reason = "pin table used as drivers land")]
 #[cfg(feature = "diag-bootsel")]

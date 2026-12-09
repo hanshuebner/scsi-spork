@@ -232,6 +232,17 @@ test("web_86_hardware_firmware_network_diagnostics", () => {
   assert.doesNotMatch(d, /RP2350|saves|HTTP/);
 });
 
+test("plt_199_time_of_day_on_the_status_page", () => {
+  assert.strictEqual(text(page.timeText(null)), "not set");
+  const t = {ms: 1796823312345, source: "browser", local: "2026-12-09 14:35:12.345", offset: 3600};
+  assert.strictEqual(text(page.timeText(t)), "2026-12-09 14:35:12 UTC+1from the browser");
+  assert.strictEqual(text(page.timeText({...t, source: "estimated from the SD card", offset: 19800})),
+    "2026-12-09 14:35:12 UTC+5:30estimated from the SD card");
+  assert.match(text(page.timeText({...t, offset: -18000})), /UTC−5/);
+  const s = data("status.json");
+  assert.match(text(page.fwRows(s)), /Timenot set/);
+});
+
 test("web_108b_sca_connector", () => {
   const s = JSON.parse(JSON.stringify(data("status.json")));
   const schema = data("schema.json"), b = data("board.json");
@@ -1138,6 +1149,25 @@ test("web_104_web_104d_web_107_device_first_image_menu_derived_values", () => {
   assert.match(h0, /data-f="device\.2\.sectors-per-track" value="" placeholder="32"/);
   assert.match(h0, /Value from the image/);
   assert.match(h0, /data-f="device\.2\.heads-per-cylinder" value="" placeholder="by capacity"/);
+});
+
+test("scf_15_web_104f_an_id_off_the_bus", () => {
+  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
+  // The ID sub-tab: the switch in the status line, on for a device on the bus.
+  const d = c.model.devices.find((x) => x.id === 1);
+  assert.match(page.devicePanel(schema, c, d, 8, false, null), /data-f="device\.1\.enabled" checked> On the bus/);
+  // Off: the device it would be, the switch off, the ID tab dimmed.
+  const off = Object.assign({}, d, {state: "off", image: "cd/a.iso"});
+  const h = page.devicePanel(schema, c, off, 8, false, null);
+  assert.match(text(h), /ID 1 · off the bus · CD-ROM drive, .*a\.iso On the bus/);
+  assert.match(h, /data-f="device\.1\.enabled"> On the bus/);
+  assert.doesNotMatch(page.devicePanel(schema, c, Object.assign({}, d, {state: "unused"}), 8, false, null), /On the bus/);
+  // The status table lists it in ID order; the SCSI IDs name it.
+  const s = JSON.parse(JSON.stringify(data("status.json")));
+  s.load = Object.assign({}, s.load, {off: [{id: 2, device: "tape", path: "/TP2.tap"}]});
+  const rows = text(page.deviceRows(s));
+  assert.match(rows, / 2 Tape drive off the bus · \/TP2\.tap 3 CD-ROM/);
+  assert.match(text(page.boardRows(s)), /2 off the bus/);
 });
 
 let failed = 0;

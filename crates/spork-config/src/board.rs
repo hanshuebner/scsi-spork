@@ -46,6 +46,8 @@ pub enum Kind {
     Mac,
     /// One of the names, compared with [`same_name`].
     Name(&'static [&'static str]),
+    /// A POSIX TZ string (PLT-197).
+    Tz,
 }
 
 /// One key of the board configuration (BCF-21, BCF-22).
@@ -113,10 +115,13 @@ keys! {
     DisableI2c: "system" "disable-i2c" Kind::Bool, false;
     EnableFrontPanel: "system" "enable-front-panel" Kind::Bool, false;
     EnableUsbMassStorage: "system" "enable-usb-mass-storage" Kind::Bool, false;
+    TimeZone: "time" "timezone" Kind::Tz, false;
+    TimeFromBrowser: "time" "from-browser" Kind::Bool, false;
+    LogTimeOfDay: "log" "time-of-day" Kind::Bool, false;
 }
 
 impl Key {
-    pub const COUNT: usize = 29;
+    pub const COUNT: usize = 32;
 
     pub fn def(self) -> &'static KeyDef {
         &KEYS[self as usize]
@@ -143,13 +148,23 @@ impl Key {
             Key::WifiSsid => 2,
             Key::WifiPassword => 3,
             Key::SpeedGrade => 4,
+            Key::TimeZone => 5,
             _ => return None,
         })
     }
 }
 
 /// The tables of BCF-11.
-pub static TABLES: [&str; 6] = ["ramdisk", "passthrough", "web", "wifi", "board", "system"];
+pub static TABLES: [&str; 8] = [
+    "ramdisk",
+    "passthrough",
+    "web",
+    "wifi",
+    "board",
+    "system",
+    "time",
+    "log",
+];
 
 /// A key's value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -179,7 +194,7 @@ enum Small {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardConfig {
     vals: [Option<Small>; Key::COUNT],
-    strs: [Vec<u8, 64>; 5],
+    strs: [Vec<u8, 64>; 6],
 }
 
 impl Default for BoardConfig {
@@ -193,7 +208,7 @@ impl BoardConfig {
     pub const fn new() -> Self {
         BoardConfig {
             vals: [None; Key::COUNT],
-            strs: [const { Vec::new() }; 5],
+            strs: [const { Vec::new() }; 6],
         }
     }
 }
@@ -209,7 +224,11 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         RamdiskBlockSize => Val::Int(512),
         PassthroughEnabled | PassthroughReadOnly => Val::Bool(false),
         PassthroughId => Val::Int(1),
-        WebEnabled | WebUsb | ExportOnChange | EnableUsbMassStorage => Val::Bool(true),
+        WebEnabled | WebUsb | ExportOnChange | EnableUsbMassStorage | TimeFromBrowser => {
+            Val::Bool(true)
+        }
+        TimeZone => Val::Str(b"UTC0"),
+        LogTimeOfDay => Val::Bool(false),
         WebHostname => Val::Str(b"spork"),
         WebUsbAddress => Val::Ip([10, 83, 0, 1]),
         WebPassword | WifiSsid | WifiPassword => Val::Str(b""),
@@ -252,6 +271,9 @@ pub fn check<'a>(k: Key, v: Value<'a>, hw: Hw) -> Result<Val<'a>, Bad<'a>> {
         }
         (Kind::Ipv4, Value::Str(s)) => parse_ipv4(s).map(Val::Ip).ok_or(Bad::Value),
         (Kind::Mac, Value::Str(s)) => parse_mac(s).map(Val::Mac).ok_or(Bad::Value),
+        (Kind::Tz, Value::Str(s)) if s.len() <= 64 && spork_time::Tz::parse(s).is_some() => {
+            Ok(Val::Str(s))
+        }
         (Kind::Name(names), Value::Str(s)) => {
             match names.iter().position(|n| same_name(n.as_bytes(), s)) {
                 Some(i) => Ok(Val::Name(i as u8)),
@@ -415,6 +437,7 @@ impl BoardConfig {
                 let slot = k.str_slot().ok_or(TooLong)?;
                 let max = match k.def().kind {
                     Kind::Str { max, .. } => max,
+                    Kind::Tz => 64,
                     _ => 0,
                 };
                 if s.len() > max {
@@ -512,6 +535,24 @@ impl BoardConfig {
     /// `[board] export-on-change` (BCF-61).
     pub fn export_on_change(&self, hw: Hw) -> bool {
         self.bool(Key::ExportOnChange, hw)
+    }
+
+    /// `[time] timezone` (PLT-197); UTC when unset.
+    pub fn time_zone(&self) -> spork_time::Tz {
+        match self.get(Key::TimeZone) {
+            Some(Val::Str(s)) => spork_time::Tz::parse(s).unwrap_or(spork_time::Tz::UTC),
+            _ => spork_time::Tz::UTC,
+        }
+    }
+
+    /// `[time] from-browser` (PLT-191a).
+    pub fn time_from_browser(&self, hw: Hw) -> bool {
+        self.bool(Key::TimeFromBrowser, hw)
+    }
+
+    /// `[log] time-of-day` (PLT-071).
+    pub fn log_time_of_day(&self, hw: Hw) -> bool {
+        self.bool(Key::LogTimeOfDay, hw)
     }
 
     /// `[board] reset-sensing`: an index into [`RESET_SENSING`].
@@ -1252,7 +1293,7 @@ pub fn check_text<'s>(
     let value = value.trim_ascii();
     let bare = matches!(
         k.def().kind,
-        Kind::Str { .. } | Kind::Ipv4 | Kind::Mac | Kind::Name(_)
+        Kind::Str { .. } | Kind::Ipv4 | Kind::Mac | Kind::Name(_) | Kind::Tz
     ) && !value.is_empty()
         && !value.starts_with(b"\"")
         && !value.starts_with(b"'");
@@ -1326,6 +1367,9 @@ impl fmt::Display for Expected {
             Kind::Str { max, .. } => write!(f, "a string in double quotes of at most {max} bytes"),
             Kind::Ipv4 => f.write_str("an IPv4 address in double quotes, like \"10.83.0.1\""),
             Kind::Mac => f.write_str("a MAC address in double quotes, like \"02:00:00:00:00:01\""),
+            Kind::Tz => f.write_str(
+                "a POSIX time zone in double quotes, like \"CET-1CEST,M3.5.0,M10.5.0/3\"",
+            ),
             Kind::Name(names) => {
                 f.write_str("one of ")?;
                 for (i, n) in names.iter().enumerate() {
@@ -1422,7 +1466,9 @@ mod tests {
              [board]\nreset-sensing = \"gpio17\"\nexport-on-change = false\n\
              [system]\ninvert-status-led = true\ndisable-status-led = true\nsca-model-led-enable = true\n\
              debug = true\nspeed-grade = \"Turbo\"\ndisable-i2c = true\nenable-front-panel = true\n\
-             enable-usb-mass-storage = false\n",
+             enable-usb-mass-storage = false\n\
+             [time]\ntimezone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\nfrom-browser = false\n\
+             [log]\ntime-of-day = true\n",
         );
         assert_eq!(d, std::vec::Vec::<String>::new());
         assert_eq!(c.count(), Key::COUNT);

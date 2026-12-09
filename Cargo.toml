@@ -15,6 +15,7 @@ members = [
     "crates/spork-pio",
     "crates/spork-sd",
     "crates/spork-tape",
+    "crates/spork-time",
     "crates/spork-web",
     "crates/spork-websim",
     "firmware",
@@ -35,12 +36,13 @@ default-members = [
     "crates/spork-pio",
     "crates/spork-sd",
     "crates/spork-tape",
+    "crates/spork-time",
     "crates/spork-web",
     "crates/spork-websim",
 ]
 
 [workspace.package]
-version = "0.1.3"
+version = "0.1.4"
 edition = "2024"
 license = "MIT"
 repository = "https://code.netzhansa.com/hanshuebner/scsi-spork"
@@ -59,6 +61,7 @@ spork-log = { path = "crates/spork-log" }
 spork-pio = { path = "crates/spork-pio" }
 spork-sd = { path = "crates/spork-sd" }
 spork-tape = { path = "crates/spork-tape" }
+spork-time = { path = "crates/spork-time" }
 spork-web = { path = "crates/spork-web" }
 defmt = "1.0"
 heapless = "0.9"

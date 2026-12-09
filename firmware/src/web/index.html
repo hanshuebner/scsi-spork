@@ -501,6 +501,8 @@ function noRoom(n) {
   return "not served: not enough system RAM for another tape or CD-ROM" + (n ? ` (this board serves ${n} at a time)` : "");
 }
 const unserved = (s) => (s && s.load && s.load.unserved) || [];
+// IDs `enabled = false` takes off the bus (SCF-15, WEB-104f).
+const offBus = (s) => (s && s.load && s.load.off) || [];
 function deviceRows(s) {
   const acts = Object.fromEntries((s.activity || []).map((a) => [a.id, a]));
   const src = s.config ? s.config.source : "defaults";
@@ -520,6 +522,12 @@ function deviceRows(s) {
     <td data-l="Reports as" class="dim">–</td>
     <td data-l="Medium">${filePath(u.path)}</td>
     <td data-l="Status" colspan="3"><span class="warn">⚠ ${esc(noRoom(s.load.media_slots))}</span></td></tr>`]);
+  }
+  for (const u of offBus(s)) {
+    rows.push([u.id, `<tr>
+    <td data-l="ID" class="dim"><b>${u.id}</b></td>
+    <td data-l="Device" class="dim">${esc(DEVICE[u.device] || u.device)}</td>
+    <td data-l="Status" colspan="5" class="dim">off the bus${u.path ? " · " + filePath(u.path) : ""}</td></tr>`]);
   }
   // Hosts seen selecting at IDs the board does not answer (WEB-81b).
   const taken = new Set(rows.map((r) => r[0]));
@@ -541,7 +549,8 @@ function boardRows(s) {
   rows.push(["Role", "target, emulates SCSI devices"]);
   const off = unserved(s).map((u) => u.id);
   rows.push(["SCSI IDs", (answered.length ? answered.join(", ") : "none") +
-    (off.length ? ` <span class="warn">· ${off.join(", ")} not served: not enough system RAM</span>` : "")]);
+    (off.length ? ` <span class="warn">· ${off.join(", ")} not served: not enough system RAM</span>` : "") +
+    (offBus(s).length ? ` <span class="dim">· ${offBus(s).map((u) => u.id).join(", ")} off the bus</span>` : "")]);
   const h = ids(s.bus ? s.bus.hosts : 0);
   rows.push(["Hosts seen", h.length ? h.map((i) => "ID " + i).join(", ") : "none"]);
   rows.push(["Bus resets", num(s.bus ? s.bus.resets : 0)]);
@@ -635,10 +644,18 @@ function fwName(f) {
   const v = (f && f.version) || "?", m = /^dev-([0-9a-f]+)(-dirty)?$/.exec(v);
   return m ? `development build ${m[1]}${m[2] ? " with uncommitted changes" : ""}` : "firmware " + v;
 }
+// PLT-199: the board's time of day with its offset and source.
+function timeText(t) {
+  if (!t) return '<span class="dim">not set</span>';
+  const off = t.offset || 0, a = Math.abs(off);
+  const utc = `UTC${off < 0 ? "−" : "+"}${Math.floor(a / 3600)}${a % 3600 ? ":" + String(a % 3600 / 60).padStart(2, "0") : ""}`;
+  return `${esc(t.local.slice(0, 19))} ${utc}<span class="sub2">${esc(t.source === "NTP" ? "from NTP" : t.source === "browser" ? "from the browser" : t.source)}</span>`;
+}
 function fwRows(s) {
   const rows = [
     ["Version", esc(fwName(s.firmware))],
     ["Uptime", dur(s.uptime_ms)],
+    ["Time", timeText(s.time)],
   ];
   if (s.board) rows.push(["Board configuration", `${plural(s.board.saves, "save")}${s.board.pending ? ", a change waits to be saved" : ""}`]);
   return dl(rows);
@@ -959,7 +976,7 @@ function systemGroups(fs, one, led, quirks, sca) {
 // The board's sub-tabs (WEB-103, WEB-150 to WEB-154).
 const BOARD_SUBS = [["passthrough", "Passthrough"], ["web", "Web interface"], ["wifi", "WiFi"],
   ["settings", "Board settings"], ["backup", "Import, export, reset"]];
-const boardSubOf = (t) => t === "board" || t === "system" || t === "ramdisk" ? "settings" : t;
+const boardSubOf = (t) => t === "board" || t === "system" || t === "ramdisk" || t === "time" || t === "log" ? "settings" : t;
 const boardFields = (schema) => schema.fields.filter((f) => f.s === "b" || f.s === "bd")
   .map((f) => f.s === "bd" ? Object.assign({}, f, {t: "system"}) : f);
 // Messages per key and those without a field (WEB-127).
@@ -1041,6 +1058,7 @@ function renderBoardForm(schema, b, status, sub) {
   if (want("settings")) {
     const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
     html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
+      group("Time and log", of("time").concat(of("log")).map(one()).join("")) +
       '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
@@ -1263,8 +1281,17 @@ const hhmmss = (d) => d.toTimeString().slice(0, 8);
 // Connection state (WEB-62): a heartbeat every second; two misses in a
 // row show "reconnecting…". While the device is unreachable, requests
 // alternate between the page's host name and the device's address.
+// PLT-191a: the computer's clock goes to the board after a ping answer,
+// once per board start and then every hour.
+let timeSent = 0, timeBoot = null;
+function sendTime(boot) {
+  if (boot === timeBoot && Date.now() - timeSent < 3600000) return;
+  timeSent = Date.now(); timeBoot = boot;
+  api(`/api/time?ms=${Date.now()}`, {method: "POST"}).catch(() => { timeBoot = null; });
+}
 function online(boot) {
   if (bootSeen && boot && boot !== bootSeen) restarted();
+  if (boot) sendTime(boot);
   if (boot) bootSeen = boot;
   lastOk = new Date(); misses = 0;
   if (!connected) { connected = true; document.body.classList.remove("offline"); if (bootSeen) reconnected(); }
@@ -2045,10 +2072,16 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
   const host = status && status.bus && (status.bus.hosts & (1 << d.id));
+  // WEB-104f: the "On the bus" switch of an ID with a device on the card.
+  const onKey = `device.${d.id}.enabled`, onM = scopeModel(c.model, `device.${d.id}`, d.eff, d.preset).enabled;
+  const on = onM && onM.v != null ? plain(onM.v) !== "false" : d.state !== "off";
+  const sw = ["unused", "ram", "passthrough"].includes(d.state) || c.nocard ? ""
+    : ` <label class="chk onbus"><input type="checkbox" data-f="${onKey}"${on ? " checked" : ""}${c.readonly ? " disabled" : ""}> On the bus</label>`;
   const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? (host ? "host" : "not used") + '<span class="sub2">' +
     (host ? "An initiator selects devices from this ID; a device here would collide with it. " : "") + 'Set an image or a device type to put a device at this ID.</span>'
+    : d.state === "off" ? `<span class="dim">off the bus</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
     : d.state === "noroom" ? `<span class="warn">${esc(noRoom(status && status.load && status.load.media_slots))}</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
-    : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
+    : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${sw}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
   const ram = d.state === "ram" && c.board ? ramdiskSection(schema, c.board, status) : "";
   if (c.nocard) {
     return `<div class="dev" data-id="${d.id}"><p class="devline">${head.replace(/<span class="sub2">.*?<\/span>/, "")}</p>` +
@@ -2146,7 +2179,7 @@ function cardSubtabs(schema, c, sel) {
   const rid = c.board ? ramdiskId(c.board) : null;
   if (rid != null && (c.board.messages || []).some((m) => m.t === "ramdisk")) marked.add(String(rid));
   return subtabsHtml("card", ["ID", ...(c.model.devices || []).map((d) => [String(d.id), String(d.id),
-    "id" + (d.state === "unused" || d.state === "noroom" ? " dim" : "") + (marked.has(String(d.id)) ? " mark" : "")]), "",
+    "id" + (d.state === "unused" || d.state === "noroom" || d.state === "off" ? " dim" : "") + (marked.has(String(d.id)) ? " mark" : "")]), "",
   ...cardSubList(schema, c).map(([s, l]) => [s, l, marked.has(s) ? "mark" : ""])], sel);
 }
 // The SD card form; `sub` picks one sub-tab, without it every one.
@@ -3587,7 +3620,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {imageMenu, usedPaths, fwName, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

@@ -448,3 +448,39 @@ fn web_104e_a_cd_rom_without_a_media_slot_shows_its_type_and_no_room() {
     );
     assert!(m.contains("\"/CD40_512.iso\""), "{m}");
 }
+
+#[test]
+fn scf_15_enabled_false_takes_the_id_off_the_bus() {
+    let (s, d) = parse(
+        "[device.4]\ntype = \"tape\"\nenabled = false\n\
+         [device.4.lun.1]\nenabled = false\n",
+    );
+    assert!(!s.devices[4].enabled);
+    assert!(s.devices[3].enabled);
+    // `enabled` acts on the whole target: a LUN table does not take it.
+    assert!(
+        texts(&d)
+            .iter()
+            .any(|t| t.contains("enabled acts on the whole target")),
+        "{:?}",
+        texts(&d)
+    );
+
+    // The model's state is "off", with the image found by its name.
+    let off = |id| match id {
+        4 => Present {
+            path: b"TP4.tap",
+            by_name: true,
+            off: true,
+            ..Present::default()
+        },
+        _ => Present::default(),
+    };
+    let m = model("[device.4]\nenabled = false\n", &off);
+    assert!(
+        m.contains("{\"id\":4,\"state\":\"off\",\"type\":\"tape\""),
+        "{m}"
+    );
+    let m = model("[device.4]\nenabled = true\n", &by_name);
+    assert!(!m.contains("\"state\":\"off\""), "{m}");
+}

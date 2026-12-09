@@ -903,13 +903,14 @@ fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
     let leased = core::net::Ipv4Addr::from(DHCP_LEASED.load(Ordering::Relaxed));
     let _ = write!(
         w,
-        "{{\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
+        "{{{}\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
          \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
          \"usb_configured\":{},\"http_requests\":{},\"mdns_answers\":{}}},\
          \"core1_stack_unused\":{},\"selection_gap_us\":{},\"region\":{{\"now\":\"{}\",\
          \"next\":\"{}\",\"usb_off\":",
+        crate::clock::StatusJson,
         via,
         env!("SPORK_VERSION"),
         env!("SPORK_COMMIT"),
@@ -1144,6 +1145,19 @@ async fn serve(
             let mb = unsafe { mailbox() };
             let n = networks_json(mb);
             respond(sock, "200 OK", "application/json", &mb[..n]).await?;
+        }
+        // PLT-191a: the browser's clock, `?ms=<UTC milliseconds>`.
+        ("POST", "/api/time") => {
+            let taken = query_value(req.query, "ms")
+                .and_then(|v| v.parse::<i64>().ok())
+                .filter(|&ms| ms > 0)
+                .map(crate::clock::from_browser);
+            let body: &[u8] = match taken {
+                Some(true) => b"{\"taken\":true}",
+                Some(false) => b"{\"taken\":false}",
+                None => b"{\"error\":\"ms= gives the time in milliseconds since 1970\"}",
+            };
+            respond(sock, "200 OK", "application/json", body).await?;
         }
         ("GET", "/api/ping") => {
             let mut b = String::<32>::new();

@@ -834,6 +834,8 @@ pub struct DeviceSettings<'a> {
     pub max_sync_speed: Option<u8>,
     pub tape_density: u8,
     pub initiator_start_sector: u64,
+    /// `enabled`: `false` takes the ID off the bus (SCF-15).
+    pub enabled: bool,
 }
 
 impl Default for DeviceSettings<'_> {
@@ -874,6 +876,7 @@ impl Default for DeviceSettings<'_> {
             max_sync_speed: None,
             tape_density: 0x13,
             initiator_start_sector: 0,
+            enabled: true,
         }
     }
 }

@@ -258,7 +258,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 115] = [
+pub const FIELDS: [Field; 119] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -914,6 +914,15 @@ pub const FIELDS: [Field; 115] = [
     .range(0, U32)
     .def("0")
     .adv(),
+    // SCF-15, WEB-104f: the "On the bus" switch of the ID's status line.
+    dev(
+        "enabled",
+        "status",
+        "On the bus",
+        "Off takes the ID off the bus; its image stays on the card",
+        Ty::Bool,
+    )
+    .def("true"),
     // [wifi] on the card (BCF-32).
     Field::new(
         "wifi",
@@ -1313,6 +1322,31 @@ pub const FIELDS: [Field; 115] = [
         Ty::Bool,
     )
     .def("true"),
+    brd(
+        "time",
+        "timezone",
+        "Time zone",
+        "POSIX TZ string for file times and log lines, like CET-1CEST,M3.5.0,M10.5.0/3",
+        Ty::Str,
+    )
+    .range(1, 64)
+    .def("\"UTC0\""),
+    brd(
+        "time",
+        "from-browser",
+        "Time from the browser",
+        "Set the clock from the computer showing this page until NTP has worked",
+        Ty::Bool,
+    )
+    .def("true"),
+    brd(
+        "log",
+        "time-of-day",
+        "Time of day in the log",
+        "Prefix every log line with the date and time as well as the milliseconds",
+        Ty::Bool,
+    )
+    .def("false"),
 ];
 
 /// Device type names for `type`, the first name of each type.

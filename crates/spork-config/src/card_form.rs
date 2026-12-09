@@ -36,6 +36,9 @@ pub struct Present<'a> {
     /// The image is a tape or CD-ROM that found no free media slot
     /// (WEB-104e).
     pub no_room: bool,
+    /// `enabled = false` took the ID off the bus; `path` is the image it
+    /// would serve (SCF-15).
+    pub off: bool,
     /// Sectors per track and heads of the open disk image (DSK-48 to
     /// DSK-50).
     pub geometry: Option<(u16, u8)>,
@@ -203,6 +206,9 @@ fn device_value(key: &str, d: &DeviceSettings<'_>) -> Val {
         }
         "tape-density" => num(&mut v, d.tape_density.into()),
         "initiator-start-sector" => num(&mut v, d.initiator_start_sector),
+        "enabled" => {
+            let _ = write!(v, "{}", d.enabled);
+        }
         _ => {}
     }
     v
@@ -424,7 +430,7 @@ pub fn card_model(
             .any(|l| l.trim_ascii() == header.as_bytes());
         // The name that assigned the image: the file's, else its
         // directory's (`CD3/a.iso`, CFG-090).
-        let by_name = here.by_name && (here.answers || here.no_room) && !native;
+        let by_name = here.by_name && (here.answers || here.no_room || here.off) && !native;
         let mut segments = here.path.rsplit(|&b| b == b'/');
         let file_name = segments.next().unwrap_or(b"");
         let dir_name = segments.next().unwrap_or(b"");
@@ -449,6 +455,7 @@ pub fn card_model(
         let state = match () {
             _ if here.ram => flash!("ram"),
             _ if here.passthrough => flash!("passthrough"),
+            _ if !d.enabled => flash!("off"),
             _ if here.no_room => flash!("noroom"),
             _ if by_name => flash!("name"),
             _ if configured => flash!("configured"),

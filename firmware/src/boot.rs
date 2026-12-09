@@ -701,6 +701,8 @@ struct Plan {
     rom: Option<(u8, DiskConfig, TargetConfig)>,
     /// A `.rom` file to program, with its header (CFG-077, DSK-44).
     rom_program: Option<(discovery::Path, Header)>,
+    /// IDs that `enabled = false` takes off the bus (SCF-15).
+    off: u16,
     /// `EjectButton` per ID (DSK-84).
     eject: [u8; 8],
     /// `DisableI2C`: GPIO16 and GPIO17 are buttons (PLT-090b).
@@ -806,6 +808,11 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         log_warn!("ROM drive: {}", e);
     }
     if let Some(vol) = vol {
+        // PLT-191b: before the log rotation renames log.txt.
+        let mut h = handle;
+        on_idle_stack(Some("Estimating the time"), || {
+            embassy_futures::block_on(crate::clock::estimate(&vol, &mut h))
+        });
         textlog::attach(vol, handle, plan.raw);
     }
     crate::media::set_card(vol.map(|v| (v, handle)));
@@ -820,7 +827,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         plan.rom
     });
     // The page shows the images of this load only (WEB-104).
-    crate::web::keep_images(plan.images.iter().fold(0, |m, i| m | 1 << i.0));
+    crate::web::keep_images(plan.images.iter().fold(plan.off, |m, i| m | 1 << i.0));
     // Tapes and CD-ROMs without a free media slot stay shown (WEB-104e).
     let mut no_room = 0u16;
     for (id, slot, config, target) in plan.images.iter() {
@@ -899,7 +906,12 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         }
     }
     // An image whose target did not come up is not open (WEB-104, WEB-165).
-    crate::web::keep_images(targets.ids.iter().fold(no_room, |m, &id| m | 1 << id));
+    crate::web::keep_images(
+        targets
+            .ids
+            .iter()
+            .fold(no_room | plan.off, |m, &id| m | 1 << id),
+    );
     targets.assign_buttons(plan.eject, plan.disable_i2c);
     if ready {
         crate::led::loaded(plan.no_images);
@@ -1078,6 +1090,7 @@ fn plan(
         images: heapless::Vec::new(),
         rom: None,
         rom_program: None,
+        off: 0,
         eject: core::array::from_fn(|id| settings.devices[id].eject_button),
         disable_i2c: system.disable_i2c,
     });
@@ -1166,6 +1179,14 @@ fn plan(
     {
         let Some(slot) = slot.take() else { continue };
         let id = id as u8;
+        // SCF-15: the ID stays off the bus; discovery kept its image so
+        // that no other image takes the ID.
+        if !settings.devices[usize::from(id)].enabled {
+            log_info!("SCSI ID {}: off the bus (enabled = false)", id);
+            crate::web::note_off(id, &slot);
+            plan.off |= 1 << id;
+            continue;
+        }
         if slot.rom {
             if slot.path.as_slice() == b"ROM:" {
                 rom_table = Some((id, slot.device_type, slot.block_size));

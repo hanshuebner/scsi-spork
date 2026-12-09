@@ -128,6 +128,19 @@ pub fn write_uses(
         let slot = open.slots.get(id).and_then(Option::as_ref);
         let is_open = slot.is_some_and(|s| same(&s.path, path)) && open.answers & 1 << id != 0;
         let count = d.images.iter().flatten().count();
+        // SCF-15: the image of an ID off the bus is not in use.
+        if !d.enabled {
+            let found = slot.is_some_and(|s| {
+                same(&s.path, path)
+                    || matches!(&s.source, Source::Directory(dir) if same(dir, path))
+            });
+            let configured = d.img_dir.is_some_and(|dir| same(dir, path))
+                || d.images.iter().flatten().any(|p| same(p, path));
+            if found || configured {
+                item(out, format_args!("ID {id} · off the bus"), false)?;
+            }
+            continue;
+        }
         if let Some(dir) = d.img_dir.filter(|dir| same(dir, path)) {
             let _ = dir;
             item(out, format_args!("ID {id} · image directory"), false)?;

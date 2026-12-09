@@ -55,7 +55,8 @@ pub static SYSTEM_KEYS: [&str; 36] = [
 ];
 
 /// Keys of `[defaults]` and `[device.<id>]`. `image` counts as `images`.
-pub static DEVICE_KEYS: [&str; 34] = [
+pub static DEVICE_KEYS: [&str; 35] = [
+    "enabled",
     "type",
     "quirks",
     "type-modifier",
@@ -203,7 +204,7 @@ pub static SYNC_NAMES: [(&str, u8); 4] = [
 
 /// Keys of a device table that act on the target as a whole; a LUN table
 /// does not take them (SCF-70).
-pub static TARGET_KEYS: [&str; 1] = ["max-sync-speed"];
+pub static TARGET_KEYS: [&str; 2] = ["max-sync-speed", "enabled"];
 
 /// `vendor-extensions` names with their `VendorExtensions` bit.
 pub static VENDOR_EXTENSIONS: [(&str, u8); 1] = [("plextor-d8", 0)];
@@ -1534,6 +1535,7 @@ fn device_key<'a>(
             }
         }
         "tape-create-volumes" => cx.set_bool(v, &mut d.tape_create_volumes),
+        "enabled" => cx.set_bool(v, &mut d.enabled),
         "max-sync-speed" => {
             if let Some(n) = cx.sync(v) {
                 d.max_sync_speed = Some(n);
