@@ -660,6 +660,10 @@ writes it.
 | `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) | `WiFi*` keys |
 | `[initiator]` | Initiator mode | `Initiator*` keys |
 | `[timing]` | Custom speed grade | `bluescsi_timings.ini` |
+| `[mechanics.<name>]` | Drive timing profile (MEC-2, MEC-3) | none |
+
+  The device keys `mechanics` (MEC-1), `sound`, `sound-volume` and
+  `sound-pan` (SND-2, SND-3) have no CFG- equivalent.
 
   The tables `[web]`, `[ramdisk]`, `[passthrough]` and `[board]` are board
   configuration (BCF-11); on the card they are reported and ignored

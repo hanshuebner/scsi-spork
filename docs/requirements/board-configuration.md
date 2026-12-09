@@ -106,6 +106,10 @@ devices and the host system.
   | `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` | Device address on the USB link (WEB-23) |
   | `[web]` | `password` | string ≤ 64 | empty | Web interface password over WiFi; empty turns the WiFi server off (WEB-32) |
   | `[web]` | `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 address | empty | Static WiFi address; all three or none (WEB-30) |
+  | `[web]` | `ethernet-address`, `ethernet-netmask`, `ethernet-gateway` | IPv4 address | empty | Static Ethernet address; all three or none (WEB-46) |
+  | `[ethernet]` | `enabled` | bool | `true` | Ethernet link on when a controller is present (BCF-54, WEB-46) |
+  | `[ethernet]` | `mac-address` | `xx:xx:xx:xx:xx:xx` | from the unique ID | The board's own Ethernet MAC address (WEB-47) |
+  | `[ethernet]` | `network-devices` | bool | `true` | Network devices use Ethernet instead of WiFi (NET-45) |
   | `[wifi]` | `ssid` | string ≤ 32 | empty | Network to join (NET-5) |
   | `[wifi]` | `password` | string ≤ 64 | empty | Passphrase or PSK (NET-6) |
   | `[wifi]` | `security` | mode name | `"wpa2"` | NET-7 |
@@ -221,7 +225,7 @@ devices and the host system.
 
 ## 7. Network
 
-- BCF-50: The network settings (`[web]`, `[wifi]`) are board
+- BCF-50: The network settings (`[web]`, `[wifi]`, `[ethernet]`) are board
   configuration: the device keeps its name, addresses, password and WiFi
   network when cards are swapped.
 - BCF-51: A change of a `[web]` or `[wifi]` key takes effect after a
@@ -236,6 +240,11 @@ devices and the host system.
 - BCF-53: A host JOIN over the WiFi vendor command (NET-36) changes the
   network for reconnection until reboot (NET-12) and is not saved to the
   board configuration.
+- BCF-54: The Ethernet settings (`[ethernet]`, the `ethernet-` keys of
+  `[web]`) are board configuration like the WiFi settings (BCF-50) and
+  take effect after a restart (BCF-51). They apply on boards with an
+  Ethernet controller (HW-44); on other boards they are kept, shown as
+  not applicable, and have no effect.
 
 ## 8. Export and import through the SD card
 

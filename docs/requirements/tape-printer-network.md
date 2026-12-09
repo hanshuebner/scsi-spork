@@ -899,16 +899,17 @@ conversion.
 ### 3.1 Availability and registration
 
 - NET-1: Network devices exist only on network-capable boards: Pico W and
-  Pico 2 W modules, and Ultra (narrow) boards with an RM2 WiFi module that
-  answers the boot-time probe. Ultra Wide boards have none. On other hardware,
+  Pico 2 W modules, Ultra (narrow) boards with an RM2 WiFi module that
+  answers the boot-time probe, and the scsi-spork board with an RM2 module
+  or an Ethernet controller (PLT-158). Ultra Wide boards have none. On other hardware,
   network images shall be ignored with a log message.
 - NET-2: A DaynaPORT device is registered by an image whose name starts with
   `NE` + ID character (e.g. an empty `NE4.hda`), or `Type = 6`. An Amiga
   network device uses prefix `AM`, or `Type = 8`. The file contents are
   unused; empty files are valid.
 - NET-3: The WiFi hardware shall be started, with the effective MAC address
-  (NET-9), when a network device is configured or the web interface uses
-  WiFi (WEB-30); otherwise it is powered down. With an SSID configured
+  (NET-9), when a network device uses WiFi (NET-45) or the web interface
+  uses WiFi (WEB-30); otherwise it is powered down. With an SSID configured
   (BCF-32) it joins that network (NET-11). A network device without an
   SSID logs a hint to configure WiFi through the board configuration.
   An SSID without a network device and with the web
@@ -1001,6 +1002,31 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   it is full, a newly received frame shall be dropped (and counted in the
   log) and the queued frames kept.
 - NET-16: Frames sent by the host shall be transmitted unchanged.
+
+### 3.3a Ethernet link (scsi-spork board)
+
+- NET-45: Network devices shall use Ethernet when the board has an
+  Ethernet controller (PLT-158) and `[ethernet] network-devices` is true
+  (BCF-21); otherwise they use WiFi. A network device on Ethernet needs
+  no WiFi network.
+- NET-46: On Ethernet the controller runs in raw-frame mode with its own
+  MAC filter off. The firmware passes each received frame:
+  - addressed to the board's own MAC (WEB-47) to the board's network
+    stack;
+  - addressed to a network device's effective MAC (NET-9) to that
+    device's receive queue;
+  - broadcast frames to both;
+  - multicast frames to the board's stack when it joined the group, and
+    to a device's queue when the host added the address (NET-22).
+  Every other frame is dropped.
+- NET-47: Frames sent by the host go out unchanged (NET-16), with the
+  source MAC the host wrote.
+- NET-48: On boards with PSRAM (HW-2) the receive queue of NET-15 lies in
+  the PSRAM and holds 64 frames; the drop rules of NET-15 apply.
+- NET-49: The WiFi vendor commands (NET-30 to NET-37) on a network device
+  that uses Ethernet follow open question OQ-NET-1.
+- NET-50: The link LEDs of the jack (HW-45) show the link and activity;
+  the status LED (PLT-157) does not show network traffic.
 
 ### 3.4 DaynaPORT SCSI/Link command set
 

@@ -8,10 +8,11 @@
 | [sasi-acsi.md](sasi-acsi.md) | SAS-, ACS- | SASI targets and controller personalities, Atari ACSI |
 | [configuration-files.md](configuration-files.md) | CFG-, SCF- | Configuration on the SD card: `spork.toml`, `bluescsi.ini`, presets, image discovery, quirks selection, timing file |
 | [board-configuration.md](board-configuration.md) | BCF- | Configuration stored on the board: RAM disk, SD card passthrough, network, board defaults, import and export, reset, console commands |
-| [platform.md](platform.md) | BRD-, PLT- | Boards, builds, detection, pin maps, clocks, SD card, logging, LED, buttons, USB, firmware update, flash layout, watchdog, audio |
+| [platform.md](platform.md) | BRD-, PLT- | Boards, builds, detection, pin maps, clocks, SD card, logging, LED, buttons, USB, firmware update, flash layout, watchdog, audio, power failure |
 | [front-panel.md](front-panel.md) | PNL- | External front panel: links, framing, commands, file relay |
 | [initiator.md](initiator.md) | INI-, MIX- | Initiator mode, imaging, USB MSC initiator, tape and DAT imaging, mixed initiator/target |
 | [web-interface.md](web-interface.md) | WEB- | Web application, USB network link, WiFi link, status and configuration views |
+| [mechanics-and-sound.md](mechanics-and-sound.md) | MEC-, SND- | Drive timing emulation (spin-up, seek, rotation, media rate, loading, winding) and drive sounds |
 | [tracing-and-testing.md](tracing-and-testing.md) | TRC-, DIA-, TST- | Bus tracing and decoding, diagnostics, test suite |
 | [exerciser.md](exerciser.md) | EXR- | SCSI exerciser: a separate USB-controlled instrument that tests any SCSI device for SCSI-1 and SCSI-2 compliance |
 | [quirks.md](quirks.md) | QRK- | Every behaviour that departs from the SCSI standards: what it changes, what selects it, which hosts need it |

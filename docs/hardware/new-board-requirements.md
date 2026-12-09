@@ -16,9 +16,8 @@ in `mixed-initiator-target.md`.
 
 ## SCSI bus interface
 
-- HW-10: Single-ended SCSI, Fast-20 (Ultra) capable. Narrow (8 bit) is the
-  first variant; a wide (16 bit, 68-pin) variant follows if the pin budget
-  allows (see Open questions).
+- HW-10: Single-ended SCSI, Fast-20 (Ultra) capable, narrow (8 bit). The
+  board has no wide (16 bit) variant (see "Decisions").
 - HW-11: Every bus line has a receiver that is always enabled, independent of
   the role the board plays. All receiver outputs are on GPIOs inside one
   32-pin window (GPIO 0–31 or 16–47), so one PIO instruction samples the whole
@@ -77,11 +76,12 @@ in `mixed-initiator-target.md`.
   or on. Disabled terminators add minimal capacitance.
 - HW-21: TERMPWR supply to the bus through a reverse-current blocking diode
   and a resettable fuse rated for at least 1 A, switchable by firmware.
-- HW-22: ADC measurement of TERMPWR and of the terminator regulator output,
-  for diagnostics and for detecting whether the host supplies TERMPWR.
-- HW-23: On connectors that carry DIFFSENS (68-pin), an ADC or comparator
-  input on DIFFSENS. The firmware refuses to drive the bus when DIFFSENS
-  indicates an HVD bus.
+- HW-22: Measurement of TERMPWR and of the terminator regulator output
+  through the I²C ADC (HW-67), for diagnostics and for detecting whether
+  the host supplies TERMPWR.
+- HW-23: On connectors that carry DIFFSENS (68-pin), a channel of the I²C
+  ADC (HW-67) on DIFFSENS. The firmware refuses to drive the bus when
+  DIFFSENS indicates an HVD bus.
 - HW-24: Loopback self-test: with termination enabled and no other device on
   the bus, every driver can be verified through its receiver.
 
@@ -90,21 +90,49 @@ in `mixed-initiator-target.md`.
 - HW-30: microSD with SDIO 4-bit and UHS-I 1.8 V signaling: level-shifting
   transceiver with direction control, 1.8 V/3.3 V switchable I/O supply, and a
   firmware-controlled card power switch so the card can be power-cycled.
-- HW-31: Card-detect switch on a GPIO or expander pin.
+  Card power and the I/O voltage select are expander outputs (HW-62).
+- HW-31: Card-detect switch on an expander input (HW-62).
 
 ## Connectivity
 
 - HW-40: USB-C device port (USB 1.1 full speed from the RP2350) with ESD
   protection, for mass storage, console and firmware update.
-- HW-41: WiFi through an RM2 module (CYW43439), wired like the Pico W
-  (gSPI on four GPIOs), assembly-optional.
-- HW-42: I²S audio header for CD audio output.
+- HW-41: WiFi through an RM2 module (CYW43439): gSPI clock, data (which
+  also carries the module's interrupt, as on the Pico W) and chip select
+  on three of the four network GPIOs (HW-46), driven by a PIO state
+  machine; the module's power enable (`WL_ON`) on an expander output
+  (HW-62). Assembly-optional.
+- HW-42: I²S stereo DAC on the board for CD audio (CDR-41) and drive
+  sounds (SND-1), with a line-level output header. The DAC derives its
+  clock from BCLK (PCM5102A class), so I²S takes three GPIOs and no
+  master clock.
+- HW-42a: Speaker amplifier (class D) on the DAC output with a speaker
+  connector; its shutdown input on an expander output (HW-62, SND-24).
 - HW-43: Atari ACSI through an adapter on the SCSI header: ACSI D0–D7 on the
   data transceiver, A1, CS, R/W, ACK and RST on control receivers, IRQ and DRQ
   on open-drain drivers, all at TTL levels with termination and TERMPWR off.
   The adapter identifies itself to the firmware (strap read through the
   expander) and is keyed or labeled so it is not mistaken for a SCSI cable.
   The signal mapping is part of the board design.
+- HW-44: 10/100 Ethernet through a WIZnet W5500-class controller (MAC and
+  PHY in one chip, SPI interface, a raw-frame mode with the MAC filter
+  off), assembly-optional:
+  - SPI clock, MOSI, MISO and chip select on the four network GPIOs
+    (HW-46), which carry one hardware SPI block of the RP2350 (RX, CSn,
+    SCK and TX of SPI0 or SPI1), so no PIO state machine is needed;
+  - the controller's interrupt output on the shared interrupt line
+    (HW-62a), through an open-drain buffer if the output is push-pull;
+  - its reset input on the expander (HW-62);
+  - SPI clock at least 33 MHz, within the controller's rating.
+- HW-45: An RJ45 jack with integrated magnetics and the link and activity
+  LEDs, driven by the Ethernet controller. ESD protection on the jack
+  side as the magnetics vendor recommends.
+- HW-46: WiFi (HW-41) and Ethernet (HW-44) share four GPIOs, the network
+  GPIOs, and a board carries at most one of them: both footprints route
+  to the same pins, and assembly fits one or neither. Fitting both is not
+  supported: an unpowered RM2 on lines the W5500 drives would be powered
+  through its protection diodes. The firmware detects which one is
+  fitted (PLT-158).
 
 ## Power
 
@@ -113,22 +141,92 @@ in `mixed-initiator-target.md`.
   USB-C, combined through ideal-diode OR-ing.
 - HW-51: Input over-voltage and reverse-polarity protection; polyfuses on the
   inputs.
-- HW-52: Supply sized for WiFi transmit peaks with SD writes and termination
-  active.
+- HW-52: Supply sized for WiFi transmit peaks with SD writes, termination,
+  Ethernet at 100 Mbit/s, the speaker amplifier and the hold-up charger
+  (HW-53) active.
+- HW-53: Hold-up: a supercapacitor bank keeps the backed rail (HW-55)
+  running after all inputs fail, for at least 1 s at the backed rail's
+  maximum load (MCU at its highest clock, SD card writing at its rated
+  maximum current, PSRAM and flash active), with the capacitors at 70 %
+  of their rated capacitance. It is charged from the input rail through
+  a current-limited charger, so it adds no inrush beyond HW-52's budget,
+  with cell balancing when cells are in series and a voltage rating of
+  at least 1.2 times the charge voltage. Assembly-optional: without it
+  the firmware still detects power failure (PLT-180) and has only the
+  time the input capacitors give.
+- HW-54: Power-fail signal: a comparator or supervisor on the input rail
+  (after the OR-ing of HW-50, before the hold-up) asserts an open-drain
+  power-fail output on a GPIO when the input falls below its threshold,
+  and releases it with hysteresis. Its threshold leaves the full hold-up
+  time of HW-53 after it asserts. It is asserted while the input is
+  below the threshold at power-up. Power-fail needs a GPIO: the firmware
+  must hear of it within microseconds, without the I²C bus.
+- HW-55: Two rails: the backed rail (MCU, flash, PSRAM, SD card and its
+  level shifters, expanders, ADC, RTC, the logic side of the SCSI
+  transceivers) runs from the hold-up; the unbacked rail (WiFi or
+  Ethernet, DAC and amplifier, TERMPWR supply, LEDs of the jack) and the
+  drive power output (HW-81) do not. The SCSI drivers release the bus
+  when their enables fall.
+- HW-56: The hold-up capacitor voltage is measured by the I²C ADC
+  (HW-67), so the firmware knows when the hold-up is charged (PLT-186).
 
 ## User interface and debugging
 
-- HW-60: Status LED and activity LED on GPIOs; termination-on and TERMPWR
-  LEDs driven by hardware.
-- HW-61: Two buttons: user/eject and BOOTSEL; a reset button.
-- HW-62: I²C I/O expander for slow signals (termination enable, TERMPWR
-  enable, arbitration decoder address, card power, DIP switch or jumper
-  inputs).
+- HW-60: Status LED and activity LED on expander outputs (HW-62);
+  termination-on and TERMPWR LEDs driven by hardware.
+- HW-61: Two buttons: user/eject on an expander input (HW-62) and BOOTSEL;
+  a reset button.
+- HW-62: Every signal that changes slower than about once per millisecond
+  and need not follow the MCU's reset by itself is on I²C I/O expanders,
+  so the GPIOs carry only the bus, the SD card, the memory, the serial
+  links and the signals of HW-62a, HW-62b and HW-54. The expanders hold at least these
+  signals and 4 spare pins, which go to the expansion header (HW-65):
+
+| Signal | Direction | Requirement |
+|---|---|---|
+| Termination enable | out | HW-20 |
+| TERMPWR enable | out | HW-21 |
+| Arbitration decoder address (3) | out | HW-15 |
+| SD card power, SD I/O voltage select | out | HW-30 |
+| Status LED, activity LED | out | HW-60 |
+| RM2 power enable `WL_ON` | out | HW-41 |
+| Ethernet reset | out | HW-44 |
+| Amplifier shutdown | out | HW-42a |
+| Drive power enables, 5 V and 12 V | out | HW-81 |
+| SD card detect | in | HW-31 |
+| User/eject button | in | HW-61 |
+| DIP switch or jumper inputs (4) | in | |
+| Board revision strap (3) | in | HW-72 |
+
+  That is 23 signals: two 16-bit expanders with interrupt outputs and a
+  reset input (for example two TCA6416A or PCAL6416A). Expander outputs
+  are inputs while the expanders are in reset, so every output has a
+  pull resistor to its safe state: termination off, TERMPWR off, drive
+  power off, amplifier shut down, SD card power off, RM2 off, Ethernet
+  in reset.
+- HW-62a: One GPIO carries the shared interrupt line: the expanders'
+  open-drain interrupt outputs (card detect, button) and the Ethernet
+  controller's interrupt (HW-44), wired together with one pull-up. Core 1
+  asks the Ethernet controller first over SPI and reads the expanders
+  only when the controller has no interrupt pending, so an Ethernet
+  interrupt never waits for I²C (PLT-156).
+- HW-62b: One GPIO drives the expanders' reset input, with a pull-down
+  that holds them in reset while the GPIO is an input. The RP2350's
+  GPIOs are inputs after every reset (power-on, watchdog, crash,
+  BOOTSEL), so the expander outputs fall to their safe states before any
+  firmware runs (HW-81: drive power off when the firmware resets; an SD
+  card in 1.8 V signalling is power-cycled).
 - HW-63: Battery-backed RTC on I²C (optional population) for file timestamps
   and trace time.
+- HW-67: A 4-channel I²C ADC (ADS1015 class) for TERMPWR, the terminator
+  supply, the hold-up capacitor voltage (HW-56), and DIFFSENS on 68-pin
+  variants (HW-22, HW-23).
 - HW-64: SWD header and UART console header.
-- HW-65: Expansion header with the spare GPIOs, 3.3 V, 5 V and I²C, for a
-  front panel and add-ons.
+- HW-65: Expansion header with I²C, the shared interrupt line, the spare
+  expander pins (HW-62), the spare GPIO of the pin budget, the UART TX,
+  3.3 V and 5 V, for a front panel and add-ons. A front panel on this
+  header is an I²C device of the board, which is the bus master
+  (PNL-004b).
 - HW-66: Test points on all bus-side receiver outputs and driver enables.
 
 ## Exerciser
@@ -154,8 +252,8 @@ operation.
   `hardware/`, CERN-OHL-S v2.
 - HW-71: Parts available from LCSC/JLCPCB stock where possible, with LCSC
   part numbers in the BOM; assembly-optional parts marked.
-- HW-72: Board revision readable by firmware (resistor-strap on an ADC pin or
-  expander inputs).
+- HW-72: Board revision readable by firmware from three strapped expander
+  inputs (HW-62).
 
 ## Pin budget (narrow)
 
@@ -166,23 +264,45 @@ operation.
 | BSY, SEL, RST: driver and receiver | 6 |
 | TGT_EN, INI_EN, ARB_EN | 3 |
 | SD (6 + 2 direction) | 8 |
+| Network: WiFi or Ethernet, one fitted (HW-46) | 4 |
+| I²S (HW-42) | 3 |
 | I²C | 2 |
+| Shared interrupt (HW-62a) | 1 |
+| Expander reset (HW-62b) | 1 |
+| Power-fail (HW-54) | 1 |
 | PSRAM CS1 (GPIO 47) | 1 |
-| UART | 1 |
-| RM2 WiFi | 4 |
-| I²S | 3 |
-| LEDs | 2 |
-| ADC (TERMPWR, terminator supply, revision strap) | 3 |
-| **Total** | **49** |
+| UART TX, log output for early boot debugging without SWD | 1 |
+| **Total** | **47** |
 
-One pin over: the revision strap moves to the expander, or the activity LED
-shares a pin. The firmware keeps a per-revision pin table either way.
+One GPIO is spare and goes to the expansion header (HW-65). LEDs,
+buttons, card detect, the revision strap, power enables and the module
+resets are on the expanders (HW-62); the analog measurements are on the
+I²C ADC (HW-67). The arbitration decoder address stays on the expanders:
+it changes only when another ID reselects, and the firmware sets it while
+the target is disconnected (PLT-156). The firmware keeps a per-revision
+pin table.
+
+## Decisions
+
+- Narrow only, no wide variant (decided 2026-12-09). Wide would not make
+  the board faster: the SD card and the per-byte work of the CPU limit
+  throughput, and the RP2350 reaches about 12.6 MB/s on a narrow bus whose
+  Fast-20 ceiling is 20 MB/s. Wide also does not fit one RP2350B: the bus
+  grows from 25 to 34 signals, beyond the free GPIOs and beyond the 32-pin
+  PIO window that tracing (HW-11) and arbitration (HW-15a) need, so it
+  would take a second MCU or most of the board's other features.
+  - Wide hosts take the board through a 68-pin to 50-pin adapter with
+    termination for the upper byte, or an SCA to 50-pin adapter; wide
+    transfers are negotiated per device (WDTR), and a device that does
+    not negotiate runs narrow.
+  - Given up: SCSI IDs 8–15, and any host that refuses narrow drives. No
+    such host is known; one that turns up is measured before this
+    decision is revisited.
+  - HW-23 (DIFFSENS) stays for a 68-pin connector variant of the narrow
+    board.
 
 ## Open questions
 
-- Wide variant: the wide groups need about 12 more GPIOs than narrow. Options
-  are a second I/O expander for LEDs and slow signals, dropping I²S, or a
-  separate wide board.
 - Connectors: 50-pin IDC only, or variants with DB-25 (Mac) and 50-pin
   Centronics, as for BlueSCSI v2.
 - Form factor and mounting: 3.5" drive-bay footprint, or the v2 Desktop

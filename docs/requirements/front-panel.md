@@ -33,6 +33,12 @@ ID. Multi-byte wire values are little-endian unless stated.
   - the board is pre-09a (GPIO17 is the REQ output there);
   - the build is an S/PDIF build (GPIO17 is the S/PDIF output);
   - `DisableI2C` is set (GPIO16/17 are buttons).
+- **PNL-004b** On the scsi-spork board the board is the I²C bus master
+  (PLT-156), so the slave link of §2 is not available. A panel there is a
+  device on the board's I²C bus, either the ESP32 panel with a slave mode
+  (a change to the panel firmware and protocol) or a panel of this
+  project driven by the board (a display and buttons on the I²C bus and
+  the expanders); which one is open question OQ-PNL-1.
 - **PNL-005** The link shall be set up once per boot: after SD mount (or
   after the no-card wait has started, PLT-057) and reclocking, before SCSI
   starts. Without an SD card at boot the configuration file is unavailable,

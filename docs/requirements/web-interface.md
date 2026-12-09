@@ -209,9 +209,31 @@ shares the XIP cache and PIO 0 with the SCSI path.
   failure is logged with its reason (NET-13); a `[wifi] password` the
   chip would refuse (NET-6) is reported without an attempt.
 
+### 4.2 Ethernet link (scsi-spork board)
+
+- WEB-46: With an Ethernet controller present (HW-44, PLT-158) and
+  `[ethernet] enabled` (BCF-54), the device serves the web interface over
+  Ethernet. It obtains its address by DHCP with its host name (DHCP
+  option 12); `[web] ethernet-address`, `ethernet-netmask` and
+  `ethernet-gateway` set a static address instead.
+- WEB-47: The board's own Ethernet MAC address is `[ethernet]
+  mac-address`, by default a locally administered address from the
+  board's unique ID: `02` followed by bytes 3–7 of the ID. It differs
+  from the MAC address of the network devices (NET-9, NET-45).
+- WEB-48: Over Ethernet the server follows the password rule of WiFi
+  (WEB-32): off unless `[web] password` is set, and every request needs
+  it.
+- WEB-49: When the cable is plugged in, the device asks for an address
+  again (DHCP) and announces its names (WEB-40); when it is pulled, the
+  link's URLs leave the status page and the console (WEB-42). WiFi and
+  Ethernet run side by side, each with its own address.
+- WEB-52: The console command `i` and the status page show the Ethernet
+  link: controller found, cable, speed and duplex, address and URLs, or
+  why the link is off (WEB-43).
+
 ## 5. Finding the device
 
-- WEB-40: The device answers multicast DNS on both links as `<host>.local`,
+- WEB-40: The device answers multicast DNS on every link as `<host>.local`,
   `<host>` from `[web] hostname`, default `spork`, and advertises the web server
   by DNS-SD as `_http._tcp`. It announces these records unsolicited
   (RFC 6762 section 8.3) when it starts and each time a link comes up,
@@ -246,8 +268,8 @@ shares the XIP cache and PIO 0 with the SCSI path.
 
 ## 6. Configuration keys
 
-The keys of `[web]` and `[wifi]` are board configuration; their table is
-BCF-21.
+The keys of `[web]`, `[wifi]` and `[ethernet]` are board configuration;
+their table is BCF-21.
 
 ## 7. Card reader fallback
 

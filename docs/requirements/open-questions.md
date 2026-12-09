@@ -785,6 +785,18 @@ before implementing the affected requirement.
 - Options: a) keep holding the bus; b) disconnect and reselect for COPY, using the reselection support of the mixed initiator/target work (MIX-3).
 - Decision (adopted recommendation): a) until a long TAMOS backup shows a timeout, then b).
 
+### OQ-NET-1: WiFi vendor commands on a network device that uses Ethernet
+- Document: tape-printer-network.md (NET-30 to NET-37, NET-49)
+- Question: Host software for the WiFi variant of the DaynaPORT (scan, join, info) may run against a device whose link is Ethernet. What does it see?
+- Options: a) INFO reports one entry with the SSID `Ethernet`, the controller's MAC as BSSID, RSSI 0 and channel 0 while the cable is in, SCAN returns that one entry, JOIN is accepted and ignored; b) the vendor commands answer as on a board without WiFi (unknown opcode, GOOD without data); c) the vendor commands drive the RM2 module when one is present, while frames go over Ethernet.
+- Open: check what the Mac and Amiga WiFi tools do with each answer on the rig.
+
+### OQ-PNL-1: Front panel on the scsi-spork board
+- Document: front-panel.md (PNL-004b), new-board-requirements.md (HW-65)
+- Question: The board is master of its I²C bus, and the ESP32 panel of v0.5.0 is always a bus master. Which panel does the new board support?
+- Options: a) the ESP32 panel with a slave mode, which needs a change to the panel firmware and protocol; b) a panel of this project driven by the board: a display and buttons on the I²C bus and the expanders, no ESP32.
+- Open: both cost no GPIO; decide when the board's first revision is laid out.
+
 ### OQ-PLT-1: First ID for image names without an ID character
 - Document: configuration-files.md (CFG-073)
 - Question: Image names whose third character is not a valid ID character get IDs from a counter starting at 0, while a bare two-character name gets ID 1. ID 0 often collides with a host's internal disk.
