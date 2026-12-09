@@ -1439,7 +1439,10 @@ Hence:
   the default button: "Install firmware <version>? The board stops
   answering on the SCSI bus while it installs and restarts; stop the
   host's work with its disks first. Do not switch the power off while
-  the status LED flashes fast." with the action "Install".
+  the status LED flashes fast." with the action "Install". On a module
+  with WiFi the status LED belongs to the WiFi chip, which is off while
+  the installer runs; there the last sentence reads "Do not switch the
+  power off until this page reports the board back." (OQ-PLT-22)
 - WEB-172d: The installation shows its steps in one line with the
   progress of each, as the upload does (WEB-170): downloading from the
   update server, sending to the board, checking, installing, waiting for
@@ -1497,7 +1500,8 @@ Hence:
   server keeps no client addresses or headers in its log, and keeps a
   log line for 90 days; its privacy statement says so. Turning the
   check on creates the update id, 16 random hex digits from the chip's
-  random source (the RP2350's TRNG, the RP2040's ring oscillator);
+  ring oscillator (on both chips; the id only needs to differ between
+  boards, not to resist guessing);
   turning it off removes it, so a later opt-in counts as a new board.
   Rationale: the project counts the boards in use and the versions they
   run from the update server's log (OQ-PLT-19); the id counts a board

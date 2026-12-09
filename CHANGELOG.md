@@ -1,0 +1,41 @@
+# Changes
+
+One section per release, newest first. Each line is one user-facing
+change in one short sentence; the web interface shows these lines as the
+release's notes (PLT-119, WEB-172), and the release build fails without
+a section for its version. Notes are plain text, without Markdown. The
+section `Unreleased` collects changes until the release renames it to
+`<version> (<date>)`.
+
+## Unreleased
+
+- The web interface lists new firmware versions with their changes and installs one after a confirmation, over USB or WiFi.
+- Firmware from a .uf2 or .bin file installs from the web interface as well.
+- The web interface checks for new versions only after you agree to it; the question comes once, on first use of the web interface.
+- Releases are signed, and the web interface installs only signed releases unless you allow other firmware over the USB link.
+- After a restart over WiFi, the web interface no longer tries the USB link's address.
+
+## 0.1.4 (2026-12-09)
+
+- The board takes the time of day from the browser that shows the web interface, and estimates it at start-up from the SD card.
+- The status page shows the time of day, and log lines can carry it.
+- log.txt gets file timestamps.
+- enabled = false takes an ID off the bus; the "On the bus" switch does the same from the web interface.
+
+## 0.1.3 (2026-12-09)
+
+- A tape or CD-ROM that a reload removes frees its media slot while other tapes or CD-ROMs stay.
+
+## 0.1.2 (2026-12-09)
+
+- The Images tab shows the card's free space by itself.
+- Only CHECK CONDITIONs that report a fault warn on the status page.
+- Hosts seen on the bus have their own row on the status page and show as host on their ID sub-tab.
+
+## 0.1.1 (2026-12-08)
+
+- A tape or CD-ROM without system RAM for it is listed as not served on the status page, with the reason.
+
+## 0.1.0 (2026-12-06)
+
+- First release.

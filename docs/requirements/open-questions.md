@@ -759,6 +759,23 @@ Questions raised while implementing, with the source that resolved them.
   installation fall back to the boot ROM's USB bootloader (PLT-116), so
   no bootloader region is needed. On the project's own board (HW-1,
   16 MB flash) a second image slot can replace this later.
+- OQ-PLT-22 (PLT-115, WEB-172c): the status LED during an installation
+  on a module with WiFi. PLT-115 flashes the LED fast while the
+  installer writes, but on a Pico W or Pico 2 W the LED is on the WiFi
+  chip, which the installation turns off first; the installer has no
+  driver for it. Resolved: the LED stays dark there, and the question
+  before the installation tells the user to keep the power on until the
+  page reports the board back. Measured on 2026-12-09 on a Pico W over
+  WiFi: 33 to 46 s from "Install" until the page shows the new version.
+- OQ-PLT-23 (PLT-115, PLT-116): a flash chip that stopped answering.
+  On 2026-12-09, after a debug build of the installer that halts
+  instead of restarting, and a reset over the debug probe's SWD rescue
+  port, the RP2040's flash chip answered its JEDEC ID with 00 until a
+  power cycle; the image had been written correctly. It did not happen
+  in any installation that ended with the watchdog reset. Open: whether
+  the halt left the flash chip in a state (deep power-down, continuous
+  read mode) that the rescue reset does not clear; it matters only for
+  debugging the installer.
 - OQ-PLT-18 (platform PLT-081, PLT-083, NET-14): the status LED of a
   wireless module after initialization, and the timeline of a blink
   code. PLT-081 asked for the CYW43 LED to go off after initialization,

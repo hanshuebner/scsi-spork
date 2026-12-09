@@ -1152,6 +1152,29 @@ absent is left out of the snapshot.
   the browser (WEB-172a). They are hosted on the project's own server
   (OQ-PLT-19), which logs each feed request with its query (WEB-172j)
   for counting boards and versions.
+  - The feed is JSON, the releases newest first:
+
+    ```json
+    {"releases": [
+      {"version": "0.1.5", "date": "2026-12-10", "prerelease": false,
+       "notes": ["One user-facing change.", "Another."],
+       "images": {"rp2040": {"url": "scsi-spork-0.1.5-rp2040.bin",
+                             "size": 1654316, "sha256": "<64 hex digits>",
+                             "start": 268435456}}}]}
+    ```
+
+    `url` is relative to the feed's own URL; `start` is the image's
+    flash address (0x10000000). A version with a `-` suffix
+    (`0.2.0-rc1`) is a prerelease. The notes are plain text.
+  - Each release adds its entry to the published feed and keeps the
+    earlier ones and their images, so every published version stays
+    installable (WEB-172c). A feed that cannot be read stops the
+    release build; a missing one starts a new feed.
+  - The images go up before the feed, so the feed never names an image
+    that is not there yet.
+  - `CHANGELOG.md` has one section `## <version> (<date>)` per release
+    and `## Unreleased` for the changes not released yet; each line
+    starting with `- ` is one note.
 
 ## 11. Flash layout
 

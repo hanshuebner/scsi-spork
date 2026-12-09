@@ -1,6 +1,8 @@
 # A release for every pushed tag v<version> (PLT-001a): both firmware
-# builds, their UF2 files and SHA-256 sums on the repository's release
-# page, with the commits since the previous release as notes.
+# builds, their UF2 files, signed images and SHA-256 sums on the
+# repository's release page, with the version's CHANGELOG.md section and
+# the commits since the previous release as notes; the images and the
+# update feed on updates.netzhansa.com (PLT-119).
 name: release
 
 on:
@@ -40,8 +42,11 @@ jobs:
             echo "tag $tag does not match the workspace version $version"
             exit 1
           fi
+          # PLT-119: the release's notes come from CHANGELOG.md.
+          python3 tools/release-feed.py notes "$version" > /dev/null
           echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "DATE=$(date -u +%F)" >> "$GITHUB_ENV"
 
       - name: Firmware
         run: |
@@ -60,7 +65,33 @@ jobs:
           python3 tools/elf2uf2.py rp2350 target/thumbv8m.main-none-eabihf/release/spork "dist/$name-rp2350.uf2"
           cp target/thumbv6m-none-eabi/release/spork "dist/$name-rp2040.elf"
           cp target/thumbv8m.main-none-eabihf/release/spork "dist/$name-rp2350.elf"
-          (cd dist && sha256sum * > SHA256SUMS)
+
+      # The main firmware region of each chip, signed with release key 1
+      # (PLT-114b, PLT-119, OQ-PLT-21). Without the key the release has
+      # no images and the update feed stays as it is.
+      - name: Signed images
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY_1 }}
+        run: |
+          set -eu
+          if [ -z "$SIGNING_KEY" ]; then
+            echo "::warning::no RELEASE_SIGNING_KEY_1; the release has no signed images and no update"
+            exit 0
+          fi
+          python3 -m venv /tmp/release-venv
+          /tmp/release-venv/bin/pip install -q cryptography
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          mkdir -p /tmp/release-img
+          /tmp/release-venv/bin/python tools/release-image.py rp2040 target/thumbv6m-none-eabi/release/spork \
+            "/tmp/release-img/scsi-spork-$VERSION-rp2040" --key "$key" --key-number 1
+          /tmp/release-venv/bin/python tools/release-image.py rp2350 target/thumbv8m.main-none-eabihf/release/spork \
+            "/tmp/release-img/scsi-spork-$VERSION-rp2350" --key "$key" --key-number 1
+          cp /tmp/release-img/*.bin dist/
+
+      - name: Checksums
+        run: (cd dist && sha256sum * > SHA256SUMS)
 
       - name: Notes
         run: |
@@ -69,9 +100,12 @@ jobs:
           {
             echo "Firmware $VERSION, built from $(git rev-parse --short=10 HEAD)."
             echo
+            python3 tools/release-feed.py notes "$VERSION" | sed 's/^/- /'
+            echo
             echo "Flashing: hold BOOTSEL while plugging the Pico in, then copy the UF2"
             echo "for its chip onto the RPI-RP2 (Pico, Pico W) or RP2350 (Pico 2, Pico 2 W)"
-            echo "drive. The ELF files are for a debug probe."
+            echo "drive. The ELF files are for a debug probe. The .bin files are the"
+            echo "signed images the web interface installs (Board, Firmware)."
             echo
             echo "Problems and questions: the issue tracker,"
             echo "https://github.com/hanshuebner/scsi-spork/issues. The README's"
@@ -79,7 +113,7 @@ jobs:
             echo "on debug logging."
             echo
             if [ -n "$prev" ]; then
-              echo "Changes since $prev:"
+              echo "Commits since $prev:"
               echo
               git log --no-merges --format='- %s' "$prev..HEAD"
             else
@@ -101,7 +135,8 @@ jobs:
           fi
           id=$(curl -sf -X POST -H "Authorization: token $TOKEN" -H 'Content-Type: application/json' \
             -d "$body" "$API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-          for f in dist/*.uf2 dist/*.elf dist/SHA256SUMS; do
+          for f in dist/*.uf2 dist/*.elf dist/*.bin dist/SHA256SUMS; do
+            [ -e "$f" ] || continue
             curl -sf -X POST -H "Authorization: token $TOKEN" \
               -F "attachment=@$f" "$API/releases/$id/assets?name=$(basename "$f")" > /dev/null
             echo "attached $(basename "$f")"
@@ -131,8 +166,41 @@ jobs:
           fi
           body=$(python3 -c 'import json,sys; print(json.dumps({"tag_name": sys.argv[1], "name": "scsi-spork " + sys.argv[2], "body": open("dist/notes.md").read(), "prerelease": sys.argv[2].startswith("0.")}))' "$TAG" "$VERSION")
           id=$(gh -X POST -d "$body" "$GH_API/releases" | python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
-          for f in dist/*.uf2 dist/*.elf dist/SHA256SUMS; do
+          for f in dist/*.uf2 dist/*.elf dist/*.bin dist/SHA256SUMS; do
+            [ -e "$f" ] || continue
             gh -X POST -H 'Content-Type: application/octet-stream' --data-binary "@$f" \
               "$GH_UPLOAD/releases/$id/assets?name=$(basename "$f")" > /dev/null
             echo "attached $(basename "$f") on GitHub"
           done
+
+      # The update feed (PLT-119): the images, then releases.json with
+      # this release added to the published one, on updates.netzhansa.com.
+      # Skipped without the signed images or the deploy key.
+      - name: Update feed
+        env:
+          DEPLOY_KEY: ${{ secrets.UPDATES_DEPLOY_KEY }}
+          FEED: https://updates.netzhansa.com/scsi-spork/releases.json
+        run: |
+          set -eu
+          if ! ls dist/*.bin > /dev/null 2>&1; then echo "no signed images; skipped"; exit 0; fi
+          if [ -z "$DEPLOY_KEY" ]; then echo "::warning::no UPDATES_DEPLOY_KEY; the update feed is not published"; exit 0; fi
+          # The published feed; a missing one is the first, any other
+          # failure stops here rather than dropping the earlier releases.
+          code=$(curl -s -o /tmp/feed-live.json -w '%{http_code}' "$FEED")
+          case "$code" in
+            200) ;;
+            404) : > /tmp/feed-live.json ;;
+            *) echo "reading $FEED: HTTP $code"; exit 1 ;;
+          esac
+          python3 tools/release-feed.py feed "$VERSION" "$DATE" dist/updates --feed /tmp/feed-live.json --images dist
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$DEPLOY_KEY" > "$dir/key"
+          chmod 600 "$dir/key"
+          # outpost's host key, pinned.
+          echo '[outpost.netzhansa.com]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE41kYCtseXJI/f+xfcHL92R95mcShg258KcqLMsXlVK' > "$dir/known_hosts"
+          ssh="ssh -p 2222 -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+          # Images first: the feed never names one that is not there yet.
+          rsync -t -e "$ssh" dist/updates/*.bin scsi-spork@outpost.netzhansa.com:/
+          rsync -t -e "$ssh" dist/updates/releases.json scsi-spork@outpost.netzhansa.com:/
+          curl -sf "$FEED" | python3 -c 'import json,sys,os; v=os.environ["VERSION"]; r=json.load(sys.stdin)["releases"]; assert any(x["version"] == v for x in r), "not in the feed"; print(f"feed: {len(r)} releases, {v} published")'

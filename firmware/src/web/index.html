@@ -1275,8 +1275,12 @@ async function fwInstallNow(t) {
   }
   throw new Error("the board does not answer; it may have stopped in its USB drive mode (BOOTSEL)");
 }
-const installQuestion = (v, unsigned) => `Install firmware ${v}? The board stops answering on the SCSI bus while it installs and restarts; ` +
-  "stop the host's work with its disks first. Do not switch the power off while the status LED flashes fast." + (unsigned ? " This image is not a signed release." : "");
+// WEB-172c: a module with WiFi has its status LED on the WiFi chip,
+// which is off while the installer runs.
+const installQuestion = (v, unsigned, s) => `Install firmware ${v}? The board stops answering on the SCSI bus while it installs and restarts; ` +
+  "stop the host's work with its disks first. " +
+  (s && s.wifi && s.wifi.module ? "Do not switch the power off until this page reports the board back." : "Do not switch the power off while the status LED flashes fast.") +
+  (unsigned ? " This image is not a signed release." : "");
 async function fwRun(t, body) {
   fw.task = t; renderFw();
   try { await body(); }
@@ -1290,7 +1294,7 @@ async function fwRun(t, body) {
 // A release of the feed (WEB-172c, WEB-172d).
 async function fwInstallRelease(r) {
   const chip = status.update.chip, im = r.images[chip];
-  if (!await ask(installQuestion(r.version), "Install", true)) return;
+  if (!await ask(installQuestion(r.version, false, status), "Install", true)) return;
   const t = {version: r.version, feed: true, step: "download", have: 0, total: im.size || 0};
   await fwRun(t, async () => {
     const url = new URL(im.url, status.update.feed).href;
@@ -1329,7 +1333,7 @@ async function fwInstallFile(file) {
     const unsigned = c.signed !== "release";
     if (unsigned && !c.allowed) throw new Error("This image is not signed as a scsi-spork release");
     t.step = "ask"; renderFw();
-    if (!await ask(installQuestion(c.version, unsigned), "Install", true)) { t.cancel = true; throw new Error("cancelled"); }
+    if (!await ask(installQuestion(c.version, unsigned, status), "Install", true)) { t.cancel = true; throw new Error("cancelled"); }
     await fwInstallNow(t);
   });
 }
@@ -3966,7 +3970,7 @@ if (typeof module === "object" && module.exports) {
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp};
+    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp, installQuestion};
 } else {
   paletteChoice();
   start();

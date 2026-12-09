@@ -109,6 +109,12 @@ Download the UF2 file for your chip from the
 BOOTSEL while plugging the Pico into USB and copy the file onto the drive
 that appears.
 
+Once a release runs, later ones install from the web interface: Board,
+Firmware lists the new versions with their changes (after you agree to
+the check) and installs one with a click, or takes a downloaded `.uf2`
+or `.bin` file. The RP2350 installs from the web interface in a later
+release; until then it updates over USB as above.
+
 ## Reporting problems
 
 Problems and questions go to the
@@ -171,9 +177,17 @@ The screenshots come from the web simulator:
 
 ## Releases
 
-Pushing a tag `v<version>` that matches the workspace version builds both
-firmware images and publishes them with their UF2 files on the releases
-pages of both repositories (`.forgejo/workflows/release.yml`).
+Before tagging, rename `## Unreleased` in `CHANGELOG.md` to
+`## <version> (<date>)` and bump the workspace version; the release
+fails without the section. Pushing a tag `v<version>` that matches the
+workspace version builds both firmware images and publishes them with
+their UF2 files and signed images on the releases pages of both
+repositories, and adds the release to the update feed on
+updates.netzhansa.com, which the web interface reads
+(`.forgejo/workflows/release.yml`, PLT-119). The signing and the feed
+need the Actions secrets `RELEASE_SIGNING_KEY_1` (the Ed25519 private
+key in PEM) and `UPDATES_DEPLOY_KEY`; without them the release has no
+signed images and the feed stays as it is.
 
 ## Repositories
 

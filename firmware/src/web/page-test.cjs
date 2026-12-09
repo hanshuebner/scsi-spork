@@ -1185,6 +1185,12 @@ const FEED = {releases: [
   {version: "0.1.6", date: "2026-12-11", notes: ["Only the RP2350"], images: {rp2350: {url: "d.bin", size: 10, sha256: "w"}}},
 ]};
 
+test("web_172c_question_names_the_led_or_the_page", () => {
+  assert.match(page.installQuestion("0.1.5", false, {wifi: {module: false}}), /while the status LED flashes fast\.$/);
+  assert.match(page.installQuestion("0.1.5", false, {wifi: {module: true}}), /until this page reports the board back\.$/);
+  assert.match(page.installQuestion("0.1.5", true, {wifi: {module: true}}), /back\. This image is not a signed release\.$/);
+});
+
 test("web_62_fallback_address_of_the_link_the_page_came_over", () => {
   const {linkIp} = page;
   assert.strictEqual(linkIp({via: "wifi", wifi: {ip: "10.99.0.2"}, network: {ip: "0.0.0.0"}}), "10.99.0.2");
