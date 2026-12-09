@@ -752,6 +752,15 @@ Hence:
   Images sub-tab does not count the image as in use. Rationale: on a VAX with a tape at ID 3 and a CD-ROM
   at ID 4, the sub-tab of ID 4 said "hard disk, configured", the type
   of an ID without a device.
+- WEB-104f: Each ID sub-tab with a device has the switch "On the bus"
+  in its status line, which writes `enabled` (SCF-15); "Save and apply"
+  takes the ID off or puts it back without a restart. An ID that is
+  off shows "off the bus" with the device it would be, its ID tab is
+  dimmed, the Images sub-tab names its image "ID 4 · off the bus" and
+  lets it be renamed and deleted, and the status table (WEB-81) lists
+  it in ID order with "off the bus" across its columns, so the ID is
+  seen free for another device. Rationale: attaching a real tape or
+  CD-ROM drive to a full bus took renaming image files.
 - WEB-104c: LUNs (SCF-70, SCF-71): below the status line each ID sub-tab
   has a row "LUN 0" followed by each configured LUN from 1 to 7 and "Add
   LUN", which writes the empty table `[device.<id>.lun.<n>]` of the

@@ -59,8 +59,11 @@ static mut SLOTS: [Held; MEDIA_SLOTS] = [const { Held::Empty }; MEDIA_SLOTS];
 
 /// Hands out the media slots to tape and CD-ROM targets.
 pub struct MediaSlots {
-    used: usize,
+    /// One bit per slot that belongs to a target.
+    used: u8,
 }
+
+const ALL_SLOTS: u8 = (1 << MEDIA_SLOTS) - 1;
 
 impl MediaSlots {
     /// # Safety
@@ -74,29 +77,42 @@ impl MediaSlots {
     /// `fill` returns `true`; `None` when all slots are taken or `fill`
     /// fails.
     pub fn fill(&mut self, fill: impl FnOnce(&mut Held) -> bool) -> Option<&'static mut Held> {
-        if self.used == MEDIA_SLOTS {
-            return None;
-        }
-        // SAFETY: slots below `used` belong to targets; this one belongs
-        // to no target until `release`, and only this owner of the slots
-        // hands it out.
-        let slot = unsafe { &mut *(&raw mut SLOTS).cast::<Held>().add(self.used) };
+        let i = (0..MEDIA_SLOTS).find(|&i| self.used & 1 << i == 0)?;
+        // SAFETY: the slots whose bit is set belong to targets; this one
+        // belongs to no target until it is freed, and only this owner of
+        // the slots hands it out.
+        let slot = unsafe { &mut *(&raw mut SLOTS).cast::<Held>().add(i) };
         *slot = Held::Empty;
         if !fill(slot) {
             *slot = Held::Empty;
             return None;
         }
-        self.used += 1;
+        self.used |= 1 << i;
         Some(slot)
     }
 
     pub fn full(&self) -> bool {
-        self.used == MEDIA_SLOTS
+        self.used == ALL_SLOTS
     }
 
     /// Frees all slots; the targets holding them are gone.
     pub fn release(&mut self) {
         self.used = 0;
+    }
+
+    /// Frees the slot of `unit`, a tape or CD-ROM whose target is gone
+    /// (PLT-155); a disk holds no slot.
+    pub fn free(&mut self, unit: &Unit) {
+        let at = match unit {
+            Unit::Disk(_) => return,
+            Unit::Tape(t) => core::ptr::from_ref::<TapeUnit>(t) as usize,
+            Unit::Cd(c) => core::ptr::from_ref::<CdUnit>(c) as usize,
+        };
+        let base = (&raw const SLOTS) as usize;
+        let i = at.wrapping_sub(base) / core::mem::size_of::<Held>();
+        if i < MEDIA_SLOTS {
+            self.used &= !(1 << i);
+        }
     }
 }
 

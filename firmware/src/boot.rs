@@ -348,16 +348,12 @@ impl Targets {
                 }
                 i += 1;
             } else {
+                // PLT-155: a tape or CD-ROM that goes frees its slot for
+                // the plan's next one, also while others stay.
+                self.media.free(self.targets[i].unit());
                 self.ids.remove(i);
                 self.targets.remove(i);
             }
-        }
-        if !self
-            .targets
-            .iter()
-            .any(|t| matches!(t.unit(), Unit::Tape(_) | Unit::Cd(_)))
-        {
-            self.media.release();
         }
         crate::media::retain(kept);
         crate::tapes::set_disks(self.targets);

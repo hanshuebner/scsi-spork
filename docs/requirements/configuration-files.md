@@ -693,6 +693,15 @@ writes it.
   = false` turns it off (SCF-55); native mode assigns images by the
   device tables alone (SCF-60). The RAM disk is board configuration (BCF-40); an image
   path `RAM:` is reported and ignored.
+- SCF-15: `enabled = false` in `[device.<id>]` takes the ID off the bus
+  in both card modes: the ID does not answer selection, its image is
+  neither opened nor counted as in use, and in compatible mode discovery
+  by file name (CFG-060) skips the ID, so an image named for it stays on
+  the card unused. The device's other keys stay in the file and apply
+  again with `enabled = true` or the key removed (default `true`). A
+  tape or CD-ROM taken off the bus frees its media slot (PLT-155). The
+  load logs `SCSI ID <n>: off the bus (enabled = false)`. Rationale: a
+  real tape drive or CD-ROM drive joins a bus whose IDs are all in use.
 - SCF-14: Precedence follows CFG-010 with `[system]` for `[SCSI]`,
   `[defaults]` for the device defaults and `[device.<id>]` for `[SCSIn]`.
 

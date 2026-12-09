@@ -505,7 +505,13 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   Every line shall end in CRLF.
 - **PLT-071** With debug off, normal lines are written as-is. With debug
   on, normal lines are prefixed `[<ms>ms] ` and debug lines `[<ms>ms] DBG `.
-  `<ms>` is milliseconds since boot. Numbers shall be formatted as follows:
+  `<ms>` is milliseconds since boot. With `[log] time-of-day = true`
+  (BCF-21) every line, normal and debug, is prefixed
+  `[<ms>ms <local time>] ` while the time of day is valid (PLT-190):
+  `2026-12-09 14:35:12.345` in the time zone of PLT-197, followed by
+  `~` while the time is only estimated (PLT-191b); without a valid time
+  the prefix is `[<ms>ms] `. The milliseconds stay so that lines from
+  before the time was set still line up. Numbers shall be formatted as follows:
   - signed integers: decimal;
   - unsigned 8- and 32-bit values: `0x`-prefixed upper-case hex with 2 or
     8 digits;
@@ -1268,6 +1274,11 @@ absent is left out of the snapshot.
   (PLT-154) with a second slot; on the RP2350 the code in SRAM and the
   larger buffers leave no room for one. A VAX with a tape at ID 3 and a
   CD-ROM at ID 4 needs two.
+  A tape or CD-ROM that a reload removes frees its own slot before the
+  plan's next image takes one, also while other tapes or CD-ROMs stay
+  (a CD-ROM whose disc alone changes stays). Rationale: a card
+  conversion renamed the tape's image while the CD-ROM stayed; its slot
+  stayed taken and the renamed tape found none until a restart.
 
 - **PLT-156** I²C on the scsi-spork board: core 1 owns the I²C bus with
   the expanders (HW-62), the ADC (HW-67), the RTC, the power monitor and
@@ -1483,13 +1494,37 @@ drive.
 - **PLT-191** Time sources, in order of preference:
   1. NTP (PLT-192), when a network link (WiFi, Ethernet) reaches a
      server;
-  2. the battery-backed RTC on the scsi-spork board (HW-63), read at
+  2. the browser showing the web page (PLT-191a), until NTP has
+     succeeded;
+  3. the battery-backed RTC on the scsi-spork board (HW-63), read at
      start-up when the RTC reports that its oscillator ran without
      stopping;
-  3. on the RP2350, the time kept across a restart without power loss
-     in a counter that runs through the restart, where the chip has one.
+  4. on the RP2350, the time kept across a restart without power loss
+     in a counter that runs through the restart, where the chip has one;
+  5. the estimate from the SD card (PLT-191b).
   A source of lower preference never overwrites the time a source of
   higher preference set since start-up.
+- **PLT-191a** Browser time: the page sends the computer's clock
+  (`POST /api/time`, milliseconds since 1970-01-01 UTC, sent just after
+  a reply to `GET /api/ping` so the request goes out on an open
+  connection) when it loads and then every hour while it stays open.
+  The firmware takes it while no NTP time was accepted since start-up.
+  It is logged by PLT-195 as `browser`; a later browser time is applied
+  when it differs by more than 2 s. On the scsi-spork board it is also
+  written to the RTC (HW-63), which then holds a usable time across a
+  power-off on a board without network access to an NTP server.
+- **PLT-191b** Start-up estimate, used when no other source applies: the
+  later of the firmware's build time and the newest modification time
+  among the entries of the SD card's root directory. The board updates
+  `log.txt`'s directory entry while it logs (PLT-073) and stamps it with
+  the time while the time is valid (PLT-198), so after a restart the
+  estimate trails the real time by about the time the board was
+  switched off. The estimate is valid for timestamps and log lines but
+  is shown and logged as estimated (`Time estimated from the SD card:
+  <ISO 8601 UTC time>`); any other source replaces it. A board with no
+  card and no other source has no time. The current board has no
+  EEPROM and no RTC that runs without power, and writing the flash for
+  the time alone is avoided: each erase stalls code running from flash.
 - **PLT-192** NTP client: SNTP version 4 (RFC 4330) over UDP port 123 on
   every network link that has an address from DHCP or a static
   configuration, not on the USB network link, whose computer offers no
@@ -1535,6 +1570,7 @@ drive.
   The FAT layer (`crates/spork-fs`) takes the time as a parameter, so
   host tests set it.
 - **PLT-199** The web status page and the console command `i` show the
-  time of day with the time zone, the source, the time of the last NTP
-  exchange and its server, or that the time is not set.
+  time of day with the time zone, the source (NTP with the time of the
+  last exchange and its server, browser, RTC, kept across a restart,
+  estimated from the SD card), or that the time is not set.
 
