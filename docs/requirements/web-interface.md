@@ -1364,6 +1364,23 @@ Hence:
     reloaded (WEB-132).
   - "New folder" makes a folder in the folder shown, its name checked as
     an upload's name.
+  - Rename and delete of an image take its overlay (DSK-101) along;
+    delete names the overlay and asks for both.
+- WEB-174: Copy: an image or other file is copied into a folder under a
+  new name, checked as an upload's name, after a check of the free space.
+  The copy runs on the card in pieces while the bus is free, like an
+  upload, with progress and cancel; a cancelled copy leaves no file
+  behind (a partial copy is named `<name>.part` until it is complete,
+  as WEB-170). A file a target has open for writing is copied as it is
+  at each moment, with the warning of a download. An image with an
+  overlay offers "with its changes" (DSK-109) or "image only".
+- WEB-175: Overlays: an image with an overlay file shows "Overlay
+  active" and the number of blocks it holds, and offers "Discard
+  overlay" (DSK-110), "Consolidate into the image" (DSK-107, not for a
+  dynamic VHD) and "Consolidate into a new file…" (DSK-109). Discard and
+  consolidate into the image ask first and say that the ID goes offline
+  for the duration (DSK-111). The ID page has the `overlay` switch
+  (DSK-100).
 
 ## 20. Later
 

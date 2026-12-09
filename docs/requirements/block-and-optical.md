@@ -81,8 +81,8 @@ block devices.
   with the cookie `conectix`. The footer shall be validated: format version
   00010000 at offset 12 (big-endian), checksum at offset 64 equal to the
   one's complement of the byte sum of the footer with the checksum field
-  zeroed, disk type (offset 60) 2 (fixed). Disk types 3 (dynamic) and 4
-  (differencing), any other type, a current size (offset 48, 64-bit) of 0 or
+  zeroed, disk type (offset 60) 2 (fixed) or 3 (dynamic, DSK-36b). Disk
+  type 4 (differencing), any other type, a current size (offset 48, 64-bit) of 0 or
   above 4 TiB, a file shorter than 512 bytes, or any other check failure
   shall reject the image with a logged reason.
 - DSK-36a: A `.vhd` file of at least 512 bytes whose last 512 bytes do not
@@ -107,6 +107,16 @@ block devices.
 - DSK-43: Image access shall work for fragmented and contiguous files alike;
   unaligned (non-512-multiple) offsets, e.g. from 256-byte blocks, shall be
   handled correctly.
+
+- DSK-36b: A dynamic VHD is served for compatibility with images from
+  other emulators: the firmware reads its dynamic disk header (at the
+  footer's data offset, cookie `cxsparse`) and block allocation table
+  and maps each sector through them; a sector of an unallocated block,
+  or one its block's sector bitmap does not mark, reads as zeros. The
+  firmware never allocates in a dynamic VHD: an ID with one writes into
+  an overlay (DSK-100), and without an overlay the ID is write-protected
+  (DSK-63) with the log line `---- Dynamic VHD: read-only unless the ID
+  has an overlay`.
 
 ### 2.2 ROM drive
 
@@ -150,6 +160,85 @@ block devices.
     `---- WARNING: Quirks set to Apple so can not use SCSI ID 7!`.
 
   These are warnings only; the image is still used.
+
+### 2.4 Copy-on-write overlays
+
+An overlay keeps an image unchanged while the host writes: every written
+block goes to a companion file next to it, and reads take each block from
+the overlay when it was written there, else from the image. The user model
+follows QUniLator's overlays (discard, consolidate into the image,
+consolidate into a new file); the file format is this project's, because
+FAT and exFAT have no sparse files and the overlay must work with every
+block size and with raw images.
+
+- DSK-100: An overlay is selected per ID with `overlay = true` in
+  `[device.<id>]` or `[defaults]` (SCF-11); default false. It applies to
+  fixed disks, removable disks and magneto-optical images, raw or VHD
+  (fixed or dynamic, DSK-36b). On other device types the key is a
+  problem and has no effect.
+- DSK-101: The overlay of image `<name>` is the file `<name>.ovl` in the
+  same folder. When the ID loads and the file is missing, it is created
+  empty; an existing one is used. Overlay files are never served as
+  images (CFG-076) and move with their image on rename and delete
+  (WEB-171).
+- DSK-102: File format, little-endian:
+  - Header, the first 512 bytes: magic `SPORKOVL`, format version 1,
+    image block size, image block count, chunk size in blocks, the
+    identity of the image (DSK-103), a consolidation state (DSK-108),
+    and a CRC-32 of the header.
+  - Chunk table, from byte 512, rounded up to 512 bytes: one 32-bit
+    entry per chunk of the image, 0 for "not in the overlay", else the
+    chunk's position in the overlay in units of 512 bytes.
+  - Chunks, appended in the order they are first written: a sector
+    bitmap with one bit per block of the chunk, rounded up to 512 bytes,
+    then the chunk's blocks at the image's block size.
+  A chunk holds 64 KiB of image data (128 blocks of 512 bytes, 32 of
+  2048), so an overlay is at most the image's size plus its table and
+  bitmaps, under 1 % more.
+- DSK-103: The header records the image's identity: its size, its
+  first cluster, and its modification time when the time is valid
+  (PLT-198). A changed image makes the overlay unusable: the ID loads
+  without it, write-protected, and logs `---- The image changed since its
+  overlay was made; overlay not used`, as a problem.
+- DSK-104: Reads shall take each block from the overlay when its chunk
+  is in the table and its bit is set in the chunk's bitmap, else from the
+  image. A read that spans both is split into runs from each.
+- DSK-105: Writes shall go to the overlay only; the firmware never writes
+  the image of an ID with an overlay, except by DSK-107. A write into a
+  chunk not yet in the overlay appends the chunk, writes the blocks, then
+  its bitmap, then the table entry; a write into a chunk already there
+  writes the blocks in place, then the bitmap when bits change. Each
+  write of the table or a bitmap is one 512-byte sector after the data it
+  describes, so a power loss leaves at worst an appended chunk no entry
+  names, which the next load cuts off the end of the file, or blocks the
+  host was never told were written. The WRITE returns status after these
+  writes, as without an overlay.
+- DSK-106: Table and bitmap sectors are cached in RAM write-through, at
+  most 4 of each per ID, so an overlay costs a few KiB of RAM whatever
+  the image's size and the pattern of writes.
+- DSK-107: Consolidate into the image: the firmware copies every block
+  the overlay holds into the image, then deletes the overlay. It is not
+  offered for a dynamic VHD (DSK-36b).
+- DSK-108: Before it consolidates, the firmware sets the header's
+  consolidation state. An overlay found in that state at load is
+  consolidated again before the ID is served: copying a block twice
+  gives the same image, so a power loss during consolidation loses
+  nothing.
+- DSK-109: Consolidate into a new file: the image as the host sees it
+  (image and overlay) is written to a new file: raw for a raw image, a
+  fixed VHD for a VHD. The image and its overlay stay as they were.
+- DSK-110: Discard: the overlay is deleted and the ID serves the image
+  as it was.
+- DSK-111: Consolidate and discard change what the host sees. They run
+  only while the ID is offline: from the request until the operation
+  ends, the ID reports NOT READY (`02/0400`), and when it is back it
+  reports the unit attention `06/2800` (medium may have changed) once to
+  each initiator. Consolidating into a new file reads the image and
+  overlay as they are at each moment, as a download does (WEB-171).
+- DSK-112: The status page shows for each ID with an overlay that it is
+  active and how many blocks it holds, and the Images sub-tab shows the
+  same for each image with an overlay file, whether or not a target has
+  it open (WEB-175).
 
 ## 3. Geometry
 

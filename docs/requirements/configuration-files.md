@@ -362,7 +362,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
   bytes. Otherwise CFG-012 applies.
 - **CFG-076** Files with these extensions shall be ignored silently:
   `.rom_loaded`, `.cue`, `.txt`, `.rtf`, `.md`, `.nfo`, `.pdf`, `.doc`,
-  `.ini`, `.mid`, `.midi`, `.aiff`, `.mp3`, `.m4a`, `.ori`. Files with
+  `.ini`, `.mid`, `.midi`, `.aiff`, `.mp3`, `.m4a`, `.ori`, `.ovl`
+  (overlays, DSK-101), `.toml` (configuration, drive personalities and
+  saved mode pages, DRV-41, DRV-62a). Files with
   these archive extensions shall be ignored and logged as
   `-- Ignoring compressed file <name>`: `.tar`, `.tgz`, `.gz`, `.bz2`,
   `.tbz2`, `.xz`, `.zst`, `.z`, `.zip`, `.zipx`, `.rar`, `.lzh`, `.lha`,
@@ -664,8 +666,8 @@ writes it.
 | `[mechanics.<name>]` | Drive timing profile (MEC-2, MEC-3) | none |
 
   The device keys `mechanics` (MEC-1), `sound`, `sound-volume`,
-  `sound-pan` (SND-2, SND-3), `drive` and `drive-file` (DRV-50) have no
-  CFG- equivalent.
+  `sound-pan` (SND-2, SND-3), `drive` and `drive-file` (DRV-50) and
+  `overlay` (DSK-100) have no CFG- equivalent.
 
   The tables `[web]`, `[ramdisk]`, `[passthrough]` and `[board]` are board
   configuration (BCF-11); on the card they are reported and ignored
