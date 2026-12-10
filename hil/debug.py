@@ -21,7 +21,6 @@ Exit code: 0 all pass, 1 a check failed, 2 rig failure.
 import glob
 import os
 import re
-import subprocess
 import sys
 import time
 
@@ -47,18 +46,17 @@ def disk4():
 
 
 def small_commands():
-    dev = disk4()
+    disk4()
     data = os.urandom(BLOCKS * 4096)
     t0 = time.time()
-    w = subprocess.run(['dd', f'of={dev}', 'bs=4096', f'count={BLOCKS}', 'oflag=direct', 'status=none'],
-                       input=data, capture_output=True, timeout=300)
-    t1 = time.time()
-    rd = subprocess.run(['dd', f'if={dev}', 'bs=4096', f'count={BLOCKS}', 'iflag=direct', 'status=none'],
-                        capture_output=True, timeout=300)
-    t2 = time.time()
-    priv('--id', '4', 'delete')
-    assert w.returncode == 0 and rd.returncode == 0, f'dd: {(w.stderr + rd.stderr).decode().strip()[-150:]}'
-    assert rd.stdout == data, 'data read back differs'
+    try:
+        cdrom.dd_id(4, 'bs=4096', f'count={BLOCKS}', 'oflag=direct', data_in=data)
+        t1 = time.time()
+        got = cdrom.dd_id(4, 'bs=4096', f'count={BLOCKS}', 'iflag=direct')
+        t2 = time.time()
+    finally:
+        priv('--id', '4', 'delete')
+    assert got == data, 'data read back differs'
     return (f'{BLOCKS} writes and {BLOCKS} reads of 4 KiB equal; '
             f'{(t1 - t0) / BLOCKS * 1e6:.0f} us per write, {(t2 - t1) / BLOCKS * 1e6:.0f} us per read')
 

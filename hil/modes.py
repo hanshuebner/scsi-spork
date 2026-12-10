@@ -100,7 +100,7 @@ def dd(*args, data_in=None):
 def write_pattern(i):
     dev = disk(i)
     data[i] = os.urandom(PATTERN)
-    dd(f'of={dev}', f'bs={PATTERN}', 'count=1', 'oflag=direct', data_in=data[i])
+    cdrom.dd_id(i, f'bs={PATTERN}', 'count=1', 'oflag=direct', data_in=data[i])
     return dev
 
 
@@ -109,7 +109,7 @@ def same(i, size):
     dev = disk(i)
     n = sectors(dev)
     assert n == size, f'ID {i}: {n} sectors, expected {size}'
-    got = dd(f'if={dev}', f'bs={PATTERN}', 'count=1', 'iflag=direct')
+    got = cdrom.dd_id(i, f'bs={PATTERN}', 'count=1', 'iflag=direct')
     priv('--id', str(i), 'delete')
     assert got == data[i], f'ID {i}: the data written before reads back different'
     return f'ID {i} {n} sectors, data unchanged'

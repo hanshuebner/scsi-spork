@@ -214,6 +214,54 @@ def attach():
     raise RigFailure('ID 5 did not attach as a CD-ROM drive the hil user can open')
 
 
+def open_id(i, write=False, kind='sd', timeout=20):
+    """The block device of ID i on the board's own adapter, opened: a file
+    descriptor checked after opening to be the device sysfs places at
+    H:0:i:0. Both boards' adapters share the sdX and srN names, and Linux
+    gives a name to the next device as soon as its device goes away, so a
+    name looked up a moment earlier may open the other board's disk."""
+    end = time.time() + timeout
+    while True:
+        b = glob.glob(f'/sys/bus/scsi/devices/{host()}:0:{i}:0/block/{kind}*')
+        if b:
+            try:
+                fd = os.open('/dev/' + os.path.basename(b[0]), os.O_RDWR if write else os.O_RDONLY)
+            except OSError:
+                fd = None
+            if fd is not None:
+                st = os.fstat(fd)
+                try:
+                    want = open(f'{b[0]}/dev').read().strip()
+                except OSError:
+                    want = None
+                if want == f'{os.major(st.st_rdev)}:{os.minor(st.st_rdev)}':
+                    return fd
+                os.close(fd)
+        if time.time() > end:
+            raise RigFailure(f'ID {i}: no {kind} device on this board\'s adapter that the hil user can open')
+        time.sleep(0.5)
+
+
+def dd_id(i, *args, data_in=None, kind='sd', timeout=300):
+    """dd on ID i's device of this board (open_id): writes data_in when
+    given (oflag=direct applies to the device), else returns what it reads
+    (iflag=direct)."""
+    fd = open_id(i, write=data_in is not None, kind=kind)
+    try:
+        if data_in is not None:
+            r = subprocess.run(['dd', *args, 'status=none'], input=data_in, stdout=fd,
+                               stderr=subprocess.PIPE, timeout=timeout)
+            out = b''
+        else:
+            r = subprocess.run(['dd', *args, 'status=none'], stdin=fd, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, timeout=timeout)
+            out = r.stdout
+    finally:
+        os.close(fd)
+    assert r.returncode == 0, f'dd on ID {i}: {r.stderr.decode().strip()[-150:]}'
+    return out
+
+
 def raw(sg, cdb, read=0):
     """A raw command; returns (data, sense text)."""
     with tempfile.NamedTemporaryFile() as f:
@@ -252,10 +300,9 @@ def sha(b):
 
 
 def read_dev(sr, count):
-    r = subprocess.run(['dd', f'if={sr}', 'bs=2048', f'count={count}', 'iflag=direct', 'status=none'],
-                       capture_output=True, timeout=120)
-    assert r.returncode == 0, f'reading {sr}: {r.stderr.decode().strip()}'
-    return r.stdout
+    """count 2048-byte sectors of ID 5's CD-ROM drive (sr names its device
+    in messages only; open_id finds this board's)."""
+    return dd_id(5, 'bs=2048', f'count={count}', 'iflag=direct', kind='sr', timeout=120)
 
 
 def volume(sg):
