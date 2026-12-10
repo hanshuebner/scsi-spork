@@ -1060,11 +1060,13 @@ writes it.
     `<prefix><ID character>[_<block size>][-<base>].<extension>`: the
     prefix of its type (CFG-072), the ID character (CFG-073), the block
     size when it differs from the type's default or the base contains
-    `_`, and as base the native name after steps 1 and 2 of SCF-83, left
-    out when it is empty or equals the generated `scsi<id>-<type>` of
-    that device. `MacOS9.img` at ID 1 becomes `HD1-MacOS9.img`,
-    `scsi1-fixed.hda` becomes `HD1.hda`, `a.iso` at ID 10 with 2048-byte
-    blocks becomes `CDA-a.iso`. The device table loses `image`, `type`
+    `_`, and as base the whole native base name after step 2 of SCF-83,
+    left out when it is empty or equals the generated `scsi<id>-<type>`
+    of that device. Nothing in a native name is taken for a prefix, ID
+    or block size (SCF-62). `MacOS9.img` at ID 1 becomes
+    `HD1-MacOS9.img`, `scsi1-fixed.hda` becomes `HD1.hda`, `a.iso` at
+    ID 10 with 2048-byte blocks becomes `CDA-a.iso`, `hda.vhd` at ID 0
+    becomes `HD0-hda.vhd`. The device table loses `image`, `type`
     and `block-size` when the name gives them;
   - an image directory in the SD root of a type with a directory name
     (CFG-090) is renamed to `<prefix><ID character>` when that name is
@@ -1092,6 +1094,14 @@ writes it.
   the run follows SCF-85 to SCF-87.
 - SCF-89: A conversion renames image files, image directories and their
   `.ori` copies only, and writes `spork.toml` only through `spork.new`.
+- SCF-99: Names survive round trips. Converting a native card to
+  compatible mode and back gives every renamed file and directory its
+  native name again: SCF-83 takes off exactly the prefix, ID character
+  and block size that SCF-88 added. A compatible name that SCF-88 would
+  not produce (`HD40_512.hda` becomes `scsi4-fixed.hda`, then `HD4.hda`)
+  changes in its first round trip only; from then on further round trips
+  keep the names in both modes. Collision suffixes (SCF-84) are part of
+  the name and stay.
 - SCF-90: Console line commands (BCF-83 lists them):
   - `:mode` prints the card mode and the configuration source;
   - `:convert native` and `:convert compatible` print the plan (renames,

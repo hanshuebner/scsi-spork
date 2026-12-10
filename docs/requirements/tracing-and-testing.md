@@ -139,7 +139,8 @@ suite that checks the requirements.
     (SCF-81), the outcome reports the conversion, the status and the
     console's `:mode` name the new mode, the renamed files have the names
     of SCF-83 and SCF-88, and IDs 4 and 5 answer with their sizes and
-    the data the host wrote before (SCF-82, SCF-88);
+    the data the host wrote before (SCF-82, SCF-88); the second round
+    gives the card's images the names of the first (SCF-99);
   - native mode: `enabled = false` takes ID 5 off the bus (SCF-15); with
     its table removed, a file named `HD5_512.hda` puts no device at ID 5
     (SCF-62); a table that names it does.

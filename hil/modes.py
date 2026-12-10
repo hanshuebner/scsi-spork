@@ -225,7 +225,9 @@ def native_checks(t):
 
     def by_name():
         put_config(without_table(text, 'device.5'))
-        rename(t[5], TEST)
+        # From round 2 on the native name is TEST already (SCF-99).
+        if os.path.basename(t[5]) != TEST:
+            rename(t[5], TEST)
         call('/api/reload')
         wait_targets(present=(4,), absent=(5,))
         assert disk(5, need=False) is None, f'ID 5 answers the host with {TEST} and no table'
@@ -253,8 +255,9 @@ def main():
     cfg = config()
     start_source = s['config']['source']
     start_targets = {i: p for i, p in targets().items()}
+    leftover = re.compile(r'^(' + re.escape(ASIDE) + r'.*|_*(HD5_512|scsi5-fixed).*\.hda)$')
     for e in entries():
-        if e['n'].startswith(ASIDE) or e['n'] == TEST:
+        if leftover.match(e['n']):
             delete('/' + e['n'])
     start_names = {e['n'] for e in entries()}
     if 4 not in start_targets or 5 in start_targets:
@@ -283,6 +286,19 @@ def main():
         # SCF-83: the native names; SCF-88: the names back in compatible
         # mode, prefix, ID, and the block size when it is not the default.
         to_native = {f'/{TEST}': '/scsi5-fixed.hda', id4: '/scsi4-fixed.hda'}
+        # The media per mode of the first round: the second gives the same
+        # names (SCF-99), except for the test disk, which native_checks
+        # renames.
+        first = {}
+
+        def as_first(mode, t):
+            if mode not in first:
+                first[mode] = t
+                return ''
+            diff = {i: (first[mode].get(i), t.get(i)) for i in set(first[mode]) | set(t)
+                    if i != 5 and first[mode].get(i) != t.get(i)}
+            assert not diff, f'{mode} names differ from the first round: {diff}'
+            return '; the same names as in round 1'
         for rnd, (there, back) in enumerate((('web', 'console'), ('console', 'web')), 1):
             t = {}
 
@@ -291,8 +307,8 @@ def main():
                 t, detail = converted('native', there, to_native if rnd == 1 else {})
                 same(4, size4)
                 same(5, TEST_SECTORS)
-                return detail + '; IDs 4 and 5 unchanged'
-            check(f'SCF-81 SCF-82 SCF-83 TST-12 round {rnd}: to native mode through the {there}', native)
+                return detail + '; IDs 4 and 5 unchanged' + as_first('native', t)
+            check(f'SCF-81 SCF-82 SCF-83 SCF-99 TST-12 round {rnd}: to native mode through the {there}', native)
             if 5 not in t:
                 return 1
             native_checks(t)
@@ -304,12 +320,11 @@ def main():
                     assert os.path.basename(t[i]).upper().startswith(f'HD{i}'), f'ID {i} at {t[i]}'
                 same(4, size4)
                 same(5, TEST_SECTORS)
-                return detail + '; IDs 4 and 5 unchanged'
-            check(f'SCF-88 TST-12 round {rnd}: to compatible mode through the {back}', compat)
+                return detail + '; IDs 4 and 5 unchanged' + as_first('compatible', t)
+            check(f'SCF-88 SCF-99 TST-12 round {rnd}: to compatible mode through the {back}', compat)
             if cdrom.failures:
                 return 1
-            # The second round checks the outcome, not the names, which
-            # depend on the first.
+            # The second round compares its names with the first's.
             to_native = {}
     finally:
         try:
@@ -367,8 +382,11 @@ def restore(start_targets, start_source, cfg):
             rename(os.path.dirname(cur), os.path.basename(os.path.dirname(orig)))
     call('/api/reload')
     time.sleep(2)
+    # The test disk, also as a file the conversion took out of discovery
+    # with a leading `_` (SCF-88).
+    test = re.compile(r'^(' + re.escape(ASIDE) + r'.*|_+(HD5_512|scsi5-fixed).*\.hda)$')
     for e in entries():
-        if e['n'].startswith(ASIDE):
+        if test.match(e['n']):
             delete('/' + e['n'])
 
 

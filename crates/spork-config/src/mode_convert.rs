@@ -750,12 +750,16 @@ pub fn bare_base(name: &[u8], is_dir: bool, wide: bool) -> &[u8] {
             };
         }
     }
-    // A `.` goes too: at the start it would hide the file (`HD0.hda.vhd`
-    // gives `.hda`).
+    trim_base(rest)
+}
+
+/// `base` without spaces, `-`, `_` and `.` at its start and end (SCF-83
+/// step 2); a leading `.` would hide the file (`HD0.hda.vhd` gives `.hda`).
+fn trim_base(base: &[u8]) -> &[u8] {
     let trim = |b: &u8| matches!(b, b' ' | b'-' | b'_' | b'.');
-    let start = rest.iter().position(|b| !trim(b)).unwrap_or(rest.len());
-    let end = rest.iter().rposition(|b| !trim(b)).map_or(start, |e| e + 1);
-    &rest[start..end]
+    let start = base.iter().position(|b| !trim(b)).unwrap_or(base.len());
+    let end = base.iter().rposition(|b| !trim(b)).map_or(start, |e| e + 1);
+    &base[start..end]
 }
 
 /// The type name of SCF-12.
@@ -817,8 +821,12 @@ pub fn compatible_name(
     wide: bool,
 ) -> Option<Name> {
     let p = prefix(t)?;
-    let (_, ext) = split_ext(name, is_dir);
-    let base = bare_base(name, is_dir, wide);
+    let _ = wide;
+    // The whole native base: a native name means nothing (SCF-62), so
+    // nothing in it is taken for a prefix, ID or block size, and SCF-83
+    // takes off exactly what is added here (SCF-88).
+    let (base, ext) = split_ext(name, is_dir);
+    let base = trim_base(base);
     let base = if base == generated(id, t).as_bytes() {
         &b""[..]
     } else {

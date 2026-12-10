@@ -494,6 +494,83 @@ fn scf_88_compatible_names_carry_prefix_id_block_size_and_base() {
         "TP0-tape 01"
     );
     assert!(compatible_name(b"x.img", false, 4, DeviceType::Printer, 512, false).is_none());
+    // The whole native base, even where it looks like a prefix (SCF-62).
+    assert_eq!(
+        n("hda.vhd", false, 0, DeviceType::Fixed, 512, false),
+        "HD0-hda.vhd"
+    );
+    assert_eq!(
+        n("HD3_1024.img", false, 1, DeviceType::Fixed, 1024, false),
+        "HD1_1024-HD3_1024.img"
+    );
+}
+
+#[test]
+fn scf_99_native_names_survive_a_round_trip() {
+    use DeviceType::{Fixed, Optical, Tape};
+    let names = [
+        "hda.vhd",
+        "MacOS9.img",
+        "scsi4-fixed.hda",
+        "SCSI4-Fixed.hda",
+        "my_disk.img",
+        "HD3_1024.img",
+        "cd1-a.iso",
+        "7days.img",
+        "a-2.img",
+        "disk_512.hda",
+        "x.y.z.img",
+        "HDA.hda",
+        "Hd2 system.img",
+    ];
+    let devices = [
+        (0u8, Fixed, 512u32, false),
+        (4, Fixed, 1024, false),
+        (6, Tape, 512, false),
+        (3, Optical, 2048, false),
+        (10, Fixed, 512, true),
+        (15, Optical, 512, true),
+    ];
+    for name in names {
+        for (id, t, bs, wide) in devices {
+            for dir in [false, true] {
+                let c = compatible_name(name.as_bytes(), dir, id, t, bs, wide).unwrap();
+                let back = str_name(native_name(&c, dir, id, t, wide));
+                let c = str_name(c);
+                assert_eq!(
+                    back, name,
+                    "{name} at ID {id} ({t:?}, {bs}, dir {dir}) via {c}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn scf_99_compatible_names_settle_after_one_round_trip() {
+    use DeviceType::{Fixed, Optical, Tape};
+    let cases = [
+        ("HD0.hda.vhd", 0u8, Fixed, 512u32),
+        ("HD40_512.hda", 4, Fixed, 512),
+        ("HD1-MacOS9_512.img", 1, Fixed, 512),
+        ("HD2_1024 system.img", 2, Fixed, 1024),
+        ("CD3-a.iso", 3, Optical, 2048),
+        ("TP6", 6, Tape, 512),
+        ("HDhda.img", 5, Fixed, 512),
+    ];
+    for (old, id, t, bs) in cases {
+        let dir = !old.contains('.');
+        let mut name = old.to_string();
+        let mut seen = std::vec::Vec::new();
+        for _ in 0..3 {
+            let n = str_name(native_name(name.as_bytes(), dir, id, t, false));
+            let c = str_name(compatible_name(n.as_bytes(), dir, id, t, bs, false).unwrap());
+            seen.push((n, c.clone()));
+            name = c;
+        }
+        assert_eq!(seen[1], seen[0], "{old}: {seen:?}");
+        assert_eq!(seen[2], seen[1], "{old}: {seen:?}");
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -796,7 +873,7 @@ fn scf_88_native_to_compatible_renames_hides_and_keeps() {
         renames(&p),
         [
             ("/MacOS9.img".into(), "/HD1-MacOS9.img".into()),
-            ("/HD2.img".into(), "/HD3.img".into()),
+            ("/HD2.img".into(), "/HD3-HD2.img".into()),
             ("/discs".into(), "/CD4".into()),
             ("/scsi5-fixed.hda".into(), "/HD5_1024.hda".into()),
             ("/reboot.img".into(), "/_reboot.img".into()),
@@ -837,7 +914,7 @@ fn scf_88_native_to_compatible_renames_hides_and_keeps() {
     let got = slots(&mut card, &new);
     assert_eq!(got[1].as_ref().unwrap().0, "/HD1-MacOS9.img");
     assert_eq!(got[2].as_ref().unwrap().0, "/a.iso");
-    assert_eq!(got[3].as_ref().unwrap().0, "/HD3.img");
+    assert_eq!(got[3].as_ref().unwrap().0, "/HD3-HD2.img");
     assert_eq!(got[4].as_ref().unwrap().0, "/CD4/x.iso");
     assert_eq!(
         got[5].as_ref().unwrap(),

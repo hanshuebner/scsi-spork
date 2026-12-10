@@ -3090,6 +3090,8 @@ function nativeBase(stem) {
 function compatName(id, type, bs, name) {
   const i = name.lastIndexOf(".");
   const stem = i > 0 ? name.slice(0, i) : name, ext = i > 0 ? name.slice(i) : "";
+  // A file in compatible mode moving to another ID (WEB-166): its old
+  // prefix, ID and block size go (SCF-83 steps 1 and 2).
   let base = nativeBase(stem);
   if (base.toLowerCase() === `scsi${id}-${type}`) base = "";
   const size = +bs || typeBlock(type);
