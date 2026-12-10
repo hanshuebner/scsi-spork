@@ -15,7 +15,7 @@ start)
     # fd 9 (the lock) stays with this script; the capture must not inherit it.
     # The probe can miss the chip right after a restart: three attempts.
     for attempt in 1 2 3; do
-        setsid "$PROBE_RS" attach --chip "$CHIP" "$elf" > "$out" 2>&1 < /dev/null 9>&- &
+        setsid "$PROBE_RS" attach --probe "$PROBE" --chip "$CHIP" "$elf" > "$out" 2>&1 < /dev/null 9>&- &
         echo $! > "$pidfile"
         sleep 2
         kill -0 "$(cat "$pidfile")" 2>/dev/null && break

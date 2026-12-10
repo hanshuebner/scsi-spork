@@ -28,19 +28,20 @@ case $CHIP in
 esac
 log "flashing $elf ($(sha256sum < "$elf" | cut -c1-16))"
 
-# A Pico in BOOTSEL: RP2040 2e8a:0003, RP2350 2e8a:000f.
-bootsel_present() { lsusb -d 2e8a:0003 > /dev/null || lsusb -d 2e8a:000f > /dev/null; }
+# This board in BOOTSEL (RP2040 2e8a:0003, RP2350 2e8a:000f), by its
+# serial number: the other board of the rig may be in BOOTSEL too.
+bootsel_present() { "$PICOTOOL" info --ser "$BOARD_SERIAL" > /dev/null 2>&1; }
 
 enter_bootsel() {
     local zero
     bootsel_present && return 0
     zero=$(mktemp)
     head -c 256 /dev/zero > "$zero"
-    timeout 20 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address 0x10000000 "$zero" 2>&1 | tail -3 >&2
+    timeout 20 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address 0x10000000 "$zero" 2>&1 | tail -3 >&2
     local rc=${PIPESTATUS[0]}
     rm -f "$zero"
     [ "$rc" = 0 ] || return 1
-    timeout 10 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
+    timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" 2>&1 | tail -3 >&2
     for _ in $(seq 1 30); do
         bootsel_present && return 0
         sleep 0.5
@@ -53,25 +54,25 @@ flash_usb() {
     enter_bootsel || { log "no BOOTSEL device on USB"; return 1; }
     if [ -n "$board" ]; then
         log "board configuration $board at $addr (picotool)"
-        timeout 30 "$PICOTOOL" load -t bin "$board" -o "$addr" 2>&1 | tail -c 200 >&2
+        timeout 30 "$PICOTOOL" load --ser "$BOARD_SERIAL" -t bin "$board" -o "$addr" 2>&1 | tail -c 200 >&2
         [ "${PIPESTATUS[0]}" = 0 ] || return 1
     fi
-    timeout 90 "$PICOTOOL" load -t elf "$elf" 2>&1 | tail -c 200 >&2
+    timeout 90 "$PICOTOOL" load --ser "$BOARD_SERIAL" -t elf "$elf" 2>&1 | tail -c 200 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || return 1
     echo >&2
-    timeout 20 "$PICOTOOL" reboot 2>&1 | tail -1 >&2
+    timeout 20 "$PICOTOOL" reboot --ser "$BOARD_SERIAL" 2>&1 | tail -1 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || return 1
 }
 
 flash_swd() {
     if [ -n "$board" ]; then
         log "board configuration $board at $addr (SWD)"
-        timeout 60 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
+        timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
         [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download of the board configuration failed"
     fi
-    timeout 400 "$PROBE_RS" download --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
+    timeout 400 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
-    timeout 10 "$PROBE_RS" reset --chip "$CHIP" 2>&1 | tail -3 >&2
+    timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs reset failed"
 }
 

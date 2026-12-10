@@ -20,6 +20,36 @@ plan replaces them as the test groups grow.
 
 The concurrency group `hil-rig` queues runs; a running job always finishes.
 
+## Boards
+
+The rig has two BlueSCSI v2 Desktop boards, each on its own SCSI adapter
+and with its own Raspberry Pi Debug Probe. The scripts take `HIL_BOARD`
+(default `rp2040`); `hil/lib.sh` sets from it the adapter (`SCSI_PCI`,
+its PCI address: the SCSI host numbers follow the order in which the
+adapters come up and change when one is reset), the probe every
+`probe-rs` call names (`--probe`), the USB console
+(`TTY`, by the firmware's USB serial number, which is also the serial of
+the BOOTSEL device `picotool` loads), the address on the lab access
+point (`BOARD_IP`) and the board lock.
+
+| `HIL_BOARD` | Pico | Adapter (`SCSI_PCI`) | Probe | USB serial | WiFi MAC | Lab AP | Lock |
+|---|---|---|---|---|---|---|---|
+| `rp2040` | Pico W | AHA-2940UW, `0000:04:07.0` | `2e8a:000c:E6613852831C9E32` | `E6614103E77F932F` | `28:cd:c1:07:3e:46` | 10.99.0.2 | `/run/lock/spork-board.lock` |
+| `rp2350` | Pico 2 W | AHA-2940, `0000:04:06.0` | `2e8a:000c:357C72CD2FE72DAA` | `30CED2E63C03B048` | `2c:cf:67:e9:26:7e` | 10.99.0.4 | `/run/lock/spork-board-rp2350.lock` |
+
+The privileged helper takes the adapter as `--pci` (`PRIV` in
+`hil/lib.sh`); without it, it acts on the `rp2040` board's. Its
+`reset-host` unbinds and binds that adapter alone.
+
+CI tests the two boards in parallel: `hil.yml` has one job per board,
+and the lab PC's runner takes two jobs at a time. The boards share the
+lab access point, whose lock `/run/lock/spork-lab-ap.lock` (`ap_lock` in
+`hil/lib.sh`) the WiFi suite takes alone, since its test networks change
+the access point for both, and the CD-ROM suite, the debug pass and the
+card mode suite share. Every script takes its board lock first and the
+access point's second. The checks of the host's kernel log count the
+lines of their own adapter only (`hil/kernlog.py`).
+
 ## Rig power
 
 The v2 board runs from its Molex drive power connector with the `PWR_ON`
@@ -82,7 +112,7 @@ flashes the given ELF. The suite then:
 
 | Step | Script | Checks |
 |---|---|---|
-| Rig health | `smoke.sh` | tools present, probe on USB, probe not in use, sudo for the helper, host0 is `aic7xxx` |
+| Rig health | `smoke.sh` | tools present, probe on USB, probe not in use, sudo for the helper, the board's adapter (`SCSI_PCI`) present |
 | Flash | `flash.sh` | board configuration image and firmware: picotool over USB after BOOTSEL entry through the probe, else `probe-rs download`; restart |
 | Log | `rtt.sh` | defmt over RTT (`probe-rs attach`) into `rtt.log`, stopped at the end |
 | Attach | `rescan.sh` | ID 3 removed and rescanned; vendor QUANTUM, the RAM disk size of the chip |
@@ -186,11 +216,33 @@ READ(10) lines of ID 4, which have to cover every command, and reads the
 host's kernel log again. `debug.sh` writes the board configuration back,
 which turns debug off.
 
+## Card mode suite (TST-12)
+
+`hil/modes.sh OUTDIR` runs after the debug pass in CI, with the same
+conditions and the board configuration saved and written back.
+`hil/modes.py` starts from compatible mode, uploads a 1 MiB test disk
+`HD5_512.hda` and writes 64 KiB of random data to IDs 4 and 5. It then
+converts the card to native mode through the web interface
+(`/api/convert/plan`, `/api/convert/run`) and back through the console
+(`:convert compatible`), and once more the other way round. After every
+conversion it checks the outcome in the status, `:mode`, that no file got
+a hidden name, the native names of the first round (`scsi4-fixed.hda`,
+`scsi5-fixed.hda`), names that assign IDs 4 and 5 again in compatible
+mode, and the sizes and data of IDs 4 and 5 from the host. In native mode
+it sets `enabled = false` for ID 5, removes its table and names the file
+`HD5_512.hda` (no device at ID 5), then adds a table that names it (ID 5
+with its data). At the end it deletes the test disk, renames the card's
+images back, writes the card configuration back (or removes the one the
+conversions wrote) and checks that the card has the same files and
+devices as before. udev gives group `spork` the disk at ID 5 too.
+
 ## Board lock
 
-Board, debug probe, RTT, SCSI rescan and the emulated disk are used by one
-party at a time under `/run/lock/spork-board.lock`. The file is root-owned
-and mode 0666, created at boot by `/etc/tmpfiles.d/spork-board-lock.conf`;
+Each board with its debug probe and RTT, and for the `rp2040` board the
+SCSI rescan and the emulated disk, is used by one party at a time under
+its lock (Boards, above): `/run/lock/spork-board.lock` or
+`/run/lock/spork-board-rp2350.lock`. The file is root-owned
+and mode 0666, created at boot by `/etc/tmpfiles.d/spork-board-lock.conf` (both locks);
 the PC runs with `fs.protected_regular=2`, which lets any user open a file in
 the sticky `/run/lock` only when it belongs to the directory's owner.
 

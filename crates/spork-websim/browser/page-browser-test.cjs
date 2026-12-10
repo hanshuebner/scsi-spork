@@ -439,6 +439,25 @@ test("web_104_web_104d_image_menu", {args: ["--scenario", "native"]}, async ({ba
   return problems;
 });
 
+// Native mode: an unused ID shows only its switch; switched on, the
+// device table is added and its settings appear; off again before
+// saving, the table goes and nothing is left to save (WEB-104f).
+test("web_104f_device_switch_in_native_mode", {args: ["--scenario", "native"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/7");
+  await cardLoaded(page);
+  const sw = 'input[data-dev="7"]';
+  await page.waitForSelector(sw);
+  assert.strictEqual(await page.locator(sw).isChecked(), false);
+  assert.strictEqual(await page.locator('#cForm [data-f="device.7.vendor"]').count(), 0);
+  await page.check(sw);
+  await page.waitForSelector('#cForm [data-f="device.7.vendor"]');
+  assert.strictEqual(await page.locator(sw).isChecked(), true);
+  await waitFor(page, () => /1 change/.test(document.getElementById("cState").textContent));
+  await page.uncheck(sw);
+  await waitFor(page, (s) => !document.querySelector('#cForm [data-f="device.7.vendor"]') && !document.querySelector(s).checked, sw);
+  return problems;
+});
+
 // The in-page requester asks before Discard: Escape keeps the changes,
 // the focus starts on Cancel, the verb discards (WEB-63e).
 test("web_63e_requester_asks_before_discard", {args: ["--scenario", "native"]}, async ({base, ctx}) => {

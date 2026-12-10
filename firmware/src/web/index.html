@@ -2420,13 +2420,15 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const reports = `${esc(d.vendor)} ${esc(d.product)} ${esc(d.revision)}`;
   const st = d.state === "configured" ? " · configured" : d.state === "name" ? " · found by file name" : "";
   const host = status && status.bus && (status.bus.hosts & (1 << d.id));
-  // WEB-104f: the "On the bus" switch of an ID with a device on the card.
-  const onKey = `device.${d.id}.enabled`, onM = scopeModel(c.model, `device.${d.id}`, d.eff, d.preset).enabled;
-  const on = onM && onM.v != null ? plain(onM.v) !== "false" : d.state !== "off";
-  const sw = ["unused", "ram", "passthrough"].includes(d.state) || c.nocard ? ""
-    : ` <label class="chk onbus"><input type="checkbox" data-f="${onKey}"${on ? " checked" : ""}${c.readonly ? " disabled" : ""}> On the bus</label>`;
+  // WEB-104f: the "Device enabled" switch, in native mode; in compatible
+  // mode the images' file names decide which IDs have a device.
+  const native = cardMode(c) === "native";
+  const on = d.state !== "unused" && d.state !== "off";
+  const sw = !native || ["ram", "passthrough"].includes(d.state) || c.nocard ? ""
+    : ` <label class="chk onbus"><input type="checkbox" data-dev="${d.id}"${on ? " checked" : ""}${c.readonly ? " disabled" : ""}> Device enabled</label>`;
   const head = `<b>ID ${d.id}</b> · ${d.state === "unused" ? (host ? "host" : "not used") + '<span class="sub2">' +
-    (host ? "An initiator selects devices from this ID; a device here would collide with it. " : "") + 'Set an image or a device type to put a device at this ID.</span>'
+    (host ? "An initiator selects devices from this ID; a device here would collide with it. " : "") +
+    (native ? "Check “Device enabled” to put a device at this ID." : `Name an image for this ID to put a device here, for example “${esc(compatName(d.id, "fixed", 512, "disk.hda"))}” in the Images sub-tab.`) + "</span>"
     : d.state === "off" ? `<span class="dim">off the bus</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
     : d.state === "noroom" ? `<span class="warn">${esc(noRoom(status && status.load && status.load.media_slots))}</span> · ${esc(DEVICE_WORDS[d.type] || d.type)}${d.image ? ", " + filePath(d.image) : ""}`
     : `${esc(DEFINED[d.state] || d.state)}${st} · ${esc(DEVICE_WORDS[d.type] || d.type)}${reports.trim() ? `, <span class="mono inq">${reports}</span>` : ""}${d.image ? ", " + filePath(d.image) : ""}`}${sw}${dirty ? ' <span class="pill">after apply</span>' : ""}`;
@@ -2436,6 +2438,18 @@ function devicePanel(schema, c, d, ids, dirty, status) {
       (d.state === "ram" ? ram : '<p class="note">Devices from the card need an SD card.</p>' + ramHere(c.board, d)) + "</div>";
   }
   const table = "device." + d.id;
+  // An unused ID shows no device settings (WEB-104): in native mode the
+  // switch puts a device there, in compatible mode an image's name, which
+  // the image menu's "Assign by its name" gives.
+  if (d.state === "unused") {
+    const m0 = scopeModel(c.model, table, d.eff, d.preset);
+    const opt0 = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing,
+      eff: derived(c, d), images: c.images, type: d.type, id: d.id};
+    const fs0 = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => f.g === "image" && fitsType(f, d.type));
+    const one0 = (f) => fieldHtml(f, m0[f.k], opt0);
+    const img0 = native ? "" : group("Image", imageSource(fs0, one0, m0, table, cSource[table], opt0) + pickButton(c, sourceOf(m0, cSource[table]), d.id, 0));
+    return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${img0}${c.readonly ? "" : ramHere(c.board, d)}</div>`;
+  }
   const lun = c.lun || 0;
   const luns = lunRow(d, lun, c.lunsAdded && c.lunsAdded[d.id]);
   if (lun) return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${luns}${lunPanel(schema, c, d, lun, ids)}</div>`;
@@ -2455,7 +2469,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const pickBtn = pickButton(c, src, d.id, 0);
   const image = d.state === "ram" ? "" : d.state === "passthrough" ? '<p class="note">Image source: whole SD card (passthrough, no image files found) · <a href="#board/passthrough">Passthrough settings</a></p>' + images + pickBtn
     : named.length ? namedImage(d)
-    : images + pickBtn + (d.state === "unused" && !c.readonly ? ramHere(c.board, d) : "");
+    : images + pickBtn;
   const cardKeys = ram ? '<p class="note">The card configuration\'s settings for this ID apply to the RAM disk:</p>' : "";
   return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${luns}${ram}${cardKeys}` +
     deviceGroups(fs, one, quirkEditor(schema, table, m.quirks && m.quirks.v, d.quirks, false,
@@ -3069,7 +3083,7 @@ function nativeBase(stem) {
     if (/^([0-9]|[A-F](?=[0-9]|[^A-Za-z0-9]|$))/i.test(s)) { s = s.slice(1); if (/^[0-9]/.test(s)) s = s.slice(1); }
     s = s.replace(/_[0-9]+/, "");
   }
-  return s.replace(/^[\s_-]+|[\s_-]+$/g, "");
+  return s.replace(/^[\s_.-]+|[\s_.-]+$/g, "");
 }
 // The name that assigns a file to ID `id` in compatible mode (SCF-88):
 // <prefix><ID character>[_<block size>][-<base>].<extension>.
@@ -3449,6 +3463,7 @@ function cardEvents() {
       return;
     }
     if (e.target.dataset.nums) { numsChange(e.target); return; }
+    if (e.target.dataset.dev) { deviceSwitch(+e.target.dataset.dev, e.target.checked); return; }
     if (e.target.dataset.led) {
       const sm = scopeModel(card.model, "system", card.model.system, card.model.preset);
       ledOps("system", sm["invert-status-led"], sm["disable-status-led"], e.target.value).forEach((op) => cardEdit(op));
@@ -3500,6 +3515,19 @@ function cardEvents() {
     if (ramCount()) loadBoard();
     if (hasCard()) loadConfig();
   };
+}
+// The "Device enabled" switch in native mode (WEB-104f): on at an unused
+// ID it adds the empty device table; off, `enabled = false` keeps the
+// device's settings, or the table goes when it holds nothing else; on
+// again, `enabled` goes.
+function deviceSwitch(id, on) {
+  const d = card && card.model.devices.find((x) => x.id === id);
+  if (!d || card.readonly) return;
+  const t = `device.${id}`;
+  const keys = (card.model.set || []).filter(([tt]) => tt === t).map(([, k]) => k);
+  if (on) cardEdit(d.state === "unused" ? `add ${t}` : `unset ${t} enabled`);
+  else if (keys.every((k) => k === "enabled") && !(d.luns || []).length) cardEdit(`drop ${t}`);
+  else cardEdit(`set ${t} enabled false`);
 }
 // "Add LUN" writes the empty LUN table into the working copy (WEB-104c);
 // the LUN shows from the click on, before the check returns the model.

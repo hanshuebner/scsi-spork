@@ -1144,7 +1144,7 @@ test("web_104_web_104d_web_107_device_first_image_menu_derived_values", () => {
   assert.match(h, /data-f="device\.1\.max-sync-speed" value="" placeholder="20"/);
   assert.match(h, /data-f="device\.1\.serial" value="" placeholder="none"/);
   // A hard disk lists no CD images; its geometry comes from the model.
-  const d0 = Object.assign({}, c.model.devices.find((x) => x.id === 2), {eff: [["sectors-per-track", "32", "image"]]});
+  const d0 = Object.assign({}, c.model.devices.find((x) => x.id === 2), {state: "configured", eff: [["sectors-per-track", "32", "image"]]});
   const h0 = page.devicePanel(schema, c, d0, 8, false, null);
   assert.match(h0, /data-f="device\.2\.sectors-per-track" value="" placeholder="32"/);
   assert.match(h0, /Value from the image/);
@@ -1152,16 +1152,30 @@ test("web_104_web_104d_web_107_device_first_image_menu_derived_values", () => {
 });
 
 test("scf_15_web_104f_an_id_off_the_bus", () => {
-  const schema = data("schema.json"), c = Object.assign(data("card.json"), {text: "", readonly: false});
-  // The ID sub-tab: the switch in the status line, on for a device on the bus.
+  const schema = data("schema.json"), c0 = Object.assign(data("card.json"), {text: "", readonly: false});
+  const c = Object.assign({}, c0, {model: Object.assign({}, c0.model, {mode: "native"})});
+  // Native mode: the switch in the status line, on for a device on the bus.
   const d = c.model.devices.find((x) => x.id === 1);
-  assert.match(page.devicePanel(schema, c, d, 8, false, null), /data-f="device\.1\.enabled" checked> On the bus/);
-  // Off: the device it would be, the switch off, the ID tab dimmed.
+  assert.match(page.devicePanel(schema, c, d, 8, false, null), /data-dev="1" checked> Device enabled/);
+  // Off: the device it would be, the switch off, its settings kept.
   const off = Object.assign({}, d, {state: "off", image: "cd/a.iso"});
   const h = page.devicePanel(schema, c, off, 8, false, null);
-  assert.match(text(h), /ID 1 · off the bus · CD-ROM drive, .*a\.iso On the bus/);
-  assert.match(h, /data-f="device\.1\.enabled"> On the bus/);
-  assert.doesNotMatch(page.devicePanel(schema, c, Object.assign({}, d, {state: "unused"}), 8, false, null), /On the bus/);
+  assert.match(text(h), /ID 1 · off the bus · CD-ROM drive, .*a\.iso Device enabled/);
+  assert.match(h, /data-dev="1"> Device enabled/);
+  assert.match(h, /data-f="device\.1\.vendor"/);
+  // Unused: the switch off and no device settings.
+  const u = page.devicePanel(schema, c, Object.assign({}, d, {state: "unused"}), 8, false, null);
+  assert.match(u, /data-dev="1"> Device enabled/);
+  assert.match(text(u), /ID 1 · not used.*Check “Device enabled” to put a device at this ID/);
+  assert.doesNotMatch(u, /data-f="device\.1\.(vendor|type|image)"|<h3>/);
+  // Compatible mode: the file names decide, no switch; an unused ID has
+  // the image menu and the name that would put a disk there.
+  assert.doesNotMatch(page.devicePanel(schema, c0, d, 8, false, null), /Device enabled|data-dev=/);
+  assert.doesNotMatch(page.devicePanel(schema, c0, off, 8, false, null), /Device enabled|data-dev=/);
+  const uc = page.devicePanel(schema, c0, Object.assign({}, d, {state: "unused"}), 8, false, null);
+  assert.doesNotMatch(uc, /Device enabled|data-f="device\.1\.(vendor|type)"|<h3>(Device|Identity)/);
+  assert.match(text(uc), /Name an image for this ID to put a device here, for example “HD1-disk\.hda” in the Images sub-tab/);
+  assert.match(uc, /<h3>Image<\/h3>/);
   // The status table lists it in ID order; the SCSI IDs name it.
   const s = JSON.parse(JSON.stringify(data("status.json")));
   s.load = Object.assign({}, s.load, {off: [{id: 2, device: "tape", path: "/TP2.tap"}]});

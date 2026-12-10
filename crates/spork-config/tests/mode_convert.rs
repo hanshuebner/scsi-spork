@@ -442,7 +442,7 @@ fn str_name(n: Name) -> String {
 #[test]
 fn scf_83_native_names_follow_the_table() {
     let t = DeviceType::Fixed;
-    let cases: [(&str, bool, u8, DeviceType, bool, &str); 10] = [
+    let cases: [(&str, bool, u8, DeviceType, bool, &str); 11] = [
         ("HD10_512.hda", false, 1, t, false, "scsi1-fixed.hda"),
         ("HD.img", false, 1, t, false, "scsi1-fixed.img"),
         ("HD1-MacOS9_512.img", false, 1, t, false, "MacOS9.img"),
@@ -453,6 +453,7 @@ fn scf_83_native_names_follow_the_table() {
         ("TP0 - tape 01", true, 0, DeviceType::Tape, false, "tape 01"),
         ("HDA.hda", false, 10, t, true, "scsi10-fixed.hda"),
         ("HD2_1024 system.img", false, 2, t, false, "system.img"),
+        ("HD0.hda.vhd", false, 0, t, false, "hda.vhd"),
     ];
     for (old, dir, id, ty, wide, new) in cases {
         assert_eq!(

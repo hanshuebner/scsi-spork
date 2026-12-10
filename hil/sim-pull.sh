@@ -10,7 +10,10 @@ FAIL=$(nm $E 2>/dev/null | awk "/ SPORK_SD_FAIL\$/ {print \$1}"); STATS=$(nm $E 
 [ -n "$FAIL" ] || FAIL=$1; [ -n "$STATS" ] || STATS=$2
 stats() { echo "$(date +%T) checks/ok/fail/removed/reinit/status: $($P read --chip ${CHIP:-RP235x} b32 0x$STATS 6 2>&1 | tr -s " " | tail -1)"; }
 ~/spork/rtt.sh stop; sleep 1
-H=$(grep -l '^aic7xxx$' /sys/class/scsi_host/host*/proc_name | head -1 | sed 's|.*/host\([0-9]*\)/.*|\1|')
+# The rp2040 board's adapter and probe unless SCSI_PCI and PROBE_RS_PROBE
+# name the other board's (docs/testing/hil-runner.md, "Boards").
+export PROBE_RS_PROBE=${PROBE_RS_PROBE:-2e8a:000c:E6613852831C9E32}
+H=$(ls -d /sys/bus/pci/devices/${SCSI_PCI:-0000:04:07.0}/host* | head -1 | sed 's|.*/host||')
 echo "0 4 0" | sudo -n tee /sys/class/scsi_host/host$H/scan >/dev/null; sleep 3
 dev=$(ls /sys/bus/scsi/devices/$H:0:4:0/block); echo "ID 4 is /dev/$dev"
 sudo -n dmesg -C

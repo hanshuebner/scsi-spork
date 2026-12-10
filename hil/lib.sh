@@ -5,28 +5,61 @@
 
 HIL_DIR=$(cd "$(dirname "$0")" && pwd)
 
-# Exclusive use of the board, the debug probe, RTT, the SCSI rescan and the
-# emulated disk. Everyone working on the rig takes this lock, by hand with
+# The rig's boards (docs/testing/hil-runner.md), chosen by HIL_BOARD:
+# rp2040, the BlueSCSI v2 with a Pico W on the SCSI bus (the default), or
+# rp2350, the same board with a Pico 2 W. Each has its own SCSI adapter,
+# debug probe, USB console and lock. SCSI_PCI is the PCI address of the
+# board's AHA-2940, PROBE probe-rs's probe selector, BOARD_SERIAL the USB
+# serial number of the board's firmware and of its BOOTSEL device,
+# BOARD_IP its address on the lab access point.
+HIL_BOARD=${HIL_BOARD:-rp2040}
+case $HIL_BOARD in
+    rp2040)
+        SCSI_PCI=0000:04:07.0
+        PROBE=2e8a:000c:E6613852831C9E32
+        BOARD_SERIAL=E6614103E77F932F
+        BOARD_IP=10.99.0.2
+        BOARD_CHIP=RP2040
+        lock=/run/lock/spork-board.lock ;;
+    rp2350)
+        SCSI_PCI=0000:04:06.0
+        PROBE=2e8a:000c:357C72CD2FE72DAA
+        BOARD_SERIAL=30CED2E63C03B048
+        BOARD_IP=10.99.0.4
+        BOARD_CHIP=RP235x
+        lock=/run/lock/spork-board-rp2350.lock ;;
+    *) echo "HIL_BOARD is rp2040 or rp2350, not $HIL_BOARD" >&2; exit 2 ;;
+esac
+# The board's USB console, for hil/wifi.py and the suites built on it.
+TTY=${TTY:-/dev/serial/by-id/usb-scsi-spork_scsi-spork_$BOARD_SERIAL-*}
+export HIL_BOARD SCSI_PCI PROBE BOARD_SERIAL BOARD_IP TTY
+
+# Exclusive use of the board, its debug probe and RTT, its SCSI adapter's
+# rescan and the emulated disk. Everyone working on a board
+# takes its lock, by hand with
 # `flock -o /run/lock/spork-board.lock <command>` (-o keeps background
 # children of the command from inheriting the lock). The file is root-owned
-# and world-writable (tmpfiles.d), so every user can open and lock it.
-HIL_LOCK=${HIL_LOCK:-/run/lock/spork-board.lock}
+# and world-writable (tmpfiles.d), so every user can open and lock it; the
+# rp2350 board's lock is created on first use.
+HIL_LOCK=${HIL_LOCK:-$lock}
 HIL_LOCK_WAIT=${HIL_LOCK_WAIT:-3600}
 
 PROBE_RS=${PROBE_RS:-$(command -v probe-rs || echo /usr/local/bin/probe-rs)}
-CHIP=${CHIP:-RP235x}
+# The probe-rs chip name of the board; detect_chip checks it against the
+# chip that answers.
+CHIP=${CHIP:-$BOARD_CHIP}
 export NO_COLOR=1
-PRIV="sudo -n /usr/local/libexec/spork-hil-priv"
+PRIV="sudo -n /usr/local/libexec/spork-hil-priv --pci $SCSI_PCI"
 
-# adapter_paths: sets HOST to the SCSI host number of the AHA-2940UW (driver
-# aic7xxx; the number follows the order in which drivers come up at boot and
-# changes when the driver is reloaded) and the sysfs paths of ID 3 on it.
-# Empty HOST when the adapter is missing.
+# adapter_paths: sets HOST to the SCSI host number of the board's adapter
+# (SCSI_PCI; the number follows the order in which the adapters come up and
+# changes when one is reset) and the sysfs paths of ID 3 on it. Empty HOST
+# when the adapter is missing.
 adapter_paths() {
     local h
     HOST=
-    for h in /sys/class/scsi_host/host*; do
-        [ "$(cat "$h/proc_name" 2>/dev/null)" = aic7xxx ] && HOST=${h##*host} && break
+    for h in /sys/bus/pci/devices/$SCSI_PCI/host*; do
+        [ -e "$h" ] && HOST=${h##*/host}
     done
     SCSI_ADDR=$HOST:0:3:0
     SDEV=/sys/bus/scsi/devices/$SCSI_ADDR
@@ -36,17 +69,22 @@ adapter_paths
 EXPECT_VENDOR=QUANTUM
 EXPECT_SECTORS=${EXPECT_SECTORS:-256}
 
-# detect_chip: sets CHIP (probe-rs chip name) and EXPECT_SECTORS (the RAM
-# disk at ID 3) from the SYSINFO CHIP_ID register of the board's
-# controller, and exports both for the scripts smoke.sh runs. Needs the
-# board lock and a free probe.
+# detect_chip: checks the board's chip (BOARD_CHIP) against the SYSINFO
+# CHIP_ID register of the controller that answers on its probe, and sets
+# EXPECT_SECTORS (the RAM disk at ID 3); exports CHIP and EXPECT_SECTORS
+# for the scripts smoke.sh runs. A chip that does not answer keeps
+# BOARD_CHIP. Needs the board lock and a free probe.
 detect_chip() {
-    local id
-    id=$(timeout 10 "$PROBE_RS" read --chip RP2040 b32 0x40000000 1 2>/dev/null | awk '{print $2}')
+    local id found
+    id=$(timeout 10 "$PROBE_RS" read --probe "$PROBE" --chip RP2040 b32 0x40000000 1 2>/dev/null | awk '{print $2}')
     case "$id" in
-        ?0002927) CHIP=RP2040; EXPECT_SECTORS=128 ;;
-        *) CHIP=RP235x; EXPECT_SECTORS=256 ;;
+        ?0002927) found=RP2040 ;;
+        "") found=$BOARD_CHIP ;;
+        *) found=RP235x ;;
     esac
+    [ "$found" = "$BOARD_CHIP" ] || rig_fail "board $HIL_BOARD answers as $found on probe $PROBE"
+    CHIP=$BOARD_CHIP
+    case $CHIP in RP2040) EXPECT_SECTORS=128 ;; *) EXPECT_SECTORS=256 ;; esac
     export CHIP EXPECT_SECTORS
 }
 
@@ -67,10 +105,35 @@ hil_lock() {
     export HIL_LOCK_HELD=1
 }
 
-# The probe is a single-user USB device: any probe-rs still attached keeps
-# flashing and RTT from working.
+# ap_lock shared|exclusive: the lab access point (/run/lock/spork-lab-ap.lock,
+# tmpfiles.d). The WiFi suite changes its network for both boards and takes
+# it exclusive; the suites that reach their board over it share it. Taken
+# after the board lock, in every script, so two runs cannot wait for each
+# other.
+ap_lock() {
+    local f=/run/lock/spork-lab-ap.lock mode=-s
+    [ "$1" = exclusive ] && mode=-x
+    exec 8<>"$f" || rig_fail "cannot open $f"
+    if ! flock -n $mode 8; then
+        log "waiting for the lab access point ($1, up to ${HIL_LOCK_WAIT}s)"
+        flock -w "$HIL_LOCK_WAIT" $mode 8 || rig_fail "lab access point lock not free after ${HIL_LOCK_WAIT}s"
+    fi
+}
+
+# The probe is a single-user USB device: any probe-rs still attached to it
+# keeps flashing and RTT from working. Every probe-rs of the scripts names
+# its probe; one that names another board's probe is not in the way.
 probe_free() {
-    pids=$(pgrep -x probe-rs || true)
+    local p
+    pids=
+    for p in $(pgrep -x probe-rs || true); do
+        if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--probe" &&
+            ! tr '\0' ' ' < "/proc/$p/cmdline" | grep -q -- "$PROBE"; then
+            continue
+        fi
+        pids="$pids $p"
+    done
+    pids=$(echo $pids | tr ' ' '\n')
     if [ -n "$pids" ]; then
         ps -o pid,user,args -p "$(echo "$pids" | tr '\n' ',' | sed 's/,$//')" >&2
         rig_fail "debug probe in use by the processes above"
@@ -96,7 +159,7 @@ board_region() {
 
 save_board() {
     local words
-    words=$(timeout 30 "$PROBE_RS" read --chip "$CHIP" b32 "$(board_region)" 2048 2>/dev/null) || return 1
+    words=$(timeout 30 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "$(board_region)" 2048 2>/dev/null) || return 1
     python3 -c '
 import struct, sys
 w = [int(x, 16) for line in sys.stdin for x in line.split(":", 1)[1].split()]
@@ -110,12 +173,12 @@ restore_board() {
     log "restoring the board configuration the board came with"
     local attempt
     for attempt in 1 2 3; do
-        timeout 60 "$PROBE_RS" download --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
+        timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
             "$work/board-before.bin" 2>&1 | tail -3 >&2
         if [ "${PIPESTATUS[0]}" = 0 ]; then
             # The reset request takes effect while probe-rs still talks to
             # the chip, which it may report as an error.
-            timeout 10 "$PROBE_RS" reset --chip "$CHIP" > /dev/null 2>&1
+            timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
             return 0
         fi
         sleep 1

@@ -683,8 +683,12 @@ Hence:
   device is defined ("defined on the card", "defined on the board (RAM
   disk)", "defined on the board (passthrough)"), its state (configured,
   found by file name in compatible mode) or "not used", and the
-  effective device (WEB-108). Below it the LUN row of WEB-104c. Its
-  fields, in groups:
+  effective device (WEB-108). An unused ID shows no device settings:
+  in native mode the switch of WEB-104f puts a device there, in
+  compatible mode the status line names the file name that would put a
+  disk there (SCF-88) and the Image group of WEB-104a follows, whose
+  "Assign by its name" gives a file that name. Below the status line of
+  an ID with a device, the LUN row of WEB-104c. Its fields, in groups:
   - device: device type and device preset, block size,
     `max-sync-speed`. The schema names each preset's device type; the
     preset list holds the presets of the ID's effective type (in Device
@@ -753,9 +757,17 @@ Hence:
   Images sub-tab does not count the image as in use. Rationale: on a VAX with a tape at ID 3 and a CD-ROM
   at ID 4, the sub-tab of ID 4 said "hard disk, configured", the type
   of an ID without a device.
-- WEB-104f: Each ID sub-tab with a device has the switch "On the bus"
-  in its status line, which writes `enabled` (SCF-15); "Save and apply"
-  takes the ID off or puts it back without a restart. An ID that is
+- WEB-104f: In native mode each ID sub-tab of the card (not the RAM
+  disk's or passthrough's ID) has the switch "Device enabled" in its
+  status line. At an unused ID it is off; switched on, it adds the empty
+  table `[device.<id>]` to the working copy, and the device settings
+  follow. Switched off, a device keeps its settings with `enabled =
+  false` (SCF-15); a table that holds nothing else and has no LUNs is
+  removed instead. Switched on again, `enabled` is removed. "Save and
+  apply" takes the ID off or puts it back without a restart. In
+  compatible mode the images' file names decide which IDs have a
+  device, and the sub-tab has no switch; `enabled = false` set in the
+  file's text still applies. An ID that is
   off shows "off the bus" with the device it would be, its ID tab is
   dimmed, the Images sub-tab names its image "ID 4 · off the bus" and
   lets it be renamed and deleted, and the status table (WEB-81) lists

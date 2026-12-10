@@ -24,8 +24,9 @@ import threading
 import time
 import fcntl
 
-PRIV = ['sudo', '-n', '/usr/local/libexec/spork-hil-priv']
-BOARD = '10.99.0.2'
+# The board's SCSI adapter (hil/lib.sh, SCSI_PCI) for the disk subcommands.
+PRIV = ['sudo', '-n', '/usr/local/libexec/spork-hil-priv', '--pci', os.environ.get('SCSI_PCI', '0000:04:07.0')]
+BOARD = os.environ.get('BOARD_IP', '10.99.0.2')
 NAME = 'spork-case-' + secrets.token_hex(3)
 
 
@@ -51,7 +52,7 @@ def console(secs, *keys):
     fd = None
     end = time.time() + 15
     while fd is None:
-        devs = sorted(glob.glob(os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork*')))
+        devs = sorted(glob.glob(os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork_scsi-spork_E6614103E77F932F-*')))
         try:
             fd = os.open(devs[0], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK) if devs else None
         except OSError:

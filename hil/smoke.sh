@@ -38,12 +38,14 @@ check() {
     sed 's/^/    /' "$work/check.out" >&2
 }
 
+# The kernel log since the start, the lines of this board's adapter only:
+# the other board may run its suites meanwhile (hil/kernlog.py).
 kernel_log() {
     if id -nG | grep -qwE 'adm|systemd-journal'; then
         journalctl -k -q --no-pager -o short-monotonic --since "@$start"
     else
         sudo -n journalctl -k -q --no-pager -o short-monotonic --since "@$start"
-    fi
+    fi | python3 "$HIL_DIR/kernlog.py" "$HOST"
 }
 
 # The board configuration the board had before the run is saved into the
@@ -90,7 +92,8 @@ for t in sg_inq sg_readcap mkfs.ext2 e2fsck python3 flock lsusb; do
     command -v "$t" > /dev/null || rig_fail "missing tool $t"
 done
 [ -x "$PROBE_RS" ] || rig_fail "probe-rs not found"
-lsusb -d 2e8a:000c > /dev/null || rig_fail "debug probe not on USB"
+"$PROBE_RS" list 2>/dev/null | grep -q "${PROBE##*:}" || rig_fail "debug probe $PROBE not on USB"
+[ -n "$HOST" ] || rig_fail "no SCSI adapter at $SCSI_PCI"
 sudo -n -l /usr/local/libexec/spork-hil-priv > /dev/null 2>&1 || rig_fail "no sudo for spork-hil-priv"
 
 hil_lock
@@ -178,7 +181,7 @@ integrity() {
 }
 
 fs_roundtrip() {
-    local mnt=/run/spork-hil/mnt
+    local mnt=/run/spork-hil/mnt-$SCSI_PCI
     set_rate 50 || return 1
     # Few, small inodes, so the 64 KiB RAM disk of the RP2040 takes ext2.
     timeout 120 mkfs.ext2 -q -F -b 1024 -N 16 -I 128 -m 0 -E root_owner="$(id -u):$(id -g)" "$bdev" 2>/dev/null || return 1
@@ -263,13 +266,13 @@ board_save() {
     sleep 1
     "$HIL_DIR/console.sh" "$elf" "set passthrough.read-only false" || { kill $load; return 1; }
     # saves, failed saves, erase us, program us, save number, line us
-    read -r -a s <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
+    read -r -a s <<< "$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
     local busy_us=$((16#${s[5]:-ffffffff}))
     wait $load
     sleep 6
     "$HIL_DIR/console.sh" "$elf" "unset passthrough.read-only" || return 1
     sleep 3
-    read -r -a s <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
+    read -r -a s <<< "$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
     echo "stats: ${s[*]}"
     [ "$busy_us" -lt 1000000 ] || { echo "line command under bus load answered after $busy_us us"; return 1; }
     [ "$((16#${s[0]:-0}))" = 2 ] && [ "$((16#${s[1]:-1}))" = 0 ] || { echo "expected 2 saves, 0 failed"; return 1; }
@@ -296,16 +299,16 @@ selection_gap() {
     gap=$(nm "$elf" | awk '/ SPORK_SELECTION_GAP$/ {print $1}')
     steps=$(nm "$elf" | awk '/ SPORK_STEP_MAX$/ {print $1}')
     [ -n "$gap" ] && [ -n "$steps" ] || { echo "no SPORK_SELECTION_GAP in the firmware"; return 1; }
-    read -r -a g <<< "$("$PROBE_RS" read --chip "$CHIP" b32 "0x$gap" 3 2>/dev/null | cut -d: -f2)"
+    read -r -a g <<< "$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$gap" 3 2>/dev/null | cut -d: -f2)"
     local w line=""
-    for w in $("$PROBE_RS" read --chip "$CHIP" b32 "0x$steps" 11 2>/dev/null | cut -d: -f2); do
+    for w in $("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$steps" 11 2>/dev/null | cut -d: -f2); do
         line="$line $((16#$w))"
     done
     echo "longest run of each step in us (latency.rs Step 0 to 10):$line"
     local us=$((16#${g[0]:-ffffffff})) step=$((16#${g[1]:-0})) long=$((16#${g[2]:-0}))
     local early
     early=$(nm "$elf" | awk '/ SPORK_EARLY_ANSWERS$/ {print $1}')
-    [ -z "$early" ] || echo "selections answered during a step (PLT-161b): $((16#$("$PROBE_RS" read --chip "$CHIP" b32 "0x$early" 1 2>/dev/null | cut -d: -f2 | tr -d ' ')))"
+    [ -z "$early" ] || echo "selections answered during a step (PLT-161b): $((16#$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$early" 1 2>/dev/null | cut -d: -f2 | tr -d ' ')))"
     echo "longest ${us} us away from selection (slowest step $step), $long stretches over 100 ms"
     [ "$us" -lt 100000 ] && [ "$long" = 0 ]
 }

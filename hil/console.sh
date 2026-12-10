@@ -20,11 +20,11 @@ b = sys.argv[1].encode()
 b += bytes(-len(b) % 4)
 print(" ".join("0x%08x" % int.from_bytes(b[i:i + 4], "little") for i in range(0, len(b), 4)))' "$line")
 # shellcheck disable=SC2086
-"$PROBE_RS" write --chip "$CHIP" b32 "$(printf '0x%x' $((0x$addr + 4)))" $words > /dev/null 2>&1 \
+"$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 "$(printf '0x%x' $((0x$addr + 4)))" $words > /dev/null 2>&1 \
     || rig_fail "probe-rs write failed"
-"$PROBE_RS" write --chip "$CHIP" b32 "0x$addr" "${#line}" > /dev/null 2>&1 || rig_fail "probe-rs write failed"
+"$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 "0x$addr" "${#line}" > /dev/null 2>&1 || rig_fail "probe-rs write failed"
 for _ in $(seq 1 50); do
-    n=$("$PROBE_RS" read --chip "$CHIP" b32 "0x$addr" 1 2>/dev/null | awk '{print $NF}')
+    n=$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$addr" 1 2>/dev/null | awk '{print $NF}')
     [ "$((16#${n:-1}))" = 0 ] && exit 0
     sleep 0.2
 done

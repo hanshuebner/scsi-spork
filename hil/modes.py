@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""modes.py: the card modes and the conversion between them (TST-12).
+
+Starts from compatible mode, puts a test disk HD5_512.hda on the card and
+converts the card to native mode and back twice: first with the web
+interface to native mode and the console to compatible mode, then the
+other way round. After every conversion it checks the mode in the status
+and on the console, the names of the renamed files, and that IDs 4 and 5
+answer the Linux host with their sizes and the data written before. In
+native mode it takes ID 5 off the bus with `enabled = false`, shows that
+a file named HD5_512.hda puts no device at ID 5 without a table, and that
+a table naming it does.
+
+At the end the test disk is deleted, the card's files get their names
+back and its card configuration is written back; hil/modes.sh writes the
+board configuration back. Prints one Markdown table row per check.
+Exit code: 0 all pass, 1 a check failed, 2 rig failure.
+"""
+import glob
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cdrom  # noqa: E402
+from cdrom import call, check, delete, entries, rename, upload, web  # noqa: E402
+from wifi import RigFailure, board_set, console, priv, restart  # noqa: E402
+
+TEST = 'HD5_512.hda'
+TEST_SECTORS = 2048
+ASIDE = 'hilmodes-'
+PATTERN = 65536
+data = {}
+
+
+def q(s):
+    return urllib.parse.quote(s, safe='')
+
+
+def get(path, timeout=60):
+    st, body = web(path, timeout=timeout)
+    if st != 200:
+        raise RigFailure(f'{path.split("?")[0]}: HTTP {st} {body}')
+    return body
+
+
+def status():
+    return get('/api/status')
+
+
+def targets():
+    """SCSI ID -> the path of its medium, for the IDs that answer."""
+    return {t['id']: (t.get('medium') or {}).get('path') for t in status()['targets']}
+
+
+def wait_targets(present=(), absent=(), timeout=60):
+    end = time.time() + timeout
+    while True:
+        t = targets()
+        if all(i in t for i in present) and not any(i in t for i in absent):
+            return t
+        if time.time() > end:
+            raise AssertionError(f'targets {sorted(t)}; expected {sorted(present)} and not {sorted(absent)}')
+        time.sleep(1)
+
+
+# ---- The host side ----
+
+def disk(i, need=True):
+    """Removes ID i from Linux and scans it again: its block device, or
+    None when it does not answer and `need` is false."""
+    priv('--id', str(i), 'delete')
+    time.sleep(1)
+    priv('--id', str(i), 'scan')
+    end = time.time() + (20 if need else 6)
+    while time.time() < end:
+        b = glob.glob(f'/sys/bus/scsi/devices/{cdrom.host()}:0:{i}:0/block/sd*')
+        if b and os.access('/dev/' + os.path.basename(b[0]), os.R_OK | os.W_OK):
+            return '/dev/' + os.path.basename(b[0])
+        time.sleep(0.5)
+    if need:
+        raise AssertionError(f'ID {i} does not attach as a disk')
+    return None
+
+
+def sectors(dev):
+    return int(open(f'/sys/block/{os.path.basename(dev)}/size').read())
+
+
+def dd(*args, data_in=None):
+    r = subprocess.run(['dd', *args, 'status=none'], input=data_in, capture_output=True, timeout=120)
+    assert r.returncode == 0, f'dd: {r.stderr.decode().strip()[-150:]}'
+    return r.stdout
+
+
+def write_pattern(i):
+    dev = disk(i)
+    data[i] = os.urandom(PATTERN)
+    dd(f'of={dev}', f'bs={PATTERN}', 'count=1', 'oflag=direct', data_in=data[i])
+    return dev
+
+
+def same(i, size):
+    """ID i answers with `size` sectors and the data the host wrote."""
+    dev = disk(i)
+    n = sectors(dev)
+    assert n == size, f'ID {i}: {n} sectors, expected {size}'
+    got = dd(f'if={dev}', f'bs={PATTERN}', 'count=1', 'iflag=direct')
+    priv('--id', str(i), 'delete')
+    assert got == data[i], f'ID {i}: the data written before reads back different'
+    return f'ID {i} {n} sectors, data unchanged'
+
+
+# ---- The card configuration ----
+
+def config():
+    return get('/api/config')
+
+
+def put_config(text):
+    c = config()
+    st, j = web(f'/api/config?rev={c["rev"]}&apply=1', ('\n\n' + text).encode(), timeout=60)
+    if st != 200 or not j or j.get('error') or j.get('conflict'):
+        raise AssertionError(f'card configuration not saved: HTTP {st} {j}')
+
+
+def without_table(text, table):
+    out, skip = [], False
+    for line in text.splitlines(keepends=True):
+        s = line.strip()
+        if s.startswith('['):
+            skip = s == f'[{table}]'
+        if not skip:
+            out.append(line)
+    return ''.join(out)
+
+
+def with_line(text, table, line):
+    """`line` added as the first key of `[table]`."""
+    lines = text.splitlines(keepends=True)
+    i = next(n for n, l in enumerate(lines) if l.strip() == f'[{table}]')
+    lines.insert(i + 1, line + '\n')
+    return ''.join(lines)
+
+
+# ---- The conversions ----
+
+def wait_converted(to, timeout=180):
+    end = time.time() + timeout
+    while time.time() < end:
+        s = status()
+        c = s['config']['convert']
+        if not c['running'] and s['config']['mode'] == to and c['outcome'].startswith(f'Converted to {to} mode'):
+            return c['outcome']
+        if not c['running'] and c['outcome'] and not c['outcome'].startswith('Converted'):
+            raise AssertionError(f'conversion to {to} mode: {c["outcome"]}')
+        time.sleep(1)
+    raise AssertionError(f'no outcome of the conversion to {to} mode after {timeout} s')
+
+
+def convert_web(to):
+    """The plan and the conversion through the web interface (WEB-145):
+    (renames, outcome)."""
+    st, plan = web(f'/api/convert/plan?to={to}', timeout=60)
+    assert st == 200 and plan and not plan.get('error'), f'plan: HTTP {st} {plan}'
+    fp = plan['fingerprint']
+    while plan.get('next') is not None:
+        st, k = web(f'/api/convert/plan?to={to}&from={plan["next"]}&fingerprint={fp}', timeout=60)
+        assert st == 200 and k and not k.get('error'), f'plan page: HTTP {st} {k}'
+        for key in ('renames', 'devices', 'notes', 'quirks'):
+            plan[key] = (plan.get(key) or []) + (k.get(key) or [])
+        plan['next'] = k.get('next')
+    assert not plan.get('blocked'), f'plan blocked: {plan.get("notes")}'
+    st, j = web(f'/api/convert/run?to={to}&fingerprint={fp}', b'', timeout=60)
+    assert st == 200 and j and not j.get('error'), f'run: HTTP {st} {j}'
+    return [tuple(r) for r in plan['renames']], wait_converted(to)
+
+
+def convert_console(to):
+    """The plan and the conversion through the console (SCF-90)."""
+    out = console(20, f':convert {to}\r', 'y')
+    assert 'press y to convert' in out, f'the console showed no plan: {out.strip()[-160:]}'
+    renames = re.findall(r'^\s+(/[^\r\n]*?) -> (/[^\r\n]*?)\r?$', out.split('press y')[0], re.M)
+    return renames, wait_converted(to)
+
+
+def converted(to, via, expect):
+    """One conversion with its checks; `expect` maps the test disk's and
+    ID 4's paths before to their names after."""
+    renames, outcome = (convert_web if via == 'web' else convert_console)(to)
+    hidden = [n for _, n in renames if os.path.basename(n).startswith('.')]
+    assert not hidden, f'renamed to hidden names: {hidden}'
+    got = dict(renames)
+    for old, new in expect.items():
+        assert got.get(old) == new, f'{old} renamed to {got.get(old)}, expected {new}'
+    out = console(3, ':mode\r')
+    # The console's log lines may come in between (`card mode: Console:
+    # :mode` then `native; configuration: …`).
+    m = re.findall(r'(native|compatible); configuration', out)
+    assert m and m[-1] == to, f':mode says {" ".join(out.split())[-80:]}'
+    t = wait_targets(present=(4, 5))
+    names = {n['n'] for n in entries()}
+    assert all(t[i] for i in (4, 5)), f'targets {t}' 
+    for new in expect.values():
+        assert new.lstrip('/') in names, f'{new} is not on the card'
+    return t, f'{outcome}; via the {via}; ' + ', '.join(f'{o} -> {n}' for o, n in renames)
+
+
+def native_checks(t):
+    """Native mode: enabled, names without meaning, a table that names
+    the file (SCF-15, SCF-62, SCF-60)."""
+    text = config()['text']
+
+    def off():
+        assert '[device.5]' in text, 'no [device.5] after the conversion'
+        put_config(with_line(text, 'device.5', 'enabled = false'))
+        wait_targets(present=(4,), absent=(5,))
+        assert disk(5, need=False) is None, 'ID 5 answers the host with enabled = false'
+        return 'ID 5 does not answer'
+    check('SCF-15 TST-12 native: enabled = false takes ID 5 off the bus', off)
+
+    def by_name():
+        put_config(without_table(text, 'device.5'))
+        rename(t[5], TEST)
+        call('/api/reload')
+        wait_targets(present=(4,), absent=(5,))
+        assert disk(5, need=False) is None, f'ID 5 answers the host with {TEST} and no table'
+        return f'{TEST} on the card, no [device.5]: ID 5 does not answer'
+    check('SCF-62 TST-12 native: a file name puts no device at an ID', by_name)
+
+    def table():
+        put_config(config()['text'].rstrip('\n') + f'\n\n[device.5]\nimage = "/{TEST}"\ntype = "fixed"\n')
+        wait_targets(present=(4, 5))
+        return same(5, TEST_SECTORS)
+    check('SCF-60 TST-12 native: a table that names the file puts it at ID 5', table)
+
+
+def main():
+    cdrom.PREFIX = ''
+    # The password takes effect after a restart (BCF-80).
+    board_set(('web.password', cdrom.PASSWORD))
+    restart()
+    cdrom.wait_web()
+    s = status()
+    if s['config']['convert']['journal']:
+        raise RigFailure('a conversion journal is on the card (WEB-146)')
+    if s['config']['mode'] != 'compatible':
+        raise RigFailure(f'the card is in {s["config"]["mode"]} mode; the suite starts from compatible mode')
+    cfg = config()
+    start_source = s['config']['source']
+    start_targets = {i: p for i, p in targets().items()}
+    for e in entries():
+        if e['n'].startswith(ASIDE) or e['n'] == TEST:
+            delete('/' + e['n'])
+    start_names = {e['n'] for e in entries()}
+    if 4 not in start_targets or 5 in start_targets:
+        raise RigFailure(f'expected a disk at ID 4 and nothing at ID 5; targets {sorted(start_targets)}')
+    id4 = start_targets[4]
+    size4 = None
+    try:
+        with tempfile.NamedTemporaryFile() as f:
+            f.write(os.urandom(TEST_SECTORS * 512))
+            f.flush()
+            upload(f.name, '/' + TEST)
+        call('/api/reload')
+
+        def compatible():
+            nonlocal size4
+            wait_targets(present=(4, 5))
+            dev = write_pattern(5)
+            n = sectors(dev)
+            assert n == TEST_SECTORS, f'ID 5: {n} sectors, expected {TEST_SECTORS}'
+            size4 = sectors(write_pattern(4))
+            return f'ID 5 {TEST} {n} sectors by its name; ID 4 {id4} {size4} sectors'
+        check('CFG-073 TST-12 compatible: the test disk answers at ID 5 by its name', compatible)
+        if size4 is None:
+            return 1
+
+        # SCF-83: the native names; SCF-88: the names back in compatible
+        # mode, prefix, ID, and the block size when it is not the default.
+        to_native = {f'/{TEST}': '/scsi5-fixed.hda', id4: '/scsi4-fixed.hda'}
+        for rnd, (there, back) in enumerate((('web', 'console'), ('console', 'web')), 1):
+            t = {}
+
+            def native():
+                nonlocal t
+                t, detail = converted('native', there, to_native if rnd == 1 else {})
+                same(4, size4)
+                same(5, TEST_SECTORS)
+                return detail + '; IDs 4 and 5 unchanged'
+            check(f'SCF-81 SCF-82 SCF-83 TST-12 round {rnd}: to native mode through the {there}', native)
+            if 5 not in t:
+                return 1
+            native_checks(t)
+
+            def compat():
+                t, detail = converted('compatible', back, {})
+                # The names assign the IDs again (SCF-88, CFG-073).
+                for i in (4, 5):
+                    assert os.path.basename(t[i]).upper().startswith(f'HD{i}'), f'ID {i} at {t[i]}'
+                same(4, size4)
+                same(5, TEST_SECTORS)
+                return detail + '; IDs 4 and 5 unchanged'
+            check(f'SCF-88 TST-12 round {rnd}: to compatible mode through the {back}', compat)
+            if cdrom.failures:
+                return 1
+            # The second round checks the outcome, not the names, which
+            # depend on the first.
+            to_native = {}
+    finally:
+        try:
+            restore(start_targets, start_source, cfg)
+        except AssertionError as e:
+            raise RigFailure(f'the card is not as before: {e}')
+
+    def end():
+        t = targets()
+        assert t == start_targets, f'targets {t}, before {start_targets}'
+        names = {e['n'] for e in entries()}
+        logs = re.compile(r'^(last)?log[0-9]*\.txt$')
+        diff = {n for n in names ^ start_names if not logs.match(n)}
+        assert not diff, f'card root differs from before: {sorted(diff)}'
+        mode = status()['config']['mode']
+        assert mode == 'compatible', f'{mode} mode at the end'
+        return f'compatible mode, the same files and devices as before: {sorted(t)}'
+    check('TST-12 the card as before the suite', end)
+    return 1 if cdrom.failures else 0
+
+
+def restore(start_targets, start_source, cfg):
+    """Puts the card back as far as it goes; a failure here is a rig
+    failure, since the next runs depend on the card."""
+    try:
+        priv('--id', '5', 'delete')
+    except RigFailure:
+        pass
+    s = status()
+    if s['config']['mode'] != 'compatible':
+        convert_web('compatible')
+    t = targets()
+    if 5 in t and t[5]:
+        rename(t[5], ASIDE + os.path.basename(t[5]))
+    for e in entries():
+        if e['n'] == TEST:
+            rename('/' + TEST, ASIDE + TEST)
+    if start_source == 'spork.toml':
+        put_config(cfg['text'])
+    else:
+        st, j = web_delete('/api/config')
+        if st != 200:
+            raise RigFailure(f'card configuration not removed: HTTP {st} {j}')
+    call('/api/reload')
+    time.sleep(2)
+    t = targets()
+    for i, orig in start_targets.items():
+        cur = t.get(i)
+        if not cur or not orig or cur == orig:
+            continue
+        if os.path.dirname(cur) == os.path.dirname(orig):
+            rename(cur, os.path.basename(orig))
+        elif os.path.basename(cur) == os.path.basename(orig):
+            # An image directory: its entry keeps its name, the folder moved.
+            rename(os.path.dirname(cur), os.path.basename(os.path.dirname(orig)))
+    call('/api/reload')
+    time.sleep(2)
+    for e in entries():
+        if e['n'].startswith(ASIDE):
+            delete('/' + e['n'])
+
+
+def web_delete(path):
+    import base64
+    import json
+    import urllib.error
+    import urllib.request
+    req = urllib.request.Request(cdrom.BOARD + path, method='DELETE')
+    req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + cdrom.PASSWORD.encode()).decode())
+    try:
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return r.status, json.loads(r.read() or b'null')
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b'null')
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except RigFailure as e:
+        print(f'| card mode suite | RIG FAILURE | {e} |')
+        sys.exit(2)

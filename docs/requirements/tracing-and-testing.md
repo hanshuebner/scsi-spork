@@ -128,3 +128,25 @@ suite that checks the requirements.
   of this pass found command lines lost from the log, and, through the
   host's kernel log, the stall of TGT-42c that the CD-ROM suite had
   passed over.
+- TST-12: A card mode suite (`hil/modes.sh`, `hil/modes.py`) converts
+  the board's SD card between the card modes and back twice, once with
+  the web interface to native mode and the console to compatible mode
+  (WEB-145, SCF-90), once the other way round, and checks each mode as
+  the Linux host sees it:
+  - compatible mode: a test disk named `HD5_512.hda` answers at SCSI
+    ID 5 by its name (CFG-073), the card's disk at ID 4 with its size;
+  - every conversion: the plan has no conflict and lists the renames
+    (SCF-81), the outcome reports the conversion, the status and the
+    console's `:mode` name the new mode, the renamed files have the names
+    of SCF-83 and SCF-88, and IDs 4 and 5 answer with their sizes and
+    the data the host wrote before (SCF-82, SCF-88);
+  - native mode: `enabled = false` takes ID 5 off the bus (SCF-15); with
+    its table removed, a file named `HD5_512.hda` puts no device at ID 5
+    (SCF-62); a table that names it does.
+
+  The suite starts from compatible mode. At its end the card holds its
+  files under the names they had before, its card configuration as
+  before, and the same devices; the test disk is deleted. CI runs it
+  after the debug pass. Rationale: the conversion renames the user's
+  images, and the first plan on the rig would have hidden `HD0.hda.vhd`
+  as `.hda.vhd` (SCF-83).

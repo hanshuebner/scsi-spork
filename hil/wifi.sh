@@ -31,14 +31,15 @@ skip() {
 
 systemctl is-active -q spork-lab-ap || skip "the lab access point (spork-lab-ap.service) is not running"
 hil_lock
+ap_lock exclusive
 probe_free
 detect_chip
 # Right after the smoke suite the board is still starting.
 up=
 for _ in $(seq 1 60); do
-    if ping -c 1 -W 1 10.99.0.2 > /dev/null 2>&1; then up=1; break; fi
+    if ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1; then up=1; break; fi
 done
-[ -n "$up" ] || skip "the board does not answer at 10.99.0.2 on the lab network"
+[ -n "$up" ] || skip "the board does not answer at $BOARD_IP on the lab network"
 
 save_board || rig_fail "board configuration not saved; not changing it"
 finish() {

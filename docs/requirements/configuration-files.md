@@ -980,7 +980,8 @@ writes it.
   1. From the base name remove the two-letter prefix (CFG-072), the ID
      character (CFG-073), the LUN digit (CFG-074), and the `_<number>`
      that gives the block size (CFG-075).
-  2. Remove spaces, `-` and `_` at the start and the end of the rest.
+  2. Remove spaces, `-`, `_` and `.` at the start and the end of the
+     rest; a leading `.` would hide the file.
   3. When nothing remains, the base is `scsi<id>-<type>`, the ID in
      decimal and `<type>` the type name of SCF-12.
 
@@ -994,6 +995,7 @@ writes it.
 | `CD3/` (CFG-090) | 3 | `scsi3-cdrom/` |
 | `TP0 - tape 01/` | 0 | `tape 01/` |
 | `HDA.hda` (Ultra Wide) | 10 | `scsi10-fixed.hda` |
+| `HD0.hda.vhd` | 0 | `hda.vhd` |
 
   These keep their names and are listed as warnings: images that
   discovery skipped (CFG-063, the networking rule of CFG-072, CFG-079);

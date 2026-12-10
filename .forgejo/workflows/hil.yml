@@ -1,6 +1,7 @@
-# Hardware-in-the-loop smoke suite: every push to main builds the RP2350
-# firmware, flashes it into the v2 board on the lab PC and runs hil/smoke.sh
-# against the emulated disk on SCSI ID 3 (docs/testing/hil-runner.md).
+# Hardware-in-the-loop suites: every push to main builds the firmware of
+# both chips, flashes it into the rig's two v2 boards on the lab PC (a Pico
+# W and a Pico 2 W, each on its own SCSI adapter) and runs the suites on
+# each (docs/testing/hil-runner.md, "Boards").
 name: hil
 
 on:
@@ -50,6 +51,17 @@ jobs:
   smoke:
     needs: build
     runs-on: hil-scsi
+    # One job per board, in parallel: the lab PC's runner takes two jobs,
+    # each board has its own adapter, probe and lock, and the WiFi suite
+    # takes the lab access point alone (ap_lock in hil/lib.sh) while the
+    # other suites share it. A failure on one board does not stop the
+    # other.
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [rp2040, rp2350]
+    env:
+      HIL_BOARD: ${{ matrix.board }}
     # The smoke suite takes about two minutes, the WiFi suite about twenty;
     # the rest is waiting for the board lock while someone works on the
     # rig by hand.
@@ -83,8 +95,14 @@ jobs:
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/debug.sh hil-out/debug
 
+      # The card converted to native mode and back twice, through the web
+      # interface and the console, each mode checked from the host (TST-12).
+      - name: Card mode suite
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/modes.sh hil-out/modes
+
       - uses: actions/upload-artifact@v3
         if: always()
         with:
-          name: hil-results
+          name: hil-results-${{ matrix.board }}
           path: hil-out

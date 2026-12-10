@@ -5,7 +5,7 @@
 set -u
 . "$(dirname "$0")/lib.sh"
 
-[ -n "$HOST" ] || rig_fail "no aic7xxx adapter"
+[ -n "$HOST" ] || rig_fail "no SCSI adapter at $SCSI_PCI"
 
 hil_lock
 $PRIV delete || rig_fail "cannot delete $SCSI_ADDR"

@@ -30,14 +30,15 @@ skip() {
 }
 
 hil_lock
+ap_lock shared
 probe_free
 detect_chip
 up=
 for _ in $(seq 1 60); do
-    if ping -c 1 -W 1 10.99.0.2 > /dev/null 2>&1; then up=1; break; fi
+    if ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1; then up=1; break; fi
 done
-[ -n "$up" ] || skip "the board does not answer at 10.99.0.2 on the lab network"
-ls /dev/serial/by-id/usb-scsi-spork* > /dev/null 2>&1 || skip "no USB console of the board"
+[ -n "$up" ] || skip "the board does not answer at $BOARD_IP on the lab network"
+ls $TTY > /dev/null 2>&1 || skip "no USB console of the board"
 
 save_board || rig_fail "board configuration not saved; not changing it"
 finish() {

@@ -38,9 +38,10 @@ import urllib.parse
 import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import kernlog  # noqa: E402
 from wifi import RigFailure, board_set, priv, restart, sh  # noqa: E402
 
-BOARD = 'http://10.99.0.2'
+BOARD = 'http://' + os.environ.get('BOARD_IP', '10.99.0.2')
 HELD = 'hilheld-'
 TRASH = 'hilcd-'
 PASSWORD = secrets.token_urlsafe(15)
@@ -106,7 +107,9 @@ def host_errors():
     """SCSI errors in the host's kernel log since the suite started."""
     r = subprocess.run(['journalctl', '-k', '-q', '--no-pager', '--since', f'@{int(START)}'],
                        capture_output=True, text=True)
-    bad = [l for l in r.stdout.splitlines()
+    # The other board's adapter may log meanwhile (hil/kernlog.py).
+    lines = kernlog.own(r.stdout.splitlines(), host())
+    bad = [l for l in lines
            if re.search(r'parity|busfree|bus reset|offline|dropping|timed out|timeout|error', l, re.I)
            and 'usb' not in l.lower() and not EXPECTED.search(l)]
     assert not bad, f'{len(bad)} SCSI error lines in the kernel log: {bad[0][-120:]}'
@@ -177,10 +180,11 @@ SDEV = None
 
 
 def host():
-    for p in glob.glob('/sys/class/scsi_host/host*/proc_name'):
-        if open(p).read().strip() == 'aic7xxx':
-            return p.split('/')[4][4:]
-    raise RigFailure('no aic7xxx adapter')
+    """The SCSI host number of the board's adapter (hil/lib.sh, SCSI_PCI)."""
+    pci = os.environ.get('SCSI_PCI', '0000:04:07.0')
+    for p in glob.glob(f'/sys/bus/pci/devices/{pci}/host*'):
+        return os.path.basename(p)[4:]
+    raise RigFailure(f'no SCSI adapter at {pci}')
 
 
 def attach():
@@ -332,7 +336,7 @@ def phase_a(d, exp):
     def files():
         priv('--id', '5', 'cd-mount')
         try:
-            mnt = '/run/spork-hil/mnt'
+            mnt = '/run/spork-hil/mnt-' + os.environ.get('SCSI_PCI', '0000:04:07.0')
             got = {}
             for root, _, names in os.walk(mnt):
                 for n in names:

@@ -750,7 +750,9 @@ pub fn bare_base(name: &[u8], is_dir: bool, wide: bool) -> &[u8] {
             };
         }
     }
-    let trim = |b: &u8| matches!(b, b' ' | b'-' | b'_');
+    // A `.` goes too: at the start it would hide the file (`HD0.hda.vhd`
+    // gives `.hda`).
+    let trim = |b: &u8| matches!(b, b' ' | b'-' | b'_' | b'.');
     let start = rest.iter().position(|b| !trim(b)).unwrap_or(rest.len());
     let end = rest.iter().rposition(|b| !trim(b)).map_or(start, |e| e + 1);
     &rest[start..end]

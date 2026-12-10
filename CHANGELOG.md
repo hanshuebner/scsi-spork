@@ -17,6 +17,8 @@ section `Unreleased` collects changes until the release renames it to
 - After a restart over WiFi, the web interface no longer tries the USB link's address.
 - Downloading log.txt again gives the log up to its latest line, not the size it had at an earlier download.
 - log.txt starts anew when it reaches a settable size (16 MB unless set); the older logs are kept as lastlog.txt, lastlog2.txt and so on, as many as set (3 unless set).
+- In native mode, a "Device enabled" checkbox on each SCSI ID turns its device on and off; an unused ID shows no device settings. In compatible mode the file names decide, and an unused ID names the file name that would put a disk there.
+- Converting a card to native mode no longer gives an image like HD0.hda.vhd a hidden name (.hda.vhd); it becomes hda.vhd.
 
 ## 0.1.4 (2026-12-09)
 

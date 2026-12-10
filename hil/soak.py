@@ -29,14 +29,12 @@ import time
 
 
 def adapter():
-    """SCSI host number of the AHA-2940UW (driver aic7xxx)."""
-    for name in sorted(os.listdir("/sys/class/scsi_host")):
-        try:
-            if open(f"/sys/class/scsi_host/{name}/proc_name").read().strip() == "aic7xxx":
-                return int(name[4:])
-        except OSError:
-            pass
-    sys.exit("no aic7xxx adapter")
+    """SCSI host number of the board's adapter (hil/lib.sh, SCSI_PCI)."""
+    pci = os.environ.get("SCSI_PCI", "0000:04:07.0")
+    for name in sorted(os.listdir(f"/sys/bus/pci/devices/{pci}")):
+        if name.startswith("host"):
+            return int(name[4:])
+    sys.exit(f"no SCSI adapter at {pci}")
 
 
 H = adapter()
