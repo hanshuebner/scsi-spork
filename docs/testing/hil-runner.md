@@ -41,13 +41,16 @@ The privileged helper takes the adapter as `--pci` (`PRIV` in
 `hil/lib.sh`); without it, it acts on the `rp2040` board's. Its
 `reset-host` unbinds and binds that adapter alone.
 
-CI tests the two boards in parallel: `hil.yml` has one job per board,
-and the lab PC's runner takes two jobs at a time. The boards share the
-lab access point, whose lock `/run/lock/spork-lab-ap.lock` (`ap_lock` in
-`hil/lib.sh`) the WiFi suite takes alone, since its test networks change
-the access point for both, and the CD-ROM suite, the debug pass and the
-card mode suite share. Every script takes its board lock first and the
-access point's second. The checks of the host's kernel log count the
+CI tests the two boards in parallel: `hil.yml` has one job per board
+(smoke, CD-ROM, debug, card mode and web installation suites), and the
+lab PC's runner takes two jobs at a time. The boards share the lab
+access point, whose lock `/run/lock/spork-lab-ap.lock` (`ap_lock` in
+`hil/lib.sh`) these suites share. The WiFi suite takes the access point
+alone, since its test networks change it for both boards; it runs after
+the board jobs in a job of its own (`wifi`), with both boards in every
+case at once, so neither board waits for the other's WiFi cases. Every
+script takes its board locks first (`rp2040` before `rp2350`) and the
+access point's last. The checks of the host's kernel log count the
 lines of their own adapter only (`hil/kernlog.py`).
 
 ## Rig power
@@ -163,26 +166,32 @@ Exit codes of all `hil/` scripts: 0 pass, 1 test failure, 2 rig failure.
 
 ## WiFi suite (TST-9)
 
-`hil/wifi.sh OUTDIR [auth|dhcp|all [CASE...]]` runs after the smoke suite
-in CI, with the firmware the smoke suite flashed. It needs the board on
-the lab access point: an RT5370 USB adapter on the lab PC, run by
-`spork-lab-ap.service` (hostapd and busybox udhcpd, configuration in
-`/etc/spork-lab-ap/`, 10.99.0.0/24, the PC at 10.99.0.1, the board's MAC
-with a fixed lease 10.99.0.2). Without the service, or with the board not
-answering at 10.99.0.2, the suite is skipped.
+`hil/wifi.sh OUTDIR [auth|dhcp|all [CASE...]]` runs in CI after the board
+jobs, with the firmware they left on the boards, on the boards of
+`WIFI_BOARDS` (`rp2040 rp2350`; HIL_BOARD alone without it). It needs the
+boards on the lab access point: an RT5370 USB adapter on the lab PC, run
+by `spork-lab-ap.service` (hostapd and busybox udhcpd, configuration in
+`/etc/spork-lab-ap/`, 10.99.0.0/24, the PC at 10.99.0.1, fixed leases
+10.99.0.2 for the `rp2040` board and 10.99.0.4 for the `rp2350` one). A
+board not answering at its address is skipped; without the service, or
+with no board answering, the suite is.
 
-`hil/wifi.py` runs the cases: each starts a test network with a random
-name and password through the privileged helper (`ap-case`, `dhcp-case`,
-`ap-off`, `dhcp-off`, `dhcp-trace`, `ap-restore`), sets the board over its
-USB console (`:set wifi.ssid …`) and restarts it. `wifi.sh` saves the
-board configuration before and writes it back after, and `ap-restore`
-starts the lab access point again, so the board returns to the lab
-network. Network names of the lab access point and its password never
-appear in the output. The suite takes about twenty minutes.
+`hil/wifi.py` runs the cases: each starts one test network with a random
+name and password through the privileged helper (`ap-case`, `dhcp-case`
+with a fixed address for each board's MAC, `ap-off`, `dhcp-off`,
+`dhcp-trace`, `ap-restore`), sets every board over its USB console
+(`:set wifi.ssid …`), restarts them and checks them at the same time;
+each case gives one row per board. The address change moves each board
+to its address + 1 (10.99.0.3, 10.99.0.5), the static address case uses
+10.99.0.50 and 10.99.0.51. `wifi.sh` saves each board's configuration
+before and writes it back after, and `ap-restore` starts the lab access
+point again, so the boards return to the lab network. Network names of
+the lab access point and its password never appear in the output. The
+suite takes about fourteen minutes, for one board or two.
 
 ## CD-ROM suite (TST-10)
 
-`hil/cdrom.sh OUTDIR` runs after the WiFi suite in CI, with the firmware
+`hil/cdrom.sh OUTDIR` runs after the smoke suite in CI, with the firmware
 the smoke suite flashed. Like the WiFi suite it needs the board on the
 lab network (10.99.0.2) and its USB console; without either it is
 skipped. It takes about a minute.
@@ -291,8 +300,9 @@ from selection over 100 ms.
 ## Results on the lab PC
 
 Each HIL job copies its `hil-out` to
-`/var/lib/spork-hil/results/<run number>-<commit>/<board>` on the lab PC
-(group `spork`, which the operators belong to), besides the job's
+`/var/lib/spork-hil/results/<run number>-<commit>/<board>` on the lab PC,
+the WiFi job to `…/<run number>-<commit>/wifi` (group `spork`, which the
+operators belong to), besides the job's
 artifact; the newest 100 runs stay. Forgejo's API offers neither the
 job logs nor the artifacts, so this is where a failed run is read.
 

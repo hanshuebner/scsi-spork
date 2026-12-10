@@ -52,19 +52,18 @@ jobs:
     needs: build
     runs-on: hil-scsi
     # One job per board, in parallel: the lab PC's runner takes two jobs,
-    # each board has its own adapter, probe and lock, and the WiFi suite
-    # takes the lab access point alone (ap_lock in hil/lib.sh) while the
-    # other suites share it. A failure on one board does not stop the
-    # other.
+    # each board has its own adapter, probe and lock, and these suites
+    # share the lab access point (ap_lock in hil/lib.sh). The WiFi suite,
+    # which takes the access point alone, runs afterwards on both boards
+    # at once (job wifi). A failure on one board does not stop the other.
     strategy:
       fail-fast: false
       matrix:
         board: [rp2040, rp2350]
     env:
       HIL_BOARD: ${{ matrix.board }}
-    # The smoke suite takes about two minutes, the WiFi suite about twenty;
-    # the rest is waiting for the board lock while someone works on the
-    # rig by hand.
+    # The rest of the limit is waiting for the board lock while someone
+    # works on the rig by hand.
     timeout-minutes: 90
     steps:
       # Node 18 on the lab PC runs the v3 actions.
@@ -77,13 +76,6 @@ jobs:
 
       - name: Smoke suite
         run: HIL_LOCK_WAIT=2700 hil/smoke.sh fw hil-out
-
-      # The board's WiFi client against test networks on the lab access
-      # point (TST-9), with the firmware the smoke suite flashed; skipped
-      # when the board is not on the lab network.
-      - name: WiFi suite
-        if: success() || failure()
-        run: HIL_LOCK_WAIT=2700 hil/wifi.sh hil-out/wifi
 
       # CD images through the web interface, read by the host at SCSI ID 5
       # (TST-10); skipped when the board is not on the lab network.
@@ -125,3 +117,32 @@ jobs:
           dir=$base/${{ github.run_number }}-${GITHUB_SHA::7}/${{ matrix.board }}
           mkdir -p "$dir" && cp -r hil-out/. "$dir"/ && chmod -R g+rX "$dir"
           ls -1d "$base"/*/ | sort -t/ -k6 -n | head -n -100 | xargs -r rm -rf
+
+  # The boards' WiFi client against test networks on the lab access point
+  # (TST-9), both boards in every case at once, with the firmware the
+  # board jobs left on them; a board not on the lab network is skipped.
+  wifi:
+    needs: smoke
+    if: ${{ !cancelled() }}
+    runs-on: hil-scsi
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: WiFi suite
+        run: WIFI_BOARDS="rp2040 rp2350" HIL_LOCK_WAIT=2700 hil/wifi.sh hil-out/wifi
+
+      - uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: hil-results-wifi
+          path: hil-out
+
+      - name: Keep the results
+        if: always()
+        run: |
+          set -u
+          base=/var/lib/spork-hil/results
+          [ -d "$base" ] || { echo "no $base"; exit 0; }
+          dir=$base/${{ github.run_number }}-${GITHUB_SHA::7}
+          mkdir -p "$dir" && cp -r hil-out/. "$dir"/ && chmod -R g+rX "$dir"

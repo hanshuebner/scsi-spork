@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
-"""wifi.py [auth|dhcp|all] [CASE...]: the board's WiFi client against test
+"""wifi.py [auth|dhcp|all] [CASE...]: the boards' WiFi client against test
 networks on the lab access point (spork-lab-ap.service; TST-9).
 
 Each case starts a network on the lab adapter through the privileged
 helper (ap-case, dhcp-case), with a random network name and password made
-for the run, sets the board over its USB console, restarts it and checks
-the outcome: joined and answering at 10.99.0.2, or the expected log line
-(NET-7, NET-7a, NET-11 to NET-13, WEB-30). Prints one Markdown table row
-per case. Called by hil/wifi.sh, which holds the board lock and restores
-the board's configuration afterwards; this script restores the lab access
+for the run, sets every board over its USB console, restarts them and
+checks the outcome on each at the same time: joined and answering at its
+address, or the expected log line (NET-7, NET-7a, NET-11 to NET-13,
+WEB-30). The boards come from WIFI_BOARDS (`name,TTY,IP;…`), or the one
+board of TTY and BOARD_IP. Prints one Markdown table row per case and
+board. Called by hil/wifi.sh, which holds the boards' locks and restores
+their configurations afterwards; this script restores the lab access
 point. Exit code: 0 all pass, 1 a case failed, 2 rig failure.
+
+The other suites use console(), board_set() and the rest for the board of
+TTY and BOARD_IP.
 """
 import glob
 import os
@@ -45,14 +50,14 @@ class RigFailure(Exception):
     pass
 
 
-def console(secs, *keys):
+def console(secs, *keys, tty=None):
     """The board's USB console: sends keys (\\r ends a line) with a pause
     and returns what the board printed within secs, quoted values masked."""
     # The console goes away for a moment while the board restarts.
     fd = None
     end = time.time() + 15
     while fd is None:
-        devs = sorted(glob.glob(os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork_scsi-spork_E6614103E77F932F-*')))
+        devs = sorted(glob.glob(tty or os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork_scsi-spork_E6614103E77F932F-*')))
         try:
             fd = os.open(devs[0], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK) if devs else None
         except OSError:
@@ -105,20 +110,20 @@ def q(s):
     return '"' + s.replace('\\', '\\\\').replace('"', '\\"') + '"'
 
 
-def board_set(*settings):
+def board_set(*settings, tty=None):
     """:set KEY VALUE lines; a refused value is a test failure of the script."""
-    out = console(2 + 2 * len(settings), *[f':set {k} {q(v)}\r' for k, v in settings])
-    bad = re.search(r'not a value|not a number|unknown|too long|expected', out)
+    out = console(2 + 2 * len(settings), *[f':set {k} {q(v)}\r' for k, v in settings], tty=tty)
+    bad = re.search(r'not a value|not a number|unknown (key|name|table|device|command)|too long|expected', out)
     if bad:
         raise RigFailure(f'the console refused a setting: {bad.group(0)}')
 
 
-def board_unset(*keys):
-    console(2 + 2 * len(keys), *[f':unset {k}\r' for k in keys])
+def board_unset(*keys, tty=None):
+    console(2 + 2 * len(keys), *[f':unset {k}\r' for k in keys], tty=tty)
 
 
-def restart():
-    console(1, 'r', 'y')
+def restart(tty=None):
+    console(1, 'r', 'y', tty=tty)
     return time.time()
 
 
@@ -135,11 +140,76 @@ def wifi_lines(log, n):
     return ' / '.join([l.split('] ')[-1].strip() for l in log.splitlines() if 'WiFi' in l][-n:])
 
 
-def board_mac():
-    m = re.search(r'MAC ([0-9a-f]{2}(?::[0-9a-f]{2}){5})', console(1))
+def board_mac(tty=None):
+    m = re.search(r'MAC ([0-9a-f]{2}(?::[0-9a-f]{2}){5})', console(1, tty=tty))
     if not m:
         raise RigFailure('the board logged no WiFi MAC address')
     return m.group(1)
+
+
+class Board:
+    """One board of the suite: its console, its address on the lab network
+    (ip), the address the address-change case moves it to (ip + 1) and its
+    static address (10.99.0.50 + index)."""
+
+    def __init__(self, name, tty, ip, index):
+        self.name, self.tty, self.ip = name, tty, ip
+        a, b = ip.rsplit('.', 1)
+        self.moved = f'{a}.{int(b) + 1}'
+        self.static = f'{a}.{50 + index}'
+        self.mac = None
+
+    def console(self, secs, *keys):
+        return console(secs, *keys, tty=self.tty)
+
+    def set(self, *settings):
+        board_set(*settings, tty=self.tty)
+
+    def unset(self, *keys):
+        board_unset(*keys, tty=self.tty)
+
+    def restart(self):
+        return restart(tty=self.tty)
+
+
+def boards_from_env():
+    spec = os.environ.get('WIFI_BOARDS', '')
+    if spec:
+        return [Board(*part.split(','), i) for i, part in enumerate(spec.split(';')) if part]
+    return [Board(os.environ.get('HIL_BOARD', 'board'),
+                  os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork_scsi-spork_E6614103E77F932F-*'), BOARD, 0)]
+
+
+def each(boards, fn):
+    """fn(board) on every board at the same time; the results in order. A
+    RigFailure on one board is raised after all have finished."""
+    res = [None] * len(boards)
+    errs = []
+
+    def run(i, b):
+        try:
+            res[i] = fn(b)
+        except RigFailure as e:
+            errs.append(RigFailure(f'{b.name}: {e}'))
+        except Exception as e:  # noqa: BLE001 - reported as a rig failure
+            errs.append(RigFailure(f'{b.name}: {type(e).__name__}: {e}'))
+
+    ts = [threading.Thread(target=run, args=(i, b)) for i, b in enumerate(boards)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    if errs:
+        raise errs[0]
+    return res
+
+
+def dhcp_case(boards, lease, router=False, moved=False):
+    """The case's DHCP server: a fixed address for each board."""
+    args = []
+    for b in boards:
+        args += [b.moved if moved else b.ip, b.mac]
+    priv('dhcp-case', str(lease), args[0], '1' if router else '0', *args[1:])
 
 
 # ---- security (NET-7, NET-7a, NET-13) ----------------------------------
@@ -169,11 +239,12 @@ AUTH = [
 ]
 
 
-def auth_case(mac, case):
+def auth_case(boards, case):
+    """One security case on every board at once: [(ok, detail)] per board."""
     name, sec, security, kind, expect = case
     password = {'hex': secrets.token_hex(32), 'empty': ''}.get(kind, secrets.token_urlsafe(15))
     board_pw = 'x' + secrets.token_urlsafe(15) if kind == 'wrong' else password
-    priv('dhcp-case', '86400', BOARD, '0', mac)
+    dhcp_case(boards, 86400)
     if sec is None:
         priv('ap-off')
     else:
@@ -186,132 +257,179 @@ def auth_case(mac, case):
                 conf += f'wpa_psk={password}\n' if kind == 'hex' else f'wpa_passphrase={password}\n'
         priv('ap-case', stdin=conf)
         time.sleep(2)
-    board_set(('wifi.ssid', NAME), ('wifi.password', board_pw), ('wifi.security', security))
-    t0 = restart()
-    if expect == 'join':
-        if answers(BOARD, 45):
-            r = sh('ping', '-c', '20', '-i', '0.2', BOARD).stdout.splitlines()[-1]
-            return True, f'answers {time.time() - t0:.0f} s after the restart; ping {r.split("=")[-1].strip()}'
-        return False, 'no answer in 45 s: ' + wifi_lines(console(1), 4) + ' / access point: ' + \
-            ' / '.join(priv('ap-log').splitlines()[-4:])
-    end = time.time() + 40
-    while time.time() < end:
-        m = re.search(expect, console(1))
-        if m:
-            return True, f'logged "{m.group(0)}" {time.time() - t0:.0f} s after the restart'
-        time.sleep(2)
-    return False, 'expected log line missing: ' + wifi_lines(console(1), 3)
+
+    def one(b):
+        b.set(('wifi.ssid', NAME), ('wifi.password', board_pw), ('wifi.security', security))
+        t0 = b.restart()
+        if expect == 'join':
+            if answers(b.ip, 45):
+                r = sh('ping', '-c', '20', '-i', '0.2', b.ip).stdout.splitlines()[-1]
+                return True, f'answers {time.time() - t0:.0f} s after the restart; ping {r.split("=")[-1].strip()}'
+            return False, 'no answer in 45 s: ' + wifi_lines(b.console(1), 4) + ' / access point: ' + \
+                ' / '.join(priv('ap-log').splitlines()[-4:])
+        end = time.time() + 40
+        while time.time() < end:
+            m = re.search(expect, b.console(1))
+            if m:
+                return True, f'logged "{m.group(0)}" {time.time() - t0:.0f} s after the restart'
+            time.sleep(2)
+        return False, 'expected log line missing: ' + wifi_lines(b.console(1), 3)
+
+    return each(boards, one)
 
 
 # ---- DHCP (WEB-30, NET-13) ---------------------------------------------
 
 class Trace:
-    """DHCP messages on the lab adapter while it runs."""
+    """DHCP messages on the lab adapter while it runs, by client MAC."""
 
     def __init__(self, secs):
         self.p = subprocess.Popen(PRIV + ['dhcp-trace', str(secs)], stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, text=True)
         self.lines = []
-        self.t = threading.Thread(target=lambda: self.lines.extend(
-            (time.time(), l) for l in self.p.stdout), daemon=True)
+        self.t = threading.Thread(target=self._read, daemon=True)
         self.t.start()
         time.sleep(1)
+
+    def _read(self):
+        # tcpdump -vv: a packet starts with its BOOTP/DHCP line; its
+        # Client-Ethernet-Address line names the board.
+        mac = None
+        for l in self.p.stdout:
+            if 'BOOTP/DHCP' in l:
+                mac = None
+            m = re.search(r'Client-Ethernet-Address ([0-9a-f]{2}(?::[0-9a-f]{2}){5})', l)
+            if m:
+                mac = m.group(1)
+            self.lines.append((time.time(), mac, l))
 
     def wait(self):
         self.p.wait()
         self.t.join(2)
 
-    def messages(self):
-        return [(t, m.group(1)) for t, l in self.lines if (m := re.search(r'DHCP-Message[^:]*: (\w+)', l))]
+    def messages(self, mac):
+        return [(t, m.group(1)) for t, a, l in self.lines
+                if a == mac and (m := re.search(r'DHCP-Message[^:]*: (\w+)', l))]
 
-    def hostname(self):
-        for _, l in self.lines:
+    def hostname(self, mac):
+        for _, a, l in self.lines:
             m = re.search(r'Hostname[^:]*: "?([^"\s]*)"?', l)
-            if m:
+            if a == mac and m:
                 return m.group(1)
 
 
-def lab_network(mac, password, lease=86400, router=False, ip=BOARD):
-    priv('dhcp-case', str(lease), ip, '1' if router else '0', mac)
+def dhcp_cases(boards):
+    """The DHCP cases on every board at once: [(case, [(ok, detail)])]."""
+    password = secrets.token_urlsafe(15)
+    dhcp_case(boards, 86400)
     priv('ap-case', stdin=f'ssid={NAME}\n{WPA2}\nwpa_passphrase={password}\n')
     time.sleep(2)
-
-
-def dhcp_cases(mac):
-    password = secrets.token_urlsafe(15)
-    lab_network(mac, password)
-    board_set(('wifi.ssid', NAME), ('wifi.password', password), ('wifi.security', 'wpa2'))
+    each(boards, lambda b: b.set(('wifi.ssid', NAME), ('wifi.password', password), ('wifi.security', 'wpa2')))
     out = []
 
     for router in (False, True):
-        priv('dhcp-case', '86400', BOARD, '1' if router else '0', mac)
+        dhcp_case(boards, 86400, router=router)
         tr = Trace(40)
-        t0 = restart()
-        ok = answers(BOARD, 35)
-        dt = time.time() - t0
-        tr.wait()
-        addr = [l for l in console(1).splitlines() if 'WiFi: address' in l][-1:]
-        gw = bool(addr) and 'gateway 10.99.0.1' in addr[0]
-        host = tr.hostname()
-        out.append((f'host name, router option {"on" if router else "off"}', ok and bool(host) and gw == router,
-                    f'answers {dt:.0f} s after the restart; host name option {host!r}; '
-                    f'{addr[0].split("] ")[-1] if addr else "no address logged"}'))
 
-    priv('dhcp-case', '40', BOARD, '0', mac)
-    t0 = restart()
-    if answers(BOARD, 45):
-        tr = Trace(152)
-        r = sh('ping', '-c', '150', '-i', '1', '-W', '1', BOARD).stdout
+        def joined(b):
+            t0 = b.restart()
+            return answers(b.ip, 35), time.time() - t0
+
+        up = each(boards, joined)
         tr.wait()
-        got = int(re.search(r'(\d+) received', r).group(1))
-        reqs = [round(t - t0) for t, m in tr.messages() if m == 'Request']
-        acks = sum(1 for _, m in tr.messages() if m == 'ACK')
-        out.append(('lease renewal', got >= 147 and len(reqs) >= 5 and acks >= len(reqs),
-                    f'40 s lease: {got}/150 pings answered; {len(reqs)} renewals, {acks} ACKs'))
-    else:
-        out.append(('lease renewal', False, 'no answer after the restart'))
+
+        def check(b, ok, dt):
+            addr = [l for l in b.console(1).splitlines() if 'WiFi: address' in l][-1:]
+            gw = bool(addr) and 'gateway 10.99.0.1' in addr[0]
+            host = tr.hostname(b.mac)
+            return (ok and bool(host) and gw == router,
+                    f'answers {dt:.0f} s after the restart; host name option {host!r}; '
+                    f'{addr[0].split("] ")[-1] if addr else "no address logged"}')
+
+        out.append((f'host name, router option {"on" if router else "off"}',
+                    each(boards, lambda b: check(b, *up[boards.index(b)]))))
+
+    dhcp_case(boards, 40)
+    t0s = each(boards, lambda b: b.restart())
+    up = each(boards, lambda b: answers(b.ip, 45))
+    tr = Trace(152)
+    pings = each(boards, lambda b: sh('ping', '-c', '150', '-i', '1', '-W', '1', b.ip).stdout if up[boards.index(b)] else '')
+    tr.wait()
+
+    def renewal(b):
+        i = boards.index(b)
+        if not up[i]:
+            return False, 'no answer after the restart'
+        got = int(re.search(r'(\d+) received', pings[i]).group(1))
+        reqs = [round(t - t0s[i]) for t, m in tr.messages(b.mac) if m == 'Request']
+        acks = sum(1 for _, m in tr.messages(b.mac) if m == 'ACK')
+        return (got >= 147 and len(reqs) >= 5 and acks >= len(reqs),
+                f'40 s lease: {got}/150 pings answered; {len(reqs)} renewals, {acks} ACKs')
+
+    out.append(('lease renewal', each(boards, renewal)))
 
     tr = Trace(130)
-    priv('dhcp-case', '40', '10.99.0.3', '0', mac)
+    dhcp_case(boards, 40, moved=True)
     t0 = time.time()
-    moved = answers('10.99.0.3', 120)
-    dt = time.time() - t0
-    old = sh('ping', '-c', '3', '-W', '1', BOARD).returncode == 0
-    web = sh('curl', '-s', '-m', '5', '-o', '/dev/null', '-w', '%{http_code}', 'http://10.99.0.3/').stdout
+
+    def move(b):
+        moved = answers(b.moved, 120)
+        dt = time.time() - t0
+        old = sh('ping', '-c', '3', '-W', '1', b.ip).returncode == 0
+        web = sh('curl', '-s', '-m', '5', '-o', '/dev/null', '-w', '%{http_code}', f'http://{b.moved}/').stdout
+        return (moved and not old and web in ('200', '401'),
+                f'answers at {b.moved} after {dt:.0f} s, old address {"still answers" if old else "silent"}, '
+                f'web page HTTP {web}')
+
+    out.append(('address change at renewal', each(boards, move)))
     tr.p.terminate()
-    out.append(('address change at renewal', moved and not old and web in ('200', '401'),
-                f'answers at 10.99.0.3 after {dt:.0f} s, old address {"still answers" if old else "silent"}, '
-                f'web page HTTP {web}'))
 
     priv('dhcp-off')
-    t0 = restart()
-    warned = None
-    while time.time() < t0 + 50:
-        if 'no address from DHCP after 30 s' in console(1):
-            warned = time.time() - t0
-            break
-        time.sleep(2)
-    priv('dhcp-case', '86400', BOARD, '0', mac)
-    t1 = time.time()
-    ok = answers(BOARD, 60)
-    a = f'log line after {warned:.0f} s' if warned is not None else 'no 30 s log line'
-    b = f'answers {time.time() - t1:.0f} s after the server starts' if ok else 'no answer 60 s after the server starts'
-    out.append(('no DHCP server at the start', warned is not None and ok, f'{a}; {b}'))
 
-    board_set(('web.wifi-address', '10.99.0.50'), ('web.wifi-netmask', '255.255.255.0'),
-              ('web.wifi-gateway', '10.99.0.1'))
+    def no_server(b):
+        t0 = b.restart()
+        while time.time() < t0 + 50:
+            if 'no address from DHCP after 30 s' in b.console(1):
+                return time.time() - t0
+            time.sleep(2)
+        return None
+
+    warned = each(boards, no_server)
+    dhcp_case(boards, 86400)
+    t1 = time.time()
+
+    def server_back(b):
+        w = warned[boards.index(b)]
+        ok = answers(b.ip, 60)
+        a = f'log line after {w:.0f} s' if w is not None else 'no 30 s log line'
+        c = f'answers {time.time() - t1:.0f} s after the server starts' if ok else 'no answer 60 s after the server starts'
+        return w is not None and ok, f'{a}; {c}'
+
+    out.append(('no DHCP server at the start', each(boards, server_back)))
+
     tr = Trace(30)
-    t0 = restart()
-    ok = answers('10.99.0.50', 25)
-    dt = time.time() - t0
+
+    def static(b):
+        b.set(('web.wifi-address', b.static), ('web.wifi-netmask', '255.255.255.0'),
+              ('web.wifi-gateway', '10.99.0.1'))
+        t0 = b.restart()
+        ok = answers(b.static, 25)
+        return ok, time.time() - t0
+
+    st = each(boards, static)
     tr.wait()
-    msgs = [m for _, m in tr.messages()]
-    board_unset('web.wifi-address', 'web.wifi-netmask', 'web.wifi-gateway')
-    restart()
-    back = answers(BOARD, 45)
-    out.append(('static address', ok and not msgs and back,
-                f'10.99.0.50 answers after {dt:.0f} s, DHCP messages {len(msgs)}; '
-                f'after unset on DHCP at {BOARD} again: {"yes" if back else "NO"}'))
+
+    def back(b):
+        ok, dt = st[boards.index(b)]
+        msgs = tr.messages(b.mac)
+        b.unset('web.wifi-address', 'web.wifi-netmask', 'web.wifi-gateway')
+        b.restart()
+        again = answers(b.ip, 45)
+        return (ok and not msgs and again,
+                f'{b.static} answers after {dt:.0f} s, DHCP messages {len(msgs)}; '
+                f'after unset on DHCP at {b.ip} again: {"yes" if again else "NO"}')
+
+    out.append(('static address', each(boards, back)))
     return out
 
 
@@ -319,21 +437,28 @@ def main():
     what = sys.argv[1] if len(sys.argv) > 1 else 'all'
     pick = sys.argv[2:]
     failures = 0
+    boards = boards_from_env()
+
+    def rows(kind, name, results):
+        nonlocal failures
+        for b, (ok, detail) in zip(boards, results):
+            failures += not ok
+            label = f'{kind}: {name}' + (f' ({b.name})' if len(boards) > 1 else '')
+            print(f'| {label} | {"PASS" if ok else "**FAIL**"} | {detail} |', flush=True)
+
     try:
-        mac = board_mac()
+        for b, mac in zip(boards, each(boards, lambda b: board_mac(tty=b.tty))):
+            b.mac = mac
         if what in ('auth', 'all'):
             for case in AUTH:
                 if pick and not any(p in case[0] for p in pick):
                     continue
-                ok, detail = auth_case(mac, case)
-                failures += not ok
-                print(f'| WiFi: {case[0]} | {"PASS" if ok else "**FAIL**"} | {detail} |', flush=True)
+                rows('WiFi', case[0], auth_case(boards, case))
         if what in ('dhcp', 'all'):
-            for name, ok, detail in dhcp_cases(mac):
+            for name, results in dhcp_cases(boards):
                 if pick and not any(p in name for p in pick):
                     continue
-                failures += not ok
-                print(f'| DHCP: {name} | {"PASS" if ok else "**FAIL**"} | {detail} |', flush=True)
+                rows('DHCP', name, results)
     except RigFailure as e:
         print(f'| WiFi rig | **RIG FAILURE** | {e} |', flush=True)
         return 2

@@ -105,10 +105,16 @@ EXPECTED = re.compile(r'critical target error, dev sr|Buffer I/O error on dev sr
 
 def host_errors():
     """SCSI errors in the host's kernel log since the suite started."""
-    r = subprocess.run(['journalctl', '-k', '-q', '--no-pager', '--since', f'@{int(START)}'],
-                       capture_output=True, text=True)
-    # The other board's adapter may log meanwhile (hil/kernlog.py).
-    lines = kernlog.own(r.stdout.splitlines(), host())
+    # short-monotonic: kernlog.py needs the sub-second stamps to give a
+    # card-state dump's lines to the adapter that wrote it.
+    def log(*span):
+        return subprocess.run(['journalctl', '-k', '-q', '--no-pager', '-o', 'short-monotonic', *span],
+                              capture_output=True, text=True).stdout.splitlines()
+
+    # The other board's adapter may log meanwhile (hil/kernlog.py); the
+    # hour before the suite names the hosts of devices attached before it.
+    lines = kernlog.own(log('--since', f'@{int(START)}'), host(),
+                        history=log('--since', f'@{int(START) - 3600}', '--until', f'@{int(START)}'))
     bad = [l for l in lines
            if re.search(r'parity|busfree|bus reset|offline|dropping|timed out|timeout|error', l, re.I)
            and 'usb' not in l.lower() and not EXPECTED.search(l)]
