@@ -10,7 +10,7 @@ use spork_config::discovery::{
 };
 use spork_config::identity::Platform;
 use spork_config::image_name::CreateCommand;
-use spork_config::quirks::QuirkSet;
+use spork_config::quirks::{DEFAULT_ON, QuirkSet};
 use spork_config::settings::CardMode;
 use spork_config::toml::Document;
 use spork_config::{Board, DeviceType, Diagnostic, Settings};
@@ -97,14 +97,20 @@ fn scf_62_native_mode_ignores_defaults_scan_and_dirs() {
 }
 
 #[test]
-fn scf_54_native_mode_has_no_quirks_without_a_key_or_preset() {
+fn scf_54_qrk_1b_native_mode_has_only_the_default_quirks_without_a_key_or_preset() {
     let (s, _) = parse("[system]\ncard-mode = \"native\"\n");
-    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
-    assert_eq!(s.devices[0].quirks, QuirkSet::EMPTY);
+    assert_eq!(s.system.quirk_set, DEFAULT_ON);
+    assert_eq!(s.devices[0].quirks, DEFAULT_ON);
     let (s, _) = parse("[system]\ncard-mode = \"native\"\nsystem = \"mac\"\n");
-    assert_eq!(s.system.quirk_set, QuirkSet::named(b"apple").unwrap());
+    assert_eq!(
+        s.system.quirk_set,
+        QuirkSet::named(b"apple").unwrap().union(DEFAULT_ON)
+    );
     let (s, _) = parse("[system]\ncard-mode = \"native\"\nquirks = [\"vms\"]\n");
-    assert_eq!(s.system.quirk_set, QuirkSet::named(b"vms").unwrap());
+    assert_eq!(
+        s.system.quirk_set,
+        QuirkSet::named(b"vms").unwrap().union(DEFAULT_ON)
+    );
     let (s, _) = parse("");
     assert!(
         s.system

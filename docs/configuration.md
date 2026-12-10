@@ -230,7 +230,9 @@ keys; `[system]` holds the board defaults listed above.
 `quirks` is an array of profile and quirk names; `-name` removes one
 (SCF-21). The card mode gives the starting set (SCF-54): in compatible
 mode the quirks of `original-defaults` (`quirks.md`, QRK-1a), in native
-mode none. `[system] quirks` adds to and removes from it for every
+mode none; in both modes the quirks on by default (QRK-1b), so far
+`wdtr-keeps-sync` (QRK-204), which `quirks = ["-wdtr-keeps-sync"]`
+removes. `[system] quirks` adds to and removes from it for every
 device; without it the system preset decides the quirk mode, and without
 a preset it is `apple` in compatible mode (SCF-24). `quirks` in
 `[defaults]` and `[device.<id>]` add to and remove from that set

@@ -28,7 +28,7 @@ use crate::discovery::{
 };
 use crate::identity::{self, Platform};
 use crate::image_name::{self, CreateCommand, DeviceType, NameKind};
-use crate::quirks::{ORIGINAL_DEFAULTS, PROFILES, QUIRKS, QuirkSet};
+use crate::quirks::{DEFAULT_ON, ORIGINAL_DEFAULTS, PROFILES, QUIRKS, QuirkSet};
 use crate::scf::DEVICE_TYPES;
 use crate::settings::{Board, CardMode, Settings};
 use crate::toml::{Document, Value};
@@ -1397,7 +1397,9 @@ fn to_native<F: Fs + Files>(
         }
     }
     plan.sys_quirks = sys;
-    plan.quirks = [sys; 16];
+    // The quirks on by default stay on in native mode (QRK-1b): the
+    // plan lists the quirks the array adds.
+    plan.quirks = [sys.minus(DEFAULT_ON); 16];
     let Some(len) = read_text(fs, src, buf) else {
         plan.conflict(NoteKind::CardError, None, src);
         return None;
@@ -1412,7 +1414,13 @@ fn to_native<F: Fs + Files>(
     t.set(
         "system",
         "quirks",
-        quirk_array(plan.sys_quirks, QuirkSet::EMPTY).as_bytes(),
+        // Native mode has the quirks on by default too (QRK-1b): named
+        // only where `[system]` removed them.
+        quirk_array(
+            plan.sys_quirks.minus(DEFAULT_ON),
+            DEFAULT_ON.minus(plan.sys_quirks),
+        )
+        .as_bytes(),
     );
     t.unset("system", "scan");
     t.unset("system", "dirs");
@@ -1902,13 +1910,17 @@ fn to_compatible<F: Fs + Files>(
     }
     if input.keep_protocol && !coming.is_empty() {
         let sys = plan.sys_quirks;
-        let removed = ORIGINAL_DEFAULTS.minus(sys).union(coming.minus(sys));
+        let removed = ORIGINAL_DEFAULTS
+            .union(DEFAULT_ON)
+            .minus(sys)
+            .union(coming.minus(sys));
         let mut t = Text {
             out: &mut *buf,
             len,
             overflow: false,
         };
-        t.set("system", "quirks", quirk_array(sys, removed).as_bytes());
+        let named = sys.minus(DEFAULT_ON);
+        t.set("system", "quirks", quirk_array(named, removed).as_bytes());
         if t.overflow {
             plan.conflict(NoteKind::TextTooLong, None, b"");
             return None;

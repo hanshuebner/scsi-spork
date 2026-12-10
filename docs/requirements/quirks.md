@@ -3,8 +3,9 @@
 Every behaviour of the firmware that departs from the SCSI standards
 (X3.131-1986, X3.131-1994), the SASI specifications or the manual of an
 emulated device is a quirk (README, Conventions). In native card mode
-each quirk is off by default; in compatible card mode the quirks of
-`original-defaults` (QRK-1a) are on (SCF-54). A configuration key, a
+each quirk is off by default, except the quirks on by default in both
+card modes (QRK-1b); in compatible card mode the quirks of
+`original-defaults` (QRK-1a) are on as well (SCF-54). A configuration key, a
 system preset or a device personality selects a quirk, and the
 requirement that describes the behaviour names it.
 
@@ -16,14 +17,16 @@ Each entry gives:
 - **Standard**: the section the behaviour departs from.
 - **Needed by**: the hosts or software that rely on it, as far as known.
 - **Original defaults**: whether the quirk is a member of
-  `original-defaults` (QRK-1a).
+  `original-defaults` (QRK-1a), or on by default in both card modes
+  (QRK-1b).
 
 - QRK-1: In native card mode (SCF-50) a quirk is off unless a
-  configuration key, a preset or a device personality selects it. In
-  compatible card mode the set `original-defaults` (QRK-1a) is in effect,
-  and configuration adds quirks to it and removes them from it (SCF-54).
-  A board without a card configuration reads its card in compatible mode
-  (SCF-51).
+  configuration key, a preset or a device personality selects it; the
+  quirks on by default (QRK-1b) are the one exception. In compatible card
+  mode the set `original-defaults` (QRK-1a) and the quirks on by default
+  are in effect, and configuration adds quirks to them and removes them
+  (SCF-54). A board without a card configuration reads its card in
+  compatible mode (SCF-51).
 - QRK-1a: `original-defaults` is the set of quirks that reproduce the
   default behaviour of `bluescsi.ini` cards. Its members:
   - the Apple quirk mode (QRK-101), when neither a `quirks` key nor a
@@ -40,6 +43,13 @@ Each entry gives:
   compatible mode, and `"-<quirk>"` removes one member. A member that has
   its own configuration key is also switched by that key (the entries
   below name it).
+- QRK-1b: A quirk on by default is in effect in both card modes until
+  `quirks` removes it by name (`"-<quirk>"` in `[system]`, a device table
+  or, in compatible mode, `[defaults]`; SCF-21, SCF-22). Such a quirk keeps a host driver fault
+  from corrupting data without a trace, and it changes nothing for a host
+  that follows the standard. It is not a member of `original-defaults`:
+  `"-original-defaults"` leaves it on, and `"original-defaults"` does not
+  name it. The quirks on by default: `wdtr-keeps-sync` (QRK-204).
 - QRK-2: The web interface and the console list the quirks in effect per
   ID, with the name used here.
 - QRK-3: A test per quirk shows the standard behaviour with the quirk off
@@ -173,6 +183,36 @@ by one (SCF-21).
   - Needed by: no host known; it keeps the INQUIRY data of `bluescsi.ini`
     cards for hosts that select without ATN (classic Macintosh).
   - Original defaults: yes.
+- QRK-204: **wdtr-keeps-sync** (on by default; removed by `quirks =
+  ["-wdtr-keeps-sync"]` in `[system]` or a device table (QRK-1b); no
+  `bluescsi.ini` key, since the behaviour of `bluescsi.ini` cards here is
+  not known).
+  - Changes: a WDTR keeps the synchronous agreement with that initiator
+    that the last SDTR exchange left (TGT-40; asynchronous after a
+    MESSAGE REJECT) instead of resetting it (TGT-44) when both hold:
+    - the SDTR exchange took place earlier in the same connection (from
+      the selection to the next bus free);
+    - the WDTR reply leaves the transfer width at 8 bits: the target
+      answers width 0 and transfers 8 bits wide with that initiator
+      already.
+
+    Every other WDTR resets the agreement to asynchronous as TGT-44 says:
+    one without an SDTR earlier in the connection (a WDTR before the
+    SDTR, the standard order, included; the SDTR then sets the
+    agreement), one after an SDTR of an earlier connection, and one that
+    changes the width.
+  - Standard: SCSI-2 6.6.23 (a WDTR exchange resets the synchronous
+    agreement to asynchronous).
+  - Needed by: the Linux driver dc395x (Tekram DC-395U, DC-395UW,
+    DC-395F, DC-315U), which negotiates SDTR before WDTR, in a second
+    MESSAGE OUT phase of the same connection, and keeps its synchronous
+    agreement after the WDTR exchange. Observed on the rig on 2026-12-10
+    with kernel 6.12 and a DC-395UW: the host sent synchronously, the
+    target received asynchronously, and every synchronous DATA OUT was
+    stored shifted by one byte. Narrow drives that reject WDTR with
+    MESSAGE REJECT hide the fault. Other initiators with the same order
+    are not known; OQ-TGT-9 asks about them.
+  - Original defaults: no; on by default in both card modes (QRK-1b).
 
 ## 3. Sense data, unit attention and reservations
 

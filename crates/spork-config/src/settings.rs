@@ -317,12 +317,13 @@ impl CardMode {
     ];
 
     /// The quirks the mode applies before the configuration (SCF-54,
-    /// QRK-1, QRK-1a).
+    /// QRK-1, QRK-1a, QRK-1b).
     pub fn base_quirks(self) -> QuirkSet {
-        match self {
+        let own = match self {
             CardMode::Compatible => crate::quirks::ORIGINAL_DEFAULTS,
             CardMode::Native => QuirkSet::EMPTY,
-        }
+        };
+        own.union(crate::quirks::DEFAULT_ON)
     }
 }
 

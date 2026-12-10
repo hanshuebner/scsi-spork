@@ -1,6 +1,7 @@
 //! Settings from bluescsi.ini (docs/requirements/configuration-files.md,
 //! sections 2 to 6 and 13).
 
+use spork_config::quirks::Quirk;
 use spork_config::settings::{DevicePreset, Quirks, SystemPreset, WifiSecurity};
 use spork_config::{Board, DeviceType, Diagnostic, Ini, Settings};
 
@@ -400,4 +401,14 @@ fn scf_10_the_selected_preset_is_a_notice_and_ignored_values_are_problems() {
     assert_eq!(problems, [&Diagnostic::MacPlusDebugForcedOff]);
     let (_, d) = settings("[SCSI]\nSystem=Amiga\n");
     assert!(d.iter().all(|d| d.is_problem()));
+}
+
+#[test]
+fn qrk_1b_qrk_204_bluescsi_ini_cards_have_wdtr_keeps_sync() {
+    // No bluescsi.ini key switches it; compatible mode has it on.
+    for text in ["", "[SCSI]\nQuirks = 0\n", "[SCSI]\nSystem = \"Generic\"\n"] {
+        let (s, _) = settings(text);
+        assert!(s.system.quirk_set.contains(Quirk::WdtrKeepsSync), "{text}");
+        assert!(s.devices[0].quirks.contains(Quirk::WdtrKeepsSync), "{text}");
+    }
 }

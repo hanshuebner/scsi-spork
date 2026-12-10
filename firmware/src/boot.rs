@@ -107,6 +107,7 @@ pub fn core_quirks(q: QuirkSet) -> CoreQuirks {
         ewsd_status_delay: q.contains(Quirk::EwsdStatusDelay),
         ewsd_unit_attention: q.contains(Quirk::EwsdUnitAttention),
         sense_22: q.contains(Quirk::Sense22),
+        wdtr_keeps_sync: q.contains(Quirk::WdtrKeepsSync),
     }
 }
 

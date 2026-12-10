@@ -363,11 +363,12 @@ fn scf_21_scf_22_quirk_arrays_per_scope() {
         "apple-mode-page",
         "apple-image-check",
         "vms",
+        "wdtr-keeps-sync",
     ]);
     assert_eq!(s.system.quirk_set, system);
     assert_eq!(s.system.quirks, Quirks::Apple);
     assert_eq!(s.devices[0].quirks, system);
-    assert_eq!(s.devices[1].quirks, set(&["vms"]));
+    assert_eq!(s.devices[1].quirks, set(&["vms", "wdtr-keeps-sync"]));
     assert_eq!(s.devices[1].profile(), Quirks::Vms);
     assert_eq!(
         s.devices[2].quirks,
@@ -375,7 +376,8 @@ fn scf_21_scf_22_quirk_arrays_per_scope() {
             "apple-identity",
             "apple-mode-page",
             "apple-image-check",
-            "x68000"
+            "x68000",
+            "wdtr-keeps-sync"
         ])
     );
     assert_eq!(s.devices[2].profile(), Quirks::X68000);
@@ -422,44 +424,64 @@ fn scf_23_exclusive_quirks_in_one_scope() {
     );
     assert_eq!(
         s.system.quirk_set,
-        set(&["omti-link", "omti-commands", "xebec-status", "sense-22"])
+        set(&[
+            "omti-link",
+            "omti-commands",
+            "xebec-status",
+            "sense-22",
+            "wdtr-keeps-sync"
+        ])
     );
 }
 
 #[test]
 fn scf_24_without_quirks_the_preset_decides() {
     let native = "[system]\ncard-mode = \"native\"\n";
+    // The quirks on by default (QRK-1b) are there in both modes.
     let (s, _) = settings(native);
-    assert_eq!(s.system.quirk_set, QuirkSet::EMPTY);
+    assert_eq!(s.system.quirk_set, set(&["wdtr-keeps-sync"]));
     let (s, _) = settings(&format!("{native}system = \"x68000\"\n"));
-    assert_eq!(s.system.quirk_set, set(&["x68000"]));
-    assert_eq!(s.devices[0].quirks, set(&["x68000"]));
+    assert_eq!(s.system.quirk_set, set(&["x68000", "wdtr-keeps-sync"]));
+    assert_eq!(s.devices[0].quirks, set(&["x68000", "wdtr-keeps-sync"]));
     let (s, _) = settings(&format!("{native}system = \"mac\"\n"));
-    assert_eq!(s.system.quirk_set, set(&["apple"]));
+    assert_eq!(s.system.quirk_set, set(&["apple", "wdtr-keeps-sync"]));
     // Compatible mode: the preset's quirk mode on top of
     // original-defaults; Apple without a preset.
     let (s, _) = settings("");
-    assert_eq!(s.system.quirk_set, set(&["original-defaults", "apple"]));
+    assert_eq!(
+        s.system.quirk_set,
+        set(&["original-defaults", "apple", "wdtr-keeps-sync"])
+    );
     let (s, _) = settings("[system]\nsystem = \"generic\"\n");
-    assert_eq!(s.system.quirk_set, set(&["original-defaults"]));
+    assert_eq!(
+        s.system.quirk_set,
+        set(&["original-defaults", "wdtr-keeps-sync"])
+    );
     let (s, _) = settings("[system]\nsystem = \"mac\"\nquirks = []\n");
-    assert_eq!(s.system.quirk_set, set(&["original-defaults"]));
+    assert_eq!(
+        s.system.quirk_set,
+        set(&["original-defaults", "wdtr-keeps-sync"])
+    );
     assert_eq!(s.system.quirks, Quirks::None);
 }
 
 #[test]
 fn qrk_1_qrk_1a_card_mode_sets_the_starting_quirks() {
-    // Native mode: no quirk, unit attention reported.
+    // Native mode: no quirk but the ones on by default (QRK-1b), unit
+    // attention reported.
     let (s, d) = settings("[system]\ncard-mode = \"native\"\n");
     assert_eq!(d, Vec::<String>::new());
-    assert!(s.system.quirk_set.is_empty());
+    assert_eq!(s.system.quirk_set, set(&["wdtr-keeps-sync"]));
     assert!(s.system.enable_unit_attention);
     assert_eq!(s.system.card_mode, CardMode::Native);
     // Compatible mode, by default and by name.
     for text in ["", "[system]\ncard-mode = \"compatible\"\n"] {
         let (s, _) = settings(text);
         assert_eq!(s.system.card_mode, CardMode::Compatible);
-        assert_eq!(s.system.quirk_set, set(&["original-defaults", "apple"]));
+        assert_eq!(
+            s.system.quirk_set,
+            set(&["original-defaults", "apple", "wdtr-keeps-sync"])
+        );
         assert!(!s.system.enable_unit_attention);
         assert_eq!(s.devices[3].quirks, s.system.quirk_set);
     }
@@ -469,7 +491,52 @@ fn qrk_1_qrk_1a_card_mode_sets_the_starting_quirks() {
     assert_eq!(d.len(), 1);
     // Native mode takes the whole set by name.
     let (s, _) = settings("[system]\ncard-mode = \"native\"\nquirks = [\"original-defaults\"]\n");
-    assert_eq!(s.system.quirk_set, set(&["original-defaults"]));
+    assert_eq!(
+        s.system.quirk_set,
+        set(&["original-defaults", "wdtr-keeps-sync"])
+    );
+}
+
+#[test]
+fn qrk_1b_qrk_204_wdtr_keeps_sync_is_on_by_default_in_both_modes() {
+    let on = |s: &Settings<'_>, id: usize| s.devices[id].quirks.contains(Quirk::WdtrKeepsSync);
+    for mode in ["compatible", "native"] {
+        let head = format!("[system]\ncard-mode = \"{mode}\"\n");
+        // On without a key, a preset or a quirk mode.
+        let (s, d) = settings(&head);
+        assert_eq!(d, Vec::<String>::new());
+        assert!(s.system.quirk_set.contains(Quirk::WdtrKeepsSync), "{mode}");
+        assert!(on(&s, 0) && on(&s, 6), "{mode}");
+        // A system preset and a quirk mode leave it on.
+        let (s, _) = settings(&format!("{head}system = \"mac\"\nquirks = [\"omti\"]\n"));
+        assert!(on(&s, 1), "{mode}");
+        // `-original-defaults` leaves it on; it is no member.
+        let (s, _) = settings(&format!("{head}quirks = [\"-original-defaults\"]\n"));
+        assert!(!s.system.quirk_set.contains(Quirk::LenientModeSelect));
+        assert!(on(&s, 1), "{mode}");
+        // Removed by name in [system]...
+        let (s, d) = settings(&format!("{head}quirks = [\"-wdtr-keeps-sync\"]\n"));
+        assert_eq!(d, Vec::<String>::new());
+        assert!(!s.system.quirk_set.contains(Quirk::WdtrKeepsSync), "{mode}");
+        assert!(!on(&s, 0) && !on(&s, 6), "{mode}");
+        // ...in [defaults] (compatible mode only, SCF-62)...
+        if mode == "compatible" {
+            let (s, _) = settings(&format!(
+                "{head}[defaults]\nquirks = [\"-wdtr-keeps-sync\"]\n"
+            ));
+            assert!(s.system.quirk_set.contains(Quirk::WdtrKeepsSync));
+            assert!(!on(&s, 0) && !on(&s, 6));
+        }
+        // ...and per device, where [system] may add it back.
+        let (s, _) = settings(&format!(
+            "{head}[device.2]\nquirks = [\"-wdtr-keeps-sync\"]\n"
+        ));
+        assert!(!on(&s, 2) && on(&s, 1), "{mode}");
+        let (s, _) = settings(&format!(
+            "{head}quirks = [\"-wdtr-keeps-sync\"]\n[device.3]\nquirks = [\"wdtr-keeps-sync\"]\n"
+        ));
+        assert!(on(&s, 3) && !on(&s, 2), "{mode}");
+    }
 }
 
 #[test]
@@ -490,7 +557,7 @@ fn qrk_1a_a_key_switches_a_member_off() {
     );
     assert_eq!(
         s.system.quirk_set,
-        set(&["no-unit-attention", "late-selection"])
+        set(&["no-unit-attention", "late-selection", "wdtr-keeps-sync"])
     );
     // Per device.
     let (s, _) = settings("[device.2]\nquirks = [\"-lenient-mode-select\"]\n");
@@ -505,7 +572,7 @@ fn qrk_301_qrk_801_presets_select_quirks_in_native_mode() {
     assert!(s.system.quirk_set.contains(Quirk::NoUnitAttention));
     assert!(s.system.quirk_set.contains(Quirk::LateSelection));
     let (s, _) = settings(&format!("{native}system = \"mega-ste\"\n"));
-    assert_eq!(s.system.quirk_set, set(&["icd-prefix"]));
+    assert_eq!(s.system.quirk_set, set(&["icd-prefix", "wdtr-keeps-sync"]));
     let (s, _) = settings(&format!("{native}system = \"as400\"\n"));
     assert!(s.system.enable_unit_attention);
     // In compatible mode the AS/400 preset turns unit attention on.
@@ -531,10 +598,13 @@ fn scf_25_effective_quirks_display() {
     let (s, _) = settings(
         "[system]\nquirks = [\"apple\", \"vms\"]\ncard-mode = \"native\"\n[device.1]\nquirks = [\"-apple-cd-audio\"]\n",
     );
-    assert_eq!(s.devices[0].quirks.to_string(), "apple, vms");
+    assert_eq!(
+        s.devices[0].quirks.to_string(),
+        "apple, vms, wdtr-keeps-sync"
+    );
     assert_eq!(
         s.devices[1].quirks.to_string(),
-        "vms, apple-identity, apple-mode-page, apple-image-check"
+        "vms, apple-identity, apple-mode-page, apple-image-check, wdtr-keeps-sync"
     );
 }
 

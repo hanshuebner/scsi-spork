@@ -263,8 +263,8 @@ Conventions:
 - TGT-41: The target never initiates SDTR.
 - TGT-42: Agreed sync parameters belong to the initiator that negotiated
   them (SCSI-2 6.6.21: an agreement between two devices). They shall
-  persist across that initiator's commands until its next SDTR or WDTR,
-  BUS DEVICE RESET or bus reset. Every other initiator transfers with its
+  persist across that initiator's commands until its next SDTR or WDTR
+  (TGT-44), BUS DEVICE RESET or bus reset. Every other initiator transfers with its
   own agreement, asynchronously and 8 bits wide until it negotiates.
 - TGT-42a: A firmware restart without a bus reset (a firmware update, a
   restart from the web page or the console, a watchdog reset) shall keep
@@ -302,7 +302,14 @@ Conventions:
   clamped to the board maximum (1 on Ultra Wide, 0 on all other boards).
   Narrow boards therefore always answer width 0.
 - TGT-44: A WDTR shall reset the synchronous agreement with that
-  initiator to asynchronous (the initiator renegotiates SDTR afterwards).
+  initiator to asynchronous (SCSI-2 6.6.23; the initiator renegotiates
+  SDTR afterwards), except as the quirk `wdtr-keeps-sync` (QRK-204, on by
+  default) says: a WDTR that leaves the width at 8 bits after an SDTR
+  exchange in the same connection keeps the agreement of that SDTR.
+  Rationale: the Linux driver dc395x sends SDTR first and WDTR in a
+  second MESSAGE OUT phase of the same connection and keeps its
+  synchronous agreement; on the rig a narrow target that reset its
+  agreement stored every synchronous DATA OUT shifted by one byte.
 - TGT-44a: If the initiator answers the target's WDTR reply with MESSAGE
   REJECT, the target shall transfer 8 bits wide with that initiator. If it
   answers with MESSAGE PARITY ERROR, the target shall go to 8-bit

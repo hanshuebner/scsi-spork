@@ -205,6 +205,27 @@ Questions raised while implementing, with the source that resolved them.
   whether the target should report power-on unit attention `29 00` even
   with `no-unit-attention`, or not answer data-out commands until the
   host renegotiates, so that the host learns the agreement ended.
+  Finding (2026-12-10, RP2040 with a Tekram DC-395UW, period 148 ns,
+  offset 8, the target asynchronous after QRK-204's case): the
+  asynchronous receive program samples the data 16 PIO cycles (160 ns at
+  100 MHz) after the ACK edge (TGT-26), and a host sending with
+  synchronous ACK pulses of a shorter period has put the next byte on the
+  bus by then. Each byte is stored as the one after it, so the first byte
+  is lost and the last one is whatever the bus holds afterwards; PIO0
+  showed the asynchronous receive program running during the write.
+- OQ-TGT-9 (quirks QRK-204, target-core TGT-44): which initiators besides
+  the Linux driver dc395x negotiate SDTR before WDTR and keep their
+  synchronous agreement after the WDTR exchange. The Linux driver comes
+  from Tekram's own code and has a build switch for this order
+  (`SYNC_FIRST`), so Tekram's DOS, Windows and OS/2 drivers and the card
+  BIOS may do the same. Open: the negotiation of those drivers, measured
+  with a DC-395 card under each system against a board with the debug
+  log on (the SDTR and WDTR lines of the command trace show the order
+  and whether the agreement was kept). Related, and not covered by
+  QRK-204: dc395x also forgets its agreement when Linux removes a device
+  and sends the first INQUIRY of the next scan asynchronously without an
+  SDTR, while the target still holds the synchronous agreement (TGT-42);
+  the host sees an unexpected bus free and the device does not attach.
 
 - OQ-SAS-1 (sasi-acsi SAS-1a, SAS-8): how a card selects a SASI controller
   personality for one ID. Resolved: the personalities are device presets,

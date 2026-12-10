@@ -737,7 +737,7 @@ writes it.
 - SCF-24: Without a `quirks` key the system preset decides, as in CFG-040;
   without a preset the set is `["apple"]` (TGT-113) in compatible mode,
   where it is part of `original-defaults`, and empty in native mode
-  (SCF-54).
+  apart from the quirks on by default (QRK-1b, SCF-54).
 - SCF-25: The effective quirk set per ID is logged at startup (CFG-008)
   and shown in the web interface.
 
@@ -809,7 +809,9 @@ writes it.
   `[defaults]` and the device tables add to and remove from that set
   (SCF-21, SCF-22). In native mode the target behaves as the standards
   say, and each quirk is in effect only where a `quirks` key, a system
-  preset or a device personality selects it (QRK-1).
+  preset or a device personality selects it (QRK-1). The quirks on by
+  default (QRK-1b, `wdtr-keeps-sync`) are in effect in both modes until
+  `quirks` removes them by name; `"-original-defaults"` leaves them on.
 
 ### 15.7 Compatible mode
 
@@ -962,7 +964,9 @@ writes it.
     removed;
   - the quirks the card relied on are written by name: `[system] quirks`
     lists every quirk of `original-defaults` (SCF-54) in effect, together
-    with the card's own, and the device tables keep their additions and
+    with the card's own, and a quirk on by default (QRK-1b) only as a
+    removal (`-<quirk>`) where `[system]` removed it, since native mode
+    has it too; the device tables keep their additions and
     removals; every key whose effective value came from a compatible-mode
     default that native mode does not have is written with that value, so
     the host keeps working after the conversion;
@@ -1082,7 +1086,10 @@ writes it.
   In compatible mode the set `original-defaults` applies again (SCF-54).
   The plan lists, per ID, each quirk that comes into effect through it,
   with a switch "keep the current protocol behaviour" that writes those
-  quirks as removals (`-<quirk>`) into `[system] quirks`.
+  quirks as removals (`-<quirk>`) into `[system] quirks`. A quirk on by
+  default (QRK-1b) is in effect in both modes, so it comes into effect
+  through no conversion; that array names it only as a removal, where
+  `[system]` removed it.
 
   The plan runs discovery (CFG-060 to CFG-096) on the card as the renames
   will leave it. A file that discovery would assign and that is not part

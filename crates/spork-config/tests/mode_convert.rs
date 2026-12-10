@@ -13,7 +13,7 @@ use spork_config::mode_convert::{
     Journal, NoteKind, PLAN_CONFIG, Plan, Progress, Rename, Runner, Source, TEXT_BYTES, WORK_BYTES,
     Weight, Work, compatible_name, complete, native_name, plan_into,
 };
-use spork_config::quirks::{ORIGINAL_DEFAULTS, QuirkSet};
+use spork_config::quirks::{DEFAULT_ON, ORIGINAL_DEFAULTS, Quirk};
 use spork_config::settings::CardMode;
 use spork_config::toml::Document;
 use spork_config::{Board, Settings};
@@ -660,7 +660,12 @@ fn scf_82_83_compatible_to_native_renames_and_writes_the_mapping() {
     );
     assert!(new.contains("image-dir = \"/scsi7-mo\""), "{new}");
     assert!(!new.contains("name-from-image"), "{new}");
-    assert_eq!(p.quirks[0], settings(COMPAT).system.quirk_set);
+    // Native mode has the quirks on by default too (QRK-1b): not named.
+    assert_eq!(
+        p.quirks[0],
+        settings(COMPAT).system.quirk_set.minus(DEFAULT_ON)
+    );
+    assert!(!new.contains("wdtr-keeps-sync"), "{new}");
 
     // Run it; native discovery then gives every ID its device (SCF-82).
     let r = run(&mut card, &p);
@@ -938,7 +943,46 @@ fn scf_88_keep_switches_keep_names_and_protocol() {
     // The quirks are written as removals; nothing comes into effect.
     assert!(new.contains("quirks = [\"-"), "{new}");
     let s = settings(Box::leak(new.into_boxed_str()));
-    assert_eq!(s.devices[1].quirks, QuirkSet::EMPTY);
+    assert_eq!(s.devices[1].quirks, DEFAULT_ON);
+}
+
+#[test]
+fn scf_82_scf_88_qrk_1b_a_removed_default_quirk_stays_removed() {
+    // Compatible to native: the removal is written, and native mode
+    // reads it.
+    let text = "[system]\nquirks = [\"-wdtr-keeps-sync\"]\n";
+    assert!(
+        !settings(text)
+            .system
+            .quirk_set
+            .contains(Quirk::WdtrKeepsSync)
+    );
+    let mut card = Card::new(&["/spork.toml", "/HD10_512.hda"]);
+    card.files
+        .insert("/spork.toml".into(), Some(text.as_bytes().to_vec()));
+    let (p, new) = make_plan(&mut card, text, &input(CardMode::Native));
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
+    assert!(new.contains("\"-wdtr-keeps-sync\""), "{new}");
+    assert!(!p.quirks[0].contains(Quirk::WdtrKeepsSync));
+    let s = settings(Box::leak(new.into_boxed_str()));
+    assert_eq!(s.system.card_mode, CardMode::Native);
+    assert!(!s.system.quirk_set.contains(Quirk::WdtrKeepsSync));
+    assert!(!s.devices[1].quirks.contains(Quirk::WdtrKeepsSync));
+
+    // Native to compatible, keeping the protocol: the removal stays, and
+    // the quirk never comes into effect.
+    let text = "[system]\ncard-mode = \"native\"\nquirks = [\"-wdtr-keeps-sync\"]\n\
+                [device.1]\ntype = \"fixed\"\nimage = \"a.img\"\n";
+    let mut card = Card::new(&["/a.img"]);
+    let mut i = input(CardMode::Compatible);
+    i.keep_protocol = true;
+    let (p, new) = make_plan(&mut card, text, &i);
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
+    assert!(p.quirks.iter().all(|q| !q.contains(Quirk::WdtrKeepsSync)));
+    assert!(new.contains("\"-wdtr-keeps-sync\""), "{new}");
+    let s = settings(Box::leak(new.into_boxed_str()));
+    assert_eq!(s.system.card_mode, CardMode::Compatible);
+    assert!(!s.devices[1].quirks.contains(Quirk::WdtrKeepsSync));
 }
 
 #[test]

@@ -81,10 +81,14 @@ pub enum Quirk {
     IcdPrefix,
     /// QRK-802: OMTI C0h and C2h on every device (TGT-111).
     OmtiCommands,
+    /// QRK-204: a WDTR that keeps the width at 8 bits after an SDTR in
+    /// the same connection keeps the synchronous agreement (TGT-44); on
+    /// by default (QRK-1b).
+    WdtrKeepsSync,
 }
 
 /// Every quirk with its name, in bit order of [`QuirkSet`].
-pub static QUIRKS: [(Quirk, &str); 32] = [
+pub static QUIRKS: [(Quirk, &str); 33] = [
     (Quirk::AppleIdentity, "apple-identity"),
     (Quirk::AppleModePage, "apple-mode-page"),
     (Quirk::AppleCdAudio, "apple-cd-audio"),
@@ -117,6 +121,7 @@ pub static QUIRKS: [(Quirk, &str); 32] = [
     (Quirk::ModeSavedCurrent, "mode-saved-current"),
     (Quirk::IcdPrefix, "icd-prefix"),
     (Quirk::OmtiCommands, "omti-commands"),
+    (Quirk::WdtrKeepsSync, "wdtr-keeps-sync"),
 ];
 
 /// A set of quirks.
@@ -214,6 +219,10 @@ pub const ORIGINAL_DEFAULTS: QuirkSet = bits(&[
     Quirk::OriginalModePages,
     Quirk::TapeRawFilemarks,
 ]);
+
+/// The quirks on by default in both card modes (QRK-1b); not members of
+/// [`ORIGINAL_DEFAULTS`], so only a removal by name turns them off.
+pub const DEFAULT_ON: QuirkSet = bits(&[Quirk::WdtrKeepsSync]);
 
 /// Quirks that answer the same question differently and exclude each
 /// other in one scope (SCF-23): status byte format, sense format.

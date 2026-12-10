@@ -88,6 +88,11 @@ pub struct CoreQuirks {
     pub ewsd_unit_attention: bool,
     /// QRK-106 `sense-22`: REQUEST SENSE returns 22 bytes (TGT-127).
     pub sense_22: bool,
+    /// QRK-204 `wdtr-keeps-sync`: a WDTR that keeps the width at 8 bits
+    /// after an SDTR in the same connection keeps the synchronous
+    /// agreement (TGT-44). The configuration turns it on by default
+    /// (QRK-1b).
+    pub wdtr_keeps_sync: bool,
 }
 
 /// OMTI Define Flexible Disk Format, whose control byte `omti-link` reads
@@ -230,6 +235,9 @@ pub struct Target<L> {
     agreed_by: Option<u8>,
     /// The initiator slot of the current connection.
     connection: u8,
+    /// An SDTR exchange took place in the current connection
+    /// (`wdtr-keeps-sync`, QRK-204).
+    sdtr_in_connection: bool,
     activity: Activity,
     mode: HostMode,
     /// VMS quirk (`Quirks = 8`): INQUIRY allocation length 255 is served
@@ -264,6 +272,7 @@ impl<L: LogicalUnit> Target<L> {
             initiator_error: false,
             agreed_by: None,
             connection: UNIDENTIFIED as u8,
+            sdtr_in_connection: false,
             activity: Activity::default(),
             mode: HostMode::Scsi1,
             vms: false,
@@ -424,6 +433,7 @@ impl<L: LogicalUnit> Target<L> {
         let a = self.agreements[slot_of(sel.initiator)];
         phy.set_transfer_mode(a.period, a.offset, a.width);
         self.last_in = None;
+        self.sdtr_in_connection = false;
         let result = self.connected(phy, sel).await;
         match result {
             Err(BusError::Reset) => self.bus_reset(),
@@ -754,13 +764,32 @@ impl<L: LogicalUnit> Target<L> {
                     );
                     self.set_sync(p, o, phy);
                     self.agreed_by = Some(self.connection);
+                    self.sdtr_in_connection = true;
                     self.retries = 0;
                     self.send_message(phy, Sent::Sdtr(p, o)).await?;
                 }
                 Message::WideDataTransferRequest { width_exponent } => {
                     let max = self.config.sync.map_or(0, |s| s.max_width_exponent);
                     let w = width_exponent.min(max);
-                    self.set_sync(0, 0, phy);
+                    // TGT-44, QRK-204: a WDTR that leaves the width at
+                    // 8 bits after an SDTR of this connection keeps the
+                    // agreement of that SDTR.
+                    let narrow = w == 0 && self.agreements[usize::from(self.connection)].width == 0;
+                    let keep = self.quirks.wdtr_keeps_sync && self.sdtr_in_connection && narrow;
+                    trace!(
+                        "ID {}: WDTR width {}, answered width {}; synchronous agreement {}",
+                        self.config.id,
+                        width_exponent,
+                        w,
+                        if keep {
+                            "kept (wdtr-keeps-sync)"
+                        } else {
+                            "reset"
+                        }
+                    );
+                    if !keep {
+                        self.set_sync(0, 0, phy);
+                    }
                     self.set_width(w, phy);
                     self.agreed_by = Some(self.connection);
                     self.retries = 0;

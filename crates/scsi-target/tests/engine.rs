@@ -1128,6 +1128,134 @@ fn tgt_44a_wdtr_reply_rejected_falls_back_to_8_bit() {
     assert_eq!(t.transfer_mode(), (0, 0, 1));
 }
 
+/// `t` with `wdtr-keeps-sync` (QRK-204) on or off.
+fn wdtr_keeps_sync(mut t: Target<Disk>, on: bool) -> Target<Disk> {
+    t.set_quirks(CoreQuirks {
+        wdtr_keeps_sync: on,
+        ..CoreQuirks::default()
+    });
+    t
+}
+
+/// The dc395x order: SDTR in the first MESSAGE OUT phase, WDTR in a
+/// second one of the same connection (here after the CDB).
+fn sdtr_then_wdtr_later(width: u8) -> Initiator {
+    Initiator::default()
+        .send(Phase::MessageOut, &[message::identify(0, true)])
+        .send(Phase::MessageOut, &message::sdtr(25, 15))
+        .send(Phase::Command, &TUR)
+        .send(Phase::MessageOut, &message::wdtr(width))
+}
+
+#[test]
+fn qrk_204_tgt_44_wdtr_after_sdtr_keeps_sync() {
+    let mut t = wdtr_keeps_sync(target(), true);
+    let ini = select(&mut t, sdtr_then_wdtr_later(1));
+    assert_eq!(
+        ini.sent(Phase::MessageIn)[..2],
+        [message::sdtr(25, 15).to_vec(), message::wdtr(0).to_vec()]
+    );
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(ini.mode, (25, 15, 0));
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+    // The next connection starts with the kept agreement.
+    let ini = select(&mut t, Initiator::default().send(Phase::Command, &TUR));
+    assert_eq!(ini.mode, (25, 15, 0));
+    // In one MESSAGE OUT phase as well.
+    let mut t = wdtr_keeps_sync(target(), true);
+    select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::MessageOut, &message::wdtr(0))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+}
+
+#[test]
+fn qrk_204_tgt_44_wdtr_after_sdtr_removed_resets_sync() {
+    let mut t = wdtr_keeps_sync(target(), false);
+    let ini = select(&mut t, sdtr_then_wdtr_later(1));
+    assert_eq!(ini.sent(Phase::MessageIn)[1], message::wdtr(0));
+    assert_eq!(ini.mode, (0, 0, 0));
+    assert_eq!(t.transfer_mode(), (0, 0, 0));
+}
+
+#[test]
+fn qrk_204_tgt_44_wdtr_then_sdtr_ends_synchronous() {
+    for on in [false, true] {
+        let mut t = wdtr_keeps_sync(target(), on);
+        let ini = select(
+            &mut t,
+            Initiator::default()
+                .send(Phase::MessageOut, &message::wdtr(1))
+                .send(Phase::MessageOut, &message::sdtr(25, 15))
+                .send(Phase::Command, &TUR),
+        );
+        assert_eq!(ini.mode, (25, 15, 0), "quirk {on}");
+        assert_eq!(t.transfer_mode(), (25, 15, 0), "quirk {on}");
+    }
+}
+
+#[test]
+fn qrk_204_tgt_44_wdtr_after_sdtr_of_earlier_connection_resets() {
+    let mut t = wdtr_keeps_sync(target(), true);
+    select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+    let ini = select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::wdtr(1))
+            .send(Phase::Command, &TUR),
+    );
+    assert_eq!(ini.sent(Phase::MessageIn)[0], message::wdtr(0));
+    assert_eq!(t.transfer_mode(), (0, 0, 0));
+}
+
+#[test]
+fn qrk_204_tgt_44_wdtr_that_changes_the_width_resets() {
+    // Narrow to wide.
+    let mut t = wdtr_keeps_sync(wide_target(), true);
+    let ini = select(&mut t, sdtr_then_wdtr_later(1));
+    assert_eq!(ini.sent(Phase::MessageIn)[1], message::wdtr(1));
+    assert_eq!(t.transfer_mode(), (0, 0, 1));
+    // Wide back to narrow.
+    let ini = select(&mut t, sdtr_then_wdtr_later(0));
+    assert_eq!(ini.sent(Phase::MessageIn)[1], message::wdtr(0));
+    assert_eq!(t.transfer_mode(), (0, 0, 0));
+}
+
+#[test]
+fn qrk_204_tgt_40_rejected_sdtr_then_wdtr_stays_async() {
+    let mut t = wdtr_keeps_sync(target(), true);
+    select(
+        &mut t,
+        Initiator::default()
+            .send(Phase::MessageOut, &message::sdtr(25, 15))
+            .send(Phase::MessageOut, &[message::code::MESSAGE_REJECT])
+            .send(Phase::Command, &TUR)
+            .send(Phase::MessageOut, &message::wdtr(1)),
+    );
+    assert_eq!(t.transfer_mode(), (0, 0, 0));
+}
+
+#[test]
+fn qrk_204_tgt_44a_wdtr_reply_parity_error_keeps_sync() {
+    let mut t = wdtr_keeps_sync(target(), true);
+    let ini = select(
+        &mut t,
+        sdtr_then_wdtr_later(1).send(Phase::MessageOut, &[message::code::MESSAGE_PARITY_ERROR]),
+    );
+    assert_eq!(ini.sent(Phase::MessageIn)[2], message::wdtr(0));
+    assert_eq!(t.transfer_mode(), (25, 15, 0));
+}
+
 #[test]
 fn tgt_51_target_only_messages_rejected() {
     for m in [vec![message::code::COMMAND_COMPLETE], vec![0x23, 0x01]] {
