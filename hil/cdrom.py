@@ -99,8 +99,12 @@ def download(path, timeout=120):
 
 START = time.time()
 # Linux reads ahead into the audio tracks of a mixed disc and gets the
-# Blank Check of CDR-12; these lines belong to that and are expected.
-EXPECTED = re.compile(r'critical target error, dev sr|Buffer I/O error on dev sr')
+# Blank Check of CDR-12; these lines belong to that and are expected. With
+# both boards reading their discs at once, Linux rate-limits them and logs
+# how many it left out ("blk_print_req_error: 10 callbacks suppressed",
+# naming no adapter).
+EXPECTED = re.compile(r'critical target error, dev sr|Buffer I/O error on dev sr'
+                      r'|(blk_print_req_error|buffer_io_error): \d+ callbacks suppressed')
 
 
 def host_errors():
