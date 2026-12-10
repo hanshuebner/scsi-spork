@@ -127,7 +127,9 @@ A report that can be acted on holds:
 - the firmware version: the web page's status view and the first line of
   `log.txt` show it;
 - `log.txt` from the card, and `lastlog.txt` when the problem came before
-  a restart: each start renames `log.txt` to `lastlog.txt`, so copy both
+  a restart: each start renames `log.txt` to `lastlog.txt` (older ones
+  move on to `lastlog2.txt` and so on, as does a `log.txt` that reaches
+  `[log] file-size`), so copy both
   before restarting the board twice. The web page's file view downloads
   them while the board runs;
 - the configuration: `spork.toml` or `bluescsi.ini` from the card, and the

@@ -825,7 +825,9 @@ async fn files_route(
             buf: &mut mb[..],
             len: 0,
         };
-        let _ = write!(w, "offset={offset}&");
+        // The first piece opens the file afresh, at its size now
+        // (WEB-171a); the later ones read on from the open file.
+        let _ = write!(w, "offset={offset}&{}", if first { "open=1&" } else { "" });
         let qlen = w.len + q.len();
         mb[qlen - q.len()..qlen].copy_from_slice(q);
         let done = run_job(Job::Api { api, qlen }).await;
@@ -1056,22 +1058,23 @@ async fn serve(
 
     let mut what = String::<64>::new();
     let _ = write!(what, "{} {}", req.method, req.path);
-    if (req.method, req.path) == ("POST", "/api/files/upload") {
-        let keep = upload_route(sock, &req, body_have).await?;
-        let _ = write!(what, " {} bytes", req.content_length);
-        return Ok((what, keep));
-    }
     // The firmware update's image is an upload of spork-update.bin in the
-    // SD root (WEB-172f).
-    if (req.method, req.path) == ("POST", "/api/firmware/upload") {
+    // SD root (WEB-172f). One call of the upload route for both, so the
+    // task holds one upload's state.
+    let firmware = (req.method, req.path) == ("POST", "/api/firmware/upload");
+    if firmware || (req.method, req.path) == ("POST", "/api/files/upload") {
         let mut q = String::<{ upload::QUERY_MAX }>::new();
-        let _ = write!(q, "path=/spork-update.bin&replace=1&{}", req.query);
-        let fw = Request {
-            query: q.as_str(),
-            ..req
+        let up = if firmware {
+            let _ = write!(q, "path=/spork-update.bin&replace=1&{}", req.query);
+            Request {
+                query: q.as_str(),
+                ..req
+            }
+        } else {
+            req
         };
-        let keep = upload_route(sock, &fw, body_have).await?;
-        let _ = write!(what, " {} bytes", req.content_length);
+        let keep = upload_route(sock, &up, body_have).await?;
+        let _ = write!(what, " {} bytes", up.content_length);
         return Ok((what, keep));
     }
     if let Some(api) = api_of(req.method, req.path) {

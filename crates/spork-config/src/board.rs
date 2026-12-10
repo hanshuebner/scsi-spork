@@ -31,8 +31,16 @@ pub struct Hw {
 pub enum Kind {
     /// A SCSI ID of the board.
     Id,
-    /// A size (SCF-12) in bytes.
-    Size,
+    /// A size (SCF-12) in bytes, from `min` to `max`.
+    Size {
+        min: u32,
+        max: u32,
+    },
+    /// A whole number from `min` to `max`.
+    Count {
+        min: u32,
+        max: u32,
+    },
     /// A block size in the OQ-DSK-1 range.
     BlockSize,
     Bool,
@@ -89,7 +97,7 @@ macro_rules! keys {
 
 keys! {
     RamdiskId: "ramdisk" "id" Kind::Id, false;
-    RamdiskSize: "ramdisk" "size" Kind::Size, false;
+    RamdiskSize: "ramdisk" "size" Kind::Size { min: 1, max: u32::MAX }, false;
     RamdiskType: "ramdisk" "type" Kind::Name(RAMDISK_TYPES), false;
     RamdiskBlockSize: "ramdisk" "block-size" Kind::BlockSize, false;
     PassthroughEnabled: "passthrough" "enabled" Kind::Bool, false;
@@ -124,10 +132,12 @@ keys! {
     TimeZone: "time" "timezone" Kind::Tz, false;
     TimeFromBrowser: "time" "from-browser" Kind::Bool, false;
     LogTimeOfDay: "log" "time-of-day" Kind::Bool, false;
+    LogFileSize: "log" "file-size" Kind::Size { min: 64 << 10, max: 1 << 30 }, false;
+    LogKeep: "log" "keep" Kind::Count { min: 1, max: 20 }, false;
 }
 
 impl Key {
-    pub const COUNT: usize = 36;
+    pub const COUNT: usize = 38;
 
     pub fn def(self) -> &'static KeyDef {
         &KEYS[self as usize]
@@ -243,6 +253,8 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         }
         TimeZone => Val::Str(b"UTC0"),
         LogTimeOfDay => Val::Bool(false),
+        LogFileSize => Val::Int(16 << 20),
+        LogKeep => Val::Int(3),
         WebHostname => Val::Str(b"spork"),
         WebUsbAddress => Val::Ip([10, 83, 0, 1]),
         WebPassword | WifiSsid | WifiPassword => Val::Str(b""),
@@ -271,10 +283,15 @@ pub fn check<'a>(k: Key, v: Value<'a>, hw: Hw) -> Result<Val<'a>, Bad<'a>> {
     let d = k.def();
     match (d.kind, v) {
         (Kind::Id, Value::Int(n)) if (0..i64::from(hw.ids)).contains(&n) => Ok(Val::Int(n as u32)),
-        (Kind::Size, v) => match size_bytes(v) {
-            Some(n) if (1..=i64::from(u32::MAX)).contains(&n) => Ok(Val::Int(n as u32)),
+        (Kind::Size { min, max }, v) => match size_bytes(v) {
+            Some(n) if (i64::from(min)..=i64::from(max)).contains(&n) => Ok(Val::Int(n as u32)),
             _ => Err(Bad::Value),
         },
+        (Kind::Count { min, max }, Value::Int(n))
+            if (i64::from(min)..=i64::from(max)).contains(&n) =>
+        {
+            Ok(Val::Int(n as u32))
+        }
         (Kind::BlockSize, Value::Int(n))
             if n > 0 && BLOCK_SIZES.contains(&(n as u32)) && (n as u32).is_power_of_two() =>
         {
@@ -588,6 +605,16 @@ impl BoardConfig {
     /// `[log] time-of-day` (PLT-071).
     pub fn log_time_of_day(&self, hw: Hw) -> bool {
         self.bool(Key::LogTimeOfDay, hw)
+    }
+
+    /// `[log] file-size` in bytes (PLT-072).
+    pub fn log_file_size(&self, hw: Hw) -> u32 {
+        self.int(Key::LogFileSize, hw).unwrap_or(16 << 20)
+    }
+
+    /// `[log] keep`: the older logs kept (PLT-072).
+    pub fn log_keep(&self, hw: Hw) -> u32 {
+        self.int(Key::LogKeep, hw).unwrap_or(3)
     }
 
     /// `[board] reset-sensing`: an index into [`RESET_SENSING`].
@@ -915,8 +942,8 @@ pub struct Toml<'v>(pub Key, pub Val<'v>);
 impl fmt::Display for Toml<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match (self.0.def().kind, self.1) {
-            (Kind::Size, Val::Int(n)) if n % (1 << 20) == 0 => write!(f, "\"{}M\"", n >> 20),
-            (Kind::Size, Val::Int(n)) if n % (1 << 10) == 0 => write!(f, "\"{}K\"", n >> 10),
+            (Kind::Size { .. }, Val::Int(n)) if n % (1 << 20) == 0 => write!(f, "\"{}M\"", n >> 20),
+            (Kind::Size { .. }, Val::Int(n)) if n % (1 << 10) == 0 => write!(f, "\"{}K\"", n >> 10),
             (_, Val::Int(n)) => write!(f, "{n}"),
             (_, Val::Bool(b)) => write!(f, "{b}"),
             (_, Val::Str(s)) => {
@@ -1404,7 +1431,17 @@ impl fmt::Display for Expected {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.0.def().kind {
             Kind::Id => write!(f, "a SCSI ID from 0 to {}", self.1.ids.saturating_sub(1)),
-            Kind::Size => f.write_str("a size in bytes or a string like \"64K\""),
+            Kind::Size {
+                min: 1,
+                max: u32::MAX,
+            } => f.write_str("a size in bytes or a string like \"64K\""),
+            Kind::Size { min, max } => write!(
+                f,
+                "a size from {}K to {}M, in bytes or a string like \"16M\"",
+                min >> 10,
+                max >> 20
+            ),
+            Kind::Count { min, max } => write!(f, "a number from {min} to {max}"),
             Kind::BlockSize => {
                 f.write_str("a block size of 64, 128, 256, 512, 1024, 2048, 4096 or 8192")
             }
@@ -1508,6 +1545,26 @@ mod tests {
     }
 
     #[test]
+    fn plt_072_log_size_and_keep_ranges() {
+        let (c, d) = parse("");
+        assert!(d.is_empty());
+        assert_eq!((c.log_file_size(HW), c.log_keep(HW)), (16 << 20, 3));
+        for bad in [
+            "file-size = \"32K\"",
+            "file-size = \"2G\"",
+            "keep = 0",
+            "keep = 21",
+            "keep = \"3\"",
+        ] {
+            let (_, d) = parse(&format!("[log]\n{bad}\n"));
+            assert_eq!(d.len(), 1, "{bad}: {d:?}");
+        }
+        let (c, d) = parse("[log]\nfile-size = 65536\nkeep = 20\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!((c.log_file_size(HW), c.log_keep(HW)), (64 << 10, 20));
+    }
+
+    #[test]
     fn bcf_21_all_keys_parse() {
         let (c, d) = parse(
             "[ramdisk]\nid = 3\nsize = \"64K\"\ntype = \"removable\"\nblock-size = 1024\n\
@@ -1523,10 +1580,12 @@ mod tests {
              debug = true\nspeed-grade = \"Turbo\"\ndisable-i2c = true\nenable-front-panel = true\n\
              enable-usb-mass-storage = false\n\
              [time]\ntimezone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\nfrom-browser = false\n\
-             [log]\ntime-of-day = true\n",
+             [log]\ntime-of-day = true\nfile-size = \"4M\"\nkeep = 7\n",
         );
         assert_eq!(d, std::vec::Vec::<String>::new());
         assert_eq!(c.count(), Key::COUNT);
+        assert_eq!(c.log_file_size(HW), 4 << 20);
+        assert_eq!(c.log_keep(HW), 7);
         assert_eq!(
             c.ramdisk(HW),
             Some(RamDisk {

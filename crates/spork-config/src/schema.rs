@@ -258,7 +258,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 123] = [
+pub const FIELDS: [Field; 125] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -1382,6 +1382,24 @@ pub const FIELDS: [Field; 123] = [
         Ty::Bool,
     )
     .def("false"),
+    brd(
+        "log",
+        "file-size",
+        "Log file size",
+        "log.txt starts anew before it passes this size; the old one becomes lastlog.txt",
+        Ty::Size,
+    )
+    .range(64 << 10, 1 << 30)
+    .def("\"16M\""),
+    brd(
+        "log",
+        "keep",
+        "Older logs kept",
+        "lastlog.txt, lastlog2.txt and so on; the oldest goes when a new one comes",
+        Ty::Int,
+    )
+    .range(1, 20)
+    .def("3"),
 ];
 
 /// Device type names for `type`, the first name of each type.

@@ -717,7 +717,9 @@ Questions raised while implementing, with the source that resolved them.
   deepest path 28,240; settings and discovery 26,280 on their 34,816
   bytes; opening a CD 14,608 on the 32 KiB of chunk buffers. Open, no
   25 % on the RP2350's chunk buffers: opening a tape 32,744 bytes
-  (`tapes::load` 23,536 with the tape's insertion future of 15,800),
+  (`tapes::load` 23,536 with the tape's insertion future of 15,800);
+  on 2026-12-09 28,384 (`tapes::load` 19,864), after the insertion
+  holds the tape's folder once instead of once per async level,
   the next tape 30,064, `:convert` from the console 28,184, the card
   listing of the page 27,584; CI checks these against the whole
   32,768. Recommended: the tape's medium built in place as the CD's is.

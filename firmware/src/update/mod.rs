@@ -93,8 +93,12 @@ pub const VERSION: &str = env!("SPORK_VERSION");
 /// The web interface installs firmware on this chip (WEB-172k).
 pub const INSTALLS: bool = cfg!(feature = "rp2040");
 
+/// The upload's check; only on the chip that installs (WEB-172k), so
+/// the RP2350 keeps the RAM.
+#[cfg(feature = "rp2040")]
 static mut UPDATE: Option<Session> = None;
 
+#[cfg(feature = "rp2040")]
 fn update() -> &'static mut Option<Session> {
     let p = &raw mut UPDATE;
     // SAFETY: the main task alone uses it: the web jobs and the bus
@@ -102,10 +106,20 @@ fn update() -> &'static mut Option<Session> {
     unsafe { &mut *p }
 }
 
+/// No upload is checked on a chip that does not install (WEB-172k):
+/// every caller returns before it on [`INSTALLS`] false.
+#[cfg(not(feature = "rp2040"))]
+fn update() -> &'static mut Option<Session> {
+    unreachable!()
+}
+
 /// Takes the piece at `at` of the upload of [`FILE`] before it is
 /// written (WEB-172f, PLT-114): the reason when the image is refused,
 /// which ends the upload.
 pub fn piece(at: u64, body: &[u8], total: u64, q: &[u8]) -> Result<(), &'static str> {
+    if !INSTALLS {
+        return Err("installing from the web interface is not available on the RP2350 yet");
+    }
     let u = update();
     if at == 0 {
         let sha = spork_web::query::raw(q, b"sha256")
@@ -124,6 +138,9 @@ pub fn piece(at: u64, body: &[u8], total: u64, q: &[u8]) -> Result<(), &'static 
 /// One step of the signature check, between commands (PLT-114b); `true`
 /// when there was one.
 pub fn step() -> bool {
+    if !INSTALLS {
+        return false;
+    }
     let Some(u) = update().as_mut() else {
         return false;
     };
@@ -153,6 +170,9 @@ fn unsigned_allowed() -> bool {
 
 /// The answer of `GET /api/firmware/check` (WEB-172f).
 pub fn check_json(w: &mut impl Write) -> core::fmt::Result {
+    if !INSTALLS {
+        return w.write_str(session::NONE_JSON);
+    }
     match update().as_ref() {
         Some(u) => u.json(w, VERSION, unsigned_allowed()),
         None => w.write_str(session::NONE_JSON),
@@ -162,12 +182,17 @@ pub fn check_json(w: &mut impl Write) -> core::fmt::Result {
 /// Forgets the image (WEB-172f, `POST /api/firmware/cancel`); the caller
 /// removes the file.
 pub fn cancel() {
-    *update() = None;
+    if INSTALLS {
+        *update() = None;
+    }
 }
 
 /// The image is ready to install (PLT-114, PLT-114b): its record, or why
 /// not.
 pub fn ready() -> Result<spork_update::Record, &'static str> {
+    if !INSTALLS {
+        return Err("no firmware image was uploaded in this power-up");
+    }
     match update().as_ref() {
         Some(u) => u.ready(unsigned_allowed()),
         None => Err("no firmware image was uploaded in this power-up"),

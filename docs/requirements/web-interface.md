@@ -1526,8 +1526,10 @@ These are planned after the configuration UI and are not part of it:
 
 - WEB-171a: A download keeps its file open from piece to piece: the next
   piece of the same path is read without mounting the volume and looking
-  the path up again. Any other file operation, an upload piece, a
-  configuration reload and a card change close it. Rationale: on the rig,
+  the path up again. Each download request opens the file afresh, so it
+  holds the file as it is when the request comes (a growing `log.txt`
+  up to its latest line, PLT-073b). Any other file operation, an upload
+  piece, a configuration reload and a card change close it. Rationale: on the rig,
   each 8 KiB piece spent 13.7 ms on core 0, most of it mounting and
   looking up; with the file kept open 7.9 ms, and a download of a tape
   image went from 265 to 360 KB/s over WiFi.

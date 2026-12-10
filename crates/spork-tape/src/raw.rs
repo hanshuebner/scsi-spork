@@ -64,22 +64,37 @@ pub struct RawTape<F: TapeFolder> {
 impl<F: TapeFolder> RawTape<F> {
     /// Opens a raw tape at beginning of tape; an empty folder tape gets an
     /// empty file `tape.000` (TAP-31).
-    pub async fn open(mut folder: F) -> Result<Self, (F, RawError)> {
-        if folder.count() == 0 {
-            if let Err(e) = folder.create(b"tape.000").await {
-                return Err((folder, e.into()));
-            }
+    pub async fn open(folder: F) -> Result<Self, (F, RawError)> {
+        let mut slot = Some(folder);
+        match Self::open_in(&mut slot).await {
+            Ok(raw) => Ok(raw),
+            Err(e) => match slot {
+                Some(folder) => Err((folder, e)),
+                None => unreachable!("the folder stays in the slot on failure"),
+            },
         }
-        let file = match folder.open(0).await {
-            Ok(file) => file,
-            Err(e) => return Err((folder, e.into())),
+    }
+
+    /// [`RawTape::open`] of the folder in `slot`, which it takes when the
+    /// tape opens and leaves there otherwise; no copy of the folder in the
+    /// future.
+    pub async fn open_in(slot: &mut Option<F>) -> Result<Self, RawError> {
+        let Some(folder) = slot.as_mut() else {
+            return Err(RawError::Folder(FolderError::Open));
         };
-        Ok(Self {
-            folder,
-            open: Some((0, file)),
-            f: 0,
-            b: 0,
-        })
+        if folder.count() == 0 {
+            folder.create(b"tape.000").await?;
+        }
+        let file = folder.open(0).await?;
+        match slot.take() {
+            Some(folder) => Ok(Self {
+                folder,
+                open: Some((0, file)),
+                f: 0,
+                b: 0,
+            }),
+            None => Err(RawError::Folder(FolderError::Open)),
+        }
     }
 
     /// Closes the open tape file and returns the folder.

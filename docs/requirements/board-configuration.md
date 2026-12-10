@@ -123,6 +123,8 @@ devices and the host system.
   | `[web]` | `update-id` | 16 hex digits | unset | Anonymous board number sent with the feed request; set and removed by the opt-in (WEB-172j) |
   | `[time]` | `from-browser` | bool | `true` | Take the time from the browser showing the page until NTP succeeds (PLT-191a) |
   | `[log]` | `time-of-day` | bool | `false` | Prefix every log line with the time of day as well as the milliseconds since start-up (PLT-071) |
+  | `[log]` | `file-size` | size, 64 KiB to 1 GiB | `"16M"` | `log.txt` rotates before it passes this size (PLT-072) |
+  | `[log]` | `keep` | 1 to 20 | `3` | Older logs kept: `lastlog.txt`, `lastlog2.txt`, … (PLT-072) |
   | `[board]` | `reset-sensing` | mode name | board default | Bus reset sensing mode on the BlueSCSI v2 Desktop board (BRD-1a) |
   | `[board]` | `export-on-change` | bool | `true` | Write `spork-board.toml` after each change (BCF-61) |
 

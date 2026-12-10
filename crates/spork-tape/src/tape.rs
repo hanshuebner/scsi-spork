@@ -443,45 +443,65 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> Tape<F, P, T, B> {
     /// of a single image file's name. The head goes to beginning of tape
     /// and the record format is detected (TAP-10, TAP-40). Returns the
     /// folder when its first tape file cannot be opened.
-    pub async fn insert(&mut self, folder: F, ext: Extension) -> Result<(), F> {
-        let replaces = self.medium.is_some() || self.ejected;
-        self.remove().await;
-        let result = self.load_medium(folder, ext).await;
-        if result.is_ok() && replaces {
-            self.attention = Some(asc::NOT_READY_TO_READY_CHANGE);
+    ///
+    /// The future holds the folder once, in a slot the steps borrow: an
+    /// async function keeps its arguments for its whole life, so passing
+    /// the folder down by value would hold a copy per level.
+    pub fn insert(
+        &mut self,
+        folder: F,
+        ext: Extension,
+    ) -> impl core::future::Future<Output = Result<(), F>> + '_ {
+        let mut slot = Some(folder);
+        async move {
+            let replaces = self.medium.is_some() || self.ejected;
+            self.remove().await;
+            let loaded = self.load_medium(&mut slot, ext).await;
+            if loaded && replaces {
+                self.attention = Some(asc::NOT_READY_TO_READY_CHANGE);
+            }
+            match slot {
+                Some(folder) if !loaded => Err(folder),
+                _ => Ok(()),
+            }
         }
-        result
     }
 
-    async fn load_medium(&mut self, mut folder: F, ext: Extension) -> Result<(), F> {
+    /// Loads the folder in `slot`, which it takes when the tape loads.
+    async fn load_medium(&mut self, slot: &mut Option<F>, ext: Extension) -> bool {
+        let Some(folder) = slot.as_mut() else {
+            return false;
+        };
         if !folder.is_folder() {
             let mut file = match folder.open(0).await {
                 Ok(file) => file,
-                Err(_) => return Err(folder),
+                Err(_) => return false,
             };
             match classify(&mut file, ext).await {
                 Ok(Some(framing)) => {
-                    self.medium = Some(Medium::Record {
-                        tape: RecordTape::new(file, framing),
-                        folder,
-                    });
-                    self.loaded();
-                    return Ok(());
+                    if let Some(folder) = slot.take() {
+                        self.medium = Some(Medium::Record {
+                            tape: RecordTape::new(file, framing),
+                            folder,
+                        });
+                        self.loaded();
+                    }
+                    return true;
                 }
                 Ok(None) => folder.close(0, file).await,
                 Err(_) => {
                     folder.close(0, file).await;
-                    return Err(folder);
+                    return false;
                 }
             }
         }
-        match RawTape::open(folder).await {
+        match RawTape::open_in(slot).await {
             Ok(raw) => {
                 self.medium = Some(Medium::Raw(raw));
                 self.loaded();
-                Ok(())
+                true
             }
-            Err((folder, _)) => Err(folder),
+            Err(_) => false,
         }
     }
 

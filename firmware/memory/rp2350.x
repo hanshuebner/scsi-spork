@@ -231,6 +231,24 @@ SECTIONS {
         *(.text._R*5cyw43*)
         *(.rodata._R*5cyw43*)
         *(.text._R*9cyw43_pio*)
+        /* The firmware update (module `update`, crate `spork_update`):
+         * the image check and its signature, a step at a time between
+         * commands. */
+        *(.text._R*5spork6update*)
+        *(.text._R*12spork_update*)
+        *(.rodata._R*12spork_update*)
+        /* The time of day (module `clock`, crate `spork_time`): log line
+         * prefixes, file stamps and the status page (PLT-071, PLT-191). */
+        *(.text._R*5spork5clock*)
+        *(.text._R*10spork_time*)
+        *(.rodata._R*10spork_time*)
+        /* Opening an image file when it is mounted, and renames in the
+         * card's file system adapter. */
+        *(.text._R*8spork_fs4file*Kj20_E4open*)
+        *(.text._R*8spork_fs8adapters*10move_entry*)
+        /* Unpacking the WiFi chip's firmware at its start (PLT-120). */
+        *(.text._R*13spork_inflate*)
+        *(.rodata._R*13spork_inflate*)
     } > RAM_TEXT_LOAD
 } INSERT BEFORE .ram_text;
 

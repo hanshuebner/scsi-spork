@@ -202,6 +202,8 @@ keys; `[system]` holds the board defaults listed above.
 | `[time]` | `timezone` | POSIX TZ string, like `"CET-1CEST,M3.5.0,M10.5.0/3"` | `"UTC0"` |
 | `[time]` | `from-browser` | boolean | `true` |
 | `[log]` | `time-of-day` | boolean | `false` |
+| `[log]` | `file-size` | size from `"64K"` to `"1024M"`: `log.txt` starts anew before it passes it | `"16M"` |
+| `[log]` | `keep` | 1 to 20: older logs kept as `lastlog.txt`, `lastlog2.txt`, … | `3` |
 
 ## Value types
 

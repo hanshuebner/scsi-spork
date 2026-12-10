@@ -530,6 +530,10 @@ fn download(vol: Volume, mut dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
 /// (WEB-171a); `None` when another file is asked for or the read fails,
 /// and [`download`] opens it.
 fn download_open(dev: &mut SdHandle, q: &[u8], mb: &mut [u8]) -> Option<Done> {
+    if query::number(q, b"open") == Some(1) {
+        *read_file() = None;
+        return None;
+    }
     let open = read_file().as_ref()?;
     let path = path_of(q, b"path")?;
     if open.path != path {

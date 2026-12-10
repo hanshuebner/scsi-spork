@@ -518,10 +518,28 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   - byte arrays: hex bytes separated by spaces, cut after 33 bytes with
     `... (total <n>)`.
 - **PLT-072** Log file `log.txt` in the SD root:
-  - On the first open after power-up or reset, an existing `log.txt` shall
-    be renamed to `lastlog.txt`, replacing any older `lastlog.txt`. A new
-    `log.txt` is then started.
-  - Reopens after SD reinsertion shall append.
+  - Older logs are kept as `lastlog.txt` (the newest), `lastlog2.txt`,
+    and so on up to `lastlog<n>.txt`, n = `[log] keep` (BCF-21,
+    default 3).
+  - A rotation removes `lastlog<n>.txt`, renames each `lastlog<i>.txt`
+    to `lastlog<i+1>.txt` from the highest down, renames `log.txt` to
+    `lastlog.txt` and starts a new `log.txt`. A missing file in the
+    chain is skipped. Files numbered above n (after `keep` was lowered)
+    stay until removed by hand.
+  - The log rotates on the first open after power-up or reset, and when
+    the next text would take `log.txt` past `[log] file-size` (BCF-21,
+    default 16 MiB). Each file ends at a line end: it takes the whole
+    lines that fit below the size, and a line it already began is
+    finished in it, so a file passes the size by at most the rest of one
+    line. After a rotation by size the log gets the line `Log continued
+    from lastlog.txt, firmware <version>`, behind the lines that were
+    waiting at the rotation.
+  - Reopens after SD reinsertion shall append; a file already at its
+    size rotates before the next text.
+  - Rationale: with debug logging on, a busy bus fills about 1 MB of
+    log per 5 minutes (measured by a user on 0.1.1: 4.06 MB to 4.48 MB in
+    21 minutes); unlimited, the file grows until the card is full or
+    FAT32's 4 GiB limit, and a download of it takes long.
   - The log shall not be written in RAW mode (CFG-111) or when no card is
     present.
 - **PLT-073** Writing the log to `log.txt` in target mode:
@@ -549,9 +567,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   at the recorded size, without the latest lines.
 - **PLT-073a** Logging shall add no time to any phase of a command. One
   step of writing the log either writes one 512-byte sector of log text,
-  records the file size in the directory entry, or links the next
+  records the file size in the directory entry, links the next
   cluster to the file (its FAT or allocation bitmap sectors and the
-  directory entry). After each step the firmware looks for a selection
+  directory entry), or performs one file operation of a rotation
+  (PLT-072: record the size, remove a file, rename a file, or start the
+  new `log.txt`). After each step the firmware looks for a selection
   and answers it before the next step, so a selection response waits for
   at most one step.
 - **PLT-074** Debug can be turned on by:

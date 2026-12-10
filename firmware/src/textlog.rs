@@ -1,7 +1,9 @@
 //! The text log (PLT-LOG): lines in the RAM ring buffer (PLT-070, PLT-071)
 //! and, while a card with a file system is in the slot, appended to
 //! `log.txt` in its root (PLT-072) while the bus is free, one step at a
-//! time as `spork_log::schedule` decides (PLT-073, PLT-073a). Every line
+//! time as `spork_log::schedule` decides (PLT-073, PLT-073a). Older logs
+//! move on to `lastlog.txt`, `lastlog2.txt` and so on at power-up and
+//! when `log.txt` reaches `[log] file-size` (PLT-072). Every line
 //! also goes to defmt, so the RTT log stays complete.
 //!
 //! The SCSI engine's command trace and warnings arrive through
@@ -19,7 +21,7 @@ use embassy_futures::block_on;
 use embassy_time::Instant;
 use portable_atomic::AtomicBool;
 use spork_fs::{BlockDevice, DirEntry, Error, File, SECTOR_SIZE, Volume};
-use spork_log::schedule::{FileState, SECTOR, Schedule, Step};
+use spork_log::schedule::{FileState, RotateOp, SECTOR, Schedule, Step, log_name, rotation};
 use spork_log::{Level, Line, Ring};
 
 use crate::boot::on_idle_stack;
@@ -34,7 +36,6 @@ const LINE_BYTES: usize = 256;
 const EXTENTS: usize = 8;
 
 const NAME: &[u8] = b"log.txt";
-const LAST_NAME: &[u8] = b"lastlog.txt";
 
 static mut RING: Ring<RING_BYTES> = Ring::new();
 /// When the lines go to the card; used in critical sections, as lines
@@ -143,6 +144,8 @@ struct Open {
     size: u64,
     /// The file's clusters, all of them.
     map: File<EXTENTS>,
+    /// The file ends at a line end (PLT-072).
+    ends_line: bool,
 }
 
 struct State {
@@ -152,13 +155,26 @@ struct State {
     rotated: bool,
     /// Ring position up to which the lines are in the file.
     flushed: u64,
+    /// The next operation of a rotation by size (PLT-072), while one runs.
+    rotating: Option<u32>,
+    /// [`FileState::fit`] and the file size and ring end it holds for:
+    /// the ring is scanned once per change, not on every look.
+    fit: (u64, u64, u64),
 }
 
 static mut STATE: State = State {
     open: None,
     rotated: false,
     flushed: 0,
+    rotating: None,
+    fit: (u64::MAX, u64::MAX, u64::MAX),
 };
+
+/// `[log] file-size` and `[log] keep` (PLT-072).
+fn limits() -> (u64, u32) {
+    let b = crate::bcf::board();
+    (u64::from(b.log_file_size(crate::HW)), b.log_keep(crate::HW))
+}
 
 /// The file's last sector, its bytes so far at the start; word aligned
 /// for the SD card's DMA.
@@ -206,14 +222,63 @@ fn unwritten_start() -> u64 {
 #[inline(always)]
 fn file_state() -> Option<FileState> {
     let start = unwritten_start();
-    let o = state().open.as_ref()?;
+    let s = state();
+    let o = s.open.as_ref()?;
+    let end = critical_section::with(|_| ring_end());
+    let unwritten = end - start;
+    let limit = limits().0;
+    let fit = if limit == 0 || o.size + unwritten <= limit {
+        u64::MAX
+    } else if (s.fit.0, s.fit.1) == (o.size, end) {
+        s.fit.2
+    } else {
+        let f = fit(start, unwritten, limit.saturating_sub(o.size), o.ends_line);
+        s.fit = (o.size, end, f);
+        f
+    };
     Some(FileState {
         written: o.size,
         recorded: o.entry.size,
         cluster_bytes: o.vol.cluster_bytes(),
-        unwritten: critical_section::with(|_| ring_end()) - start,
+        unwritten,
         ring_bytes: RING_BYTES as u64,
+        limit,
+        fit,
     })
+}
+
+/// The bytes of the `unwritten` text from ring position `start` that go
+/// into a file with `room` bytes left below its limit (PLT-072): up to
+/// the last line end within the room; with none there, the rest of the
+/// line the file ends in, or nothing when it ends at a line end.
+#[inline(never)]
+fn fit(start: u64, unwritten: u64, room: u64, ends_line: bool) -> u64 {
+    let (mut last, mut first) = (0, None);
+    let mut buf = [0u8; 64];
+    let mut at = 0;
+    while at < unwritten {
+        let n = critical_section::with(|_| ring().read(start + at, &mut buf));
+        if n == 0 {
+            break;
+        }
+        for (i, &b) in buf[..n].iter().enumerate() {
+            if b == b'\n' {
+                let end = at + i as u64 + 1;
+                first.get_or_insert(end);
+                if end <= room {
+                    last = end;
+                }
+            }
+        }
+        at += n as u64;
+        if at > room && first.is_some() {
+            break;
+        }
+    }
+    match (last, ends_line) {
+        (0, false) => first.unwrap_or(0),
+        (l, _) => l,
+    }
 }
 
 /// The bytes of `log.txt` on the card when `e` is its entry: the written
@@ -294,7 +359,9 @@ pub fn attach(vol: Volume, dev: SdHandle, raw: bool) {
 
 /// The card is gone: the log stays in RAM until the next one is mounted.
 pub fn detach() {
-    state().open = None;
+    let s = state();
+    s.open = None;
+    s.rotating = None;
 }
 
 async fn open(
@@ -309,15 +376,16 @@ async fn open(
     };
     let entry = match found {
         Some(e) if !rotate => e,
-        Some(e) => {
-            match vol.remove(&mut dev, LAST_NAME).await {
-                Ok(()) | Err(Error::NotFound) => {}
-                Err(e) => return Err(e),
+        Some(_) => {
+            // PLT-072: the whole rotation at once, before the bus starts.
+            let keep = limits().1;
+            let mut created = None;
+            let mut i = 1;
+            while let Some(op) = rotation(i, keep) {
+                created = file_op(&vol, &mut dev, op).await?.or(created);
+                i += 1;
             }
-            vol.rename(&mut dev, b"/", &e, LAST_NAME).await?;
-            vol.create_file_in_free_slots(&mut dev, b"/", NAME, 0)
-                .await?
-                .entry
+            created.ok_or(Error::NotFound)?
         }
         None => {
             vol.create_file_in_free_slots(&mut dev, b"/", NAME, 0)
@@ -339,8 +407,52 @@ async fn open(
         vol,
         dev,
         size: entry.size,
+        ends_line: part == 0 || tail()[part - 1] == b'\n',
         entry,
     })
+}
+
+/// One file operation of a rotation (PLT-072) that needs no open file:
+/// the new `log.txt`'s entry after [`RotateOp::Create`].
+async fn file_op(
+    vol: &Volume,
+    dev: &mut SdHandle,
+    op: RotateOp,
+) -> Result<Option<DirEntry>, Error<<SdHandle as BlockDevice>::Error>> {
+    let mut a = [0u8; 16];
+    let mut b = [0u8; 16];
+    match op {
+        RotateOp::Record => {}
+        RotateOp::Remove(n) => {
+            if let Some(e) = found(vol.lookup(dev, log_name(n, &mut a)).await)? {
+                vol.remove_entry(dev, &e).await?;
+            }
+        }
+        RotateOp::Rename(n) => {
+            if let Some(e) = found(vol.lookup(dev, log_name(n, &mut a)).await)? {
+                vol.rename(dev, b"/", &e, log_name(n + 1, &mut b)).await?;
+            }
+        }
+        RotateOp::Create => {
+            return Ok(Some(
+                vol.create_file_in_free_slots(dev, b"/", NAME, 0)
+                    .await?
+                    .entry,
+            ));
+        }
+    }
+    Ok(None)
+}
+
+/// A file that is there, `None` for one that is not.
+fn found(
+    r: Result<Option<DirEntry>, Error<<SdHandle as BlockDevice>::Error>>,
+) -> Result<Option<DirEntry>, Error<<SdHandle as BlockDevice>::Error>> {
+    match r {
+        Ok(Some(e)) if !e.attributes.is_dir() => Ok(Some(e)),
+        Ok(_) | Err(Error::NotFound) => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Maps all clusters of `entry`, also those behind its recorded size.
@@ -358,9 +470,17 @@ async fn map_clusters(
 /// Performs one step on the idle stack; whether it succeeded. A failure
 /// closes the file until the next card is mounted.
 fn perform(step: Step) -> bool {
+    let rotating = state().rotating.is_some();
     if let Err(e) = on_idle_stack(None, || block_on(run(step))) {
+        state().rotating = None;
         log_warn!("Writing log.txt failed: {:?}; the log stays in RAM", e);
         return false;
+    }
+    if rotating && state().rotating.is_none() {
+        log_info!(
+            "Log continued from lastlog.txt, firmware {}",
+            crate::update::VERSION
+        );
     }
     let now = Instant::now().as_millis();
     let f = file_state();
@@ -411,12 +531,31 @@ async fn write_step(
             tail[fill + got..].fill(0);
             let lba = lba_of(&o.map, at / SECTOR).ok_or(Error::Corrupt)?;
             o.dev.write(lba, tail).await.map_err(Error::Device)?;
+            if fill + got > 0 {
+                o.ends_line = tail[fill + got - 1] == b'\n';
+            }
             o.size = at + len;
             state().flushed = start + len;
         }
         Step::Record => {
             o.vol.set_size(&mut o.dev, &mut o.entry, o.size).await?;
             stamp(o).await?;
+        }
+        Step::Rotate => {
+            let i = state().rotating.unwrap_or(0);
+            let op = rotation(i, limits().1).unwrap_or(RotateOp::Create);
+            if op == RotateOp::Record {
+                o.vol.set_size(&mut o.dev, &mut o.entry, o.size).await?;
+                stamp(o).await?;
+            }
+            state().rotating = Some(i + 1);
+            if let Some(entry) = file_op(&o.vol, &mut o.dev, op).await? {
+                o.map = map_clusters(&o.vol, &mut o.dev, &entry).await?;
+                o.size = 0;
+                o.ends_line = true;
+                o.entry = entry;
+                state().rotating = None;
+            }
         }
     }
     Ok(())

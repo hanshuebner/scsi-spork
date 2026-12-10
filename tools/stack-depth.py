@@ -66,8 +66,9 @@ MARGIN = 1.25
 # Roots that fit their stack without the 25 %, open in OQ-PLT-17: they
 # are checked against the whole stack.
 OPEN = [
-    # Opening a tape (`tapes::load`) on the RP2350's chunk buffers.
-    r"^spork::stack::on_stack::<bool, spork::boot::run_load::\{closure#0\}::\{closure#7\}::\{closure#0\}>::\{closure#0\}$",
+    # Opening a tape (`tapes::load`) on the RP2350's chunk buffers
+    # (the closure numbers follow the closures of `boot::run_load`).
+    r"^spork::stack::on_stack::<bool, spork::boot::run_load::\{closure#0\}::\{closure#9\}::\{closure#0\}>::\{closure#0\}$",
     r"^spork::stack::on_stack::<\(\), spork::tapes::after_command::\{closure#1\}>::\{closure#0\}$",
     # `:convert` on the console and the card listing of the web page.
     r"^spork::stack::on_stack::<bool, spork::bcf::cmd::convert_line::\{closure#0\}>::\{closure#0\}$",

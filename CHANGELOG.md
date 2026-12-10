@@ -15,6 +15,8 @@ section `Unreleased` collects changes until the release renames it to
 - The web interface checks for new versions only after you agree to it; the question comes once, on first use of the web interface.
 - Releases are signed, and the web interface installs only signed releases unless you allow other firmware over the USB link.
 - After a restart over WiFi, the web interface no longer tries the USB link's address.
+- Downloading log.txt again gives the log up to its latest line, not the size it had at an earlier download.
+- log.txt starts anew when it reaches a settable size (16 MB unless set); the older logs are kept as lastlog.txt, lastlog2.txt and so on, as many as set (3 unless set).
 
 ## 0.1.4 (2026-12-09)
 

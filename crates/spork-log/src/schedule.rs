@@ -27,6 +27,14 @@ pub struct FileState {
     pub unwritten: u64,
     /// Bytes the ring holds (PLT-070).
     pub ring_bytes: u64,
+    /// `[log] file-size`: the file rotates before it passes this size
+    /// (PLT-072); 0 for no limit.
+    pub limit: u64,
+    /// While the pending text would take the file past `limit`: the
+    /// bytes of it that still go into this file, up to the last line end
+    /// within the limit (or the end of the line the file ends in);
+    /// `u64::MAX` while all of it fits.
+    pub fit: u64,
 }
 
 impl FileState {
@@ -47,6 +55,9 @@ pub enum Step {
     Write { at: u64, len: u64 },
     /// Record the bytes written in the directory entry.
     Record,
+    /// The next file operation of a rotation (PLT-072, [`rotation`]):
+    /// the pending text would take the file past its limit.
+    Rotate,
 }
 
 /// Since when lines have been pending and when the last command ended,
@@ -146,12 +157,72 @@ impl Schedule {
 /// the cluster it goes into.
 fn step(file: &FileState) -> Step {
     let at = file.written;
-    let len = (SECTOR - at % SECTOR).min(file.unwritten);
+    let mut len = (SECTOR - at % SECTOR).min(file.unwritten);
+    if file.limit > 0 && at > 0 {
+        len = len.min(file.fit);
+        if len == 0 {
+            return Step::Rotate;
+        }
+    }
     if at + len > file.capacity() {
         Step::Grow { size: at + len }
     } else {
         Step::Write { at, len }
     }
+}
+
+/// One file operation of a rotation (PLT-072), in [`rotation`]'s order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RotateOp {
+    /// Record the size of `log.txt` in its directory entry.
+    Record,
+    /// Remove `lastlog<n>.txt`.
+    Remove(u32),
+    /// Rename `lastlog<from>.txt` to `lastlog<from + 1>.txt`; 0 is
+    /// `log.txt`.
+    Rename(u32),
+    /// Start the new, empty `log.txt`.
+    Create,
+}
+
+/// Operation `i` of a rotation that keeps `keep` older logs; `None`
+/// after the last.
+pub fn rotation(i: u32, keep: u32) -> Option<RotateOp> {
+    let keep = keep.max(1);
+    match i {
+        0 => Some(RotateOp::Record),
+        1 => Some(RotateOp::Remove(keep)),
+        // keep - 1 down to 0: lastlog<keep-1> first, log.txt last.
+        i if i < keep + 2 => Some(RotateOp::Rename(keep + 1 - i)),
+        i if i == keep + 2 => Some(RotateOp::Create),
+        _ => None,
+    }
+}
+
+/// The name of older log `n` (PLT-072): `lastlog.txt` for 1,
+/// `lastlog<n>.txt` above; `log.txt` for 0.
+pub fn log_name(n: u32, out: &mut [u8; 16]) -> &[u8] {
+    use core::fmt::Write;
+    struct W<'a>(&'a mut [u8; 16], usize);
+    impl Write for W<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let end = self.1 + s.len();
+            self.0
+                .get_mut(self.1..end)
+                .ok_or(core::fmt::Error)?
+                .copy_from_slice(s.as_bytes());
+            self.1 = end;
+            Ok(())
+        }
+    }
+    let mut w = W(out, 0);
+    let _ = match n {
+        0 => w.write_str("log.txt"),
+        1 => w.write_str("lastlog.txt"),
+        n => write!(w, "lastlog{n}.txt"),
+    };
+    let len = w.1;
+    &out[..len]
 }
 
 #[cfg(test)]
@@ -168,7 +239,73 @@ mod tests {
             cluster_bytes: CLUSTER,
             unwritten,
             ring_bytes: RING,
+            limit: 0,
+            fit: u64::MAX,
         }
+    }
+
+    #[test]
+    fn plt_072_the_file_ends_at_a_line_end_within_the_limit() {
+        let s = after_command(0);
+        // 100 bytes left below the limit; the last line end within them
+        // is 60 bytes on: those go in, then the rotation.
+        let mut f = file(65_436, 65_436, 300);
+        f.limit = 65_536;
+        f.fit = 60;
+        assert_eq!(
+            Schedule::next_now(&f),
+            Some(Step::Write {
+                at: 65_436,
+                len: 60
+            })
+        );
+        f.written += 60;
+        f.unwritten -= 60;
+        f.fit = 0;
+        assert_eq!(s.next(10_000, &f), Some(Step::Rotate));
+        assert_eq!(Schedule::next_now(&f), Some(Step::Rotate));
+        // An empty file takes text whatever the limit.
+        let mut e = file(0, 0, 200);
+        e.limit = 100;
+        e.fit = 0;
+        assert_eq!(Schedule::next_now(&e), Some(Step::Grow { size: 200 }));
+        // No limit, no rotation.
+        assert_eq!(
+            Schedule::next_now(&file(1 << 40, 1 << 40, 10)),
+            Some(Step::Grow {
+                size: (1 << 40) + 10
+            })
+        );
+    }
+
+    #[test]
+    fn plt_072_rotation_order() {
+        let ops: std::vec::Vec<_> = (0..).map_while(|i| rotation(i, 3)).collect();
+        assert_eq!(
+            ops,
+            [
+                RotateOp::Record,
+                RotateOp::Remove(3),
+                RotateOp::Rename(2),
+                RotateOp::Rename(1),
+                RotateOp::Rename(0),
+                RotateOp::Create
+            ]
+        );
+        let one: std::vec::Vec<_> = (0..).map_while(|i| rotation(i, 1)).collect();
+        assert_eq!(
+            one,
+            [
+                RotateOp::Record,
+                RotateOp::Remove(1),
+                RotateOp::Rename(0),
+                RotateOp::Create
+            ]
+        );
+        let mut b = [0u8; 16];
+        assert_eq!(log_name(0, &mut b), b"log.txt");
+        assert_eq!(log_name(1, &mut b), b"lastlog.txt");
+        assert_eq!(log_name(20, &mut b), b"lastlog20.txt");
     }
 
     fn after_command(at: u64) -> Schedule {
@@ -319,6 +456,7 @@ mod tests {
                     f.unwritten -= len;
                 }
                 Step::Record => f.recorded = f.written,
+                Step::Rotate => unreachable!("no limit"),
             }
             assert!(steps < 100);
         }
@@ -326,6 +464,62 @@ mod tests {
         assert_eq!(f.recorded, 3_100);
         // Seven sectors, five of them whole, and one size record.
         assert_eq!(steps, 8);
+    }
+
+    #[test]
+    fn plt_072_writing_past_the_limit_rotates_at_line_ends() {
+        // Lines of 100 bytes, 10,000 bytes of them, a 4 KiB limit: each
+        // file holds whole lines, at most 40 of them, and every byte is
+        // written once.
+        const LINE: u64 = 100;
+        let fit = |f: &FileState| {
+            if f.written + f.unwritten <= f.limit {
+                u64::MAX
+            } else {
+                // Line ends of the pending text fall at multiples of LINE
+                // from the file's start of this text, as lines go whole.
+                let room = f.limit - f.written;
+                let pending_start = f.written;
+                let done_in_line = pending_start % LINE;
+                (room + done_in_line) / LINE * LINE - done_in_line
+            }
+        };
+        let mut f = file(0, 0, 10_000);
+        f.limit = 4096;
+        let (mut files, mut total, mut op) = (std::vec::Vec::new(), 0, None::<u32>);
+        loop {
+            f.fit = fit(&f);
+            let Some(step) = Schedule::next_now(&f) else {
+                break;
+            };
+            match step {
+                Step::Grow { size } => f.recorded = size,
+                Step::Write { len, .. } => {
+                    f.written += len;
+                    f.unwritten -= len;
+                    total += len;
+                    assert!(f.written <= f.limit);
+                }
+                Step::Record => f.recorded = f.written,
+                Step::Rotate => {
+                    let i = op.map_or(0, |i| i + 1);
+                    match rotation(i, 2) {
+                        Some(RotateOp::Create) => {
+                            files.push(f.written);
+                            f.written = 0;
+                            f.recorded = 0;
+                            op = None;
+                        }
+                        Some(_) => op = Some(i),
+                        None => unreachable!(),
+                    }
+                }
+            }
+        }
+        files.push(f.written);
+        assert_eq!(total, 10_000);
+        assert_eq!(files, [4000, 4000, 2000]);
+        assert!(files.iter().all(|n| n % LINE == 0));
     }
 
     #[test]
