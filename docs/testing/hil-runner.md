@@ -34,8 +34,8 @@ point (`BOARD_IP`) and the board lock.
 
 | `HIL_BOARD` | Pico | Adapter (`SCSI_PCI`) | Probe | USB serial | WiFi MAC | Lab AP | Lock |
 |---|---|---|---|---|---|---|---|
-| `rp2040` | Pico W | AHA-2940UW, `0000:04:07.0` | `2e8a:000c:E6613852831C9E32` | `E6614103E77F932F` | `28:cd:c1:07:3e:46` | 10.99.0.2 | `/run/lock/spork-board.lock` |
-| `rp2350` | Pico 2 W | AHA-2940, `0000:04:06.0` | `2e8a:000c:357C72CD2FE72DAA` | `30CED2E63C03B048` | `2c:cf:67:e9:26:7e` | 10.99.0.4 | `/run/lock/spork-board-rp2350.lock` |
+| `rp2040` | Pico W | AHA-2940, `0000:04:06.0` | `2e8a:000c:E6613852831C9E32` | `E6614103E77F932F` | `28:cd:c1:07:3e:46` | 10.99.0.2 | `/run/lock/spork-board.lock` |
+| `rp2350` | Pico 2 W | AHA-2940UW, `0000:04:07.0` | `2e8a:000c:357C72CD2FE72DAA` | `30CED2E63C03B048` | `2c:cf:67:e9:26:7e` | 10.99.0.4 | `/run/lock/spork-board-rp2350.lock` |
 
 The privileged helper takes the adapter as `--pci` (`PRIV` in
 `hil/lib.sh`); without it, it acts on the `rp2040` board's. Its

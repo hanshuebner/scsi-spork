@@ -15,14 +15,14 @@ HIL_DIR=$(cd "$(dirname "$0")" && pwd)
 HIL_BOARD=${HIL_BOARD:-rp2040}
 case $HIL_BOARD in
     rp2040)
-        SCSI_PCI=0000:04:07.0
+        SCSI_PCI=0000:04:06.0
         PROBE=2e8a:000c:E6613852831C9E32
         BOARD_SERIAL=E6614103E77F932F
         BOARD_IP=10.99.0.2
         BOARD_CHIP=RP2040
         lock=/run/lock/spork-board.lock ;;
     rp2350)
-        SCSI_PCI=0000:04:06.0
+        SCSI_PCI=0000:04:07.0
         PROBE=2e8a:000c:357C72CD2FE72DAA
         BOARD_SERIAL=30CED2E63C03B048
         BOARD_IP=10.99.0.4
