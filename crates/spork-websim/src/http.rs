@@ -461,8 +461,13 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         ("GET", "/api/ping") => {
             Reply::ok(format!("{{\"boot\":\"{:08x}\"}}", shared.lock().boot_id))
         }
-        // PLT-191a: the simulated board keeps no clock; it takes the time.
-        ("POST", "/api/time") => Reply::ok("{\"taken\":true}".to_string()),
+        // PLT-191a: the browser's time sets the simulated clock.
+        ("POST", "/api/time") => match num::<i64>(q, "ms").filter(|&ms| ms > 0) {
+            Some(ms) => Reply::ok(format!("{{\"taken\":{}}}", shared.lock().browser_time(ms))),
+            None => Reply::ok(
+                "{\"error\":\"ms= gives the time in milliseconds since 1970\"}".to_string(),
+            ),
+        },
         ("GET", "/api/config/schema") => {
             let mut s = String::new();
             let _ = spork_config::schema::write_json(&mut s);

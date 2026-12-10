@@ -116,7 +116,7 @@ devices and the host system.
   | `[wifi]` | `mac-address` | `xx:xx:xx:xx:xx:xx` | NET-9 default | NET-8 |
   | `[time]` | `ntp` | bool | `true` | Set the time from NTP (PLT-192) |
   | `[time]` | `ntp-servers` | array of host names or IPv4 addresses | empty | NTP servers; empty uses DHCP option 42, then `pool.ntp.org` (PLT-192) |
-  | `[time]` | `timezone` | POSIX TZ string | `"UTC0"` | Time zone of file timestamps (PLT-197) |
+  | `[time]` | `timezone` | POSIX TZ string ≤ 64 | `"UTC0"` | Time zone of log lines, file timestamps and the status page (PLT-197, PLT-197a, PLT-197b); set in the web interface with the browser's zone as a suggestion (WEB-158, WEB-158a) |
   | `[web]` | `update-check` | bool | unset | The web page looks for new releases in the update feed (WEB-172a); unset until the user answers the opt-in question (WEB-172i) |
   | `[web]` | `update-feed` | URL | `https://updates.netzhansa.com/scsi-spork/releases.json` | Update feed the web page reads (PLT-119, OQ-PLT-19) |
   | `[web]` | `allow-unsigned-firmware` | bool | `false` | The web interface installs images without a release signature (PLT-114b); not settable over the WiFi link |

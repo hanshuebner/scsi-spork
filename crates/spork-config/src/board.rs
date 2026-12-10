@@ -1627,6 +1627,34 @@ mod tests {
     }
 
     #[test]
+    fn plt_197_plt_197a_time_zone_from_the_file() {
+        let (c, d) = parse("[time]\ntimezone = \"EST5EDT,M3.2.0,M11.1.0\"\n");
+        assert!(d.is_empty(), "{d:?}");
+        assert_eq!(
+            c.time_zone(),
+            spork_time::Tz::parse(b"EST5EDT,M3.2.0,M11.1.0").unwrap()
+        );
+        // Unset: UTC0.
+        assert_eq!(BoardConfig::new().time_zone(), spork_time::Tz::UTC);
+        // An IANA name, a broken rule and an overlong string are refused
+        // and UTC applies.
+        for bad in [
+            "Europe/Berlin",
+            "CET-1CEST,M3.5.0",
+            "<+0000000000000000000000000000000000000000000000000000000000000>0",
+        ] {
+            let (c, d) = parse(&format!("[time]\ntimezone = \"{bad}\"\n"));
+            assert_eq!(
+                d,
+                ["line 2: invalid value for time.timezone, ignored"],
+                "{bad}"
+            );
+            assert_eq!(c.get(Key::TimeZone), None);
+            assert_eq!(c.time_zone(), spork_time::Tz::UTC);
+        }
+    }
+
+    #[test]
     fn bcf_3_unknown_keys_of_a_newer_version_are_reported() {
         let (c, d) = parse("[ramdisk]\nid = 1\nfuture = true\n[future]\nx = 1\n");
         assert_eq!(c.count(), 1);

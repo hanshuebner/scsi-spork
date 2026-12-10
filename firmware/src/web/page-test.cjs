@@ -333,6 +333,51 @@ test("web_64_subtabs", () => {
   assert.match(page.subtabsHtml("log", [["ram", "RAM log"], ["file", "log.txt"]], "file"), /<a href="#log\/file" data-sub="file" class="on ">log\.txt<\/a>/);
 });
 
+test("web_158a_browser_zone_as_posix_tz", () => {
+  const ms = Date.UTC(2026, 11, 10), z = (tz) => page.browserZone(ms, tz).posix;
+  assert.strictEqual(z("Europe/Berlin"), "CET-1CEST,M3.5.0,M10.5.0/3");
+  assert.strictEqual(z("Europe/London"), "GMT0BST,M3.5.0/1,M10.5.0");
+  assert.strictEqual(z("America/New_York"), "EST5EDT,M3.2.0,M11.1.0");
+  assert.strictEqual(z("Australia/Sydney"), "<+10>-10<+11>,M10.1.0,M4.1.0/3");
+  assert.strictEqual(z("Pacific/Chatham"), "<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45");
+  assert.strictEqual(z("Australia/Lord_Howe"), "<+1030>-10:30<+11>-11,M10.1.0,M4.1.0");
+  // A time beyond 24 h or below 0 where the change day moves against the weekday.
+  assert.strictEqual(z("Asia/Jerusalem"), "<+02>-2<+03>,M3.4.4/26,M10.5.0");
+  assert.strictEqual(z("America/Nuuk"), "<-02>2<-01>,M3.5.0/-1,M10.5.0/0");
+  assert.strictEqual(z("America/Santiago"), "<-04>4<-03>,M9.1.6/24,M4.1.6/24");
+  // Fixed zones.
+  assert.strictEqual(z("UTC"), "UTC0");
+  assert.strictEqual(z("Asia/Kolkata"), "<+0530>-5:30");
+  assert.strictEqual(z("America/Sao_Paulo"), "<-03>3");
+  // Changes no rule describes.
+  assert.deepStrictEqual({...page.browserZone(ms, "Africa/Casablanca")}, {name: "Africa/Casablanca", posix: null});
+});
+
+test("web_158_web_158a_time_zone_field_and_suggestion", () => {
+  const berlin = {name: "Europe/Berlin", posix: "CET-1CEST,M3.5.0,M10.5.0/3"};
+  const unset = {k: "time.timezone", v: null, e: '"UTC0"', src: "default"};
+  const h = page.zoneHintHtml(berlin, unset);
+  assert.strictEqual(text(h), "This computer's time zone is Europe/Berlin: CET-1CEST,M3.5.0,M10.5.0/3 Use it");
+  assert.match(h, /<button type="button" data-tz="CET-1CEST,M3\.5\.0,M10\.5\.0\/3">Use it<\/button>/);
+  // Nothing to suggest when the board has the zone already.
+  assert.strictEqual(page.zoneHintHtml(berlin, {...unset, v: '"CET-1CEST,M3.5.0,M10.5.0/3"'}), "");
+  assert.strictEqual(page.zoneHintHtml({name: "UTC", posix: "UTC0"}, unset), "");
+  assert.strictEqual(page.zoneHintHtml(null, unset), "");
+  assert.match(text(page.zoneHintHtml({name: "Africa/Casablanca", posix: null}, unset)),
+    /Africa\/Casablanca, cannot be written as a POSIX TZ string; enter the board's zone by hand/);
+  // The field in Time and log, the suggestion right after it (WEB-158).
+  const schema = data("schema.json"), b = data("board.json");
+  const html = page.renderBoardForm(schema, Object.assign({}, b, {zone: berlin}), null, "settings");
+  const at = html.indexOf('data-k="time.timezone"');
+  assert.ok(at > html.indexOf("<h3>Time and log</h3>"));
+  const row = html.slice(at, html.indexOf('data-k="time.from-browser"'));
+  assert.match(row, /<label for="f-btime-timezone">Time zone<\/label>/);
+  assert.match(row, /placeholder="UTC0"/);
+  assert.match(row, /POSIX TZ string for log lines, file times and the status page/);
+  assert.match(row, /id="tzHint".*data-tz="CET-1CEST/s);
+  assert.doesNotMatch(page.renderBoardForm(schema, b, null, "settings"), /tzHint/);
+});
+
 test("web_100_web_150_board_form_from_schema", () => {
   const schema = data("schema.json"), b = data("board.json");
   const html = page.renderBoardForm(schema, b, data("status.json"));

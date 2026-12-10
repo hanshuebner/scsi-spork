@@ -284,6 +284,39 @@ mod tests {
         assert_eq!(Tz::parse(b"UTC0").unwrap(), Tz::UTC);
     }
 
+    /// Strings the web page derives from the browser's zone (WEB-158a):
+    /// changes with a time beyond 24 h or below 0, offsets with minutes,
+    /// and a daylight saving time of half an hour.
+    #[test]
+    fn plt_197_web_158a_rules_the_page_derives() {
+        let jerusalem = Tz::parse(b"<+02>-2<+03>,M3.4.4/26,M10.5.0").unwrap();
+        // 2026: Friday March 27 02:00 local, Sunday October 25 02:00 local.
+        assert_eq!(jerusalem.offset_at(at(2026, 3, 26, 23, 59)), 2 * 3600);
+        assert_eq!(jerusalem.offset_at(at(2026, 3, 27, 0, 0)), 3 * 3600);
+        assert_eq!(jerusalem.offset_at(at(2026, 10, 24, 22, 59)), 3 * 3600);
+        assert_eq!(jerusalem.offset_at(at(2026, 10, 24, 23, 0)), 2 * 3600);
+        // 2028: the last Sunday of March is the 26th, the Friday before the 24th.
+        assert_eq!(jerusalem.offset_at(at(2028, 3, 24, 0, 0)), 3 * 3600);
+        let nuuk = Tz::parse(b"<-02>2<-01>,M3.5.0/-1,M10.5.0/0").unwrap();
+        // Saturday March 28 23:00 local, 01:00 UTC as in the EU.
+        assert_eq!(nuuk.offset_at(at(2026, 3, 29, 0, 59)), -2 * 3600);
+        assert_eq!(nuuk.offset_at(at(2026, 3, 29, 1, 0)), -3600);
+        assert_eq!(nuuk.offset_at(at(2026, 10, 25, 0, 59)), -3600);
+        assert_eq!(nuuk.offset_at(at(2026, 10, 25, 1, 0)), -2 * 3600);
+        let santiago = Tz::parse(b"<-04>4<-03>,M9.1.6/24,M4.1.6/24").unwrap();
+        // Saturday September 5 24:00 local; Saturday April 4 24:00 local.
+        assert_eq!(santiago.offset_at(at(2026, 9, 6, 3, 59)), -4 * 3600);
+        assert_eq!(santiago.offset_at(at(2026, 9, 6, 4, 0)), -3 * 3600);
+        assert_eq!(santiago.offset_at(at(2026, 4, 5, 2, 59)), -3 * 3600);
+        assert_eq!(santiago.offset_at(at(2026, 4, 5, 3, 0)), -4 * 3600);
+        let chatham = Tz::parse(b"<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45").unwrap();
+        assert_eq!(chatham.offset_at(at(2026, 1, 1, 0, 0)), 13 * 3600 + 2700);
+        assert_eq!(chatham.offset_at(at(2026, 6, 1, 0, 0)), 12 * 3600 + 2700);
+        let lord_howe = Tz::parse(b"<+1030>-10:30<+11>-11,M10.1.0,M4.1.0").unwrap();
+        assert_eq!(lord_howe.offset_at(at(2026, 1, 1, 0, 0)), 11 * 3600);
+        assert_eq!(lord_howe.offset_at(at(2026, 6, 1, 0, 0)), 10 * 3600 + 1800);
+    }
+
     #[test]
     fn plt_197_invalid_strings_are_refused() {
         for s in [

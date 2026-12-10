@@ -472,6 +472,10 @@ fn expect(f: &mut dyn Write, field: &Check, ctx: &Ctx<'_>) -> fmt::Result {
             range(f)
         }
         Ty::Id => pieces!(f, "a SCSI ID from 0 to ", { ctx.ids.saturating_sub(1) }),
+        // PLT-197a: the time zone names its format.
+        Ty::Str if ctx.board && field.key == "timezone" => f.write_str(crate::flash!(
+            "a POSIX time zone in quotes, at most 64 characters, like \"CET-1CEST,M3.5.0,M10.5.0/3\""
+        )),
         Ty::Str => pieces!(f, "text in quotes, at most ", { field.max }, " characters"),
         Ty::Host => f.write_str(crate::flash!("1 to 32 letters, digits or -, in quotes")),
         Ty::Name => {
@@ -1329,6 +1333,23 @@ mod tests {
         assert_eq!(
             board_check("[wifi]\nsecurity = \"wpa\"\n", &none, false),
             [('e', "line 2: [wifi] security = \"wpa\": unknown name \"wpa\"; security must be one of \"wpa2\", \"wpa2-aes\", \"wpa3\" or \"wpa3-wpa2\" (did you mean \"wpa2\"?)".into())]
+        );
+    }
+
+    #[test]
+    fn plt_197a_web_158_time_zone_message_names_the_format() {
+        let none = BoardConfig::default();
+        assert_eq!(
+            board_check("[time]\ntimezone = \"Europe/Berlin\"\n", &none, false),
+            [('e', "line 2: [time] timezone = \"Europe/Berlin\": timezone must be a POSIX time zone in quotes, at most 64 characters, like \"CET-1CEST,M3.5.0,M10.5.0/3\"".into())]
+        );
+        assert_eq!(
+            board_check(
+                "[time]\ntimezone = \"<+02>-2<+03>,M3.4.4/26,M10.5.0\"\n",
+                &none,
+                false
+            ),
+            []
         );
     }
 

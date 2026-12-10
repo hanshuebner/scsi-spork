@@ -778,6 +778,22 @@ Questions raised while implementing, with the source that resolved them.
   the halt left the flash chip in a state (deep power-down, continuous
   read mode) that the rescue reset does not clear; it matters only for
   debugging the installer.
+- OQ-PLT-24 (PLT-197, WEB-158a, BCF-55 `[time] timezone`): IANA zone
+  names or POSIX TZ strings. An IANA name (`Europe/Berlin`) follows
+  rule changes and is what users know, but the board would need the
+  time zone database in flash and an update whenever a country changes
+  its rules; a POSIX TZ string is self-contained and parsed in a few
+  hundred bytes of code (`crates/spork-time`). Decided for now: the
+  key stays a POSIX TZ string, and the web page derives it from the
+  browser's zone (WEB-158a). Consequences: a board keeps its rule when
+  the law changes (the page offers the new string the next time the
+  browser's rules differ); zones whose changes no `Mm.w.d` rule
+  describes in every year (Morocco's breaks around Ramadan) get no
+  suggestion and are entered by hand. Rules that need a time beyond
+  24 h or below 0 (Israel's `M3.4.4/26`, Greenland's `M3.5.0/-1`) are
+  found by the page and parsed by the board. Open: whether the board
+  should warn when the browser's offset now differs from the board's
+  zone's offset, which shows a rule that has changed.
 - OQ-PLT-18 (platform PLT-081, PLT-083, NET-14): the status LED of a
   wireless module after initialization, and the timeline of a blink
   code. PLT-081 asked for the CYW43 LED to go off after initialization,

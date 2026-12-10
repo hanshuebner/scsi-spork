@@ -76,7 +76,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const tests = [];
 // `opts.args`: simulator options; `opts.problems: false` for a test that
-// makes requests fail on purpose; `opts.viewport`.
+// makes requests fail on purpose; `opts.viewport`; `opts.timezone`, the
+// browser's IANA time zone.
 const test = (name, opts, f) => tests.push({name, opts, f});
 
 // Opens the page at `hash`; `problems` collects console errors, page
@@ -609,11 +610,34 @@ test("web_172i_no_keeps_the_page_off_the_update_server", {args: ["--scenario", "
   return problems;
 });
 
+// WEB-158, WEB-158a, PLT-197b: the browser's zone is offered under the
+// Time zone field; "Use it" sets it, Save stores it, and the status
+// page's time shows its offset.
+test("web_158_web_158a_plt_197b_time_zone_from_the_browser", {args: ["--scenario", "disks"], timezone: "America/New_York"}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "board/settings");
+  await waitFor(page, () => !!document.querySelector("#tzHint button[data-tz]"));
+  assert.match(await text(page, "#tzHint"), /This computer's time zone is America\/New_York: EST5EDT,M3\.2\.0,M11\.1\.0/);
+  await page.click("#tzHint button");
+  await waitFor(page, () => document.querySelector('input[data-f="time.timezone"]').value === "EST5EDT,M3.2.0,M11.1.0" &&
+    !document.getElementById("bSave").disabled);
+  assert.strictEqual(await page.locator("#tzHint").count(), 0);
+  await page.click("#bSave");
+  await waitFor(page, () => /^Saved/.test(document.getElementById("bState").textContent));
+  assert.match((await api(base, "/api/board")).text, /\[time\]\s*timezone = "EST5EDT,M3\.2\.0,M11\.1\.0"/);
+  // The page sent its time when it loaded (PLT-191a).
+  const st = await api(base, "/api/status");
+  assert.ok(st.time && [-18000, -14400].includes(st.time.offset), JSON.stringify(st.time));
+  const s = await open(ctx, base, "");
+  await waitFor(s.page, () => /UTC−[45]\s*from the browser/.test(document.body.textContent));
+  return problems.concat(s.problems);
+});
+
 // ---- Runner ----
 
 async function run(browser, t) {
   const s = await startSim(t.opts.args || []);
-  const ctx = await browser.newContext({viewport: t.opts.viewport || {width: 1200, height: 900}});
+  const ctx = await browser.newContext(Object.assign({viewport: t.opts.viewport || {width: 1200, height: 900}},
+    t.opts.timezone ? {timezoneId: t.opts.timezone} : {}));
   const started = Date.now();
   try {
     const problems = await t.f({base: s.base, ctx});

@@ -652,6 +652,109 @@ function timeText(t) {
   const utc = `UTC${off < 0 ? "−" : "+"}${Math.floor(a / 3600)}${a % 3600 ? ":" + String(a % 3600 / 60).padStart(2, "0") : ""}`;
   return `${esc(t.local.slice(0, 19))} ${utc}<span class="sub2">${esc(t.source === "NTP" ? "from NTP" : t.source === "browser" ? "from the browser" : t.source)}</span>`;
 }
+// ---- The browser's time zone as a POSIX TZ string (WEB-158a) ----
+const zoneFmts = {};
+// Seconds east of UTC in IANA zone `tz` at `ms`.
+function zoneOffset(tz, ms) {
+  const f = zoneFmts[tz] || (zoneFmts[tz] = new Intl.DateTimeFormat("en-US", {timeZone: tz, hourCycle: "h23",
+    year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric", second: "numeric"}));
+  const p = Object.fromEntries(f.formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return Math.round((Date.UTC(+p.year, p.month - 1, +p.day, +p.hour % 24, +p.minute, +p.second) - ms) / 1000);
+}
+// The offset changes of `tz` in year `y`: the first second of each new offset.
+function zoneChanges(tz, y) {
+  const out = [], end = Date.UTC(y + 1, 0, 1);
+  let t = Date.UTC(y, 0, 1), o = zoneOffset(tz, t);
+  while (t < end) {
+    const n = Math.min(t + 86400000, end), on = zoneOffset(tz, n);
+    if (on !== o) {
+      let lo = t, hi = n;
+      while (hi - lo > 1000) { const m = lo + Math.floor((hi - lo) / 2000) * 1000; if (zoneOffset(tz, m) === o) lo = m; else hi = m; }
+      out.push({at: hi, from: o, to: on});
+      o = on;
+    }
+    t = n;
+  }
+  return out;
+}
+// h[:mm[:ss]] of `s` seconds.
+const posixHms = (s) => `${Math.floor(s / 3600)}${s % 3600 ? ":" + String(Math.floor(s % 3600 / 60)).padStart(2, "0") : ""}${s % 60 ? ":" + String(s % 60).padStart(2, "0") : ""}`;
+// An offset east of UTC as POSIX writes it, west positive.
+const posixOff = (off) => (off > 0 ? "-" : "") + posixHms(Math.abs(off));
+// The zone's abbreviation at `ms`, else its offset in <…>.
+function zoneAbbr(tz, ms, off) {
+  for (const loc of ["en-US", "en-GB"]) {
+    try {
+      const p = new Intl.DateTimeFormat(loc, {timeZone: tz, timeZoneName: "short"}).formatToParts(new Date(ms)).find((x) => x.type === "timeZoneName");
+      const n = p ? p.value : "";
+      if (/^[A-Za-z]{3,}$/.test(n) && (off === 0 || !/^(GMT|UTC)$/.test(n))) return n;
+    } catch (e) { /* the next locale */ }
+  }
+  const a = Math.abs(off), m = Math.floor(a % 3600 / 60);
+  return `<${off < 0 ? "-" : "+"}${String(Math.floor(a / 3600)).padStart(2, "0")}${m ? String(m).padStart(2, "0") : ""}>`;
+}
+// h[:mm[:ss]] of `s` seconds, negative too.
+const posixTime = (s) => (s < 0 ? "-" : "") + posixHms(Math.abs(s));
+// The day a rule Mm.w.d gives in year `y`, as ms of its midnight.
+function ruleDay(y, m, w, d) {
+  const wd = new Date(Date.UTC(y, m - 1, 1)).getUTCDay(), last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  let day = 1 + (d - wd + 7) % 7 + (w - 1) * 7;
+  if (day > last) day -= 7;
+  return Date.UTC(y, m - 1, day);
+}
+// The rule Mm.w.d/time that gives the change in every year of `at`
+// (local wall time as ms, one per year), or null. It tries the day of
+// the change, then the day after and before with the time beyond 24 h.
+function changeRule(at) {
+  const d0 = new Date(at[0]), mid = Date.UTC(d0.getUTCFullYear(), d0.getUTCMonth(), d0.getUTCDate());
+  for (const k of [0, 1, -1]) {
+    const d = new Date(mid + k * 86400000), day = d.getUTCDate(), m = d.getUTCMonth() + 1, wd = d.getUTCDay();
+    const last = new Date(Date.UTC(d.getUTCFullYear(), m, 0)).getUTCDate(), secs = (at[0] - mid) / 1000 - k * 86400;
+    for (const w of day + 7 > last ? [5, Math.ceil(day / 7)] : [Math.ceil(day / 7)]) {
+      if (at.every((t) => ruleDay(new Date(t - secs * 1000).getUTCFullYear(), m, w, wd) + secs * 1000 === t)) {
+        return `M${m}.${w}.${wd}` + (secs === 7200 ? "" : "/" + posixTime(secs));
+      }
+    }
+  }
+  return null;
+}
+// The POSIX TZ string of `tz` from year `y` on, checked over `years`
+// years, or null when its changes are not one daylight saving time
+// period a year that one rule describes.
+function zonePosix(tz, y, years) {
+  const all = [...Array(years || 8).keys()].map((i) => zoneChanges(tz, y + i));
+  const t = Date.UTC(y, 0, 1), o = zoneOffset(tz, t);
+  if (all.every((ch) => !ch.length)) return zoneAbbr(tz, t, o) + posixOff(o);
+  const [a, b] = all[0];
+  if (!b) return null;
+  const std = Math.min(a.from, a.to), dst = Math.max(a.from, a.to);
+  if (!all.every((ch) => ch.length === 2 && ch.every((c) => c.from + c.to === std + dst && c.from !== c.to))) return null;
+  // The changes as the local time before them: standard time before the start, daylight saving time before the end.
+  const starts = all.map((ch) => ch.find((c) => c.to === dst)), ends = all.map((ch) => ch.find((c) => c.to === std));
+  const start = changeRule(starts.map((c) => c.at + std * 1000)), end = changeRule(ends.map((c) => c.at + dst * 1000));
+  if (!start || !end) return null;
+  return zoneAbbr(tz, ends[0].at, std) + posixOff(std) + zoneAbbr(tz, starts[0].at, dst) + (dst - std === 3600 ? "" : posixOff(dst)) +
+    "," + start + "," + end;
+}
+// The browser's zone: its IANA name and POSIX TZ string from the year of
+// `ms` on (null when none describes it), or null without a name.
+function browserZone(ms, tz) {
+  try { tz = tz || Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (e) { return null; }
+  if (!tz) return null;
+  let s;
+  try { s = zonePosix(tz, new Date(ms).getUTCFullYear()); } catch (e) { return null; }
+  return {name: tz, posix: s && s.length <= 64 ? s : null};
+}
+let zoneSeen;
+const zoneHint = () => zoneSeen === undefined ? (zoneSeen = browserZone(Date.now())) : zoneSeen;
+// The suggestion under the Time zone field; `m` is the key's model.
+function zoneHintHtml(z, m) {
+  if (!z) return "";
+  if (!z.posix) return `<p class="note" id="tzHint">This computer's time zone, ${esc(z.name)}, cannot be written as a POSIX TZ string; enter the board's zone by hand.</p>`;
+  const cur = m && m.v != null ? plain(m.v) : m && m.e != null ? plain(m.e) : "UTC0";
+  if (z.posix === cur) return "";
+  return `<p class="note" id="tzHint">This computer's time zone is ${esc(z.name)}: <span class="mono">${esc(z.posix)}</span> <button type="button" data-tz="${esc(z.posix)}">Use it</button></p>`;
+}
 function fwRows(s) {
   const rows = [
     ["Version", esc(fwName(s.firmware)) + (typeof fwAvailable === "function" && fwAvailable(s)
@@ -1060,7 +1163,7 @@ function renderBoardForm(schema, b, status, sub) {
   if (want("settings")) {
     const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
     html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
-      group("Time and log", of("time").concat(of("log")).map(one()).join("")) +
+      group("Time and log", of("time").concat(of("log")).map((f) => one()(f) + (f.k === "timezone" ? zoneHintHtml(b.zone, model["time.timezone"]) : "")).join("")) +
       '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
@@ -1938,7 +2041,7 @@ function renderBoard() {
   } else {
     const focus = document.activeElement && document.activeElement.id;
     if (bootScanDue(status, wifiScan)) bootScan();
-    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan, cardText: cardCfg.text}), status, bsub);
+    $("bForm").innerHTML = renderBoardForm(schema, Object.assign({}, board, {secrets: bSecrets, editing: bEditing, scan: wifiScan, cardText: cardCfg.text, zone: zoneHint()}), status, bsub);
     if (focus && $(focus)) { const el = $(focus); el.focus(); if (el.type === "text" || el.type === "password") el.setSelectionRange(el.value.length, el.value.length); }
   }
 }
@@ -2165,6 +2268,7 @@ async function boardFormClick(e) {
     for (const k of ["invert-status-led", "disable-status-led"]) if (m["system." + k] && m["system." + k].v != null) boardEdit(`unset system ${k}`);
   }
   if (s) togglePw(e.target);
+  if (e.target.dataset.tz) boardEdit(`set time timezone ${JSON.stringify(e.target.dataset.tz)}`);
   if (e.target.id === "bDownload") boardDownload();
   if (e.target.id === "bReset") boardReset();
   if (e.target.id === "bImportGo") boardImport(true);
@@ -4006,7 +4110,8 @@ if (typeof module === "object" && module.exports) {
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp, installQuestion};
+    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp, installQuestion,
+    browserZone, zonePosix, zoneHintHtml};
 } else {
   paletteChoice();
   start();

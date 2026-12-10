@@ -1688,9 +1688,30 @@ drive.
   servers over UDP, one outstanding query, 2 s per try, three tries per
   server, answers cached for their TTL up to 1 h. It serves PLT-192 only.
 - **PLT-197** Time zone: `[time] timezone` (BCF-55) is a POSIX TZ string
-  (`CET-1CEST,M3.5.0,M10.5.0/3`), default `UTC0`. FAT and FAT32 store
-  local time; exFAT stores local time with its UTC offset field set.
-  An invalid string is a problem and UTC applies.
+  (`CET-1CEST,M3.5.0,M10.5.0/3`) of at most 64 bytes, default `UTC0`:
+  a standard time name and offset, optionally a daylight saving time
+  name, its offset (one hour more than standard time when left out)
+  and the two changes as `Jn`, `n` or `Mm.w.d` with an optional
+  `/time` (02:00 when left out). A name is three or more letters or
+  any text in `<…>` (`<+0530>-5:30`). Daylight saving time without
+  rules follows the US rules of 2007. The board holds no time zone
+  database, so IANA names such as `Europe/Berlin` are not values of
+  the key; the web interface turns the browser's zone into a POSIX TZ
+  string (WEB-158a, OQ-PLT-24).
+- **PLT-197a** A value that is not a POSIX TZ string of PLT-197 is
+  refused when it is set through the web interface, with the message
+  `timezone must be a POSIX time zone in quotes, at most 64 characters,
+  like "CET-1CEST,M3.5.0,M10.5.0/3"` at its field (WEB-127). In a stored or
+  imported board configuration it is reported as `invalid value for
+  time.timezone, ignored` and the default `UTC0` applies.
+- **PLT-197b** The time zone applies, from the save that changes it
+  (BCF-55), to every local time the board shows or writes: the time of
+  day in log lines (PLT-071), the file timestamps (PLT-198; FAT and
+  FAT32 store local time, exFAT stores local time with its UTC offset
+  field set), the reading of the card's timestamps for the start-up
+  estimate (PLT-191b), and the time on the web status page and in the
+  console command `i` (PLT-199). The clock itself keeps UTC (PLT-190),
+  so a new zone never steps it; NTP and the browser time stay UTC.
 - **PLT-198** Timestamps written while the time is valid:
   - a file or directory the board creates (image creation CFG-101, the
     log, uploads and saves through the web interface, the board

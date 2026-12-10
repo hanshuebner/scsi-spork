@@ -1361,7 +1361,7 @@ pub const FIELDS: [Field; 125] = [
         "time",
         "timezone",
         "Time zone",
-        "POSIX TZ string for file times and log lines, like CET-1CEST,M3.5.0,M10.5.0/3",
+        "POSIX TZ string for log lines, file times and the status page, like CET-1CEST,M3.5.0,M10.5.0/3",
         Ty::Str,
     )
     .range(1, 64)

@@ -463,6 +463,9 @@ pub struct Sim {
     bus_resets: u32,
     slot: [u32; 3],
     clock: ActivityClock,
+    /// The time of day from the browser (PLT-191a): UTC milliseconds at
+    /// `booted`, while set since the last restart.
+    time_base: Option<i64>,
     pub wifi: Wifi,
     pub region: Region,
     pub free: Free,
@@ -655,6 +658,7 @@ impl Sim {
             bus_resets: 0,
             slot: [0; 3],
             clock: ActivityClock::new(),
+            time_base: None,
             wifi: Wifi {
                 ready: false,
                 state: 0,
@@ -794,6 +798,7 @@ impl Sim {
         self.bus_resets = 1;
         self.slot = [0; 3];
         self.clock = ActivityClock::new();
+        self.time_base = None;
         self.reloads = 0;
         self.targets.clear();
         self.noted = Default::default();
@@ -2110,14 +2115,45 @@ impl Sim {
         self.snapshot = s.s;
     }
 
+    /// `POST /api/time?ms=` (PLT-191a): the browser's time, taken unless
+    /// `[time] from-browser` is off. The simulated board has no other
+    /// source, so a later browser time always applies.
+    pub fn browser_time(&mut self, ms: i64) -> bool {
+        if !self.board.cfg.time_from_browser(self.hw) {
+            return false;
+        }
+        self.time_base = Some(ms - self.uptime_ms() as i64);
+        true
+    }
+
+    /// The status member of PLT-199 as `firmware/src/clock.rs` writes
+    /// it, in the board's time zone (PLT-197b), with a comma after it.
+    fn time_json(&self, w: &mut Cap) {
+        let Some(base) = self.time_base else {
+            let _ = w.write_str("\"time\":null,");
+            return;
+        };
+        let ms = base + self.uptime_ms() as i64;
+        let tz = self.board.cfg.time_zone();
+        let _ = write!(
+            w,
+            "\"time\":{{\"ms\":{},\"source\":\"browser\",\"local\":\"{}\",\"offset\":{}}},",
+            ms,
+            spork_time::Local(spork_time::local(&tz, ms)),
+            tz.offset_at(ms.div_euclid(1000))
+        );
+    }
+
     /// `GET /api/status`.
     pub fn status_json(&mut self) -> String {
         let mut w = Cap::new(self.mailbox());
         let chip = self.opts.chip;
         let ip6 = spork_web::net::link_local([0x02, 0x53, 0x50, 0x4b, 0xb3, 0xc4]);
+        let _ = w.write_str("{");
+        self.time_json(&mut w);
         let _ = write!(
             w,
-            "{{\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
+            "\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
              \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
              \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"E6614103E7A2B3C4\",\
              \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"10.83.0.2\",\"leased\":\"10.83.0.2\",\

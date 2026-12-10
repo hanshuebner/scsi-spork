@@ -664,7 +664,7 @@ Hence:
     says why in the words of the status (WEB-80) and when it starts: "The
     USB network link is off: WiFi is in use. It starts when no WiFi
     network is set."), WiFi (WEB-154), Board settings (`[board]`, the group "Time and log" with
-    `[time]` and `[log]` (BCF-21), and the board defaults of BCF-22,
+    `[time]` and `[log]` (BCF-21; the time zone: WEB-158), and the board defaults of BCF-22,
     grouped as in WEB-106), Firmware (WEB-172), and Import, export,
     reset (WEB-152).
     The Board tab holds the settings of the board itself; devices,
@@ -1191,6 +1191,35 @@ Hence:
   with the network and applies at once: the web server on WiFi answers
   from then on (WEB-32), and a changed web password replaces the old
   one at once.
+- WEB-158: The board's time zone is the field "Time zone" in the group
+  "Time and log" of the Board settings sub-tab (WEB-103): a text field
+  for the POSIX TZ string of `[time] timezone` (PLT-197), with the
+  default `UTC0` as its placeholder while the key is unset and the help
+  "POSIX TZ string for log lines, file times and the status page, like
+  CET-1CEST,M3.5.0,M10.5.0/3". A refused value is marked at the field
+  (PLT-197a, WEB-127). Saved, it applies at once (BCF-55): the status
+  page's time (PLT-199) shows the new zone's offset with its next
+  refresh.
+- WEB-158a: The browser's own time zone is offered as a suggestion, never
+  set by itself. The page takes the browser's IANA zone name
+  (`Intl.DateTimeFormat().resolvedOptions().timeZone`) and finds its
+  POSIX TZ string from the browser's UTC offsets over the current year
+  and the seven after it: no change in any of them gives a fixed zone;
+  two changes in each year between the same two offsets give the
+  daylight saving time rule. Each change becomes the first `Mm.w.d`
+  rule that hits it in all eight years, the week 5 tried first when
+  the day is in the last seven days of its month: on the day of the
+  change with its local time, else on the day after with the time
+  less 24 h (`M3.5.0/-1`), else on the day before with the time plus
+  24 h (`M3.4.4/26`); 02:00 is left out. The names are the browser's
+  abbreviations (`CET`, `EST`), else the offset in `<…>` (`<+04>`).
+  When a string of at most 64 bytes results and it differs from the
+  board's effective value, the field is followed by "This computer's
+  time zone is Europe/Berlin: CET-1CEST,M3.5.0,M10.5.0/3" and a "Use
+  it" button that sets the field, a change saved like any other. When
+  no string results (other changes, as Morocco's), the note says that
+  the computer's zone cannot be written as a POSIX TZ string and is
+  entered by hand.
 
 ## 19. Images
 

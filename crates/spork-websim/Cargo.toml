@@ -12,6 +12,7 @@ publish = false
 spork-config.workspace = true
 spork-disk.workspace = true
 spork-log.workspace = true
+spork-time.workspace = true
 spork-web.workspace = true
 spork-update.workspace = true
 heapless.workspace = true

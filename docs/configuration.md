@@ -199,7 +199,7 @@ keys; `[system]` holds the board defaults listed above.
 | `[wifi]` | `ssid`, `password`, `security`, `mac-address` | as on the card | none |
 | `[board]` | `reset-sensing` | `"shared"`, `"gpio17"`, `"off"` | `"shared"` |
 | `[board]` | `export-on-change` | boolean | `true` |
-| `[time]` | `timezone` | POSIX TZ string, like `"CET-1CEST,M3.5.0,M10.5.0/3"` | `"UTC0"` |
+| `[time]` | `timezone` | POSIX TZ string up to 64, like `"CET-1CEST,M3.5.0,M10.5.0/3"`, not an IANA name; Board settings offer the browser's zone | `"UTC0"` |
 | `[time]` | `from-browser` | boolean | `true` |
 | `[log]` | `time-of-day` | boolean | `false` |
 | `[log]` | `file-size` | size from `"64K"` to `"1024M"`: `log.txt` starts anew before it passes it | `"16M"` |

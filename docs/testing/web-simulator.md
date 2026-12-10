@@ -123,6 +123,10 @@ not count against the workers.
   the configuration's references in one journaled run, delete and new
   folders with the rules of WEB-168 and WEB-169, and `POST /api/rom`.
   Uploaded files keep their content in memory up to 64 MiB.
+- The time of day from the browser (`POST /api/time`, PLT-191a, unless
+  `[time] from-browser` is off), in the status's `time` in the board's
+  time zone (PLT-197b); a restart forgets it. There is no NTP and no
+  estimate from the card.
 - The RAM log of 16 KiB and `log.txt` on the card.
 - The workers: a connection holds one from its accept until it closes,
   one without a complete header within 3 s is closed, and one that finds

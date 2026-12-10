@@ -117,6 +117,26 @@ test("web_100_web_150_board_form", ["--scenario", "disks"], async (base) => {
   assert.ok(s.wifi.module);
 });
 
+test("plt_191a_plt_197b_web_158_status_time_in_the_board_zone", ["--scenario", "disks"], async (base) => {
+  assert.strictEqual((await api(base, "/api/status")).time, null);
+  assert.match(text(page.fwRows(await api(base, "/api/status"))), /Timenot set/);
+  const ms = Date.UTC(2026, 6, 1, 12, 0, 0);
+  assert.deepStrictEqual(await api(base, `/api/time?ms=${ms}`, {method: "POST"}), {taken: true});
+  let s = await api(base, "/api/status");
+  assert.strictEqual(s.time.offset, 0);
+  assert.match(s.time.local, /^2026-07-01 12:00:/);
+  const rev = (await api(base, "/api/board")).rev;
+  await api(base, `/api/board?rev=${rev}`, {method: "PUT", body: 'set time timezone "CET-1CEST,M3.5.0,M10.5.0/3"\n\n'});
+  s = await api(base, "/api/status");
+  assert.strictEqual(s.time.offset, 7200);
+  assert.match(s.time.local, /^2026-07-01 14:00:/);
+  assert.match(text(page.fwRows(s)), /Time2026-07-01 14:00:\d\d UTC\+2from the browser/);
+  // [time] from-browser = false: the browser's time is not taken.
+  const rev2 = (await api(base, "/api/board")).rev;
+  await api(base, `/api/board?rev=${rev2}`, {method: "PUT", body: "set time from-browser false\n\n"});
+  assert.deepStrictEqual(await api(base, `/api/time?ms=${ms}`, {method: "POST"}), {taken: false});
+});
+
 test("web_104_web_140_card_forms", ["--scenario", "ini"], async (base) => {
   const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
   const c = await cardModel(base);
