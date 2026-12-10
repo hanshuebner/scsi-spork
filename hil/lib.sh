@@ -150,6 +150,20 @@ disk_dev() {
 # the rig with the configuration it came with (its WiFi network among
 # it). Callers set work to a private directory. HIL_KEEP_BOARD=1 leaves
 # the run's configuration on the board.
+#
+# A copy waits in $HIL_STATE/board-<board>.bin until the restore has
+# written it back. A run that finds a copy there follows a run that was
+# stopped before its restore (a killed shell runs no EXIT trap): the
+# board holds that run's test configuration, so the copy, not the board,
+# is what this run restores.
+HIL_STATE=${HIL_STATE:-/var/lib/spork-hil}
+PENDING_BOARD=$HIL_STATE/board-$HIL_BOARD.bin
+
+# INT, TERM and HUP end the script through its EXIT trap, which restores.
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 board_region() {
     case $CHIP in
         RP2040) echo 0x101FE000 ;;
@@ -159,13 +173,23 @@ board_region() {
 
 save_board() {
     local words
+    if [ -s "$PENDING_BOARD" ]; then
+        cp "$PENDING_BOARD" "$work/board-before.bin" || return 1
+        log "board configuration of a stopped run's start taken from $PENDING_BOARD for the end of the run"
+        return 0
+    fi
     words=$(timeout 30 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "$(board_region)" 2048 2>/dev/null) || return 1
     python3 -c '
 import struct, sys
 w = [int(x, 16) for line in sys.stdin for x in line.split(":", 1)[1].split()]
 assert len(w) == 2048
 sys.stdout.buffer.write(struct.pack("<2048I", *w))
-' <<< "$words" > "$work/board-before.bin" && log "board configuration saved for the end of the run"
+' <<< "$words" > "$work/board-before.bin" || return 1
+    if [ -w "$HIL_STATE" ]; then
+        cp "$work/board-before.bin" "$PENDING_BOARD.tmp" && chmod 664 "$PENDING_BOARD.tmp" \
+            && mv "$PENDING_BOARD.tmp" "$PENDING_BOARD"
+    fi
+    log "board configuration saved for the end of the run"
 }
 
 restore_board() {
@@ -179,6 +203,7 @@ restore_board() {
             # The reset request takes effect while probe-rs still talks to
             # the chip, which it may report as an error.
             timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+            rm -f "$PENDING_BOARD"
             return 0
         fi
         sleep 1

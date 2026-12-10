@@ -89,7 +89,15 @@ flashes and writes it back with a reset when the suite ends, so the board
 leaves the rig with the configuration it came with (its WiFi network, for
 one); the copy stays in the run's private work directory, which is
 removed, and never reaches the results. `HIL_KEEP_BOARD=1` leaves the
-rig's configuration on the board.
+rig's configuration on the board. The other suites do the same.
+
+A second copy, `/var/lib/spork-hil/board-<board>.bin` (group `spork`),
+stays until the restore has written the configuration back. A run
+stopped in between leaves the board with the test configuration (no
+WiFi network, no web password); the next run finds the copy, restores
+that instead of what the board holds, and so puts the board back on the
+lab network. INT, TERM and HUP end a suite through its restore; a
+killed shell (SIGKILL) leaves the copy for the next run.
 
 `hil/console.sh ELF LINE` runs a console line command (`:set …`,
 `:board`, BCF-80) over the probe: it writes the text into the firmware's
