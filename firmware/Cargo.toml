@@ -67,7 +67,9 @@ embassy-futures.workspace = true
 cortex-m = { version = "0.7", features = ["inline-asm"] }
 cortex-m-rt = "0.7"
 defmt.workspace = true
-defmt-rtt = "1.0"
+# PLT-161c: a full buffer drops frames; the probe's "block if full"
+# would stop the bus loop until the capture drains it.
+defmt-rtt = { version = "1.0", features = ["disable-blocking-mode"] }
 panic-probe = { version = "1.0", features = ["print-defmt"] }
 fixed = "1.28"
 heapless.workspace = true

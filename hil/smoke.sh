@@ -107,9 +107,13 @@ probe_free
 detect_chip
 if [ -d "$fw" ]; then
     case $CHIP in
-        RP2040) elf=$(find "$fw" -path '*thumbv6m-none-eabi*' -name spork -type f | head -1) ;;
-        *) elf=$(find "$fw" -path '*thumbv8m.main-none-eabihf*' -name spork -type f | head -1) ;;
+        RP2040) triple=thumbv6m-none-eabi ;;
+        *) triple=thumbv8m.main-none-eabihf ;;
     esac
+    # The release ELF itself first: a cargo target directory also holds
+    # build-script copies and other builds' ELFs under the same triple.
+    elf=$fw/$triple/release/spork
+    [ -f "$elf" ] || elf=$(find "$fw" -path "*$triple*" -name spork -type f | head -1)
 else
     elf=$fw
 fi

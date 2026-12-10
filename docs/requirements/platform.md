@@ -1494,6 +1494,15 @@ absent is left out of the snapshot.
   drives the WiFi chip from the same block.
   Rationale: a board configuration export after start-up kept the card
   busy 240 ms, and an AHA-2940 timed out a selection (`DID_NO_CONNECT`).
+- **PLT-161c** The debug log over the debug probe (defmt over RTT) never
+  holds up the firmware: when its buffer is full, log frames are dropped,
+  whatever mode the attached probe sets for the channel (`probe-rs
+  attach` sets "block if full"). A probe capturing the log changes no
+  timing on the bus.
+  Rationale: measured on the RP2350 on 2026-12-10: 512-byte reads took
+  320 µs per command without a capture and 3,955 µs with one, stretches
+  away from selection reached 111 ms, and when the capture stalled the
+  board held BSY until the host offlined IDs 3 and 4.
 - **PLT-162** SCSI readiness comes first at start-up: the targets
   answer selections as soon after power-up as the card's start-up
   allows. Start-up work of the network links and the web interface,

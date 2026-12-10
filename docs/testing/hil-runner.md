@@ -267,7 +267,18 @@ in the same commit.
 `SPORK_CODE_IN_FLASH=1 cargo fw-rp2350 --target-dir target/flashcode`
 builds an RP2350 firmware with all code in the flash (only the PHY's
 `.fast_text` stays in the pinned XIP cache), for measuring what running
-the code from RAM buys; never released.
+the code from RAM buys; never released. Measured on 2026-12-10 (RAM
+disk, MB/s, code in RAM against code in flash): 512-byte reads 1.70
+against 0.33, 4 KiB reads 4.68 against 1.98, 32 KiB reads 7.83 against
+5.91, SD card 256 KiB reads 8.19 against 6.78 and writes 6.05 against
+4.65; the flash build fails the gate. The RP2040, code in flash at
+200 MHz, reads 512 bytes at 0.42 MB/s.
+
+A debug probe capturing the log (`hil/rtt.sh`) changes none of these
+values (PLT-161c). Before the firmware dropped frames on a full buffer,
+`probe-rs attach` made every log line wait for the probe: 3.9 ms per
+512-byte command on the RP2350 instead of 0.3 ms, and stretches away
+from selection over 100 ms.
 
 ## Results on the lab PC
 
