@@ -50,6 +50,18 @@ SECTIONS {
     } > FLASH
 } INSERT AFTER .text;
 
+/* The firmware update's installer (src/update/installer.rs, PLT-115):
+ * copied into RAM and run there, so its code stays together. */
+SECTIONS {
+    .spork_installer : ALIGN(4)
+    {
+        __spork_installer_start = .;
+        KEEP(*(.spork_installer .spork_installer.*));
+        . = ALIGN(4);
+        __spork_installer_end = .;
+    } > FLASH
+} INSERT AFTER .bi_entries;
+
 SECTIONS {
     .end_block : ALIGN(4)
     {

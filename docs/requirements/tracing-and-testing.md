@@ -151,3 +151,28 @@ suite that checks the requirements.
   after the debug pass. Rationale: the conversion renames the user's
   images, and the first plan on the rig would have hidden `HD0.hda.vhd`
   as `.hda.vhd` (SCF-83).
+- TST-13: A web installation suite (`hil/install.sh`, `hil/install.py`)
+  makes the build's firmware of the board's chip into an image
+  (`tools/release-image.py`, unsigned), sets `[web]
+  allow-unsigned-firmware` over the console, and installs the image
+  through the web interface's API as the page does (WEB-172e, WEB-172f):
+  the upload in the page's pieces, the board's check naming the image's
+  version, the installation (PLT-115), the board answering with that
+  version and the log line `Firmware <version> installed` (PLT-116). CI
+  runs it on both chips after the card mode suite.
+- TST-14: Performance gate. The smoke suite measures, with the host's
+  O_DIRECT reads and writes, the RAM disk at ID 3 with 512-byte, 4 KiB
+  and 256 KiB requests (the 512-byte requests measure the firmware's
+  time per command, the 256 KiB ones the bus) and the SD card image at
+  ID 4 with 256 KiB requests, and writes them to `perf.json` in its
+  output. `hil/perf.py` compares them with the floors of the board in
+  `hil/perf-baseline.json`: a value below its floor fails the smoke
+  suite and so the CI run. The floors lie below the values measured on
+  the rig by the run-to-run spread; a change that makes the firmware
+  faster raises them in the same commit, so the gain is kept. The
+  throughput targets of PLT-160 are floors as well.
+  Rationale: the RP2350 runs its bus code from RAM and its cold code
+  from flash (`memory/rp2350.x`), at the cost of main stack; the gate
+  shows what that buys and keeps it. A build with
+  `SPORK_CODE_IN_FLASH=1` runs all code from the flash for the
+  comparison (`docs/testing/hil-runner.md`, "Performance").

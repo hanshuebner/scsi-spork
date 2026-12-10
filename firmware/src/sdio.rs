@@ -369,7 +369,6 @@ impl<'d> Sdio<'d> {
     /// which reads blocks by itself from RAM: no DMA, the transmitter
     /// stopped with DAT0–3 released, the clock at 10 MHz, the receiver
     /// waiting for the count of a data block.
-    #[cfg(feature = "rp2040")]
     pub fn prepare_installer(&mut self) {
         dma_abort(1 << DATA | 1 << CRC | 1 << COUNT);
         self.reset_tx();

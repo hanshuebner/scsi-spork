@@ -1,0 +1,31 @@
+{
+  "_comment": "Floors of the performance gate (TST-14), MB/s, per board: the slowest of the measured runs less the run-to-run spread (docs/testing/hil-runner.md, Performance). Provisional 2026-12-10: two runs per board, 8 % below the slower.",
+  "rp2040": {
+    "runs": 3,
+    "floors": {
+      "ramdisk-read-32768": 5.69,
+      "ramdisk-read-4096": 2.07,
+      "ramdisk-read-512": 0.38,
+      "ramdisk-write-32768": 3.54,
+      "ramdisk-write-4096": 1.76,
+      "ramdisk-write-512": 0.31,
+      "sd-read-262144": 4.39,
+      "sd-write-262144": 2.69
+    }
+  },
+  "rp2350": {
+    "runs": 2,
+    "floors": {
+      "ramdisk-read-131072": 8.01,
+      "ramdisk-read-32768": 6.5,
+      "ramdisk-read-4096": 0.94,
+      "ramdisk-read-512": 0.12,
+      "ramdisk-write-131072": 6.86,
+      "ramdisk-write-32768": 6.25,
+      "ramdisk-write-4096": 0.93,
+      "ramdisk-write-512": 0.13,
+      "sd-read-262144": 7.51,
+      "sd-write-262144": 6.16
+    }
+  }
+}

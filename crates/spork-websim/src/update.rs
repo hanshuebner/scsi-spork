@@ -143,7 +143,7 @@ impl Sim {
     pub fn fw_install(&mut self) -> Done {
         if !self.installs() {
             return Done::failed(
-                "installing from the web interface is not available on the RP2350 yet",
+                "installing from the web interface is not available on this board",
             );
         }
         let ready = match &self.fw.session {
@@ -241,9 +241,10 @@ impl Sim {
         b
     }
 
-    /// The web interface installs firmware on this chip (WEB-172k).
+    /// The web interface installs firmware on this chip (WEB-172k): both
+    /// chips do.
     pub fn installs(&self) -> bool {
-        self.chip_key() == "rp2040"
+        true
     }
 
     /// A new update id: 16 hex digits (WEB-172j).

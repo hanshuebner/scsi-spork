@@ -20,6 +20,7 @@ section `Unreleased` collects changes until the release renames it to
 - In native mode, a "Device enabled" checkbox on each SCSI ID turns its device on and off; an unused ID shows no device settings. In compatible mode the file names decide, and an unused ID names the file name that would put a disk there.
 - Converting a card to native mode no longer gives an image like HD0.hda.vhd a hidden name (.hda.vhd); it becomes hda.vhd.
 - Image names survive converting a card to compatible mode and back: a native name is kept whole in the compatible name (hda.vhd at ID 0 becomes HD0-hda.vhd, then hda.vhd again).
+- Boards with an RP2350 (Pico 2, Pico 2 W) install firmware from the web interface too: a release with one click, or a .uf2 or .bin file.
 
 ## 0.1.4 (2026-12-09)
 

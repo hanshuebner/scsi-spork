@@ -101,8 +101,27 @@ jobs:
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/modes.sh hil-out/modes
 
+      # The build installed again through the web interface's API, as the
+      # page does (TST-13); the board ends with the same firmware.
+      - name: Web installation suite
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/install.sh fw hil-out/install
+
       - uses: actions/upload-artifact@v3
         if: always()
         with:
           name: hil-results-${{ matrix.board }}
           path: hil-out
+
+      # The results on the lab PC too, readable by the operators (group
+      # spork): /var/lib/spork-hil/results/<run>-<commit>/<board>; the
+      # newest 100 runs stay (docs/testing/hil-runner.md).
+      - name: Keep the results
+        if: always()
+        run: |
+          set -u
+          base=/var/lib/spork-hil/results
+          [ -d "$base" ] || { echo "no $base"; exit 0; }
+          dir=$base/${{ github.run_number }}-${GITHUB_SHA::7}/${{ matrix.board }}
+          mkdir -p "$dir" && cp -r hil-out/. "$dir"/ && chmod -R g+rX "$dir"
+          ls -1d "$base"/*/ | sort -t/ -k6 -n | head -n -100 | xargs -r rm -rf

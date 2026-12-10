@@ -12,7 +12,23 @@ fn main() {
         _ => panic!("enable exactly one of the features rp2040, rp2350"),
     };
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
-    fs::copy(format!("memory/{chip}.x"), out.join("memory.x")).unwrap();
+    let mut memory = fs::read_to_string(format!("memory/{chip}.x")).unwrap();
+    // `SPORK_CODE_IN_FLASH` builds an RP2350 firmware whose code runs
+    // from the flash through the XIP cache, for comparing its
+    // performance with the code in RAM (TST-14); never a release.
+    println!("cargo:rerun-if-env-changed=SPORK_CODE_IN_FLASH");
+    if chip == "rp2350" && env::var_os("SPORK_CODE_IN_FLASH").is_some() {
+        let end = "    } > RAM_TEXT_LOAD\n} INSERT BEFORE .ram_text;";
+        assert!(
+            memory.contains(end),
+            "memory/rp2350.x: no end of .flash_text"
+        );
+        memory = memory.replace(
+            end,
+            &format!("        *(.text .text.*);\n        *(.rodata .rodata.*);\n{end}"),
+        );
+    }
+    fs::write(out.join("memory.x"), memory).unwrap();
     println!("cargo:rustc-link-search={}", out.display());
     println!("cargo:rerun-if-changed=memory");
     println!("cargo:rustc-link-arg-bins=--nmagic");

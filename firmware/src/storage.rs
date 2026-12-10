@@ -131,7 +131,6 @@ fn idle() -> *mut u8 {
 
 /// The idle buffers' start and length, for the firmware update's
 /// installer once the bus has stopped for good (PLT-115).
-#[cfg(feature = "rp2040")]
 pub fn idle_region() -> (*mut u8, usize) {
     (idle(), SCRATCH)
 }

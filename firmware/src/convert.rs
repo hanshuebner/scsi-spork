@@ -260,7 +260,6 @@ pub fn plan<R>(
     // the plan is placed there.
     let ini_buf = unsafe { core::slice::from_raw_parts_mut(area.rest, 4096) };
     let text = area.text;
-    let source = source_of(vol, handle, text, ini_buf, req.target)?;
     let board = crate::bcf::board();
     let passthrough = board.passthrough(crate::HW);
     let input = mode_convert::Input {
@@ -283,7 +282,11 @@ pub fn plan<R>(
     };
     let mut fs = CardFs::new(handle, vol);
     let (plan_at, found_at) = (area.plan, area.found);
+    let target = req.target;
     let len = run_plan(|| {
+        // The card configuration's source is read on the plan's stack too:
+        // its file reads would take the main stack's room (PLT-154).
+        let source = source_of(vol, handle, &mut *text, ini_buf, target)?;
         // SAFETY: both places are aligned, inside the work area, apart
         // from the text buffer and from each other, and initialized
         // here; the discovery's default is built on the plan's stack.
@@ -297,8 +300,8 @@ pub fn plan<R>(
             plan,
             found,
         };
-        mode_convert::plan_into(&mut w, &mut fs, source, &input)
-    });
+        Ok(mode_convert::plan_into(&mut w, &mut fs, source, &input))
+    })?;
     // SAFETY: made valid above; nothing else uses the work area until `f`
     // returns.
     let plan = unsafe { &*plan_at };
@@ -315,7 +318,7 @@ pub fn plan<R>(
 
 /// Runs the plan on its stack: on the RP2350 the PHY's chunk buffers, on
 /// the RP2040 the main stack. Logs the stack it left unused.
-fn run_plan(f: impl FnOnce() -> usize) -> usize {
+fn run_plan<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "rp2350")]
     {
         // SAFETY: no bus phase runs while the plan is computed.

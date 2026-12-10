@@ -1,4 +1,4 @@
-//! The installation of PLT-115 on the RP2040, run from RAM.
+//! The installation of PLT-115, run from RAM, on both chips.
 //!
 //! [`install`] runs in flash: it takes the board off the bus and out of
 //! use (core 1 back in the boot ROM, interrupts off, every pin but the SD card's
@@ -87,15 +87,43 @@ const PIO_TXF0: usize = PIO1 + 0x010;
 const PIO_RXF0: usize = PIO1 + 0x020;
 const CMD_SM: usize = 0;
 const RX_SM: usize = 1;
-const TIMERAWL: usize = 0x4005_4028;
 const SIO_GPIO_IN: usize = 0xd000_0004;
-const SIO_GPIO_OE_SET: usize = 0xd000_0024;
 /// DAT0, low while the card is busy.
 const DAT0: u32 = 12;
-const SIO_GPIO_OUT_XOR: usize = 0xd000_001c;
-const XIP_NOCACHE_NOALLOC: u32 = 0x1300_0000;
-const PSM_WDSEL: usize = 0x4001_0008;
-const WATCHDOG_CTRL: usize = 0x4005_8000;
+// The chips' own addresses (RP2040 and RP2350 datasheets; the PAC's
+// offsets): the timer, the SIO's GPIO set and toggle registers, the
+// flash's uncached alias, the PSM's watchdog selection without the two
+// oscillators, the watchdog.
+#[cfg(feature = "rp2040")]
+mod chip {
+    pub const TIMERAWL: usize = 0x4005_4028;
+    pub const SIO_GPIO_OE_SET: usize = 0xd000_0024;
+    pub const SIO_GPIO_OUT_XOR: usize = 0xd000_001c;
+    pub const XIP_NOCACHE_NOALLOC: u32 = 0x1300_0000;
+    pub const PSM_WDSEL: usize = 0x4001_0008;
+    /// Every domain but ROSC (bit 0) and XOSC (bit 1).
+    pub const WDSEL: u32 = 0x0001_fffc;
+    pub const WATCHDOG_CTRL: usize = 0x4005_8000;
+    /// GPIOs of the chip.
+    pub const PINS: usize = 30;
+    pub const SIO_FUNC: u8 = super::pac::io::vals::Gpio0ctrlFuncsel::SIO_0 as u8;
+}
+#[cfg(feature = "rp2350")]
+mod chip {
+    pub const TIMERAWL: usize = 0x400b_0028;
+    pub const SIO_GPIO_OE_SET: usize = 0xd000_0038;
+    pub const SIO_GPIO_OUT_XOR: usize = 0xd000_0028;
+    pub const XIP_NOCACHE_NOALLOC: u32 = 0x1400_0000;
+    pub const PSM_WDSEL: usize = 0x4001_8008;
+    /// Every domain (bits 0 to 24) but ROSC (bit 2) and XOSC (bit 3).
+    pub const WDSEL: u32 = 0x01ff_fff3;
+    pub const WATCHDOG_CTRL: usize = 0x400d_8000;
+    /// GPIOs of the RP2350A; the boards with an RP2350B keep the SD card
+    /// on the same pins.
+    pub const PINS: usize = 30;
+    pub const SIO_FUNC: u8 = super::pac::io::vals::Gpio0ctrlFuncsel::SIOB_PROC_0 as u8;
+}
+use chip::*;
 
 /// Installs the checked image `FILE` (PLT-115): does not return. Refuses
 /// with the reason, before anything stops, when the file cannot be
@@ -178,7 +206,7 @@ pub fn install(shared: &'static SharedCard, len: u32, version: &str) -> Result<(
     // The SCSI bus and the WiFi chip let go: their pins return to the
     // state of a reset, as at a restart.
     pac::PIO0.ctrl().write(|w| w.set_sm_enable(0));
-    for pin in 0..30usize {
+    for pin in 0..PINS {
         let sd = (10..16).contains(&pin);
         if sd || (pin == 25 && p.led != 0) {
             continue;
@@ -192,7 +220,7 @@ pub fn install(shared: &'static SharedCard, len: u32, version: &str) -> Result<(
         pac::IO_BANK0
             .gpio(25)
             .ctrl()
-            .write(|w| w.set_funcsel(pac::io::vals::Gpio0ctrlFuncsel::SIO_0 as u8));
+            .write(|w| w.set_funcsel(SIO_FUNC));
         // SAFETY: a write to the SIO's output enable set register.
         unsafe { write_volatile(SIO_GPIO_OE_SET as *mut u32, p.led) };
     }
@@ -284,7 +312,7 @@ unsafe extern "C" fn run(p: *mut Params) -> ! {
         }
     }
     // A watchdog reset restarts everything but the oscillators.
-    set(PSM_WDSEL, 0x0001_fffc);
+    set(PSM_WDSEL, WDSEL);
     set(WATCHDOG_CTRL, 1 << 31);
     loop {
         core::hint::spin_loop();

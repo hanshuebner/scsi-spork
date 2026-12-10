@@ -66,7 +66,6 @@ pub const KEYS: [Key; 2] = [
     },
 ];
 
-#[cfg(feature = "rp2040")]
 mod installer;
 
 use core::fmt::Write;
@@ -90,27 +89,17 @@ const EXPECT: Expect<'static> = Expect {
 /// The running firmware's version (PLT-001a).
 pub const VERSION: &str = env!("SPORK_VERSION");
 
-/// The web interface installs firmware on this chip (WEB-172k).
-pub const INSTALLS: bool = cfg!(feature = "rp2040");
+/// The web interface installs firmware on this chip (WEB-172k): both.
+pub const INSTALLS: bool = true;
 
-/// The upload's check; only on the chip that installs (WEB-172k), so
-/// the RP2350 keeps the RAM.
-#[cfg(feature = "rp2040")]
+/// The upload's check.
 static mut UPDATE: Option<Session> = None;
 
-#[cfg(feature = "rp2040")]
 fn update() -> &'static mut Option<Session> {
     let p = &raw mut UPDATE;
     // SAFETY: the main task alone uses it: the web jobs and the bus
     // loop's steps run there, one at a time.
     unsafe { &mut *p }
-}
-
-/// No upload is checked on a chip that does not install (WEB-172k):
-/// every caller returns before it on [`INSTALLS`] false.
-#[cfg(not(feature = "rp2040"))]
-fn update() -> &'static mut Option<Session> {
-    unreachable!()
 }
 
 /// Takes the piece at `at` of the upload of [`FILE`] before it is
@@ -233,12 +222,9 @@ pub fn install_now() {
     }
     // SAFETY: a `&'static SharedCard` stored by `request_install`.
     let shared: &'static crate::storage::SharedCard = unsafe { &*p };
-    #[cfg(feature = "rp2040")]
     if let Err(why) = installer::install(shared, r.len, r.version()) {
         installer::refused(why);
     }
-    #[cfg(not(feature = "rp2040"))]
-    let _ = (shared, r);
 }
 
 /// At start-up, with the card mounted (PLT-116): the image file of the

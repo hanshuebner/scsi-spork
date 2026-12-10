@@ -236,6 +236,47 @@ images back, writes the card configuration back (or removes the one the
 conversions wrote) and checks that the card has the same files and
 devices as before. udev gives group `spork` the disk at ID 5 too.
 
+## Web installation suite (TST-13)
+
+`hil/install.sh FW OUTDIR` runs after the card mode suite in CI. It makes
+the ELF of the board's chip in FW into an unsigned image with
+`tools/release-image.py`, and `hil/install.py` sets
+`[web] allow-unsigned-firmware` over the console (the WiFi link cannot
+set it), uploads the image to `/api/firmware/upload` in the page's pieces
+(7,680 bytes first on the RP2350, 3,584 on the RP2040, then 1 MiB
+requests), waits for `/api/firmware/check` to name the image's version,
+starts `/api/firmware/install` and waits up to 180 s for `/api/status` to
+answer from a new start with that version. `log.txt` must hold
+`Firmware <version> installed`. The board configuration is written back
+afterwards. A failed installation leaves the board in BOOTSEL;
+`hil/flash.sh` restores it over USB.
+
+## Performance (TST-14)
+
+The smoke suite writes `perf.json` (MB/s): `ramdisk-<read|write>-<bytes>`
+from `hil/bench.py` on the RAM disk at ID 3 (512, 4096, 32768, 131072 and
+262144-byte requests) and `sd-<read|write>-262144` from the 64 MB round
+trip on the SD card image at ID 4. Its check "PLT-160 TST-14
+performance" runs `hil/perf.py`, which fails when a value of
+`hil/perf-baseline.json` (per board, `floors`) is not reached. The floors
+sit below the slowest of several runs on the rig by the run-to-run
+spread; `hil/perf.py --record perf.json…` prints the slowest values of
+several runs. A change that makes the firmware faster raises the floors
+in the same commit.
+
+`SPORK_CODE_IN_FLASH=1 cargo fw-rp2350 --target-dir target/flashcode`
+builds an RP2350 firmware with all code in the flash (only the PHY's
+`.fast_text` stays in the pinned XIP cache), for measuring what running
+the code from RAM buys; never released.
+
+## Results on the lab PC
+
+Each HIL job copies its `hil-out` to
+`/var/lib/spork-hil/results/<run number>-<commit>/<board>` on the lab PC
+(group `spork`, which the operators belong to), besides the job's
+artifact; the newest 100 runs stay. Forgejo's API offers neither the
+job logs nor the artifacts, so this is where a failed run is read.
+
 ## Board lock
 
 Each board with its debug probe and RTT, and for the `rp2040` board the

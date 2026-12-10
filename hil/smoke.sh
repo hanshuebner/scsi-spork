@@ -205,6 +205,8 @@ throughput() {
     $PRIV flush
     { timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" && timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" -w; } \
         | tee "$out/bench.txt" || return 1
+    # The measurements of the performance gate (TST-14), MB/s.
+    sed -nE 's/^(read|write) +bs= *([0-9]+): *([0-9.]+) MB\/s$/ramdisk-\1-\2 \3/p' "$out/bench.txt" >> "$work/perf"
     local r w
     r=$(grep 'read  bs=' "$out/bench.txt" | tail -1)
     w=$(grep 'write bs=' "$out/bench.txt" | tail -1)
@@ -238,6 +240,8 @@ sd_image() {
     local period
     period=$(cat "$SD_SPI/period" 2>/dev/null || echo ?)
     $PRIV --id 4 delete
+    echo "sd-read-262144 $((r / 1000)).$((r % 1000 / 10))" >> "$work/perf"
+    echo "sd-write-262144 $((w / 1000)).$((w % 1000 / 10))" >> "$work/perf"
     echo "period $period ns; round trips equal; $((r / 1000)).$((r % 1000 / 10)) MB/s read, $((w / 1000)).$((w % 1000 / 10)) MB/s write at 256 KiB"
 }
 
@@ -315,6 +319,14 @@ selection_gap() {
 
 check "SD card image (ID 4)" sd_image
 set_rate 50
+# The measurements against the board's floors (TST-14, PLT-160).
+performance() {
+    python3 -c 'import json,sys; print(json.dumps({k: float(v) for k, v in (l.split() for l in open(sys.argv[1]) if l.strip())}, indent=2))' \
+        "$work/perf" > "$out/perf.json" || return 1
+    python3 "$HIL_DIR/perf.py" "$out/perf.json"
+}
+check "PLT-160 TST-14 performance" performance
+
 check "board configuration save" board_save
 check "selection gap" selection_gap
 check "host errors" host_errors
