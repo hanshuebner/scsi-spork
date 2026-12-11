@@ -24,6 +24,7 @@ section `Unreleased` collects changes until the release renames it to
 - Board settings offer the computer's own time zone for the board's clock with one click, and a time zone the board cannot read is refused with an example of the format.
 - A debug probe capturing the board's log no longer slows the board down or stops it in the middle of a command.
 - Disks and tapes on a Tekram DC-395U/UW/F or DC-315U under Linux no longer receive written data shifted by one byte: a wide negotiation after the synchronous one keeps the synchronous agreement (quirk wdtr-keeps-sync, on by default; quirks = ["-wdtr-keeps-sync"] turns it off).
+- A board no longer holds the SCSI bus busy for good after answering a selection while it was busy with other work; until now this could happen now and then on the RP2350 (Pico 2, Pico 2 W), and only a bus reset by the computer freed it.
 
 ## 0.1.4 (2026-12-09)
 

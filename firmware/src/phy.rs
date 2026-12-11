@@ -569,6 +569,19 @@ impl<'d> V2TargetPhy<'d> {
     /// interrupt asserted BSY.
     pub fn disarm_early(&mut self) -> Option<(u8, bool)> {
         early::enable(false);
+        // PLT-161b: an interrupt the NVIC latched before INTE changed can
+        // still be taken after that write: off in the NVIC too, and the
+        // barriers let any handler entry finish before HIT is read. A
+        // handler entered later would assert BSY for an answer no one
+        // reads, and the board would hold BSY while it waits for a
+        // selection.
+        {
+            use embassy_rp::interrupt::InterruptExt as _;
+            embassy_rp::interrupt::PIO0_IRQ_1.disable();
+            cortex_m::asm::dsb();
+            cortex_m::asm::isb();
+            embassy_rp::interrupt::PIO0_IRQ_1.unpend();
+        }
         self.sel.set_enable(false);
         // The interrupt is off: no store can come between these two.
         let hit = early::HIT.load(core::sync::atomic::Ordering::Relaxed);
