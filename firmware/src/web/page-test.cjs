@@ -1301,7 +1301,7 @@ test("web_172a_web_172g_no_server_and_no_card", () => {
 
 test("web_172i_web_172j_opt_in_text_and_board_number", () => {
   const on = words(page.fwPanel(fwStatus("0.1.4", true), {feed: FEED}));
-  assert.match(on, /asks the update server \(updates\.example\.org\).*90 days.*Privacy statement/);
+  assert.match(on, /asks the update server \(updates\.example\.org\).*without a deletion date.*Privacy statement/);
   assert.match(on, /Board number 0123456789abcdef/);
   // With the check off: the running version and the file alone.
   const off = words(page.fwPanel(fwStatus("0.1.4", false), {feed: FEED}));

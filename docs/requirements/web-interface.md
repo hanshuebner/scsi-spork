@@ -1523,8 +1523,8 @@ Hence:
   server (<host of the feed URL>) for the list of releases each time it
   is opened. The request tells the server this board's firmware
   version, chip and family and a random board number, not the address
-  of this computer; the server keeps them for 90 days to count the
-  boards and the versions in use." with the link "Privacy statement"
+  of this computer; the server keeps them without a deletion date to
+  count the boards and the versions in use." with the link "Privacy statement"
   (the feed host's `/datenschutz.html`, in a new window) and the
   buttons "Check for updates" and "Don't check". The answer sets the key
   to `true` or `false`; the page then works as usual and does not ask
@@ -1538,10 +1538,10 @@ Hence:
   the running version (PLT-001a), the chip, the board family (PLT-001)
   and `[web] update-id`, and nothing else; no serial number, MAC
   address, host name, network address or configuration. The update
-  server keeps no client addresses or headers in its log, and keeps a
-  log line for 90 days; its privacy statement says so. Turning the
-  check on creates the update id, 16 random hex digits from the chip's
-  ring oscillator (on both chips; the id only needs to differ between
+  server keeps no client addresses or headers in its log, and keeps
+  its log lines without a deletion date; its privacy statement says so.
+  Turning the check on creates the update id, 16 random hex digits from
+  the chip's ring oscillator (on both chips; the id only needs to differ between
   boards, not to resist guessing);
   turning it off removes it, so a later opt-in counts as a new board.
   Rationale: the project counts the boards in use and the versions they

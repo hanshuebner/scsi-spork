@@ -760,7 +760,7 @@ Questions raised while implementing, with the source that resolved them.
   update id) and versions per day from Caddy's access log. GitHub Pages
   stays a possible mirror. The host is `updates.netzhansa.com`
   (`netzhansa-infra`, `docs/updates-site.md`); its access log keeps no
-  addresses or headers and is kept 90 days, as its privacy statement
+  addresses or headers and is kept without a deletion date, as its privacy statement
   (`/datenschutz.html`) says.
 - OQ-PLT-21 (PLT-114b, PLT-119): where the release signing key lives.
   The Forgejo instance, its CI orchestrator and the update host share

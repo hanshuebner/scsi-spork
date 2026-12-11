@@ -1247,7 +1247,7 @@ function fwPrivacy(s) {
   try { const u = new URL(s.update.feed); host = u.host; link = `${u.protocol}//${u.host}/datenschutz.html`; } catch (e) { host = s.update.feed; }
   return {host, link, text: `The page then asks the update server (${host}) for the list of releases each time it is opened. ` +
     "The request tells the server this board's firmware version, chip and family and a random board number, not the address of this computer; " +
-    "the server keeps them for 90 days to count the boards and the versions in use."};
+    "the server keeps them without a deletion date to count the boards and the versions in use."};
 }
 // A release with its notes, and its Install button.
 // `usb`: the board installs over USB only (WEB-172k); the release links
