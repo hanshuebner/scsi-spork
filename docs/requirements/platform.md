@@ -491,6 +491,14 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   machines and empty FIFOs.
 - **PLT-060** Writes to the SD card should be issued in 32–64 KiB units,
   8 KiB for the last part, to keep SCSI and SD transfers overlapped.
+- **PLT-060a** A multi-block read (CMD18) that ends at the card's last
+  sector shall not fail on OUT_OF_RANGE (card status bit 31) in the
+  response to its STOP_TRANSMISSION (CMD12): a card that read on past its
+  last sector before CMD12 arrived reports it there, depending on timing,
+  while the data read is complete. Any other error bit, and OUT_OF_RANGE
+  for a read that ends before the last sector, still fails the read.
+  Measured: the whole-card disk of the SD card passthrough (CFG-110)
+  answered reads of its last 4 KiB now and then with MEDIUM ERROR.
 
 ## 6. Logging (PLT-LOG)
 

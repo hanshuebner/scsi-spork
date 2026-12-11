@@ -39,6 +39,12 @@ pub struct SimCard {
     /// after a failed write.
     pub prg_after_fail: u32,
     prg_polls: u32,
+    /// CMD12 after a CMD18 that read the last sector reports OUT_OF_RANGE,
+    /// as a card that read on past its end does (PLT-060a).
+    pub stop_past_end: bool,
+    /// Every CMD12 reports OUT_OF_RANGE.
+    pub stop_out_of_range: bool,
+    end_reached: bool,
     /// The sector the open multi-block write goes on at.
     writing: Option<usize>,
 }
@@ -67,6 +73,9 @@ impl SimCard {
             fail_next_write: None,
             prg_after_fail: 0,
             prg_polls: 0,
+            stop_past_end: false,
+            stop_out_of_range: false,
+            end_reached: false,
             writing: None,
         }
     }
@@ -206,6 +215,12 @@ impl SimCard {
                 if index == 13 {
                     self.prg_polls = self.prg_polls.saturating_sub(1);
                 }
+                if index == 12
+                    && (self.stop_out_of_range
+                        || (self.stop_past_end && core::mem::take(&mut self.end_reached)))
+                {
+                    st |= 1 << 31;
+                }
                 if matches!(index, 17 | 18 | 24 | 25) {
                     let lba = if self.high_capacity { arg } else { arg / 512 };
                     if lba as usize >= self.sectors.len() {
@@ -315,6 +330,12 @@ impl SdBus for &mut SimCard {
         let index = frame[0] & 0x3F;
         let arg = u32::from_be_bytes([frame[1], frame[2], frame[3], frame[4]]);
         buf.copy_from_slice(&self.data(index, arg, buf.len()));
+        let lba = if self.high_capacity {
+            arg as usize
+        } else {
+            arg as usize / 512
+        };
+        self.end_reached = index == 18 && lba + buf.len() / 512 == self.sectors.len();
         if let Some((f, o)) = stop {
             *o = self.respond(f).ok_or(BusError::Timeout)?;
         }

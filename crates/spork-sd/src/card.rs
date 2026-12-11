@@ -213,7 +213,11 @@ impl<B: SdBus> Card<B> {
             .await;
         finish(index, &out, r)?;
         if multi {
-            check_r1(12, &stop_out)?;
+            // PLT-060a: a read up to the last sector may find the card
+            // already past its end when CMD12 arrives.
+            let at_end = lba + (buf.len() / SECTOR) as u64 == self.info.sectors;
+            let ignore = if at_end { status::OUT_OF_RANGE } else { 0 };
+            check_r1_except(12, &stop_out, ignore)?;
         }
         Ok(())
     }
@@ -312,9 +316,14 @@ fn finish(index: u8, out: &[u8; 17], r: Result<(), BusError>) -> Result<u32, Err
 }
 
 fn check_r1(index: u8, out: &[u8; 17]) -> Result<u32, Error> {
+    check_r1_except(index, out, 0)
+}
+
+/// [`check_r1`] with the error bits `ignore` taken as no error.
+fn check_r1_except(index: u8, out: &[u8; 17], ignore: u32) -> Result<u32, Error> {
     let st =
         cmd::short(&short_of(out), index, Resp::Short).map_err(|e| Error::Response(index, e))?;
-    if st & status::ERRORS != 0 {
+    if st & status::ERRORS & !ignore != 0 {
         return Err(Error::Status(index, st));
     }
     Ok(st)
@@ -568,6 +577,29 @@ mod tests {
         assert!(sim.log.contains(&(16, 512)));
         assert!(sim.log.contains(&(18, 5 * 512)));
         assert_eq!(sim.log.last(), Some(&(12, 0)));
+    }
+
+    #[test]
+    fn plt_060a_read_to_the_last_sector_ignores_out_of_range_at_stop() {
+        let mut sim = SimCard::new(4096, true);
+        sim.stop_past_end = true;
+        let mut card = block_on(Card::init(&mut sim, 25_000_000)).ok().unwrap();
+        let mut back = [0u8; 4096];
+        block_on(card.read(4088, &mut back)).unwrap();
+        assert_eq!(back[0], 4088u32 as u8);
+        assert_eq!(back[4095], 4095u32 as u8);
+    }
+
+    #[test]
+    fn plt_060a_out_of_range_at_stop_fails_a_read_before_the_end() {
+        let mut sim = SimCard::new(4096, true);
+        sim.stop_out_of_range = true;
+        let mut card = block_on(Card::init(&mut sim, 25_000_000)).ok().unwrap();
+        let mut back = [0u8; 4096];
+        assert!(matches!(
+            block_on(card.read(4080, &mut back)),
+            Err(Error::Status(12, st)) if st & status::OUT_OF_RANGE != 0
+        ));
     }
 
     #[test]

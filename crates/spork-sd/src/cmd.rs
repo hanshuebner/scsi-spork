@@ -81,6 +81,8 @@ pub fn long(resp: &[u8; 17]) -> Result<[u8; 16], RespError> {
 pub mod status {
     /// All error bits.
     pub const ERRORS: u32 = 0xFDF9_8008;
+    /// The command's address or a multi-block transfer was outside the card.
+    pub const OUT_OF_RANGE: u32 = 1 << 31;
     pub const APP_CMD: u32 = 1 << 5;
     pub const READY_FOR_DATA: u32 = 1 << 8;
     /// CURRENT_STATE, bits 12..9.
