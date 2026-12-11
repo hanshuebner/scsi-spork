@@ -1397,7 +1397,7 @@ dependencies = [
 
 [[package]]
 name = "pio-sim"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "pio",
 ]
@@ -1600,14 +1600,14 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
 name = "scsi-core"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
 ]
 
 [[package]]
 name = "scsi-target"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "embassy-futures",
@@ -1726,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "spork-cdrom"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "embassy-futures",
@@ -1739,14 +1739,14 @@ dependencies = [
 
 [[package]]
 name = "spork-cli"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "spork-config",
 ]
 
 [[package]]
 name = "spork-config"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "flate2",
@@ -1757,7 +1757,7 @@ dependencies = [
 
 [[package]]
 name = "spork-disk"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "embassy-futures",
@@ -1769,7 +1769,7 @@ dependencies = [
 
 [[package]]
 name = "spork-firmware"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "cortex-m",
  "cortex-m-rt",
@@ -1815,7 +1815,7 @@ dependencies = [
 
 [[package]]
 name = "spork-fs"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "embassy-futures",
@@ -1831,29 +1831,29 @@ dependencies = [
 
 [[package]]
 name = "spork-fuzz"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "spork-inflate"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "flate2",
 ]
 
 [[package]]
 name = "spork-led"
-version = "0.1.4"
+version = "0.1.5"
 
 [[package]]
 name = "spork-log"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "spork-time",
 ]
 
 [[package]]
 name = "spork-pio"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "pio",
  "pio-sim",
@@ -1862,7 +1862,7 @@ dependencies = [
 
 [[package]]
 name = "spork-sd"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "embassy-futures",
@@ -1870,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "spork-tape"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "embassy-futures",
@@ -1883,14 +1883,14 @@ dependencies = [
 
 [[package]]
 name = "spork-time"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
 ]
 
 [[package]]
 name = "spork-update"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "defmt 1.2.0",
  "ed25519-compact",
@@ -1899,14 +1899,14 @@ dependencies = [
 
 [[package]]
 name = "spork-web"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "portable-atomic",
 ]
 
 [[package]]
 name = "spork-websim"
-version = "0.1.4"
+version = "0.1.5"
 dependencies = [
  "heapless",
  "spork-config",
