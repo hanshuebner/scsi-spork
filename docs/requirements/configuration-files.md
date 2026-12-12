@@ -1029,11 +1029,11 @@ writes it.
      makes the folder first.
   4. `spork.new` becomes `spork.toml` (WEB-130).
   5. The journal is removed.
-  6. The configuration is applied (WEB-132).
+  6. The board restarts to load the configuration (WEB-132, PLT-057b).
 
   The targets keep answering during the run. A target whose image or
   image directory is renamed keeps it open, its reads and writes reach
-  the same data, and the status shows the new path.
+  the same data, and the status shows the new path until the restart.
 - SCF-86: Power loss and card removal. At the next (re)initialization,
   before kiosk restore and image configuration, a journal on the card is
   completed: an interrupted rename of step 1 or 2 of SCF-85 (both names

@@ -886,14 +886,23 @@ fn serve_upload(card: &mut Card, targets: &mut Targets, job: Job) {
 
 /// Ends the reload job [`serve`] handed to the main loop.
 #[inline(never)]
-pub fn reloaded(card: &Card, targets: &Targets) {
-    local().reloads += 1;
-    publish(card, targets);
+pub fn restarting(targets: &Targets) {
+    RESTARTING.store(true, core::sync::atomic::Ordering::Relaxed);
     let done = local().after_reload.take().unwrap_or(Done {
         a: targets.ids.len() as u64,
         ..Done::default()
     });
     DONE.signal(done);
+    // The answer leaves on core 1 while this core waits (as for WEB-134).
+    cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+}
+
+/// The board restarts after the answer being sent (WEB-132, PLT-057b).
+static RESTARTING: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// Answers carry `X-Spork-Restarting` from here on.
+pub fn restarting_now() -> bool {
+    RESTARTING.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 fn failed(error: &'static str) -> Done {

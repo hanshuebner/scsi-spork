@@ -100,8 +100,47 @@ pub fn on_stack<R>(region: &mut [u8], f: impl FnOnce() -> R) -> R {
     result.expect("ran")
 }
 
+/// [`on_stack`] on the RP2040 (Cortex-M0+: no stack limit register, no
+/// floating-point registers): the start-up's card load runs on the RAM
+/// region of BCF-48 before the region goes to its use (PLT-057b).
+#[cfg(feature = "rp2040")]
+pub fn on_stack<R>(region: &mut [u8], f: impl FnOnce() -> R) -> R {
+    let mut f = Some(f);
+    let mut result = None;
+    let mut call = || result = Some((f.take().expect("called once"))());
+    let mut call: &mut dyn FnMut() = &mut call;
+
+    extern "C" fn trampoline(ctx: *mut &mut dyn FnMut()) {
+        // SAFETY: `ctx` points at `call` in the frame of `on_stack`, which
+        // outlives this call.
+        unsafe { (*ctx)() }
+    }
+
+    let top = region.as_mut_ptr_range().end as usize & !7;
+    // SAFETY: the stack moves to `region`, which the caller does not use
+    // while `f` runs; r4 (callee-saved) keeps the old stack pointer across
+    // the call, and the caller-saved registers are clobbered.
+    unsafe {
+        core::arch::asm!(
+            "mov r4, sp",
+            "mov sp, {top}",
+            "blx {f}",
+            "mov sp, r4",
+            top = in(reg) top,
+            f = in(reg) trampoline as extern "C" fn(*mut &mut dyn FnMut()),
+            inout("r0") &raw mut call => _,
+            out("r1") _,
+            out("r2") _,
+            out("r3") _,
+            out("r4") _,
+            out("r12") _,
+            out("lr") _,
+        );
+    }
+    result.expect("ran")
+}
+
 /// Fills `region` with the pattern [`untouched`] looks for.
-#[cfg(feature = "rp2350")]
 pub fn fill(region: &mut [u8]) {
     for w in region.chunks_exact_mut(4) {
         w.copy_from_slice(&FILL.to_ne_bytes());
@@ -109,7 +148,6 @@ pub fn fill(region: &mut [u8]) {
 }
 
 /// Bytes at the bottom of `region` still holding the fill pattern.
-#[cfg(feature = "rp2350")]
 pub fn untouched(region: &[u8]) -> usize {
     region
         .chunks_exact(4)

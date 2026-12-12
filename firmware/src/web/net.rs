@@ -32,7 +32,12 @@ bind_interrupts!(struct Irqs {
 /// Stack of core 1: interrupt handlers and the polls of its tasks, whose
 /// state lives in static task storage.
 const CORE1_STACK_BYTES: usize = 12 * 1024;
-static mut CORE1_STACK: CoreStack<CORE1_STACK_BYTES> = CoreStack::new();
+static CORE1_STACK: static_cell::ConstStaticCell<CoreStack<CORE1_STACK_BYTES>> =
+    static_cell::ConstStaticCell::new(CoreStack::new());
+/// The bottom of core 1's stack, for [`core1_stack_unused`] while core 1
+/// runs on it.
+static STACK_AT: core::sync::atomic::AtomicPtr<u8> =
+    core::sync::atomic::AtomicPtr::new(core::ptr::null_mut());
 const FILL: u8 = 0xA5;
 
 static EXECUTOR: StaticCell<Executor> = StaticCell::new();
@@ -59,7 +64,10 @@ pub static DHCP_LEASED: AtomicU32 = AtomicU32::new(0);
 
 /// Bytes of core 1's stack never used.
 pub fn core1_stack_unused() -> usize {
-    let p = (&raw const CORE1_STACK).cast::<u8>();
+    let p = STACK_AT.load(core::sync::atomic::Ordering::Relaxed);
+    if p.is_null() {
+        return 0;
+    }
     // SAFETY: reads bytes of the stack from its bottom up to the first one
     // a frame has written; the stack grows down from the top.
     unsafe {
@@ -75,12 +83,13 @@ pub fn start(
     usb: Peri<'static, USB>,
     watchdog: Peri<'static, WATCHDOG>,
 ) {
-    // SAFETY: core 1 is not running yet; this is the one reference.
-    let p = &raw mut CORE1_STACK;
-    // SAFETY: as above.
-    let stack = unsafe { &mut *p };
+    let stack = CORE1_STACK.take();
     // The top holds the start-up frame core 0 writes.
     stack.mem[..CORE1_STACK_BYTES - 256].fill(FILL);
+    STACK_AT.store(
+        stack.mem.as_mut_ptr(),
+        core::sync::atomic::Ordering::Relaxed,
+    );
     spawn_core1(core1, stack, move || {
         let executor = EXECUTOR.init(Executor::new());
         executor.run(|spawner| spawner.spawn(main_task(spawner, usb, watchdog).unwrap()))

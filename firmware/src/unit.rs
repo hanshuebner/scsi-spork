@@ -99,21 +99,6 @@ impl MediaSlots {
     pub fn release(&mut self) {
         self.used = 0;
     }
-
-    /// Frees the slot of `unit`, a tape or CD-ROM whose target is gone
-    /// (PLT-155); a disk or a printer holds no slot.
-    pub fn free(&mut self, unit: &Unit) {
-        let at = match unit {
-            Unit::Disk(_) | Unit::Printer(_) => return,
-            Unit::Tape(t) => core::ptr::from_ref::<TapeUnit>(t) as usize,
-            Unit::Cd(c) => core::ptr::from_ref::<CdUnit>(c) as usize,
-        };
-        let base = (&raw const SLOTS) as usize;
-        let i = at.wrapping_sub(base) / core::mem::size_of::<Held>();
-        if i < MEDIA_SLOTS {
-            self.used &= !(1 << i);
-        }
-    }
 }
 
 #[allow(

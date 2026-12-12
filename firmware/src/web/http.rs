@@ -243,10 +243,17 @@ async fn head_conn(
     len: usize,
     keep: bool,
 ) -> Result<()> {
-    let mut h = String::<300>::new();
+    let mut h = String::<380>::new();
+    // WEB-132: an answer the board restarts after says so; the page then
+    // waits for the board to come back.
+    let restarting = if super::service::restarting_now() {
+        "X-Spork-Restarting: 1\r\nAccess-Control-Expose-Headers: X-Spork-Restarting\r\n"
+    } else {
+        ""
+    };
     let _ = write!(
         h,
-        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n{extra}\
+        "HTTP/1.1 {status}\r\nContent-Type: {ctype}\r\nContent-Length: {len}\r\n{extra}{restarting}\
          Access-Control-Allow-Origin: *\r\nCache-Control: no-store\r\nConnection: {}\r\n\r\n",
         if keep {
             "keep-alive\r\nKeep-Alive: timeout=1"

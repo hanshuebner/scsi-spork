@@ -43,8 +43,6 @@ pub enum Step {
     WebJob,
     /// A console line command.
     LineCommand,
-    /// Setting the targets up again after a web job or line command.
-    Reload,
     /// Writing log lines to the card (PLT-073).
     LogFlush,
     /// Saving the board configuration (BCF-6).
@@ -57,7 +55,7 @@ pub enum Step {
     Background,
 }
 
-const STEPS: usize = 11;
+const STEPS: usize = 10;
 
 /// The stretch of the main loop since it last waited for a selection.
 pub struct Away {

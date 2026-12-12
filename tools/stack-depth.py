@@ -36,7 +36,6 @@ MAIN_ROOTS = [
     r"^<spork::OutOfLine<spork::startup::\{closure#0\}> as core::future::future::Future>::poll$",
     r"^<spork::OutOfLine<spork::serve_bus::\{closure#0\}> as core::future::future::Future>::poll$",
     r"^<spork::OutOfLine<<spork::boot::Card>::poll::\{closure#0\}> as core::future::future::Future>::poll$",
-    r"^<spork::OutOfLine<<spork::boot::Card>::reload::\{closure#0\}> as core::future::future::Future>::poll$",
     r"^<spork::OutOfLine<spork::romdrive::step::\{closure#0\}> as core::future::future::Future>::poll$",
     r"^spork::cdroms::open$",
     r"^spork::cdroms::mount$",
@@ -47,9 +46,13 @@ MAIN_ROOTS = [
 # Settings and discovery at a load (RP2350): the idle region after the
 # configuration texts and their work area, 64 KiB - CONFIG_BYTES -
 # INI_BYTES - PLAN_WORK_BYTES (`boot::run_load`).
+LOAD_ROOT = r"^spork::stack::on_stack::<\(\), spork::boot::start::\{closure#0\}::\{closure#0\}>::\{closure#0\}$"
 PLAN_ROOT = r"^spork::stack::on_stack::<\(\), spork::boot::run_load::\{closure#0\}::\{closure#5\}>::\{closure#0\}$"
 CHECKS = {
-    "rp2040": [("main", r) for r in MAIN_ROOTS],
+    # The RP2040's card load runs on the 64 KiB RAM region of BCF-48 as its
+    # stack, before the region goes to its use (PLT-057b, `boot::start`).
+    "rp2040": [("main", r) for r in MAIN_ROOTS]
+    + [(64 * 1024, LOAD_ROOT)],
     "rp2350": [("main", r) for r in MAIN_ROOTS]
     + [
         (34816, PLAN_ROOT),

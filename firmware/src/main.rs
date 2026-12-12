@@ -10,6 +10,7 @@ mod boot;
 mod buttons;
 mod cardfile;
 mod cdroms;
+mod cell;
 mod clock;
 mod convert;
 #[allow(dead_code, reason = "pin table used as drivers land")]
@@ -301,41 +302,23 @@ async fn startup() -> &'static mut Running {
     bcf::init(flash, flash_bytes);
     romdrive::init(flash_bytes);
     let holder = region::decide(wireless, bcf::board(), HW);
+    // The whole region goes to the start-up: the SD measurement and, on
+    // the RP2040, the card load as its stack (PLT-057b); its use gets it
+    // afterwards.
     let image: &'static mut [u8] = IMAGE.take();
-    // With the USB network link, core 1's stack is the end of the region
-    // (WEB-26); the start-up's SD measurement uses its first eighth.
+    // The USB console runs on core 1 from here on (PLT-101). With the USB
+    // network link core 1's stack is the end of the region (WEB-26), so
+    // it starts after the card load.
     #[cfg(feature = "rp2040")]
-    let (image, net_stack) = if holder == region::Use::Usb {
-        let (head, tail) = image.split_at_mut(RAMDISK_BYTES - usb::NET_STACK_BYTES);
-        (head, Some(tail))
-    } else {
-        (image, None)
-    };
-    // On a W module the start-up WiFi scan takes the rest of it on core 1
-    // while core 0 starts the card, and its list keeps the last bytes
-    // (WEB-155a).
+    let mut usb_parts = Some(usb::Usb {
+        core1: p.CORE1,
+        usb: p.USB,
+        watchdog: p.WATCHDOG,
+    });
     #[cfg(feature = "rp2040")]
-    let (image, scan_mem) = if holder == region::Use::Usb && wireless {
-        let (head, rest) = image.split_at_mut(boot::PROBE_BYTES);
-        (
-            head,
-            Some(rest.split_at_mut(rest.len() - wifi::boot_scan::LIST_BYTES)),
-        )
-    } else {
-        (image, None)
-    };
-    // The USB console runs on core 1 from here on (PLT-101).
-    #[cfg(feature = "rp2040")]
-    usb::start(
-        usb::Usb {
-            core1: p.CORE1,
-            usb: p.USB,
-            watchdog: p.WATCHDOG,
-        },
-        _serial,
-        holder,
-        net_stack,
-    );
+    if holder != region::Use::Usb {
+        usb::start(usb_parts.take().unwrap(), _serial.clone(), holder, None);
+    }
     // GPIO17 is the RST input with reset sensing mode 1, else eject
     // button 1 (PLT-090).
     let (reset_sense, button1) = match bcf::board().reset_sensing(HW) {
@@ -392,10 +375,6 @@ async fn startup() -> &'static mut Running {
     if !wireless && let Some(parts) = radio.as_mut() {
         led::attach_gpio(parts.cs.reborrow());
     }
-    #[cfg(feature = "rp2040")]
-    if let Some((work, list)) = scan_mem {
-        wifi::boot_scan::prepare(&mut common, radio.take().unwrap(), work, list);
-    }
 
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
@@ -418,10 +397,27 @@ async fn startup() -> &'static mut Running {
     ))
     .await;
     // The RAM region goes to the use decided above (BCF-48, WEB-25).
+    // With the USB network link, core 1's stack is its end (WEB-26), and on
+    // a W module the WiFi scan takes the part after the first eighth while
+    // it runs, its list the last bytes of that (WEB-155a).
     #[cfg(feature = "rp2040")]
     let _spare = match _spare {
         Some(buffer) if holder == region::Use::Usb => {
-            web::net::prepare(buffer);
+            let (head, net_stack) = buffer.split_at_mut(RAMDISK_BYTES - usb::NET_STACK_BYTES);
+            if let Some(parts) = usb_parts.take() {
+                usb::start(parts, _serial.clone(), holder, Some(net_stack));
+            }
+            let head = if wireless {
+                let (head, rest) = head.split_at_mut(boot::PROBE_BYTES);
+                let (work, list) = rest.split_at_mut(rest.len() - wifi::boot_scan::LIST_BYTES);
+                if let Some(parts) = radio.take() {
+                    wifi::boot_scan::prepare(&mut common, parts, work, list);
+                }
+                head
+            } else {
+                head
+            };
+            web::net::prepare(head);
             None
         }
         s => s,
@@ -577,14 +573,14 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                     },
                     t,
                 );
+                // PLT-057b: a changed configuration loads in the start-up.
                 if reload {
-                    let t = Instant::now();
-                    OutOfLine::new(card.reload(targets)).await;
-                    away.done(Step::Reload, t);
+                    if _web_job {
+                        web::service::restarting(targets);
+                    }
+                    boot::restart_to_load("the changed configuration");
                 }
-                if reload && _web_job {
-                    web::reloaded(card, targets);
-                } else if !_web_job {
+                if !_web_job {
                     web::publish(card, targets);
                 }
                 break 'work true;
@@ -627,7 +623,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 let t = Instant::now();
                 if let Some(apply) = convert::step(card.shared()) {
                     if apply {
-                        OutOfLine::new(card.reload(targets)).await;
+                        boot::restart_to_load("the converted card");
                     }
                     web::service::card_part_changed();
                     web::publish(card, targets);
@@ -645,8 +641,8 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 }
                 if let Some(s) = OutOfLine::new(romdrive::step(card.shared())).await {
                     if s.reload {
-                        OutOfLine::new(card.reload(targets)).await;
                         bcf::cmd::rom_ended();
+                        boot::restart_to_load("the programmed ROM drive");
                     }
                     if s.publish {
                         web::publish(card, targets);

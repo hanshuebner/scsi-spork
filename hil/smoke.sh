@@ -315,10 +315,10 @@ selection_gap() {
     [ -n "$gap" ] && [ -n "$steps" ] || { echo "no SPORK_SELECTION_GAP in the firmware"; return 1; }
     read -r -a g <<< "$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$gap" 3 2>/dev/null | cut -d: -f2)"
     local w line=""
-    for w in $("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$steps" 11 2>/dev/null | cut -d: -f2); do
+    for w in $("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$steps" 10 2>/dev/null | cut -d: -f2); do
         line="$line $((16#$w))"
     done
-    echo "longest run of each step in us (latency.rs Step 0 to 10):$line"
+    echo "longest run of each step in us (latency.rs Step 0 to 9):$line"
     local us=$((16#${g[0]:-ffffffff})) step=$((16#${g[1]:-0})) long=$((16#${g[2]:-0}))
     local early
     early=$(nm "$elf" | awk '/ SPORK_EARLY_ANSWERS$/ {print $1}')

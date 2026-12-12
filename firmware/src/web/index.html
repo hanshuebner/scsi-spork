@@ -1680,6 +1680,9 @@ async function api(path, opts, ms, ctl) {
     const r = await fetch(base + p, Object.assign({cache: "no-store", signal: ctl.signal}, opts))
       .finally(() => { clearTimeout(t); if (own) { sent.delete(mark); turnDone(); } });
     lastAnswer = Date.now();
+    // WEB-132, PLT-057b: the board restarts after this answer to load the
+    // changed configuration; the page waits for it as after WEB-134.
+    if (r.headers.get("X-Spork-Restarting") === "1") { restarting = true; showConn(); }
     const j = await r.json().catch(() => ({error: "HTTP " + r.status}));
     if (!r.ok && !j.error) j.error = "HTTP " + r.status;
     return j;

@@ -6,6 +6,7 @@ use spork_disk::ImageStore as _;
 use spork_fs::{TapeFileStore, Volume};
 use spork_printer::{Events, Spool, SpoolError};
 
+use crate::cell::Core0Cell;
 use crate::storage::{SdHandle, SharedCard};
 use crate::textlog::{log_info, log_warn};
 
@@ -14,8 +15,8 @@ use crate::textlog::{log_info, log_warn};
 /// the code of 8-extent files exists already.
 const EXTENTS: usize = 8;
 
-/// The open spool file and its printer (PRN-12). Only the bus loop on
-/// core 0 uses it, one command at a time.
+/// The open spool file and its printer (PRN-12), shared by every printer
+/// target; only core 0's bus loop uses it.
 struct Slot {
     card: Option<&'static SharedCard>,
     file: Option<TapeFileStore<SdHandle, EXTENTS>>,
@@ -25,20 +26,13 @@ struct Slot {
     owner: Option<u8>,
 }
 
-static mut SLOT: Slot = Slot {
+static SLOT: Core0Cell<Slot> = Core0Cell::new(Slot {
     card: None,
     file: None,
     path: heapless::Vec::new(),
     len: 0,
     owner: None,
-};
-
-fn slot() -> &'static mut Slot {
-    // SAFETY: the bus loop is the only user, and a command's calls do not
-    // overlap (see `Slot`).
-    let p = &raw mut SLOT;
-    unsafe { &mut *p }
-}
+});
 
 /// The spool of a printer target.
 pub struct CardSpool;
@@ -55,8 +49,8 @@ fn dir_path(dir: u8) -> [u8; 4] {
     [b'/', b'P', b'R', dir]
 }
 
-async fn volume() -> Result<(Volume, SdHandle), SpoolError> {
-    let card = slot().card.ok_or(SpoolError)?;
+async fn volume(s: &Slot) -> Result<(Volume, SdHandle), SpoolError> {
+    let card = s.card.ok_or(SpoolError)?;
     let mut h = SdHandle(card);
     let vol = Volume::mount(&mut h).await.map_err(|_| SpoolError)?;
     Ok((vol, h))
@@ -65,7 +59,7 @@ async fn volume() -> Result<(Volume, SdHandle), SpoolError> {
 /// The spool directory `/PR<dir>`, made when missing (PRN-1).
 #[inline(never)]
 pub fn prepare(card: &'static SharedCard, vol: &Volume, dir: u8) {
-    slot().card = Some(card);
+    SLOT.with(|s| s.card = Some(card));
     let mut h = SdHandle(card);
     let path = dir_path(dir);
     // Runs to its end here, so its state is not part of the card load's
@@ -107,11 +101,11 @@ impl Spool for CardSpool {
     }
 
     fn owner(&self) -> Option<u8> {
-        slot().owner
+        SLOT.with(|s| s.owner)
     }
 
     fn set_owner(&mut self, id: Option<u8>) {
-        slot().owner = id;
+        SLOT.with(|s| s.owner = id);
     }
 
     fn now_ms(&self) -> u64 {
@@ -122,8 +116,12 @@ impl Spool for CardSpool {
 /// The first free number of `/PR<dir>` (PRN-4).
 #[inline(never)]
 fn next_number(dir: u8) -> Result<u32, SpoolError> {
-    embassy_futures::block_on(async {
-        let (vol, mut h) = volume().await?;
+    SLOT.with(|s| embassy_futures::block_on(next_number_in(s, dir)))
+}
+
+async fn next_number_in(s: &Slot, dir: u8) -> Result<u32, SpoolError> {
+    {
+        let (vol, mut h) = volume(s).await?;
         let path = dir_path(dir);
         let d = match vol.open_dir(&mut h, &path).await {
             Ok(d) => d,
@@ -156,14 +154,18 @@ fn next_number(dir: u8) -> Result<u32, SpoolError> {
             }
         }
         Ok(next)
-    })
+    }
 }
 
 /// Creates `/PR<dir>/print_<number>.bin` as the open file.
 #[inline(never)]
 fn create(dir: u8, number: u32) -> Result<(), SpoolError> {
-    embassy_futures::block_on(async {
-        let (vol, mut h) = volume().await?;
+    SLOT.with(|s| embassy_futures::block_on(create_in(s, dir, number)))
+}
+
+async fn create_in(s: &mut Slot, dir: u8, number: u32) -> Result<(), SpoolError> {
+    {
+        let (vol, mut h) = volume(s).await?;
         let mut name: heapless::Vec<u8, 16> = heapless::Vec::new();
         let _ = name.extend_from_slice(b"print_");
         for d in [1000, 100, 10, 1] {
@@ -177,7 +179,6 @@ fn create(dir: u8, number: u32) -> Result<(), SpoolError> {
         let file = TapeFileStore::open(&vol, h, created.entry)
             .await
             .map_err(|_| SpoolError)?;
-        let s = slot();
         s.path.clear();
         let _ = s.path.extend_from_slice(&dir_path(dir));
         let _ = s.path.push(b'/');
@@ -185,37 +186,41 @@ fn create(dir: u8, number: u32) -> Result<(), SpoolError> {
         s.file = Some(file);
         s.len = 0;
         Ok(())
-    })
+    }
 }
 
 #[inline(never)]
 fn append(data: &[u8]) -> Result<(), SpoolError> {
-    embassy_futures::block_on(async {
-        let s = slot();
-        let f = s.file.as_mut().ok_or(SpoolError)?;
-        f.write(s.len, data).await.map_err(|_| SpoolError)?;
-        s.len += data.len() as u64;
-        Ok(())
+    SLOT.with(|s| {
+        embassy_futures::block_on(async {
+            let f = s.file.as_mut().ok_or(SpoolError)?;
+            f.write(s.len, data).await.map_err(|_| SpoolError)?;
+            s.len += data.len() as u64;
+            Ok(())
+        })
     })
 }
 
 #[inline(never)]
 fn close() -> Result<(), SpoolError> {
-    embassy_futures::block_on(async {
-        match slot().file.take() {
-            Some(mut f) => f.flush().await.map_err(|_| SpoolError),
-            None => Ok(()),
-        }
+    SLOT.with(|s| {
+        embassy_futures::block_on(async {
+            match s.file.take() {
+                Some(mut f) => f.flush().await.map_err(|_| SpoolError),
+                None => Ok(()),
+            }
+        })
     })
 }
 
 #[inline(never)]
 fn delete() -> Result<(), SpoolError> {
-    embassy_futures::block_on(async {
-        let s = slot();
+    SLOT.with(|s| {
         s.file = None;
-        let (vol, mut h) = volume().await?;
-        vol.remove(&mut h, &s.path).await.map_err(|_| SpoolError)
+        embassy_futures::block_on(async {
+            let (vol, mut h) = volume(s).await?;
+            vol.remove(&mut h, &s.path).await.map_err(|_| SpoolError)
+        })
     })
 }
 

@@ -476,6 +476,21 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   network (WiFi or the USB network link), which comes up on its own while
   the targets are served. It then logs `<n> targets ready at <t> ms`, `t`
   counted from reset.
+- **PLT-057b** Load phase: the firmware reads the card's configuration,
+  runs discovery and opens the images only in its start-up, before it
+  serves the bus. Whatever would load them again while serving restarts
+  the board instead, logging `Restarting to load <what>`: a card
+  inserted (PLT-058), a configuration applied or a board configuration
+  saved or imported with apply (WEB-132, WEB-131), a file operation that
+  changed the configuration's references (WEB-169, WEB-171), the end of
+  a card conversion (SCF-85) and the end of programming the ROM drive
+  (PLT-122). The transfer agreements outlive the restart (TGT-42a); a
+  host sees its targets go away for the restart and come back.
+  - On the RP2040 the load phase runs on the RAM region of BCF-48 as
+    its stack, before the region goes to its use, so the main stack only
+    holds the paths of serving the bus (PLT-154). Rationale: loading takes
+    45 to 48 KiB of stack and serving at most 35 KiB; with the load out
+    of the main stack, about 20 KiB of the RP2040's RAM serve other uses.
 - **PLT-058** Hot-plug:
   - While the bus is free, the firmware shall check card presence every
     second (OQ-WEB-9). On SDIO it reads the card status; a failure must
@@ -485,8 +500,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     with a ROM drive or RAM disk active, it keeps serving them without
     blinking.
   - When the card is back, it logs `SD card reinit succeeded`, prints the
-    card info, and reloads configuration and images. It does not reclock
-    again.
+    card info, and restarts to load configuration and images (PLT-057b).
   - In MSC initiator mode, hot-plug handling is off.
 - **PLT-059** SD read/write errors shall be logged with the sector, the
   sector count and an error code. Error handling toward the SCSI host is
@@ -1271,7 +1285,8 @@ absent is left out of the snapshot.
     progress every 64 KiB, and the outcome; a read, erase or verify
     failure ends the programming with a log line and an empty ROM
     drive.
-  - Afterwards the targets are set up again (CFG-060), which activates
+  - Afterwards the board restarts to set the targets up (CFG-060,
+    PLT-057b), which activates
     the ROM drive (DSK-45).
   - Card file operations of the web interface (WEB-167) wait while it
     runs.

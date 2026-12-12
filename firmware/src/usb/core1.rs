@@ -37,9 +37,12 @@ bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
 });
 
-const CORE1_STACK_BYTES: usize = 12 * 1024;
+/// The scratch banks' 12 KiB less the cell's taken flag, padded to the
+/// stack's 8-byte alignment.
+const CORE1_STACK_BYTES: usize = 12 * 1024 - 32;
 #[unsafe(link_section = ".core1_stack")]
-static mut CORE1_STACK: CoreStack<CORE1_STACK_BYTES> = CoreStack::new();
+static CORE1_STACK: static_cell::ConstStaticCell<CoreStack<CORE1_STACK_BYTES>> =
+    static_cell::ConstStaticCell::new(CoreStack::new());
 const FILL: u8 = 0xA5;
 
 /// Bytes at the end of the region that core 1's stack takes while the USB
@@ -110,11 +113,7 @@ pub fn start(p: Usb, serial: String<16>, region: Use, net_stack: Option<&'static
             let stack = unsafe { &mut *mem.as_mut_ptr().add(at).cast::<NetStack>() };
             launch(p, stack, serial, region);
         }
-        None => {
-            let stack = &raw mut CORE1_STACK;
-            // SAFETY: core 1 is not running yet; this is the one reference.
-            launch(p, unsafe { &mut *stack }, serial, region);
-        }
+        None => launch(p, CORE1_STACK.take(), serial, region),
     }
 }
 

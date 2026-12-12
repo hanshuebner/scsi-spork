@@ -54,9 +54,8 @@ configuration (`board-configuration.md`).
   validator of `spork-config` running in the firmware (WEB-101), so the
   editor and the firmware accept the same files. The card-reader fallback
   (WEB-51) validates as OQ-WEB-11 decides.
-- WEB-14: A saved card configuration takes effect the same way as a change
-  made over USB mass storage (CFG- reload rules), limited to the targets it
-  changes (WEB-132); a saved board configuration takes effect by the class
+- WEB-14: A saved card configuration takes effect through a restart that
+  loads it (WEB-132, PLT-057b); a saved board configuration takes effect by the class
   of each changed key (WEB-131); the application states which changes need a
   renegotiation or a restart and offers the restart (WEB-131, WEB-134).
 - WEB-15: The application works in current Firefox, Chrome, Edge and
@@ -1005,13 +1004,13 @@ Hence:
   needed" with a Restart button. Until the device restarts, the tab's
   save status keeps "Restart to apply" with the Restart button for the
   saved changes that need one.
-- WEB-132: Apply runs while the bus is free and reloads only targets whose
-  effective settings or image changed; the other targets keep their open
-  image, sense data and transfer agreements. A target whose identity,
-  type or capacity changed comes back with a power-on unit attention; a
-  removable device whose image changed reports a medium change. A changed
-  `[system]` or `[defaults]` key reloads every target it affects. Targets
-  are added and removed to match.
+- WEB-132: Apply runs while the bus is free: the board answers the
+  request, then restarts to load the configuration (PLT-057b); the answer
+  carries the header `X-Spork-Restarting: 1`, and the page shows
+  `restarting…` and reconnects by itself, as after WEB-134. Every target
+  comes back as after a power-on, with the transfer agreements kept
+  (TGT-42a). The same holds for every other request that changes what
+  the board loads from the card (PLT-057b).
 - WEB-133: For changes to device type, identity, capacity or block size the
   page notes: "The host reads this at start-up; it may need a rescan or a
   reboot to see the change."
@@ -1409,8 +1408,8 @@ Hence:
     with one rename (SCF-85 to SCF-87); the SD card tab must have no
     unsaved changes. A target with the file open keeps it (SCF-85). In
     compatible mode the dialog shows what the new name implies
-    (WEB-162), and the targets whose assignment changes are reloaded
-    (WEB-132).
+    (WEB-162), and when an assignment changes the board restarts to load
+    the configuration (WEB-132, PLT-057b).
   - Delete asks first, naming the file, its uses and, for a folder, the
     count and size of the files in it, and runs in steps. A folder goes
     with everything in it, its folders at any depth: the firmware removes
@@ -1427,8 +1426,8 @@ Hence:
     configuration is installed through a journal of no renames (SCF-85
     steps 1, 2, 4 and 5) before the first entry is removed, so a power
     loss in between leaves the files on the card and a configuration that
-    no longer names them. The targets whose configuration changes are
-    reloaded (WEB-132).
+    no longer names them. When the configuration changes, the board
+    restarts to load it (WEB-132, PLT-057b).
   - "New folder" makes a folder in the folder shown, its name checked as
     an upload's name.
   - Rename and delete of an image take its overlay (DSK-101) along;
