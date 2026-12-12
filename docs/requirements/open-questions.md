@@ -799,6 +799,19 @@ Questions raised while implementing, with the source that resolved them.
   the halt left the flash chip in a state (deep power-down, continuous
   read mode) that the rescue reset does not clear; it matters only for
   debugging the installer.
+- OQ-PLT-25 (PLT-054): the SD clock above 25 MHz in High Speed on v2.
+  Measured on 2026-12-12 on the RP2040 board (200 MHz, CLK 6 cycles,
+  33.3 MHz): a SanDisk SL08G and a 32 GB "NCard" (manufacturer 0x83)
+  timed out on CMD18 and CMD12 in multi-block reads, and a SanDisk SS04G
+  refused written blocks now and then (CRC status token 101); single
+  4 KiB reads worked. The same cards read and write without errors at
+  25 MHz (CLK 8 cycles), with the receive loops sampling at the same
+  4 cycles after the rising edge, so the sampling point alone does not
+  explain it; candidates are the 2-cycle CLK high time (10 ns) and the
+  card's output hold before the next edge. Open: which of them limits,
+  and which waveform runs above 25 MHz on every card; until then the
+  firmware stays at 25 MHz (about 15 % less throughput on large reads
+  on the RP2040).
 - OQ-PLT-24 (PLT-197, WEB-158a, BCF-55 `[time] timezone`): IANA zone
   names or POSIX TZ strings. An IANA name (`Europe/Berlin`) follows
   rule changes and is what users know, but the board would need the

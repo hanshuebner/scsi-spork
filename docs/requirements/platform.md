@@ -415,6 +415,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
     the firmware shall switch a card that supports High Speed to it before
     raising the clock above 25 MHz, and otherwise keep the clock at or
     below 25 MHz.
+  - On v2 boards the firmware shall run the SD clock at no more than
+    25 MHz in High Speed as well (OQ-PLT-25): at 33.3 MHz (200 MHz / 6)
+    on the RP2040, some cards stopped answering CMD18 and CMD12 in
+    multi-block reads and refused written blocks; at 25 MHz they read
+    and write without errors.
   - Informative: on v2 a data clock of the system clock divided by 5 gives
     40.6 MHz at 203.2 MHz (about 20 MB/s) and 31 MHz at 155.25 MHz. On
     Ultra the default and high-speed waveforms divide by 5 and the UHS

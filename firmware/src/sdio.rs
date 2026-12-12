@@ -789,9 +789,17 @@ impl<'d> Sdio<'d> {
     }
 }
 
+/// The highest SD clock in High Speed (PLT-054, OQ-PLT-25): at 33.3 MHz
+/// some cards fail multi-block reads and writes on the v2 board.
+const HIGH_SPEED_MAX_HZ: u32 = 25_000_000;
+
 impl SdBus for Sdio<'_> {
     fn set_clock(&mut self, hz: u32, high_speed: bool) -> u32 {
-        let hz = hz.max(1);
+        let hz = if high_speed {
+            hz.clamp(1, HIGH_SPEED_MAX_HZ)
+        } else {
+            hz.max(1)
+        };
         // The timing of both modes is described in `spork_pio::sd`.
         let period = self.sys_hz.div_ceil(hz);
         let (d, cycles) = if high_speed && period <= 12 {

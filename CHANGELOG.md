@@ -7,6 +7,10 @@ a section for its version. Notes are plain text, without Markdown. The
 section `Unreleased` collects changes until the release renames it to
 `<version> (<date>)`.
 
+## Unreleased
+
+- Boards with an RP2040 (Pico, Pico W) run the SD card at 25 MHz instead of 33 MHz, so cards that failed reads and writes at the higher clock work; large reads from the card are about 15 % slower.
+
 ## 0.1.5 (2026-12-11)
 
 - The web interface lists new firmware versions with their changes and installs one after a confirmation, over USB or WiFi.

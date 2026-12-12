@@ -1,5 +1,5 @@
 {
-  "_comment": "Floors of the performance gate (TST-14), MB/s, per board: 8 % below the slowest of the runs measured on the rig on 2026-12-10 (docs/testing/hil-runner.md, Performance).",
+  "_comment": "Floors of the performance gate (TST-14), MB/s, per board: 8 % below the slowest of the runs measured on the rig on 2026-12-10 (docs/testing/hil-runner.md, Performance); the RP2040's sd-read-262144 from three runs on 2026-12-12 with the SD clock at 25 MHz (PLT-054, OQ-PLT-25).",
   "rp2040": {
     "runs": 3,
     "floors": {
@@ -9,7 +9,7 @@
       "ramdisk-write-32768": 3.51,
       "ramdisk-write-4096": 1.8,
       "ramdisk-write-512": 0.33,
-      "sd-read-262144": 4.57,
+      "sd-read-262144": 3.87,
       "sd-write-262144": 2.66
     }
   },
