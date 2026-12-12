@@ -39,14 +39,11 @@ pub struct Buffers {
     pub(crate) send: VecBufAccess<NoopRawMutex, MESSAGE>,
 }
 
-/// The largest mDNS packet handled. On the RP2040 the WiFi region is
-/// full, and the NTP client (PLT-192) takes what the smaller buffers
-/// leave: our answers are a few hundred bytes; a query longer than this
-/// (a long known-answer list) goes unanswered.
-#[cfg(feature = "rp2040")]
+/// The largest mDNS packet handled. Our answers are a few hundred bytes;
+/// a query longer than this (a long known-answer list) goes unanswered.
+/// The RAM it saves goes to the NTP client in the RP2040's full WiFi
+/// region (PLT-192) and to the RP2350's main stack (PLT-154).
 const PACKET: usize = 1100;
-#[cfg(not(feature = "rp2040"))]
-const PACKET: usize = 1472;
 const MESSAGE: usize = PACKET + 28;
 
 impl Buffers {

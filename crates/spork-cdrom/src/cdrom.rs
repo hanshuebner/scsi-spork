@@ -1749,6 +1749,7 @@ impl<F: CdFiles, T: Delay, B: Buffer> LogicalUnit for CdRom<F, T, B> {
             product: &id.product,
             revision: &id.version,
             vendor_specific: &self.firmware_tail[..self.firmware_tail_len],
+            additional_length: None,
         }
     }
 

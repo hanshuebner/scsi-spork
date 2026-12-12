@@ -149,7 +149,8 @@ pub fn type_name(t: u8) -> &'static str {
 pub struct Options {
     /// `InitiatorUseRead10`: `None` tests READ(10) (INI-037).
     pub use_read10: Option<bool>,
-    /// Bytes of the imaging buffer, which caps a READ (INI-037: 64 KiB).
+    /// Bytes per READ at most (INI-037: 64 KiB; the imaging buffer's
+    /// half).
     pub buffer: usize,
 }
 
@@ -161,15 +162,19 @@ fn text(b: &[u8]) -> &str {
 /// Probes `id` (INI-031): INQUIRY, TEST UNIT READY, START STOP UNIT
 /// when needed, READ CAPACITY or READ BLOCK LIMITS, and the READ
 /// command test.
+///
+/// `buf` takes the test read; it holds a sector of any size the probe
+/// accepts (the imaging buffer).
 pub async fn probe<B: InitiatorBus, L: Log>(
     bus: &mut B,
     log: &mut L,
     cfg: &Config,
     opts: &Options,
     id: u8,
+    buf: &mut [u8],
 ) -> Probe {
     log.probing(true);
-    let p = probe_inner(bus, log, cfg, opts, id).await;
+    let p = probe_inner(bus, log, cfg, opts, id, buf).await;
     log.probing(false);
     p
 }
@@ -180,6 +185,7 @@ async fn probe_inner<B: InitiatorBus, L: Log>(
     cfg: &Config,
     opts: &Options,
     id: u8,
+    buf: &mut [u8],
 ) -> Probe {
     // 1. INQUIRY, which a target answers even with a unit attention.
     let mut inq = [0u8; 36];
@@ -300,15 +306,25 @@ async fn probe_inner<B: InitiatorBus, L: Log>(
         Some(true) => Read::Read10,
         Some(false) => Read::Read6,
         None => {
-            let mut one = [0u8; 4096];
-            let n = (target.sector_size as usize).min(one.len());
+            let n = target.sector_size as usize;
             let cdb = read_cdb(Read::Read10, 0, 1);
-            match command::run_exact(bus, log, cfg, id, &cdb[..10], Data::In(&mut one[..n]), true)
+            if n > buf.len() {
+                Read::Read10
+            } else {
+                match command::run_exact(
+                    bus,
+                    log,
+                    cfg,
+                    id,
+                    &cdb[..10],
+                    Data::In(&mut buf[..n]),
+                    true,
+                )
                 .await
-            {
-                Ok(_) => Read::Read10,
-                Err(_) if target.sector_size as usize > one.len() => Read::Read10,
-                Err(_) => Read::Read6,
+                {
+                    Ok(_) => Read::Read10,
+                    Err(_) => Read::Read6,
+                }
             }
         }
     };

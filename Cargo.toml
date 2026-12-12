@@ -14,6 +14,7 @@ members = [
     "crates/spork-led",
     "crates/spork-log",
     "crates/spork-pio",
+    "crates/spork-printer",
     "crates/spork-sd",
     "crates/spork-tape",
     "crates/spork-time",
@@ -38,6 +39,7 @@ default-members = [
     "crates/spork-led",
     "crates/spork-log",
     "crates/spork-pio",
+    "crates/spork-printer",
     "crates/spork-sd",
     "crates/spork-tape",
     "crates/spork-time",
@@ -66,6 +68,7 @@ spork-initiator = { path = "crates/spork-initiator" }
 spork-led = { path = "crates/spork-led" }
 spork-log = { path = "crates/spork-log" }
 spork-pio = { path = "crates/spork-pio" }
+spork-printer = { path = "crates/spork-printer" }
 spork-sd = { path = "crates/spork-sd" }
 spork-tape = { path = "crates/spork-tape" }
 spork-time = { path = "crates/spork-time" }

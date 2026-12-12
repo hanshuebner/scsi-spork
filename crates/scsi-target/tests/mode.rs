@@ -38,6 +38,7 @@ impl LogicalUnit for Unit {
             product: b"MODE",
             revision: b"0.1",
             vendor_specific: &[],
+            additional_length: None,
         }
     }
 

@@ -243,6 +243,21 @@ SECTIONS {
         *(.text._R*5cyw43*)
         *(.rodata._R*5cyw43*)
         *(.text._R*9cyw43_pio*)
+        /* Initiator mode (module `initiator`, crate `spork_initiator`):
+         * the CPU drives the handshakes a byte at a time, as fast from
+         * the XIP cache; the SRAM stays with the target path. */
+        *(.text._R*5spork9initiator*)
+        *(.text._R*_9initiator*)
+        *(.text._R*15spork_initiator*)
+        *(.rodata._R*15spork_initiator*)
+        /* The clock's arithmetic and the NTP client's packets (crate
+         * `spork_time`), and kiosk restore once at start-up (CFG-105). */
+        *(.text._R*10spork_time*)
+        *(.text._R*8spork_fs5kiosk*)
+        /* Their file maps of 16 extents and the free space count of the
+         * initiator's output. */
+        *(.text._R*8spork_fs4file*Kj10_E*)
+        *(.text._R*8spork_fs4free*)
         /* The firmware update (module `update`, crate `spork_update`):
          * the image check and its signature, a step at a time between
          * commands. */

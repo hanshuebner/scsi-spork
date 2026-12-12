@@ -1802,6 +1802,7 @@ dependencies = [
  "spork-disk",
  "spork-fs",
  "spork-inflate",
+ "spork-initiator",
  "spork-led",
  "spork-log",
  "spork-pio",
@@ -1872,6 +1873,17 @@ dependencies = [
  "pio",
  "pio-sim",
  "scsi-core",
+]
+
+[[package]]
+name = "spork-printer"
+version = "0.1.5"
+dependencies = [
+ "defmt 1.2.0",
+ "embassy-futures",
+ "scsi-core",
+ "scsi-target",
+ "spork-disk",
 ]
 
 [[package]]

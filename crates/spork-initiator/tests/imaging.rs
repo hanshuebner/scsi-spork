@@ -191,8 +191,9 @@ fn ini_031_ini_033_ini_037_probe_of_a_disk() {
         use_read10: None,
         buffer: 32 * 1024,
     };
+    let mut buf = vec![0u8; 4096];
     let p = run(t, async {
-        probe::probe(&mut bus, &mut log, &CFG, &opts, 1).await
+        probe::probe(&mut bus, &mut log, &CFG, &opts, 1, &mut buf).await
     });
     let Probe::Ready(target) = p else {
         panic!("{p:?}")

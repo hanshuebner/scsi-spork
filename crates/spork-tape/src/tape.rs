@@ -1554,6 +1554,7 @@ impl<F: TapeFolder, P: CopyPeers, T: Delay, B: Buffer> LogicalUnit for Tape<F, P
             } else {
                 &self.firmware_tail[..self.firmware_tail_len]
             },
+            additional_length: None,
         }
     }
 

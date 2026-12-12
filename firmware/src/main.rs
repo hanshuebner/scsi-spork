@@ -15,6 +15,7 @@ mod convert;
 #[allow(dead_code, reason = "pin table used as drivers land")]
 #[cfg(feature = "diag-bootsel")]
 mod diag;
+mod initiator;
 mod latency;
 mod led;
 mod media;
@@ -214,6 +215,12 @@ async fn main(_spawner: Spawner) {
     fast_ram_init();
     stack::guard();
     let running = OutOfLine::new(startup()).await;
+    // INI-002: initiator mode images the bus instead of serving targets.
+    if let Some((s, parity)) = initiator::requested() {
+        // SAFETY: no target runs and the PHY is stopped from here on.
+        let buf = unsafe { storage::SharedBuffer::scratch() };
+        OutOfLine::new(initiator::run(s, parity, running.card.shared(), buf)).await
+    }
     OutOfLine::new(serve_bus(running)).await
 }
 

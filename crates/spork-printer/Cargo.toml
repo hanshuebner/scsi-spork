@@ -1,0 +1,21 @@
+[package]
+name = "spork-printer"
+description = "Printer personality: the Apple Personal LaserWriter SC protocol spooled into files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scsi-core.workspace = true
+scsi-target.workspace = true
+spork-disk.workspace = true
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+embassy-futures.workspace = true
+scsi-target = { workspace = true, features = ["mock"] }
+
+[features]
+defmt = ["dep:defmt", "scsi-core/defmt", "scsi-target/defmt", "spork-disk/defmt"]

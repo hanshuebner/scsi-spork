@@ -27,6 +27,7 @@ impl LogicalUnit for Unit {
             product: b"GENERIC",
             revision: b"0.1",
             vendor_specific: &[],
+            additional_length: None,
         }
     }
 

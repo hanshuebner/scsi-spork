@@ -812,10 +812,13 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
     if let Some(vol) = vol.filter(|_| !KIOSK_DONE.swap(true, portable_atomic::Ordering::Relaxed)) {
         // SAFETY: no disk runs a command while the card is loaded.
         let buf = unsafe { SharedBuffer::transfer_scratch() };
-        let mut fs = CardFs::new(handle, vol)
-            .with_fill_buffer(buf)
-            .with_hooks(KioskLog::default());
-        fs.kiosk_restore().await;
+        // On the idle stack, so its frame is not part of the main task's.
+        on_idle_stack(Some("Kiosk restore"), || {
+            let mut fs = CardFs::new(handle, vol)
+                .with_fill_buffer(buf)
+                .with_hooks(KioskLog::default());
+            embassy_futures::block_on(fs.kiosk_restore())
+        });
     }
     // The transfer buffer is idle until a command runs: the configuration
     // text goes into its start, `bluescsi.ini` after it. Settings and
@@ -1189,7 +1192,10 @@ fn plan(
     }
     let passthrough = board.passthrough(crate::HW);
     let ram_id = plan.ram.as_ref().map(|r| r.0.id);
-    match vol {
+    // INI-001, INI-002: initiator mode configures no targets and no RAW
+    // fallback; the imaging loop takes the bus instead of the targets.
+    let initiator = system.initiator.mode && crate::initiator::request(settings);
+    match vol.filter(|_| !initiator) {
         Some(vol) => {
             let opts = discovery::Options {
                 initiator: false,
@@ -1203,7 +1209,7 @@ fn plan(
         }
         // A card without a usable file system is presented whole with
         // passthrough on (BCF-47, PLT-055).
-        None if card_ready => {
+        None if card_ready && !initiator => {
             if !passthrough.enabled {
                 log_info!(
                     "SD card without filesystem, SD card passthrough is off (board configuration: passthrough.enabled)"

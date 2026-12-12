@@ -1321,6 +1321,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> LogicalUnit for Disk<S, T, B> {
             } else {
                 &self.firmware_tail[..self.firmware_tail_len]
             },
+            additional_length: None,
         }
     }
 

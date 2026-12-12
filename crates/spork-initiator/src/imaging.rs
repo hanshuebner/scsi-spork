@@ -76,7 +76,7 @@ pub async fn pass<B: InitiatorBus, F: Files, L: Log>(
             use_read10: s.use_read10,
             buffer: buf.len() / 2,
         };
-        match probe::probe(bus, log, &s.cmd, &opts, id).await {
+        match probe::probe(bus, log, &s.cmd, &opts, id, buf).await {
             Probe::NoResponse | Probe::NotReady | Probe::Failed(_) => {}
             Probe::NoDevice => state.mark(id),
             Probe::Unsupported(t) => {

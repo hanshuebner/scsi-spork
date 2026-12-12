@@ -107,6 +107,7 @@ impl LogicalUnit for Disk {
             } else {
                 &[]
             },
+            additional_length: None,
         }
     }
 

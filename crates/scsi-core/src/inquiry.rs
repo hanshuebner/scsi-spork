@@ -63,6 +63,9 @@ pub struct StandardInquiry<'a> {
     pub revision: &'a [u8],
     /// Vendor-specific bytes from offset 36 on.
     pub vendor_specific: &'a [u8],
+    /// Byte 4 as the device reports it, when it differs from the length
+    /// sent (the Apple printer of PRN-2 says 1Fh and sends 44 bytes).
+    pub additional_length: Option<u8>,
 }
 
 impl StandardInquiry<'_> {
@@ -84,7 +87,9 @@ impl StandardInquiry<'_> {
         b[1] = (self.removable as u8) << 7 | (self.device_type_modifier & 0x7F);
         b[2] = self.version;
         b[3] = self.response_format & 0x0F;
-        b[4] = (self.len() - 5).min(255) as u8;
+        b[4] = self
+            .additional_length
+            .unwrap_or((self.len() - 5).min(255) as u8);
         b[7] = self.capabilities.byte();
         text(&mut b[8..16], self.vendor);
         text(&mut b[16..32], self.product);
@@ -141,6 +146,7 @@ mod tests {
             product: b"DISK",
             revision: b"1.0",
             vendor_specific: &[],
+            additional_length: None,
         }
     }
 
