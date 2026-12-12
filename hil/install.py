@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import check, download, web  # noqa: E402
-from wifi import RigFailure, board_set, console, restart  # noqa: E402
+from wifi import RigFailure, answer, board_set, console, restart  # noqa: E402
 
 # The page's first piece (WEB-56) and later requests (WEB-170).
 FIRST = {'rp2040': 3584, 'rp2350': 7680}
@@ -68,7 +68,7 @@ def main():
     board_set(('web.password', cdrom.PASSWORD))
     # A bool goes unquoted; board_set quotes its values as strings.
     out = console(3, ':set web.allow-unsigned-firmware true\r')
-    if re.search(r'not a value|unknown|expected', out):
+    if re.search(r'not a value|unknown|expected', answer(out, ':set web.allow-unsigned-firmware true')):
         raise RigFailure('the console did not take web.allow-unsigned-firmware')
     restart()
     cdrom.wait_web()

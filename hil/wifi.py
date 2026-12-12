@@ -50,6 +50,18 @@ class RigFailure(Exception):
     pass
 
 
+def answer(out, line):
+    """What the console printed after the last echo of `line`: the answer
+    to that line command alone. The console replays the boot log on
+    connect, whose lines (an unknown card manufacturer, say) must not
+    count as the command's error."""
+    # The echo starts a line; the log's "Console: :set …" lines do not.
+    m = None
+    for m in re.finditer(r'(?m)^' + re.escape(line), out):
+        pass
+    return out[m.end():] if m else ''
+
+
 def console(secs, *keys, tty=None):
     """The board's USB console: sends keys (\\r ends a line) with a pause
     and returns what the board printed within secs, quoted values masked."""

@@ -26,7 +26,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
-from wifi import RigFailure, console, priv  # noqa: E402
+from wifi import RigFailure, answer, console, priv  # noqa: E402
 
 BLOCKS = 2048
 START = time.time()
@@ -76,7 +76,7 @@ def log_lines():
 
 def main():
     out = console(3, ':set system.debug true\r')
-    if not re.search(r'system\.debug', out) or re.search(r'not a value|unknown|expected', out):
+    if not re.search(r'system\.debug', out) or re.search(r'not a value|unknown|expected', answer(out, ':set system.debug true')):
         raise RigFailure('the console did not take system.debug')
     cdrom.PREFIX = 'debug: '
     rc = cdrom.main()
