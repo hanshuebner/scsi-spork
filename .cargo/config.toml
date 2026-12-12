@@ -1,5 +1,9 @@
 [alias]
-fw-rp2040 = "build -p spork-firmware --release --target thumbv6m-none-eabi --no-default-features --features rp2040"
+# The RP2040 build is optimized for size (PLT-120): from the flash through
+# the 16 KiB XIP cache the smaller code runs as fast or faster (RAM disk
+# reads 6.40 against 6.23 MB/s, SD writes 3.49 against 2.93, 2026-12-12)
+# and leaves 360 KiB of the main firmware region free instead of none.
+fw-rp2040 = "build -p spork-firmware --release --target thumbv6m-none-eabi --no-default-features --features rp2040 --config profile.release.package.spork-firmware.opt-level='s'"
 fw-rp2350 = "build -p spork-firmware --release --target thumbv8m.main-none-eabihf --no-default-features --features rp2350"
 
 [target.thumbv6m-none-eabi]
