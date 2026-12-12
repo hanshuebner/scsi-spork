@@ -13,6 +13,59 @@ lands.
 - Hardware-in-the-loop smoke suite on the lab PC on every push to `main`
   (`docs/testing/hil-runner.md`).
 
+## Gaps and the memory budget (2026-12-12)
+
+What the requirements specify and the firmware does not do yet, checked
+against the code, with whether it fits the Pico boards.
+
+The budget on the RP2040 (builds of 0.1.5 plus the 25 MHz change):
+
+- RAM, 252 KiB below the persistent records: 193 KiB are static (the
+  64 KiB region of BCF-48, which WiFi fills to 65,404 bytes; the 40 KiB
+  transfer buffer; the 16 KiB log ring; 15.5 KiB of targets; two media
+  slots of 6.5 KiB); the main stack gets the remaining 64 KiB, of which
+  about 20 KiB stay unused at its deepest and 16 KiB are the 25 % reserve
+  of PLT-154. About 4 KiB are free for new static data.
+- Flash: about 47 KiB free in the 1,664 KiB firmware region (the
+  CYW43439 firmware and the web page take 227 KiB).
+- The RP2350 has 9.5 KiB of main stack unused and 151 KiB of code in
+  SRAM; its flash has room.
+
+Ways to make room: modes that exclude target mode (initiator, USB card
+reader) borrow the transfer buffer and the targets' RAM; the log ring
+and the second media slot can shrink; the CYW43439 firmware can be
+stored compressed; the firmware region can grow into the ROM drive's
+area. Moving the SCSI hot path into RAM (WEB-37, OQ-WEB-15) competes for
+the same RAM.
+
+Fits on the Pico boards, in this order:
+
+1. Initiator mode and imaging (INI-001 to INI-106), an exclusive mode on
+   the target buffers; v2 boards from 2023_09a.
+2. NTP (PLT-191, PLT-192) and kiosk restore (CFG-105).
+3. Printer (PRN-1 to PRN-13), into files over the transfer buffer.
+4. The custom timing file and `SpeedGrade` (CFG-140 to CFG-143), log over
+   UART (PLT-075a), supply voltage monitoring (PLT-077), the console `c`
+   key (SCF-4, PLT-102).
+5. Several LUNs per ID (SAS-4, `MapLunsToIDs`), copy-on-write overlays
+   (DSK-100 to DSK-112), dynamic VHD images (DSK-36b), the SASI geometry
+   file in the firmware (SAS-3a).
+6. USB card-reader mode (PLT-103 to PLT-107), an exclusive mode with a
+   restart.
+
+Needs a measurement first: WiFi access-point mode on the RP2040 (WEB-31,
+OQ-WEB-13); the generated USB drive (USB-1 to USB-51) within the RP2040's
+flash.
+
+RP2350 or new board: DaynaPORT (NET-15 to NET-41; its receive queue does
+not fit beside WiFi in the RP2040's region); the front panel on wireless
+RP2040 builds is excluded (PNL-002); CD audio output (CDR-50, PLT-140 to
+PLT-144: 203.2 MHz and a state machine); bus tracing and diagnostics
+beyond a small SRAM ring (TRC-, DIA-); mixed initiator/target (MIX-),
+native ACSI (ACS-), the exerciser (EXR-), the drive library (DRV-),
+mechanics and sound (MEC-, SND-), and the new board's power, RTC and
+Ethernet features.
+
 ## Milestones
 
 1. **Bus PHY for the BlueSCSI v2 Desktop board, target mode.** PIO programs and DMA
@@ -117,11 +170,11 @@ lands.
      idle bus. Checked on the board: rotation across boots, boot without
      a card, simulated removal and reinsertion; bus throughput unchanged
      with debug off.
-   - Open: high speed above 25 MHz (at 30 MHz the RP2350 still gets
-     corrupted commands with the command words pushed while its state
-     machine is stopped: the setup time after the launch edge is the limit,
-     so the CMD/DAT launch has to move relative to the clock); reads that
-     stay open across pieces (needs the clock stopped between them); blink code 5 without a card; the
+   - Open: high speed above 25 MHz (PLT-054, OQ-PLT-25: both chips stay
+     at 25 MHz since 2026-12-12; at 33.3 MHz the RP2040 lost commands and
+     written blocks on several cards, and at 30 MHz the RP2350 got
+     corrupted commands); reads that
+     stay open across pieces (needs the clock stopped between them); the
      firmware's `CardHooks` for image creation (LED, watchdog, speed log);
      kiosk restore (CFG-105) on top of
      `spork-fs`; the CFG-008 settings log, the custom timing file
@@ -168,10 +221,13 @@ lands.
    - In place (firmware): fixed VHD images are checked from their footer
      and served as their data area, with the footer's geometry and serial
      number (DSK-35 to DSK-39).
-   - Open: the
-     eject blink of the status LED (DSK-80; the firmware has no status
-     LED driver yet); the AS/400 target-core section (TGT-154 to
-     TGT-170); first boot of a real host.
+   - In place: the status LED with the eject blink and the blink codes
+     (DSK-80, PLT-083; `firmware/src/led.rs`, `crates/spork-led`).
+   - Open: the AS/400 target-core section (TGT-154 to TGT-170: custom
+     INQUIRY and VPD data, the START delay, page 3Fh; only tag
+     acceptance, the 29/01 unit attention and the CmdQue rule are in);
+     dynamic VHD images (DSK-36b); copy-on-write overlays (DSK-100 to
+     DSK-112); first boot of a real host.
    - In place (host-tested): the OMTI, Xebec, X68000 and EWSD quirks of
      the target core: the LUN in the status byte, OMTI links, the Xebec
      status byte and selection, TEST UNIT READY 28h/03h, the EWSD status
@@ -230,7 +286,9 @@ lands.
      `TP5.tap`.
    - In place: `IMGn` image lists cycle on unload, the eject buttons
      unload a tape (TAP-9, TAP-11).
-   - Open: more than one tape at a time; the first write to an
+   - In place: two tapes or CD-ROMs at a time on the RP2040, one on the
+     RP2350 (PLT-155, media slots of 6,664 bytes each).
+   - Open: the first write to an
      empty tape image file takes about 3 s on the card; verification with
      TAMOS on the Nixdorf 8870 (OQ-TAP-1, OQ-TAP-3), SunOS and VMS
      (TAP-91, TAP-92, a BACKUP spanning two volumes for OQ-TAP-7); the
@@ -385,10 +443,11 @@ lands.
      shows content and progress in the status; the simulator mirrors it.
    - Open: transfer rates per link for OQ-WEB-21; all of it waits for
      tests on the board.
-   - Next: firmware update from the web interface (WEB-172 to
-     WEB-172h): the page reads the release feed (PLT-119), sends the
-     image to the card and the firmware installs it from RAM (PLT-115);
-     the feed's host is OQ-PLT-19.
+   - Done (0.1.5): firmware update from the web interface on both chips
+     (WEB-172 to WEB-172j): the opt-in version check against the release
+     feed on `updates.netzhansa.com` (PLT-119, OQ-PLT-19), signed images
+     (PLT-114b), the image sent to the card and installed from RAM
+     (PLT-115).
    - Later: trace and initiator job control (WEB-173).
    - WiFi on the RP2040, step 1: the web interface over WiFi on the
      Pico W (WEB-1, WEB-34 to WEB-39), the same page and API as on the
@@ -424,16 +483,13 @@ lands.
      and the WiFi driver holds frames in the chip while its receive queue
      is full (WEB-170); 432 KiB/s measured before the double buffer
      (OQ-WEB-21).
+     Since 2026-12-10 both rig boards carry wireless modules (Pico W on
+     the AHA-2940, Pico 2 W on the AHA-2940UW) and CI runs the WiFi
+     suite on both. The RP2040's WiFi region is full (65,404 of 65,536
+     bytes in use).
      Open: the RP2040 has no generated USB drive yet (USB-1 to USB-51),
      so `OPEN-SPORK.html` and `README.TXT` with the WiFi URL wait for it;
-     the RP2040 throughput comparison (OQ-WEB-15) and its RAM use with the
-     page open (OQ-WEB-13) wait for a Pico and a Pico W; access-point mode
-     (WEB-31) is not built.
-
-     Testing: the owner has a Pico 2 W (same CYW43439) for developing the
-     WiFi path on the RP2350, and no Pico 1 W. A tester (Bernhard) has a
-     Pico 1 W soldered to his board; RP2040 WiFi verification depends on
-     him or on acquiring a Pico 1 W.
+     access-point mode (WEB-31) is not built.
    - Later, on the same base (not yet specified): the network device
      (NET-) on the Pico 1 W, NTP time.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and
