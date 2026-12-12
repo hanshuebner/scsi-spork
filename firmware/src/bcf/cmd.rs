@@ -163,6 +163,15 @@ fn run(line: &[u8]) -> bool {
     if line.trim_ascii().starts_with(b"convert") {
         return convert_line(line);
     }
+    other_command(line)
+}
+
+/// Any command but `:convert`, in a frame of its own: the future of every
+/// console command is several KiB, which would otherwise sit in the frame
+/// of the conversion's path as well (on the RP2040 `on_idle_stack` runs
+/// it on the main stack).
+#[inline(never)]
+fn other_command(line: &[u8]) -> bool {
     on_idle_stack(Some("Console command"), || {
         embassy_futures::block_on(command(line))
     })
@@ -178,9 +187,7 @@ fn convert_line(line: &[u8]) -> bool {
             convert(&mut Reply::new(), target, confirmed);
             false
         }
-        _ => on_idle_stack(Some("Console command"), || {
-            embassy_futures::block_on(command(line))
-        }),
+        _ => other_command(line),
     }
 }
 
