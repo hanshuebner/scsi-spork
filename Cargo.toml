@@ -82,6 +82,7 @@ embassy-futures = "0.1"
 # The CYW43439 driver with the changes listed in vendor/cyw43/PATCHES.md.
 [patch.crates-io]
 cyw43 = { path = "vendor/cyw43" }
+embassy-rp = { path = "vendor/embassy-rp" }
 
 [profile.release]
 codegen-units = 1
