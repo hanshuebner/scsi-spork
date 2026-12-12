@@ -75,7 +75,7 @@ OPEN = [
     r"^spork::stack::on_stack::<\(\), spork::tapes::after_command::\{closure#1\}>::\{closure#0\}$",
     # `:convert` on the console and the card listing of the web page.
     r"^spork::stack::on_stack::<bool, spork::bcf::cmd::convert_line::\{closure#0\}>::\{closure#0\}$",
-    r"^spork::stack::on_stack::<spork::web::Done, spork::web::service::serve::\{closure#5\}>::\{closure#0\}$",
+    r"^spork::stack::on_stack::<spork::web::Done, spork::web::service::serve_job::\{closure#5\}>::\{closure#0\}$",
 ]
 
 

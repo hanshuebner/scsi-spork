@@ -37,10 +37,12 @@ bind_interrupts!(struct Irqs {
     USBCTRL_IRQ => InterruptHandler<USB>;
 });
 
-/// The scratch banks' 12 KiB less the cell's taken flag, padded to the
-/// stack's 8-byte alignment.
-const CORE1_STACK_BYTES: usize = 12 * 1024 - 32;
-#[unsafe(link_section = ".core1_stack")]
+/// Core 1's stack with WiFi: 13,012 bytes measured with web requests and
+/// NTP, plus the 25 % of PLT-154. Its tasks run through `dyn Future` in
+/// the RAM region, which tools/stack-depth.py cannot follow; the debug
+/// log reports the bytes never used. At 12 KiB it ran into PERSIST and
+/// the top of core 0's stack.
+const CORE1_STACK_BYTES: usize = 16 * 1024 + 512;
 static CORE1_STACK: static_cell::ConstStaticCell<CoreStack<CORE1_STACK_BYTES>> =
     static_cell::ConstStaticCell::new(CoreStack::new());
 const FILL: u8 = 0xA5;

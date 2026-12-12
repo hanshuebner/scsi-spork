@@ -258,6 +258,7 @@ impl<F: core::future::Future> core::future::Future for OutOfLine<F> {
 /// holds no copy of it on its way from [`startup`] to [`serve_bus`].
 /// PIO 0's shared part, the radio's parts and the region's spare buffer
 /// stay owned for the firmware's lifetime.
+#[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 static RUNNING: static_cell::StaticCell<Running> = static_cell::StaticCell::new();
 
 struct Running {
@@ -812,7 +813,33 @@ pub unsafe extern "C" fn __wrap___pre_init() {
             dst = dst.add(1);
             src = src.add(1);
         }
+        #[cfg(feature = "rp2040")]
+        scratch_data();
         __real___pre_init();
+    }
+}
+
+/// Copies the load image of .scratch_data (memory/rp2040.x) into the
+/// 12 KiB above PERSIST, as cortex-m-rt does for .data.
+#[cfg(feature = "rp2040")]
+unsafe fn scratch_data() {
+    unsafe extern "C" {
+        static mut __sscratch_data: u32;
+        static __escratch_data: u32;
+        static __siscratch_data: u32;
+    }
+    // SAFETY: the linker script places .scratch_data at these addresses
+    // and its load image at `__siscratch_data`; nothing uses them before
+    // this copy.
+    unsafe {
+        let mut dst = &raw mut __sscratch_data;
+        let end = (&raw const __escratch_data).cast_mut();
+        let mut src = &raw const __siscratch_data;
+        while dst < end {
+            dst.write_volatile(src.read_volatile());
+            dst = dst.add(1);
+            src = src.add(1);
+        }
     }
 }
 

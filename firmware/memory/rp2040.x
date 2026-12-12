@@ -7,11 +7,11 @@ MEMORY {
     FLASH : ORIGIN = 0x10000100, LENGTH = 1664K - 0x100
     RAM   : ORIGIN = 0x20000000, LENGTH = 252K - 512
     PERSIST : ORIGIN = 0x2003EE00, LENGTH = 512
-    /* Core 1's stack: the top 4 KiB of the main RAM and the scratch banks
-     * SCRATCH_A and SCRATCH_B above it, contiguous. Its everyday frames
-     * stay in the scratch banks; starting the WiFi network stack reaches
-     * 7.9 KiB deep (embassy_net::new returns its state by value), and the
-     * USB interrupt executor runs on the same stack. */
+    /* The top 4 KiB of the main RAM and the scratch banks SCRATCH_A and
+     * SCRATCH_B above it, contiguous: statics of .scratch_data. Core 1's
+     * stack needs more than these 12 KiB (13 KiB measured with WiFi and
+     * NTP), and PERSIST below them stays where it is, so the stack is a
+     * static in RAM (src/usb/core1.rs). */
     SCRATCH : ORIGIN = 0x2003F000, LENGTH = 12K
 }
 
@@ -27,13 +27,22 @@ SECTIONS {
     } > PERSIST
 } INSERT BEFORE .uninit;
 
-/* Core 1's stack (src/usb/core1.rs) fills both scratch banks. */
+/* Statics in the 12 KiB above PERSIST, initialised like .data: the
+ * pre-init hook (__wrap___pre_init in src/main.rs) copies their load
+ * image, which comes last in the flash. Not right after .data:
+ * cortex-m-rt sets __edata behind the sections inserted there and would
+ * copy .data's image over all the RAM up to here, .bss included; and not
+ * after .uninit, where the stack's end is taken. */
 SECTIONS {
-    .core1_stack (NOLOAD) : ALIGN(8)
+    .scratch_data : ALIGN(8)
     {
-        KEEP(*(.core1_stack .core1_stack.*));
-    } > SCRATCH
-} INSERT BEFORE .uninit;
+        __sscratch_data = .;
+        *(.scratch_data .scratch_data.*);
+        . = ALIGN(4);
+        __escratch_data = .;
+    } > SCRATCH AT > FLASH
+    __siscratch_data = LOADADDR(.scratch_data);
+} INSERT BEFORE .bss;
 
 /* Read-only data the code reads from the flash in place: the web page,
  * the configuration schema and the CYW43439 firmware (WEB-10, WEB-38). */
@@ -72,9 +81,10 @@ SECTIONS {
     } > FLASH
 } INSERT AFTER .vector_table;
 
-/* After the image's last byte: .data's load image comes last in the
- * flash (tools/release-image.py checks it against the ELF). */
-__spork_image_end = LOADADDR(.data) + SIZEOF(.data);
+/* After the image's last byte: .scratch_data's load image comes last in
+ * the flash, after .data's (tools/release-image.py checks it against the
+ * ELF). */
+__spork_image_end = LOADADDR(.scratch_data) + SIZEOF(.scratch_data);
 __spork_image_len = ABSOLUTE(__spork_image_end - 0x10000000);
 
 /* The firmware update's installer (src/update/installer.rs, PLT-115):

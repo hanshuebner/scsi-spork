@@ -166,8 +166,10 @@ pub fn card_changed() {
 /// Runs a request; `mb[..qlen]` holds its query. Each request runs in a function of its own (kept out of
 /// line), so the stack holds only the frame of the one that runs.
 pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
+    // `service::serve` runs a conversion's plan and run itself, outside
+    // the frames of the other jobs (PLT-154).
     if matches!(api, Api::ConvertPlan | Api::ConvertRun) {
-        return serve_convert(shared, api, mb, qlen);
+        return fail(mb, format_args!("a conversion runs on its own path"));
     }
     if matches!(
         api,

@@ -80,6 +80,7 @@ struct Media {
     lists: ImageLists,
 }
 
+#[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 static mut MEDIA: Media = Media {
     card: None,
     held: [const { None }; 8],

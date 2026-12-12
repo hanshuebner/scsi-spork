@@ -85,6 +85,7 @@ pub const SNAPSHOT_BYTES: usize = 4096;
 
 /// The status snapshot: JSON members (`"card":…,"targets":…`) without the
 /// enclosing braces.
+#[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 pub static SNAPSHOT: CsCell<String<SNAPSHOT_BYTES>> = CsCell::new(String::new());
 
 /// The state generation of the last snapshot (WEB-70).

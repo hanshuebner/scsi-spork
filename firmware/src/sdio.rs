@@ -43,6 +43,7 @@ pub static SPORK_SD_FAIL: portable_atomic::AtomicU32 = portable_atomic::AtomicU3
 /// Most blocks one call moves.
 pub const MAX_BLOCKS: usize = 256;
 
+#[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 static mut CRCS: [u32; 2 * MAX_BLOCKS] = [0; 2 * MAX_BLOCKS];
 static mut COUNT_WORD: u32 = 0;
 /// The words around the data of the block being written: the sender's

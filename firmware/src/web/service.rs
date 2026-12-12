@@ -75,6 +75,7 @@ struct Local {
     geometry: [Option<(u16, u8)>; 8],
 }
 
+#[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 static mut LOCAL: Local = Local {
     images: [const {
         Noted {
@@ -702,10 +703,40 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
     let Ok(job) = JOBS.try_receive() else {
         return false;
     };
-    if let Job::Upload { .. } = job {
-        serve_upload(card, targets, job);
-        return false;
+    match job {
+        Job::Upload { .. } => {
+            serve_upload(card, targets, job);
+            false
+        }
+        // The conversion's path is the deepest of the main stack (PLT-154):
+        // it runs outside the frame of the other jobs.
+        Job::Api {
+            api: api @ (super::files::Api::ConvertPlan | super::files::Api::ConvertRun),
+            qlen,
+        } => {
+            serve_convert(card, targets, api, qlen);
+            false
+        }
+        job => serve_job(card, targets, job),
     }
+}
+
+/// Plans or runs a conversion (WEB-169) and publishes the state.
+#[inline(never)]
+fn serve_convert(card: &mut Card, targets: &mut Targets, api: super::files::Api, qlen: usize) {
+    // SAFETY: core 0 holds the mailbox from receiving the job until DONE.
+    let mb = unsafe { super::mailbox() };
+    // A conversion's plan and run switch to the idle region as their stack
+    // themselves (PLT-154); its end restarts the board (SCF-85).
+    let done = super::files::serve_convert(card.shared(), api, mb, qlen);
+    DONE.signal(done);
+    local().card_events = None;
+    publish(card, targets);
+}
+
+/// Runs any other job than an upload's piece or a conversion.
+#[inline(never)]
+fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
     // WEB-171b: a job that only reads leaves the card's part of the
     // snapshot as it is.
     let reads_only = {
@@ -766,16 +797,11 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         Job::Api { api, qlen } => {
             use super::files::Api;
             let shared = card.shared();
-            // A conversion's plan and run switch to the idle region as
-            // their stack themselves; the retry of a journal runs on it
-            // inside `files::serve` (PLT-154).
-            let done = if matches!(api, Api::ConvertPlan | Api::ConvertRun) {
-                super::files::serve_convert(shared, api, mb, qlen)
-            } else {
-                on_idle_stack(Some("Web files"), || {
-                    super::files::serve(shared, api, mb, qlen)
-                })
-            };
+            // The retry of a journal runs on the idle region inside
+            // `files::serve` (PLT-154).
+            let done = on_idle_stack(Some("Web files"), || {
+                super::files::serve(shared, api, mb, qlen)
+            });
             // A rename or deletion can change what names assign
             // (WEB-162, WEB-171); a conversion's end applies itself.
             // A deletion reloads when it removed references or ended.
