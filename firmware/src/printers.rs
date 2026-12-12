@@ -36,7 +36,8 @@ static mut SLOT: Slot = Slot {
 fn slot() -> &'static mut Slot {
     // SAFETY: the bus loop is the only user, and a command's calls do not
     // overlap (see `Slot`).
-    unsafe { &mut *(&raw mut SLOT) }
+    let p = &raw mut SLOT;
+    unsafe { &mut *p }
 }
 
 /// The spool of a printer target.
