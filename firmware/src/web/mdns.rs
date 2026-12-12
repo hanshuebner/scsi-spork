@@ -43,7 +43,7 @@ pub struct Buffers {
 /// a query longer than this (a long known-answer list) goes unanswered.
 /// The RAM it saves goes to the NTP client in the RP2040's full WiFi
 /// region (PLT-192) and to the RP2350's main stack (PLT-154).
-const PACKET: usize = 1100;
+const PACKET: usize = 1024;
 const MESSAGE: usize = PACKET + 28;
 
 impl Buffers {

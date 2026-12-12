@@ -19,21 +19,29 @@ const REPLY: Duration = Duration::from_secs(2);
 /// Longest time a resolved address is used (PLT-196).
 const CACHE_MAX_MS: u64 = 3_600_000;
 
-/// The socket's buffers, in the WiFi region.
+/// Bytes of a DNS answer kept: pool.ntp.org's four A records take about
+/// 130; a longer answer is cut, and its first record still counts.
+const ANSWER: usize = 320;
+
+/// The socket's buffers and the work space of a lookup, in the WiFi
+/// region; the task's future holds only references, so it stays small
+/// in the RP2040's full region.
 pub struct Buffers {
-    rx_meta: [PacketMetadata; 2],
-    rx: [u8; 576],
+    rx_meta: [PacketMetadata; 1],
+    rx: [u8; ANSWER],
     tx_meta: [PacketMetadata; 1],
-    tx: [u8; 288],
+    tx: [u8; dns::QUERY_MAX],
+    work: [u8; dns::QUERY_MAX],
 }
 
 impl Buffers {
     pub fn new() -> Self {
         Buffers {
-            rx_meta: [PacketMetadata::EMPTY; 2],
-            rx: [0; 576],
+            rx_meta: [PacketMetadata::EMPTY; 1],
+            rx: [0; ANSWER],
             tx_meta: [PacketMetadata::EMPTY; 1],
-            tx: [0; 288],
+            tx: [0; dns::QUERY_MAX],
+            work: [0; dns::QUERY_MAX],
         }
     }
 }
@@ -43,6 +51,7 @@ fn now_ms() -> u64 {
 }
 
 pub async fn run(stack: Stack<'static>, b: &'static mut Buffers) -> ! {
+    let work = &mut b.work;
     let mut socket = UdpSocket::new(stack, &mut b.rx_meta, &mut b.rx, &mut b.tx_meta, &mut b.tx);
     let _ = socket.bind(PORT);
     let mut schedule: Option<Schedule> = None;
@@ -65,7 +74,7 @@ pub async fn run(stack: Stack<'static>, b: &'static mut Buffers) -> ! {
         let server = match cached {
             Some((ip, until)) if now < until => Some(ip),
             _ => {
-                cached = resolve(&mut socket, &cfg.dns_servers, DEFAULT_SERVER).await;
+                cached = resolve(&mut socket, work, &cfg.dns_servers, DEFAULT_SERVER).await;
                 cached.map(|(ip, _)| ip)
             }
         };
@@ -86,30 +95,29 @@ pub async fn run(stack: Stack<'static>, b: &'static mut Buffers) -> ! {
 /// An A lookup of `name`: three tries of 2 s per server (PLT-196).
 async fn resolve(
     socket: &mut UdpSocket<'_>,
+    work: &mut [u8; dns::QUERY_MAX],
     servers: &[Ipv4Address],
     name: &str,
 ) -> Option<(Ipv4Address, u64)> {
-    let mut q = [0u8; dns::QUERY_MAX];
-    let mut reply = [0u8; 576];
     for &server in servers {
         let to = IpEndpoint::new(IpAddress::Ipv4(server), 53);
         for _ in 0..3 {
             let id = Instant::now().as_ticks() as u16;
-            let n = dns::query(id, name, &mut q)?;
-            if socket.send_to(&q[..n], to).await.is_err() {
+            let n = dns::query(id, name, work)?;
+            if socket.send_to(&work[..n], to).await.is_err() {
                 continue;
             }
             let deadline = Instant::now() + REPLY;
             while let Ok(Ok((len, meta))) = with_timeout(
                 deadline.saturating_duration_since(Instant::now()),
-                socket.recv_from(&mut reply),
+                socket.recv_from(&mut work[..]),
             )
             .await
             {
                 if meta.endpoint != to {
                     continue;
                 }
-                if let Some((ip, ttl)) = dns::answer(&reply[..len], id) {
+                if let Some((ip, ttl)) = dns::answer(&work[..len], id) {
                     let ms = (u64::from(ttl) * 1000).min(CACHE_MAX_MS);
                     return Some((Ipv4Address::from(ip), now_ms() + ms));
                 }
