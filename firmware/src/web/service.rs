@@ -806,7 +806,7 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
             // (WEB-162, WEB-171); a conversion's end applies itself.
             // A deletion reloads when it removed references or ended.
             let reload = match api {
-                Api::Rename => done.error.is_empty(),
+                Api::Rename => done.error.is_empty() && done.a & 1 != 0,
                 Api::Delete => done.a & 1 != 0,
                 _ => false,
             };
@@ -918,9 +918,9 @@ pub fn restarting(targets: &Targets) {
         a: targets.ids.len() as u64,
         ..Done::default()
     });
+    // The answer leaves on core 1 while the bus loop waits before the
+    // restart (`boot::restart_pending`).
     DONE.signal(done);
-    // The answer leaves on core 1 while this core waits (as for WEB-134).
-    cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
 }
 
 /// The board restarts after the answer being sent (WEB-132, PLT-057b).

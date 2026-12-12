@@ -481,11 +481,19 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   serves the bus. Whatever would load them again while serving restarts
   the board instead, logging `Restarting to load <what>`: a card
   inserted (PLT-058), a configuration applied or a board configuration
-  saved or imported with apply (WEB-132, WEB-131), a file operation that
-  changed the configuration's references (WEB-169, WEB-171), the end of
+  saved or imported with apply (WEB-132, WEB-131), a rename or deletion
+  that can change the devices (WEB-169, WEB-171: one that changed the
+  configuration's references, or whose path names a card configuration
+  file or has a part the image naming rules of CFG-070 to CFG-101
+  recognize, such as an image name or a device folder), the end of
   a card conversion (SCF-85) and the end of programming the ROM drive
   (PLT-122). The transfer agreements outlive the restart (TGT-42a); a
   host sees its targets go away for the restart and come back.
+  - The restart comes between bus loop steps, with the bus free and the
+    selection answer of PLT-161b off; a selection answered meanwhile
+    ends in bus free, and the host tries it again after the restart.
+    Rationale: a restart in the middle of a connection cuts it, which
+    the host logs as an unexpected bus free.
   - On the RP2040 the load phase runs on the RAM region of BCF-48 as
     its stack, before the region goes to its use, so the main stack only
     holds the paths of serving the bus (PLT-154). Rationale: loading takes

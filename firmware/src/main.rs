@@ -673,6 +673,17 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             false
         };
         let early = phy.disarm_early();
+        // PLT-057b: the restart to load comes with the selection answer off;
+        // a selection the interrupt answered meanwhile ends in bus free, and
+        // the host tries again after the restart.
+        if boot::restart_pending() {
+            if early.is_some() {
+                phy.release_bus();
+            }
+            // A web answer leaves on core 1 meanwhile (as for WEB-134).
+            cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+            bcf::restart(bcf::Restart::Normal);
+        }
         away.back();
         // After a step the wait returns at once unless SEL or RST is
         // asserted, which it then serves.

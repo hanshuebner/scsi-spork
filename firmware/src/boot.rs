@@ -263,6 +263,9 @@ impl Targets {
         // SAFETY: the buffer is `RAMDISK_BYTES` long and the RAM disk
         // removed above was the one image using it.
         let data = unsafe { core::slice::from_raw_parts_mut(self.ram_buf, ram.bytes as usize) };
+        // On the RP2040 the load runs on this buffer as its stack (PLT-057b);
+        // `start` zeroes it after the load.
+        #[cfg(feature = "rp2350")]
         data.fill(0);
         log_info!(
             "SCSI ID {}: RAM disk, {} bytes, {}-byte blocks, {}",
@@ -410,6 +413,9 @@ pub async fn start(
     image: &'static mut [u8],
     ramdisk: bool,
 ) -> (Card, Targets, Option<&'static mut [u8]>) {
+    // A conversion that restarted the board to apply itself shows how it
+    // ended, as before the restart.
+    crate::convert::restore_outcome();
     let mut sdio = Sdio::new(pio::Pio::new(sd.pio, Irqs), sd.pwm, sd.pins, sd.dma);
     // While the card answers, it is tried again until 2 s after reset
     // (PLT-057): it may power up with the board.
@@ -587,14 +593,26 @@ impl Card {
     }
 }
 
-/// Restarts the board to load the card's configuration and images in
-/// its start-up (PLT-057b): whatever would load them again while serving
-/// (a card inserted, a configuration applied, a conversion or the ROM
-/// drive's programming ended) comes here. The transfer agreements outlive
-/// the restart (TGT-42a).
-pub fn restart_to_load(what: &str) -> ! {
-    log_info!("Restarting to load {}", what);
-    crate::bcf::restart(crate::bcf::Restart::Normal)
+/// Asks for a restart to load the card's configuration and images in the
+/// start-up (PLT-057b): whatever would load them again while serving (a
+/// card inserted, a configuration applied, a conversion or the ROM drive's
+/// programming ended) comes here. The bus loop restarts once the step has
+/// ended and the selection answer is off ([`restart_pending`]), so no
+/// host is left in a connection the restart cuts. The transfer agreements
+/// outlive the restart (TGT-42a).
+pub fn restart_to_load(what: &str) {
+    // Core 0's bus loop is the one caller (the Cortex-M0+ has no swap).
+    if !RESTART_PENDING.load(core::sync::atomic::Ordering::Relaxed) {
+        RESTART_PENDING.store(true, core::sync::atomic::Ordering::Relaxed);
+        log_info!("Restarting to load {}", what);
+    }
+}
+
+static RESTART_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// A restart [`restart_to_load`] asked for.
+pub fn restart_pending() -> bool {
+    RESTART_PENDING.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// The CRC-32 of a slot's image path and source.

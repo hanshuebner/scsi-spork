@@ -211,6 +211,62 @@ pub fn outcome(out: &mut heapless::String<160>) {
     OUTCOME.with(|o| out.clone_from(o));
 }
 
+/// A successful conversion's outcome across the restart that applies it
+/// (SCF-85, PLT-057b): the RAM that start-up leaves alone (TGT-42b), read
+/// once by [`restore_outcome`].
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Converted {
+    magic: u32,
+    crc: u32,
+    native: u32,
+    renamed: u32,
+}
+
+const CONVERTED_MAGIC: u32 = 0x5350_4356;
+
+impl Converted {
+    fn crc(&self) -> u32 {
+        let mut b = [0u8; 8];
+        b[..4].copy_from_slice(&self.native.to_le_bytes());
+        b[4..].copy_from_slice(&self.renamed.to_le_bytes());
+        spork_config::board_flash::crc32(&b)
+    }
+}
+
+#[unsafe(link_section = ".persist.converted")]
+static mut CONVERTED: core::mem::MaybeUninit<Converted> = core::mem::MaybeUninit::uninit();
+
+fn converted() -> &'static mut Converted {
+    // SAFETY: core 0 is the one user (the conversion's end and start-up),
+    // and every bit pattern is a valid `Converted`; the magic and CRC tell
+    // a written record from leftover RAM.
+    unsafe { &mut *(&raw mut CONVERTED).cast::<Converted>() }
+}
+
+/// After the restart that applies a conversion: its outcome, for the web
+/// interface and the console as before the restart (WEB-146).
+pub fn restore_outcome() {
+    let c = converted();
+    if c.magic != CONVERTED_MAGIC || c.crc != c.crc() {
+        return;
+    }
+    c.magic = 0;
+    let target = if c.native != 0 {
+        CardMode::Native
+    } else {
+        CardMode::Compatible
+    };
+    let mut s = heapless::String::<160>::new();
+    let _ = write!(
+        s,
+        "Converted to {} mode: {} files renamed",
+        target.toml_name(),
+        c.renamed
+    );
+    OUTCOME.with(|o| *o = s);
+}
+
 fn set_outcome(args: core::fmt::Arguments<'_>) {
     let mut s = heapless::String::<160>::new();
     let _ = s.write_fmt(args);
@@ -494,6 +550,11 @@ pub fn step(shared: &'static SharedCard) -> Option<bool> {
             set_outcome(format_args!(
                 "Converted to {target} mode: {n} files renamed"
             ));
+            let c = converted();
+            c.native = u32::from(st.target == CardMode::Native);
+            c.renamed = n as u32;
+            c.crc = c.crc();
+            c.magic = CONVERTED_MAGIC;
             Some(true)
         }
         Progress::Undone => {

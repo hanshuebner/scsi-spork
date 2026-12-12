@@ -1012,13 +1012,15 @@ fn rename(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     );
     super::service::renamed(&old, &new);
     super::images::files_changed();
+    // PLT-057b: only a rename that can change the devices restarts.
+    let restart = follows || card_files::sets_up_devices(&old) || card_files::sets_up_devices(&new);
     let mut w = SliceWriter { buf: mb, len: 0 };
     let _ = w.write_str("{\"renamed\":");
     spork_web::json::string(&mut w, &new);
-    let _ = w.write_str(",\"reload\":true}");
+    let _ = write!(w, ",\"reload\":{restart}}}");
     Done {
         len: w.len,
-        a: 1,
+        a: u64::from(restart),
         ..Done::default()
     }
 }
@@ -1109,14 +1111,16 @@ fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
         Some((t.files, t.bytes, t.done()))
     });
     super::images::files_changed();
-    let reload = u64::from(refs > 0);
     match r {
         Some((files, bytes, done)) => {
             if done {
                 log_info!("Deleted {}", mode_convert::Shown(&path));
             }
+            // PLT-057b: removed references restart, and the end of a
+            // deletion that can change the devices.
+            let restart = refs > 0 || (done && card_files::sets_up_devices(&path));
             Done {
-                a: reload | u64::from(done),
+                a: u64::from(restart),
                 ..ok(
                     mb,
                     format_args!(
@@ -1125,8 +1129,9 @@ fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
                 )
             }
         }
+        // References removed before the card error still restart.
         None => Done {
-            a: reload,
+            a: u64::from(refs > 0),
             ..fail(
                 mb,
                 format_args!("not deleted: a card error, or a path longer than {PATH_MAX} bytes"),

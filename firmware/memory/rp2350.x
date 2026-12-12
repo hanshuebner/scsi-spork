@@ -24,6 +24,8 @@ MEMORY {
 SECTIONS {
     .persist (NOLOAD) : ALIGN(4)
     {
+        /* The agreements first: their address is fixed (TGT-42b). */
+        KEEP(*(.persist.agreements));
         KEEP(*(.persist .persist.*));
     } > PERSIST
 } INSERT BEFORE .uninit;

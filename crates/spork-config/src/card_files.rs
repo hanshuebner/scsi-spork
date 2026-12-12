@@ -41,6 +41,27 @@ pub fn protected(path: &[u8]) -> bool {
     PROTECTED.iter().any(|f| f.eq_ignore_ascii_case(p))
 }
 
+/// Whether renaming or deleting `path` can change the devices the card
+/// sets up, so the board restarts to load them (PLT-057b, WEB-171): a
+/// card configuration file, or a path with a part the image naming rules
+/// recognize (an image name, a device folder such as `CD3`, `CLEAR_ROM`,
+/// `create…`). Both names of a rename count, and references in the
+/// configuration that follow it.
+pub fn sets_up_devices(path: &[u8]) -> bool {
+    use crate::image_name::{NameKind, classify};
+    let p = trim(path);
+    [&b"spork.toml"[..], b"bluescsi.ini", b"bluescsi_timings.ini"]
+        .iter()
+        .any(|f| f.eq_ignore_ascii_case(p))
+        || path.split(|&b| b == b'/').any(|part| {
+            !part.is_empty()
+                && matches!(
+                    classify(part, true),
+                    NameKind::Image(_) | NameKind::ClearRom | NameKind::Create(_)
+                )
+        })
+}
+
 /// Why a name cannot be a file or folder name (WEB-170, WEB-171): the
 /// rules of FAT long names and exFAT.
 pub fn name_problem(name: &[u8]) -> Option<&'static str> {
@@ -578,6 +599,34 @@ pub fn joined(dir: &[u8], name: &[u8]) -> Path {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn plt_057b_only_device_names_restart() {
+        use super::sets_up_devices;
+        for p in [
+            &b"/HD10_512.hda"[..],
+            b"/hd3.img",
+            b"/CD3/disc.iso",
+            b"/CD3",
+            b"/TP4_tape.tap",
+            b"/CLEAR_ROM",
+            b"/create HD2 100M",
+            b"/spork.toml",
+            b"/bluescsi.ini",
+        ] {
+            assert!(sets_up_devices(p), "{}", core::str::from_utf8(p).unwrap());
+        }
+        for p in [
+            &b"/log.txt"[..],
+            b"/lastlog.txt",
+            b"/notes/readme.txt",
+            b"/.trash",
+            b"/HD10_512.hda.zip",
+            b"/backup.tar",
+        ] {
+            assert!(!sets_up_devices(p), "{}", core::str::from_utf8(p).unwrap());
+        }
+    }
+
     use super::*;
 
     fn unref(text: &str, path: &str) -> (String, u16) {

@@ -1030,6 +1030,9 @@ writes it.
   4. `spork.new` becomes `spork.toml` (WEB-130).
   5. The journal is removed.
   6. The board restarts to load the configuration (WEB-132, PLT-057b).
+     The outcome (`Converted to <mode> mode: <n> files renamed`) outlives
+     the restart in the RAM start-up leaves alone (TGT-42b), so the web
+     interface and the status show it afterwards as before.
 
   The targets keep answering during the run. A target whose image or
   image directory is renamed keeps it open, its reads and writes reach
