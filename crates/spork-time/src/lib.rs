@@ -14,7 +14,9 @@ extern crate std;
 
 mod civil;
 mod clock;
+pub mod dns;
 mod fat;
+pub mod sntp;
 mod tz;
 
 pub use civil::{DateTime, days_from_civil};

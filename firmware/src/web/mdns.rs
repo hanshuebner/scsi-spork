@@ -34,10 +34,20 @@ pub static ANNOUNCE: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// The UDP socket's and the responder's buffers: static on the RP2350,
 /// in the region of BCF-48 on the RP2040 and for the WiFi link.
 pub struct Buffers {
-    pub(crate) udp: UdpBuffers<1, 1472, 1472, 4>,
-    pub(crate) recv: VecBufAccess<NoopRawMutex, 1500>,
-    pub(crate) send: VecBufAccess<NoopRawMutex, 1500>,
+    pub(crate) udp: UdpBuffers<1, PACKET, PACKET, 4>,
+    pub(crate) recv: VecBufAccess<NoopRawMutex, MESSAGE>,
+    pub(crate) send: VecBufAccess<NoopRawMutex, MESSAGE>,
 }
+
+/// The largest mDNS packet handled. On the RP2040 the WiFi region is
+/// full, and the NTP client (PLT-192) takes what the smaller buffers
+/// leave: our answers are a few hundred bytes; a query longer than this
+/// (a long known-answer list) goes unanswered.
+#[cfg(feature = "rp2040")]
+const PACKET: usize = 1100;
+#[cfg(not(feature = "rp2040"))]
+const PACKET: usize = 1472;
+const MESSAGE: usize = PACKET + 28;
 
 impl Buffers {
     pub fn new() -> Self {

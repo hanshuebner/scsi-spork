@@ -24,6 +24,7 @@
 pub mod boot_scan;
 mod link;
 mod mdns;
+mod ntp;
 pub mod report;
 
 use embassy_rp::Peri;

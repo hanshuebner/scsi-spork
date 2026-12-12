@@ -76,8 +76,9 @@ impl cyw43::Firmware for Packed<'_> {
     }
 }
 
-/// Sockets of the WiFi stack: the HTTP workers, mDNS and the DHCP client.
-const SOCKETS: usize = HTTP_WORKERS + 2;
+/// Sockets of the WiFi stack: the HTTP workers, mDNS, NTP and the DHCP
+/// client.
+const SOCKETS: usize = HTTP_WORKERS + 3;
 
 /// First wait before joining again; it doubles after each failed attempt
 /// up to [`RETRY_MAX`] (NET-12), and the device keeps retrying (WEB-33).
@@ -388,6 +389,10 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     let mdns = region.take(crate::web::mdns::Buffers::new);
     region.spawn(spawner, || async move {
         super::mdns::run(stack, id, settings, ip6, mdns).await;
+    });
+    let ntp = region.take(super::ntp::Buffers::new);
+    region.spawn(spawner, || async move {
+        super::ntp::run(stack, ntp).await;
     });
     log!(
         "WiFi: {} of {} bytes of the WiFi region in use",
