@@ -52,6 +52,28 @@ pub trait CardHooks {
     fn create_finished(&mut self, name: &[u8], ok: bool) {
         let _ = (name, ok);
     }
+
+    /// Kiosk restore of `name` from `name.ori`, `size` bytes, begins
+    /// (CFG-105). Each written piece then calls
+    /// [`CardHooks::create_progress`], for the LED.
+    fn kiosk_started(&mut self, name: &[u8], size: u64) {
+        let _ = (name, size);
+    }
+
+    /// `done` of `size` bytes restored; called every 10 MB and at the end
+    /// (CFG-105).
+    fn kiosk_progress(&mut self, done: u64, size: u64) {
+        let _ = (done, size);
+    }
+
+    /// The pause before a read of the restore is tried again (100 ms,
+    /// CFG-105).
+    fn kiosk_retry_wait(&mut self) {}
+
+    /// The restore of `name` ended.
+    fn kiosk_finished(&mut self, name: &[u8], ok: bool) {
+        let _ = (name, ok);
+    }
 }
 
 impl CardHooks for () {}
@@ -73,13 +95,13 @@ const TARGET_MAX: usize = 259;
 /// `CLEAR_ROM` file and records the request for
 /// [`CardFs::clear_rom_requested`] (CFG-071).
 pub struct CardFs<D: BlockDevice, H: CardHooks = ()> {
-    dev: D,
-    vol: Volume,
+    pub(crate) dev: D,
+    pub(crate) vol: Volume,
     cursors: [Option<Cursor>; CURSORS],
     stamp: u32,
     clear_rom: bool,
-    hooks: H,
-    fill: Option<&'static mut [u8]>,
+    pub(crate) hooks: H,
+    pub(crate) fill: Option<&'static mut [u8]>,
 }
 
 impl<D: BlockDevice> CardFs<D> {
@@ -176,7 +198,7 @@ impl<D: BlockDevice, H: CardHooks> CardFs<D, H> {
     }
 
     /// Forgets the kept directory positions after entries changed.
-    fn reset_cursors(&mut self) {
+    pub(crate) fn reset_cursors(&mut self) {
         self.cursors = [const { None }; CURSORS];
     }
 

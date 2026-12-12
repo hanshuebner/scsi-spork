@@ -49,6 +49,7 @@ mod error;
 mod file;
 mod free;
 mod io;
+mod kiosk;
 mod partition;
 mod resize;
 mod tape;

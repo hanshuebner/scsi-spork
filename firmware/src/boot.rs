@@ -713,6 +713,65 @@ struct Plan {
 /// Mounts the card, reads the configuration (SCF-2), runs discovery and
 /// adds a target per disk image, and the RAM disk of the board
 /// configuration (BCF-40).
+/// Kiosk restore ran since power-up (CFG-105).
+static KIOSK_DONE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// The log lines and LED of a kiosk restore (CFG-105).
+#[derive(Default)]
+struct KioskLog {
+    started: Option<embassy_time::Instant>,
+    size: u64,
+    led: bool,
+}
+
+impl spork_fs::CardHooks for KioskLog {
+    fn create_progress(&mut self, _done: u64, _size: u64) {
+        // The LED toggles with each piece written.
+        self.led = !self.led;
+        crate::led::active(self.led);
+    }
+
+    fn kiosk_started(&mut self, name: &[u8], size: u64) {
+        self.started = Some(embassy_time::Instant::now());
+        self.size = size;
+        log_info!(
+            "Kiosk restore: {} from {}.ori, {} bytes",
+            spork_log::Text(name),
+            spork_log::Text(name),
+            size
+        );
+    }
+
+    fn kiosk_progress(&mut self, done: u64, size: u64) {
+        if done < size {
+            log_info!("Kiosk restore: {} MB of {} MB", done >> 20, size >> 20);
+        }
+    }
+
+    fn kiosk_retry_wait(&mut self) {
+        embassy_time::block_for(embassy_time::Duration::from_millis(100));
+    }
+
+    fn kiosk_finished(&mut self, name: &[u8], ok: bool) {
+        crate::led::active(false);
+        let ms = self.started.map_or(0, |t| t.elapsed().as_millis()).max(1);
+        if ok {
+            log_info!(
+                "Kiosk restore of {} done in {} ms, {} kB/s",
+                spork_log::Text(name),
+                ms,
+                self.size / ms
+            );
+        } else {
+            log_warn!(
+                "Kiosk restore of {} failed after {} ms",
+                spork_log::Text(name),
+                ms
+            );
+        }
+    }
+}
+
 async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool) {
     let mut handle = SdHandle(shared);
     let ready = matches!(&*shared.borrow(), CardState::Ready(_));
@@ -747,6 +806,16 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
         on_idle_stack(Some("Board configuration files"), || {
             embassy_futures::block_on(crate::bcf::files::at_init(vol, handle))
         });
+    }
+    // CFG-105: kiosk restore, once after power-up, before the settings
+    // and images are read.
+    if let Some(vol) = vol.filter(|_| !KIOSK_DONE.swap(true, portable_atomic::Ordering::Relaxed)) {
+        // SAFETY: no disk runs a command while the card is loaded.
+        let buf = unsafe { SharedBuffer::transfer_scratch() };
+        let mut fs = CardFs::new(handle, vol)
+            .with_fill_buffer(buf)
+            .with_hooks(KioskLog::default());
+        fs.kiosk_restore().await;
     }
     // The transfer buffer is idle until a command runs: the configuration
     // text goes into its start, `bluescsi.ini` after it. Settings and

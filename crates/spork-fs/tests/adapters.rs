@@ -319,3 +319,82 @@ fn cfg_085_raw_sector_range() {
     assert!(raw.clamped());
     assert_eq!(raw.range(), (0, 64));
 }
+
+/// Records the kiosk restore's reports.
+#[derive(Default)]
+struct KioskHooks(Vec<String>, u64);
+
+impl CardHooks for KioskHooks {
+    fn create_progress(&mut self, _done: u64, _size: u64) {
+        self.1 += 1;
+    }
+
+    fn kiosk_started(&mut self, name: &[u8], size: u64) {
+        self.0
+            .push(format!("start {} {size}", String::from_utf8_lossy(name)));
+    }
+
+    fn kiosk_progress(&mut self, done: u64, size: u64) {
+        self.0.push(format!("progress {done}/{size}"));
+    }
+
+    fn kiosk_finished(&mut self, name: &[u8], ok: bool) {
+        self.0
+            .push(format!("done {} {ok}", String::from_utf8_lossy(name)));
+    }
+}
+
+fn write_file(card: &mut Card, vol: &Volume, name: &[u8], data: &[u8]) {
+    let mut c = block_on(vol.create_file(card, b"/", name, data.len() as u64)).unwrap();
+    block_on(vol.set_valid_size(card, &mut c.entry, data.len() as u64)).unwrap();
+    let mut path = b"/".to_vec();
+    path.extend_from_slice(name);
+    let f: File<4> = block_on(vol.open_file(card, &path)).unwrap();
+    block_on(f.write(card, 0, data)).unwrap();
+}
+
+fn read_file(card: &mut Card, vol: &Volume, path: &[u8]) -> Vec<u8> {
+    let f: File<4> = block_on(vol.open_file(card, path)).unwrap();
+    let mut data = vec![0u8; f.size() as usize];
+    block_on(f.read(card, 0, &mut data)).unwrap();
+    data
+}
+
+#[test]
+fn cfg_105_kiosk_restore_copies_every_ori_file() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let vol = block_on(Volume::mount(&mut card)).unwrap();
+        let disk: Vec<u8> = (0..300_000).map(|i| (i % 251) as u8).collect();
+        let cd: Vec<u8> = (0..4096).map(|i| (i % 13) as u8).collect();
+        write_file(&mut card, &vol, b"HD1.hda.ori", &disk);
+        // A changed copy of another size goes and is made anew.
+        write_file(&mut card, &vol, b"HD1.hda", &[0xEE; 1000]);
+        write_file(&mut card, &vol, b"CD3.iso.ori", &cd);
+        // A changed copy of the same size is written over.
+        write_file(&mut card, &vol, b"CD3.iso", &[0x55; 4096]);
+        let buf: &'static mut [u8] = Box::leak(vec![0u8; 8192].into_boxed_slice());
+        let mut fs = CardFs::new(card, vol)
+            .with_fill_buffer(buf)
+            .with_hooks(KioskHooks::default());
+        let restored = block_on(fs.kiosk_restore());
+        assert_eq!(restored, 2, "{name}");
+        let events = fs.hooks().0.clone();
+        assert!(
+            events.contains(&"start HD1.hda 300000".to_string()),
+            "{name}: {events:?}"
+        );
+        assert!(events.contains(&"progress 300000/300000".to_string()));
+        assert!(events.contains(&"done HD1.hda true".to_string()));
+        assert!(events.contains(&"done CD3.iso true".to_string()));
+        // The LED toggles per piece of 8 KiB.
+        assert!(fs.hooks().1 >= 300_000 / 8192);
+        let mut card = fs.into_inner();
+        let vol = block_on(Volume::mount(&mut card)).unwrap();
+        assert_eq!(read_file(&mut card, &vol, b"/HD1.hda"), disk, "{name}");
+        assert_eq!(read_file(&mut card, &vol, b"/CD3.iso"), cd, "{name}");
+        // The originals stay.
+        assert_eq!(read_file(&mut card, &vol, b"/HD1.hda.ori"), disk);
+        check(&mut card);
+    }
+}
