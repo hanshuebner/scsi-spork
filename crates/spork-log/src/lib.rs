@@ -19,6 +19,7 @@ pub mod hook;
 mod line;
 mod ring;
 pub mod schedule;
+pub mod supply;
 
 use core::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 

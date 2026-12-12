@@ -112,6 +112,10 @@ SECTIONS {
         *(.text._R*8spork_sd3reg11csd_sectors*)
         *(.text._R*5spork3phy12dump_engines*)
         *(.text._R*5spork3phy*11log_failure*)
+        /* The supply voltage reading every 10 ms (PLT-077). */
+        *(.text._R*5spork6supply*)
+        *(.text._R*9spork_log6supply*)
+        *(.text._R*10embassy_rp3adc*)
         /* SASI sense in the OMTI format (SAS-2, SAS-3). */
         *(.text._R*9scsi_core5sense*7to_omti*)
         /* Text handling of formatting, configuration and panics. */

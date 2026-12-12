@@ -30,6 +30,7 @@ mod sd_card;
 mod sdio;
 mod stack;
 mod storage;
+mod supply;
 mod tapes;
 mod textlog;
 mod unit;
@@ -266,6 +267,7 @@ struct Running {
     card: boot::Card,
     targets: boot::Targets,
     buttons: buttons::Buttons,
+    supply: supply::Supply,
     _common: pio::Common<'static, PIO0>,
     _radio: Option<wifi::Parts>,
     _spare: Option<&'static mut [u8]>,
@@ -293,7 +295,10 @@ async fn startup() -> &'static mut Running {
     let mut pin29 = p.PIN_29;
     #[cfg(feature = "diag-bootsel")]
     diag::stage(20);
-    let wireless = wifi::detect(p.ADC, pin29.reborrow());
+    let mut adc = p.ADC;
+    let wireless = wifi::detect(adc.reborrow(), pin29.reborrow());
+    // PLT-077: the first reading goes to the log at start-up.
+    let supply = supply::Supply::new(adc, p.ADC_TEMP_SENSOR);
     WIRELESS.store(wireless, core::sync::atomic::Ordering::Relaxed);
     // The board configuration comes first: it decides the bus reset
     // sensing, the RAM disk, passthrough (BCF-90) and the use of the RAM
@@ -459,6 +464,7 @@ async fn startup() -> &'static mut Running {
         card,
         targets,
         buttons,
+        supply,
         _common: common,
         _radio: radio,
         _spare,
@@ -475,6 +481,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         card,
         targets,
         buttons,
+        supply,
         ..
     } = running;
     // TGT-34: start with a bus reset cycle.
@@ -497,6 +504,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         // PLT-083a: blink code 5 while no card answers and no ROM drive
         // or RAM disk is served.
         let led_at = led::poll(!card.present() && !targets.serves_without_card());
+        supply.poll();
         if reset {
             let t = Instant::now();
             web::bus_reset();
