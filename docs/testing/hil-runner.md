@@ -281,6 +281,12 @@ spread; `hil/perf.py --record perf.json…` prints the slowest values of
 several runs. A change that makes the firmware faster raises the floors
 in the same commit.
 
+Both boards' suites run at the same time in CI, and their throughput
+measurements take turns (`bench_lock` in `hil/lib.sh`,
+`/run/lock/spork-bench.lock`): two measurements at once compete for the
+lab PC's CPU and PCI bus, which cost the RP2350's 512-byte writes up to
+18 % (1.40 instead of 1.70 MB/s with the same firmware, 2026-12-12).
+
 `SPORK_CODE_IN_FLASH=1 cargo fw-rp2350 --target-dir target/flashcode`
 builds an RP2350 firmware with all code in the flash (only the PHY's
 `.fast_text` stays in the pinned XIP cache), for measuring what running

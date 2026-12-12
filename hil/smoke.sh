@@ -207,8 +207,12 @@ fs_roundtrip() {
 throughput() {
     set_rate 50 || return 1
     $PRIV flush
+    bench_lock
     { timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" && timeout 120 python3 "$HIL_DIR/bench.py" "$bdev" -w; } \
-        | tee "$out/bench.txt" || return 1
+        | tee "$out/bench.txt"
+    local rc=$?
+    bench_unlock
+    [ $rc = 0 ] || return 1
     # The measurements of the performance gate (TST-14), MB/s.
     sed -nE 's/^(read|write) +bs= *([0-9]+): *([0-9.]+) MB\/s$/ramdisk-\1-\2 \3/p' "$out/bench.txt" >> "$work/perf"
     local r w
@@ -237,10 +241,12 @@ sd_image() {
     timeout 120 dd if="/dev/$dev" bs=262144 count=64 iflag=direct status=none | cmp -s - "$work/sd.bin" \
         || { echo "16 MB written to the card image read back different"; return 1; }
     head -c 67108864 /dev/urandom > "$work/sd.bin"
-    s=$(date +%s%N); timeout 300 dd if="$work/sd.bin" of="/dev/$dev" bs=262144 oflag=direct status=none || return 1
+    bench_lock
+    s=$(date +%s%N); timeout 300 dd if="$work/sd.bin" of="/dev/$dev" bs=262144 oflag=direct status=none || { bench_unlock; return 1; }
     e=$(date +%s%N); local w=$((67108864 * 1000 / ((e - s) / 1000)))
-    s=$(date +%s%N); timeout 300 dd if="/dev/$dev" bs=262144 iflag=direct status=none | cmp -s - "$work/sd.bin" || { echo "64 MB read back different"; return 1; }
+    s=$(date +%s%N); timeout 300 dd if="/dev/$dev" bs=262144 iflag=direct status=none | cmp -s - "$work/sd.bin" || { bench_unlock; echo "64 MB read back different"; return 1; }
     e=$(date +%s%N); local r=$((67108864 * 1000 / ((e - s) / 1000)))
+    bench_unlock
     local period
     period=$(cat "$SD_SPI/period" 2>/dev/null || echo ?)
     $PRIV --id 4 delete

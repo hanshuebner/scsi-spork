@@ -120,6 +120,27 @@ ap_lock() {
     fi
 }
 
+# bench_lock / bench_unlock: one board measures throughput at a time
+# (TST-14). Both adapters sit in the lab PC, and two measurements at
+# once compete for its CPU and PCI bus: 512-byte writes on the RP2350
+# measured 1.40 to 1.70 MB/s in CI with the same firmware, 1.70 alone.
+# Opened read-only, so whichever user made the file, every user can
+# lock it.
+bench_lock() {
+    local f=/run/lock/spork-bench.lock
+    [ -e "$f" ] || : > "$f" 2>/dev/null
+    exec 7<"$f" || rig_fail "cannot open $f"
+    if ! flock -n -x 7; then
+        log "waiting for the other board's throughput measurement"
+        flock -w 600 -x 7 || rig_fail "throughput lock not free after 600 s"
+    fi
+}
+
+bench_unlock() {
+    flock -u 7 2>/dev/null
+    exec 7<&-
+}
+
 # The probe is a single-user USB device: any probe-rs still attached to it
 # keeps flashing and RTT from working. Every probe-rs of the scripts names
 # its probe; one that names another board's probe is not in the way.
