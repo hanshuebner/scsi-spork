@@ -648,9 +648,9 @@ pub async fn run(
 /// INI-037, INI-042, INI-051, INI-055, INI-075).
 pub fn settings(s: &spork_config::Settings<'_>) -> Settings {
     let i = &s.system.initiator;
-    let mut start_sector = [None; 8];
+    let mut start_sector = [0; 8];
     for (id, d) in s.devices.iter().enumerate().take(8) {
-        start_sector[id] = (d.initiator_start_sector != 0).then_some(d.initiator_start_sector);
+        start_sector[id] = d.initiator_start_sector;
     }
     Settings {
         ids: 8,

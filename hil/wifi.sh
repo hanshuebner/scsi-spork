@@ -8,8 +8,9 @@
 # order of WIFI_BOARDS's names sorted, then the access point, as every
 # script takes them), saves each board's configuration, runs hil/wifi.py,
 # then writes the configurations back, so the boards return to the lab
-# network. A board not on the lab network is skipped; the suite skips
-# (exit 0) when the lab access point is not set up or no board is on it.
+# network. A board that does not answer on the lab network fails the
+# suite (the rig's boards are wireless; one that is not there is broken);
+# the suite skips (exit 0) when the lab access point is not set up.
 # Writes summary.md into OUTDIR.
 #
 # Exit code: 0 all checks pass or skipped, 1 a check failed, 2 rig failure.
@@ -81,7 +82,10 @@ for b in $boards; do
         if ping -c 1 -W 1 "$ip" > /dev/null 2>&1; then up=1; break; fi
     done
     if [ -z "$up" ]; then
-        echo "| WiFi suite ($b) | SKIPPED | the board does not answer at $ip on the lab network |" >> "$summary"
+        # A rig board belongs on the lab network; one that does not answer
+        # there is broken, not a board without WiFi.
+        echo "| WiFi suite ($b) | **FAIL** | the board does not answer at $ip on the lab network |" >> "$summary"
+        unreachable=1
         continue
     fi
     on_board "$b" save_board || rig_fail "$b: board configuration not saved; not changing it"
@@ -89,11 +93,16 @@ for b in $boards; do
     on+=("$b")
     spec="$spec$b,$(board_var "$b" TTY),$ip;"
 done
-[ ${#on[@]} -gt 0 ] || skip "no board answers on the lab network"
+if [ ${#on[@]} -eq 0 ]; then
+    { echo; echo "**Result: FAIL**"; } >> "$summary"
+    cat "$summary"
+    exit 1
+fi
 log "WiFi suite on ${on[*]}"
 
 WIFI_BOARDS=$spec python3 "$HIL_DIR/wifi.py" "${@:-all}" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
+[ "$rc" = 0 ] && [ -n "${unreachable:-}" ] && rc=1
 case $rc in
     0) verdict=PASS ;;
     2) verdict="RIG FAILURE" ;;

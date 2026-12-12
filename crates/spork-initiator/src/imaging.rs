@@ -27,7 +27,8 @@ pub struct Settings {
     /// `[SCSI] Density` for tapes (INI-090).
     pub density: u8,
     /// `[SCSIn] InitiatorStartSector` (INI-055).
-    pub start_sector: [Option<u64>; 8],
+    /// 0 starts at LBA 0, as without the key.
+    pub start_sector: [u64; 8],
 }
 
 /// What the loop keeps between passes.
@@ -169,12 +170,7 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
         ));
         vhd_out = false;
     }
-    let start = s
-        .start_sector
-        .get(id as usize)
-        .copied()
-        .flatten()
-        .unwrap_or(0);
+    let start = s.start_sector.get(id as usize).copied().unwrap_or(0);
     let size = t.sectors.saturating_sub(start) * u64::from(t.sector_size);
     if size > 0xFFFF_FFFF && !files.exfat() {
         log.info(format_args!(

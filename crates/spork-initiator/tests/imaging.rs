@@ -116,7 +116,7 @@ fn settings() -> Settings {
         max_retry: 5,
         use_read10: None,
         density: 0,
-        start_sector: [None; 8],
+        start_sector: [0; 8],
     }
 }
 
@@ -523,7 +523,7 @@ fn ini_055_alternate_start_sector() {
     );
     let mut card = Card::new();
     let mut s = settings();
-    s.start_sector[1] = Some(10);
+    s.start_sector[1] = 10;
     let (lines, _, _) = image_pass(wire, t, s, &mut card, |_| {});
     assert_eq!(card.file("HD10_imaged.hda"), data[10 * 512..]);
     assert!(lines.has("Using Alternate Start Sector 10 For SCSI ID 1"));

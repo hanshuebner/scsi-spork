@@ -30,6 +30,18 @@ skip() {
     exit 0
 }
 
+# The rig's boards are wireless and belong on the lab network: one that
+# does not answer there is broken (a panic on core 1 takes WiFi and USB
+# down), not a board without WiFi.
+unreachable() {
+    echo "| web installation suite | **FAIL** | $* |" >> "$summary"
+    echo
+    echo "**Result: FAIL**" >> "$summary"
+    cat "$summary"
+    rm -rf "$work"
+    exit 1
+}
+
 hil_lock
 ap_lock shared
 probe_free
@@ -38,7 +50,7 @@ up=
 for _ in $(seq 1 60); do
     if ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1; then up=1; break; fi
 done
-[ -n "$up" ] || skip "the board does not answer at $BOARD_IP on the lab network"
+[ -n "$up" ] || unreachable "the board does not answer at $BOARD_IP on the lab network"
 ls $TTY > /dev/null 2>&1 || skip "no USB console of the board"
 
 save_board || rig_fail "board configuration not saved; not changing it"

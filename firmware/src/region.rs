@@ -345,12 +345,14 @@ impl Region {
 type Job = Pin<&'static mut dyn Future<Output = ()>>;
 
 /// Tasks of the use that holds the region: the WiFi link's driver,
-/// network stack, mDNS and HTTP workers, or the USB network link's NCM
-/// runner, network stack, DHCP server, mDNS, HTTP workers and link watch.
+/// network stack, HTTP workers, mDNS and NTP client (PLT-192), or the USB
+/// network link's NCM runner, network stack, DHCP server, mDNS, HTTP
+/// workers and link watch. A spawn beyond them panics on core 1, which
+/// takes WiFi and USB down with it.
 const JOBS: usize = if cfg!(feature = "rp2040") {
     crate::web::http::WORKERS + 5
 } else {
-    crate::wifi::HTTP_WORKERS + 3
+    crate::wifi::HTTP_WORKERS + 4
 };
 
 /// Runs one job. The futures live in the region, so the task storage
