@@ -16,6 +16,7 @@ section `Unreleased` collects changes until the release renames it to
 - Initiator mode on the BlueSCSI v2 board images the disks and tapes on the bus onto the SD card.
 - A card inserted, a configuration applied, a file change that affects the configuration and the end of a card conversion now restart the board instead of reloading while it runs; the web interface waits for it.
 - A board whose USB cable was moved to another computer or port while it ran is found there again without a restart.
+- The console key c writes spork.toml converted from bluescsi.ini, as the web interface's Convert does.
 
 ## 0.1.5 (2026-12-11)
 

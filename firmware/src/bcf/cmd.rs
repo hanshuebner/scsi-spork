@@ -306,6 +306,27 @@ async fn command(line: &[u8]) -> bool {
             }
         }
         Command::Convert { target, confirmed } => convert(&mut out, target, confirmed),
+        Command::ConvertIni => match files::volume().await {
+            _ if super::raw_active() => {
+                let _ = out
+                    .write_str("a RAW mapping of the card is active, the card is not written\r\n");
+            }
+            None => {
+                let _ = out.write_str("no SD card with a file system\r\n");
+            }
+            Some((vol, mut dev)) => match crate::web::form::write_converted(&vol, &mut dev).await {
+                Ok((len, _)) => {
+                    // One piece, so no log line lands inside the answer.
+                    let mut s = heapless::String::<64>::new();
+                    let _ = write!(s, "spork.toml written from bluescsi.ini, {len} bytes\r\n");
+                    let _ = out.write_str(&s);
+                    crate::textlog::log_info!("Console: bluescsi.ini converted to spork.toml");
+                }
+                Err(e) => {
+                    let _ = write!(out, "not converted: {e}\r\n");
+                }
+            },
+        },
         Command::Rom { path, confirmed } => rom(&mut out, path, confirmed).await,
         Command::WifiFromCard => {
             let mut new = board().clone();

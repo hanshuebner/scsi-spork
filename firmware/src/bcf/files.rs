@@ -28,7 +28,7 @@ const RESET: &[u8] = b"spork-board-reset";
 const RESET_DONE: &[u8] = b"spork-board-reset.done";
 
 /// The mounted card, when one with a file system is in the slot.
-async fn volume() -> Option<(Volume, SdHandle)> {
+pub(super) async fn volume() -> Option<(Volume, SdHandle)> {
     let shared = super::card_handle()?;
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return None;

@@ -1248,6 +1248,9 @@ pub enum Command<'a> {
         target: crate::settings::CardMode,
         confirmed: bool,
     },
+    /// `:convert-ini`, also the console key `c`: writes `spork.toml`
+    /// converted from `bluescsi.ini` (SCF-4).
+    ConvertIni,
     /// `:rom <path>`; `confirmed` once `y` answered (SCF-63, SCF-90).
     Rom {
         path: &'a [u8],
@@ -1298,6 +1301,7 @@ pub const HELP: &str = "line commands (end with Enter, Esc cancels):\r\n\
     \x20 :mode               card mode and configuration source\r\n\
     \x20 :convert native     convert the card to native mode (y confirms)\r\n\
     \x20 :convert compatible convert the card to compatible mode (y confirms)\r\n\
+    \x20 :convert-ini        write spork.toml from bluescsi.ini (key c)\r\n\
     \x20 :rom <path>         program a file into the ROM drive (y confirms)\r\n\
     \x20 :help               this list\r\n";
 
@@ -1334,6 +1338,7 @@ pub fn parse_command<'a>(line: &'a [u8]) -> Result<Command<'a>, CommandError<'a>
         b"reset-board" if rest.is_empty() => Command::ResetBoard,
         b"wifi-from-card" if rest.is_empty() => Command::WifiFromCard,
         b"mode" if rest.is_empty() => Command::Mode,
+        b"convert-ini" if rest.is_empty() => Command::ConvertIni,
         b"convert" => {
             let (target, confirmed) = match rest.strip_suffix(b" y") {
                 Some(t) => (t.trim_ascii(), true),
@@ -2083,6 +2088,12 @@ mod tests {
         assert_eq!(parse_command(b"wifi-from-card"), Ok(Command::WifiFromCard));
         assert_eq!(parse_command(b"help"), Ok(Command::Help));
         assert_eq!(parse_command(b"frob"), Err(CommandError::Unknown(b"frob")));
+    }
+
+    #[test]
+    fn scf_4_convert_ini_command() {
+        assert_eq!(parse_command(b"convert-ini"), Ok(Command::ConvertIni));
+        assert!(HELP.contains(":convert-ini"));
     }
 
     #[test]

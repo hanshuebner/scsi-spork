@@ -98,6 +98,7 @@ const HELP: &str = "\r\nkeys:\r\n\
     \x20 r  reboot (y confirms)\r\n\
     \x20 m  reboot into USB mass storage (y confirms)\r\n\
     \x20 b  reboot into the UF2 bootloader (y confirms)\r\n\
+    \x20 c  write spork.toml converted from bluescsi.ini\r\n\
     \x20 :  line command for the board configuration (:help lists them)\r\n";
 
 async fn write_all(acm: &mut Acm, mut data: &[u8]) -> Result<(), EndpointError> {
@@ -196,6 +197,14 @@ impl Session {
                 b'm' => {
                     self.armed = None;
                     crate::say!("USB mass storage mode is not available in this firmware");
+                }
+                b'c' => {
+                    self.armed = None;
+                    let mut line = Line::new();
+                    let _ = line.push_str("convert-ini");
+                    if LINES.try_send(line).is_err() {
+                        crate::say!("The previous line command is still running");
+                    }
                 }
                 b'y' if self.armed.is_some() => {
                     self.reboot(acm).await;
