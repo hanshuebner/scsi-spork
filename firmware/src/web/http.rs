@@ -751,6 +751,7 @@ fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
     use super::files::Api;
     Some(match (method, path) {
         ("GET", "/api/convert/plan") => Api::ConvertPlan,
+        ("POST", "/api/convert/plan") => Api::ConvertAsk,
         ("POST", "/api/convert/run") => Api::ConvertRun,
         ("POST", "/api/convert/retry") => Api::ConvertRetry,
         ("GET", "/api/files") => Api::List,

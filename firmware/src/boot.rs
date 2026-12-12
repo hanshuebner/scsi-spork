@@ -415,7 +415,6 @@ pub async fn start(
 ) -> (Card, Targets, Option<&'static mut [u8]>) {
     // A conversion that restarted the board to apply itself shows how it
     // ended, as before the restart.
-    crate::convert::restore_outcome();
     let mut sdio = Sdio::new(pio::Pio::new(sd.pio, Irqs), sd.pwm, sd.pins, sd.dma);
     // While the card answers, it is tried again until 2 s after reset
     // (PLT-057): it may power up with the board.
@@ -502,6 +501,7 @@ pub async fn start(
     {
         crate::stack::fill(image);
         crate::stack::on_stack(image, || {
+            conversion_at_load(card.shared);
             embassy_futures::block_on(run_load(card.shared, &mut targets))
         });
         textlog::log_debug!(
@@ -513,7 +513,10 @@ pub async fn start(
         image.fill(0);
     }
     #[cfg(feature = "rp2350")]
-    run_load(card.shared, &mut targets).await;
+    {
+        conversion_at_load(card.shared);
+        run_load(card.shared, &mut targets).await;
+    }
     let spare = if ramdisk { None } else { Some(image) };
     (card, targets, spare)
 }
@@ -731,6 +734,33 @@ impl spork_fs::CardHooks for KioskLog {
     }
 }
 
+/// Before the load reads the card (SCF-86, SCF-81, SCF-85): completes a
+/// conversion journal, then carries out a conversion requested before
+/// the restart, its plan or its run, whose new configuration the load
+/// then reads. Out of line, beside the load's frame (PLT-154).
+#[inline(never)]
+fn conversion_at_load(shared: &'static SharedCard) {
+    if !matches!(&*shared.borrow(), CardState::Ready(_)) {
+        return;
+    }
+    let mut handle = SdHandle(shared);
+    let Ok(vol) = embassy_futures::block_on(Volume::mount(&mut handle)) else {
+        return;
+    };
+    // SAFETY: no disk runs a command and no bus phase runs while the
+    // card is loaded. On the RP2350 it runs on the chunk buffers as its
+    // stack, with the transfer buffer behind them as its work area.
+    #[cfg(feature = "rp2040")]
+    let buf = unsafe { SharedBuffer::scratch() };
+    #[cfg(feature = "rp2350")]
+    let buf = unsafe { SharedBuffer::transfer_scratch() };
+    on_idle_stack(None, || crate::convert::complete_at_load(vol, handle, buf));
+    if !crate::convert::journal_stuck() {
+        // The plan switches to its own stack (`convert::run_plan`).
+        crate::convert::at_load(vol, handle);
+    }
+}
+
 async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     let mut handle = SdHandle(shared);
     let ready = matches!(&*shared.borrow(), CardState::Ready(_));
@@ -748,19 +778,6 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     // The board configuration's reset and import files come first
     // (BCF-63, BCF-70); then nothing of the card is presented yet.
     crate::bcf::set_raw(false);
-    // A conversion journal is completed before anything else reads the
-    // card (SCF-86).
-    if let Some(vol) = vol.filter(|_| !crate::convert::running()) {
-        // SAFETY: no disk runs a command and no bus phase runs while the
-        // card is loaded.
-        // On the RP2350 it runs on the chunk buffers as its stack, with
-        // the transfer buffer behind them as its work area.
-        #[cfg(feature = "rp2040")]
-        let buf = unsafe { SharedBuffer::scratch() };
-        #[cfg(feature = "rp2350")]
-        let buf = unsafe { SharedBuffer::transfer_scratch() };
-        on_idle_stack(None, || crate::convert::complete_at_load(vol, handle, buf));
-    }
     if let Some(vol) = &vol {
         on_idle_stack(Some("Board configuration files"), || {
             embassy_futures::block_on(crate::bcf::files::at_init(vol, handle))

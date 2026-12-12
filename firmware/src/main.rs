@@ -626,20 +626,6 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                     break 'work true;
                 }
             }
-            // SCF-85: a card conversion, one file operation at a time;
-            // at its end the configuration applies.
-            if !phy.bus_wanted() {
-                let t = Instant::now();
-                if let Some(apply) = convert::step(card.shared()) {
-                    if apply {
-                        boot::restart_to_load("the converted card");
-                    }
-                    web::service::card_part_changed();
-                    web::publish(card, targets);
-                    away.done(Step::Background, t);
-                    break 'work true;
-                }
-            }
             // PLT-122: ROM drive programming, one sector per step; at its
             // end the targets are set up again.
             if !phy.bus_wanted() {

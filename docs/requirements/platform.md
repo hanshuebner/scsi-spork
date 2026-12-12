@@ -485,9 +485,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   that can change the devices (WEB-169, WEB-171: one that changed the
   configuration's references, or whose path names a card configuration
   file or has a part the image naming rules of CFG-070 to CFG-101
-  recognize, such as an image name or a device folder), the end of
-  a card conversion (SCF-85) and the end of programming the ROM drive
-  (PLT-122). The transfer agreements outlive the restart (TGT-42a); a
+  recognize, such as an image name or a device folder), a card
+  conversion's plan or run (SCF-81, SCF-85), and the end of programming
+  the ROM drive (PLT-122). The transfer agreements outlive the restart (TGT-42a); a
   host sees its targets go away for the restart and come back.
   - The restart comes between bus loop steps, with the bus free and the
     selection answer of PLT-161b off; a selection answered meanwhile

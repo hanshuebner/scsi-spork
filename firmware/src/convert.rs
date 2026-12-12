@@ -1,16 +1,19 @@
 //! Card modes and conversions on core 0 (SCF-50 to SCF-91): the mode of
 //! the last load, the completion of a conversion journal at every
-//! (re)initialization, the plan, and the run, one file operation per
-//! step between SCSI commands (SCF-85, PLT-161).
+//! (re)initialization, and the conversion's plan and run, both in the
+//! start-up after a restart (SCF-81, SCF-85, PLT-057b).
 //!
-//! The conversion logic is `spork_config::mode_convert`; this module
-//! gives it its work area and runs it on the SD card through
-//! `spork_fs`. The work area is the RAM the PHY and the disks leave idle
-//! while the bus is free (SCF-91): on the RP2040 the first 32 KiB of
-//! that region, with the main stack; on the RP2350 the disks' transfer
-//! buffer, with the PHY's chunk buffers as the stack. Between the steps
-//! of a run only [`State`] stays in RAM; the plan and the journal are
-//! on the card.
+//! The web interface and the console write the request
+//! (`spork_config::convert_request`) to the card and restart the board;
+//! the start-up computes the plan before the card is loaded, and for a
+//! run compares it with the plan shown and runs it to its end. The
+//! conversion logic is `spork_config::mode_convert`; this module gives
+//! it its work area and runs it on the SD card through `spork_fs`. The
+//! work area is the RAM the PHY and the disks leave idle while the card
+//! loads (SCF-91): on the RP2040 the first 32 KiB of that region, with
+//! the load's stack; on the RP2350 the disks' transfer buffer, with the
+//! PHY's chunk buffers as the stack. Between the plan and the dialog
+//! only [`State`] stays in RAM; the plan is on the card.
 
 use core::fmt::Write as _;
 use core::sync::atomic::Ordering;
@@ -18,6 +21,7 @@ use core::sync::atomic::Ordering;
 use crate::storage::{CardState, SdHandle, SharedBuffer, SharedCard};
 use crate::textlog::{log_info, log_warn};
 use portable_atomic::{AtomicBool, AtomicU8, AtomicU32};
+use spork_config::convert_request::{self, REQUEST, REQUEST_BYTES};
 use spork_config::discovery::{self, Discovery, Path};
 use spork_config::ini::Ini;
 use spork_config::mode_convert::{
@@ -117,28 +121,22 @@ pub fn journal_on_card(vol: Volume, handle: SdHandle) -> bool {
     fs.exists(mode_convert::JOURNAL).unwrap_or(false)
 }
 
-/// What a conversion keeps between its steps (SCF-91).
+/// What the start-up's plan leaves for the dialog and the console
+/// (SCF-81).
 struct State {
-    /// A plan is on the card, with this fingerprint (SCF-81).
+    /// A plan is on the card, with this fingerprint.
     planned: bool,
     shown: u32,
-    runner: Option<Runner>,
     target: CardMode,
-    vol: Option<Volume>,
-    /// The run was started on the console, which shows each rename.
-    console: bool,
-    /// The rename that failed, for the outcome (SCF-87).
-    failed: Path,
+    /// Why the start-up's plan failed, for the dialog.
+    error: &'static str,
 }
 
 static mut STATE: State = State {
     planned: false,
     shown: 0,
-    runner: None,
     target: CardMode::Compatible,
-    vol: None,
-    console: false,
-    failed: Path::new(),
+    error: "",
 };
 
 fn state() -> &'static mut State {
@@ -152,8 +150,9 @@ fn state() -> &'static mut State {
 ///
 /// # Safety
 ///
-/// Between SCSI commands: no disk runs a command, and on the RP2040 no
-/// bus phase runs, while the slice is in use.
+/// Between SCSI commands or while the card loads: no disk runs a
+/// command, and on the RP2040 no bus phase runs, while the slice is in
+/// use.
 unsafe fn work_area() -> &'static mut [u8] {
     #[cfg(feature = "rp2040")]
     // SAFETY: the caller's guarantee.
@@ -194,15 +193,6 @@ fn split(work: &'static mut [u8]) -> Option<Area> {
     })
 }
 
-/// Progress of the run for the status (WEB-145): renames done and
-/// total.
-pub fn progress() -> Option<(u16, u16)> {
-    state()
-        .runner
-        .filter(|r| !r.finished())
-        .map(|r| (r.done, r.total))
-}
-
 /// The outcome of the last run, for the web interface.
 static OUTCOME: crate::web::CsCell<heapless::String<160>> =
     crate::web::CsCell::new(heapless::String::new());
@@ -211,69 +201,10 @@ pub fn outcome(out: &mut heapless::String<160>) {
     OUTCOME.with(|o| out.clone_from(o));
 }
 
-/// A successful conversion's outcome across the restart that applies it
-/// (SCF-85, PLT-057b): the RAM that start-up leaves alone (TGT-42b), read
-/// once by [`restore_outcome`].
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Converted {
-    magic: u32,
-    crc: u32,
-    native: u32,
-    renamed: u32,
-}
-
-const CONVERTED_MAGIC: u32 = 0x5350_4356;
-
-impl Converted {
-    fn crc(&self) -> u32 {
-        let mut b = [0u8; 8];
-        b[..4].copy_from_slice(&self.native.to_le_bytes());
-        b[4..].copy_from_slice(&self.renamed.to_le_bytes());
-        spork_config::board_flash::crc32(&b)
-    }
-}
-
-#[unsafe(link_section = ".persist.converted")]
-static mut CONVERTED: core::mem::MaybeUninit<Converted> = core::mem::MaybeUninit::uninit();
-
-fn converted() -> &'static mut Converted {
-    // SAFETY: core 0 is the one user (the conversion's end and start-up),
-    // and every bit pattern is a valid `Converted`; the magic and CRC tell
-    // a written record from leftover RAM.
-    unsafe { &mut *(&raw mut CONVERTED).cast::<Converted>() }
-}
-
-/// After the restart that applies a conversion: its outcome, for the web
-/// interface and the console as before the restart (WEB-146).
-pub fn restore_outcome() {
-    let c = converted();
-    if c.magic != CONVERTED_MAGIC || c.crc != c.crc() {
-        return;
-    }
-    c.magic = 0;
-    let target = if c.native != 0 {
-        CardMode::Native
-    } else {
-        CardMode::Compatible
-    };
-    let mut s = heapless::String::<160>::new();
-    let _ = write!(
-        s,
-        "Converted to {} mode: {} files renamed",
-        target.toml_name(),
-        c.renamed
-    );
-    OUTCOME.with(|o| *o = s);
-}
-
 fn set_outcome(args: core::fmt::Arguments<'_>) {
     let mut s = heapless::String::<160>::new();
     let _ = s.write_fmt(args);
     log_info!("{}", s.as_str());
-    if state().console {
-        crate::bcf::cmd::say(format_args!("{}\r\n", s.as_str()));
-    }
     OUTCOME.with(|o| *o = s);
 }
 
@@ -284,23 +215,24 @@ pub struct Request<'a> {
     pub keep_names: &'a [&'a [u8]],
 }
 
-/// Computes the plan of converting the card (SCF-81) and writes it onto
-/// the card; images and the configuration stay as they are. Runs
-/// between commands. `f` gets the plan and its journal while they are
-/// in the work area.
-pub fn plan<R>(
+/// Asks for a plan, or with `run` the run of the plan with that
+/// fingerprint: writes the request to the card and restarts the board,
+/// whose start-up carries it out (SCF-81, SCF-85, PLT-057b). Runs on
+/// the idle stack (`boot::on_idle_stack`).
+pub fn request(
     shared: &'static SharedCard,
     req: &Request<'_>,
-    f: impl FnOnce(&Plan, &[u8]) -> R,
-) -> Result<R, &'static str> {
-    if running() {
-        return Err("a conversion is running");
-    }
+    run: Option<u32>,
+    console: bool,
+) -> Result<(), &'static str> {
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return Err("no SD card");
     }
     if crate::bcf::raw_active() {
         return Err("a RAW mapping of the card is presented (CFG-111)");
+    }
+    if journal_stuck() {
+        return Err("a conversion journal is on the card; complete it first");
     }
     let mut handle = SdHandle(shared);
     let vol = embassy_futures::block_on(Volume::mount(&mut handle))
@@ -308,8 +240,227 @@ pub fn plan<R>(
     if journal_on_card(vol, handle) {
         return Err("a conversion journal is on the card");
     }
-    // SAFETY: no disk runs a command and no bus phase runs while the plan
-    // is computed and `f` reads it.
+    let r = convert_request::Request {
+        target: req.target,
+        keep_protocol: req.keep_protocol,
+        keep: req
+            .keep_names
+            .iter()
+            .copied()
+            .take(convert_request::KEEP_MAX)
+            .collect(),
+        run,
+        console,
+    };
+    let mut text = [0u8; REQUEST_BYTES];
+    let n = r.write(&mut text).ok_or("a name to keep is too long")?;
+    let mut fs = CardFs::new(handle, vol);
+    fs.write(REQUEST, &text[..n])
+        .map_err(|_| "writing the conversion request to the SD card failed")?;
+    crate::boot::restart_to_load(if run.is_some() {
+        "the card conversion"
+    } else {
+        "the conversion plan"
+    });
+    Ok(())
+}
+
+/// In the start-up, after a journal's completion (SCF-86) and before
+/// the card configuration is read: carries out a conversion request on
+/// the card. A plan stays on the card for the dialog and the console; a
+/// run whose plan is still the one shown converts the card, whose new
+/// configuration the start-up then loads. Out of line: its frame is not
+/// part of the load's other paths (PLT-154).
+#[inline(never)]
+pub fn at_load(vol: Volume, handle: SdHandle) {
+    let mut text = [0u8; REQUEST_BYTES];
+    // On the RP2350 on the chunk buffers: the file operations' frames
+    // would take the main stack's room.
+    let Some(n) = crate::boot::on_idle_stack(None, || take_request(vol, handle, &mut text)) else {
+        return;
+    };
+    let Some(r) = convert_request::Request::parse(&text[..n]) else {
+        log_warn!("Card conversion request not understood; it is not carried out");
+        return;
+    };
+    let req = Request {
+        target: r.target,
+        keep_protocol: r.keep_protocol,
+        keep_names: &r.keep,
+    };
+    let console = r.console;
+    let planned = plan(vol, handle, &req, |plan, _| {
+        if console && r.run.is_none() {
+            log_plan(plan);
+        }
+        (plan.blocked(), plan.fingerprint, plan.rename_count())
+    });
+    let (blocked, fingerprint, total) = match planned {
+        Ok(p) => p,
+        Err(e) => {
+            state().error = e;
+            log_warn!("Card conversion plan: {}", e);
+            return;
+        }
+    };
+    let Some(shown) = r.run else {
+        log_info!(
+            "Card conversion to {} planned: {} renames{}",
+            req.target.toml_name(),
+            total,
+            if blocked { ", conflicts block it" } else { "" }
+        );
+        if console {
+            log_info!(
+                "{}",
+                if blocked {
+                    "Conflicts block the conversion"
+                } else if req.target == CardMode::Native {
+                    "Type :convert native y to convert"
+                } else {
+                    "Type :convert compatible y to convert"
+                }
+            );
+        }
+        return;
+    };
+    if blocked {
+        set_outcome(format_args!(
+            "Not converted: conflicts block the conversion"
+        ));
+        return;
+    }
+    if fingerprint != shown {
+        // The new plan stays on the card for the dialog.
+        set_outcome(format_args!(
+            "Not converted: the card changed, the plan differs from the one shown"
+        ));
+        return;
+    }
+    // On the RP2350 on the PHY's chunk buffers as its stack.
+    crate::boot::on_idle_stack(Some("Card conversion"), || {
+        run(vol, handle, req.target, total)
+    });
+}
+
+/// Reads the request on the card into `text` and removes it: a request
+/// runs once, whatever happens to it. Its length.
+#[inline(never)]
+fn take_request(vol: Volume, handle: SdHandle, text: &mut [u8]) -> Option<usize> {
+    let mut fs = CardFs::new(handle, vol);
+    let n = match fs.read(REQUEST, text) {
+        Ok(Some(n)) => n,
+        _ => return None,
+    };
+    if fs.remove(REQUEST).is_err() {
+        log_warn!("Removing the card conversion request failed; it is not carried out");
+        return None;
+    }
+    Some(n)
+}
+
+/// Logs the plan as the console shows it, for a console whose session
+/// the restart ended (SCF-90).
+fn log_plan(plan: &Plan) {
+    struct Lines(heapless::String<160>);
+    impl core::fmt::Write for Lines {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            for c in s.chars() {
+                match c {
+                    '\r' => {}
+                    '\n' => {
+                        log_info!("{}", self.0.as_str());
+                        self.0.clear();
+                    }
+                    c => {
+                        let _ = self.0.push(c);
+                    }
+                }
+            }
+            Ok(())
+        }
+    }
+    let mut l = Lines(heapless::String::new());
+    let _ = mode_convert::write_plan(&mut l, plan);
+    if !l.0.is_empty() {
+        log_info!("{}", l.0.as_str());
+    }
+}
+
+/// Runs the plan on the card to its end (SCF-85): installs the journal
+/// and the new configuration, then the renames; a failed rename undoes
+/// those done (SCF-87).
+#[inline(never)]
+fn run(vol: Volume, handle: SdHandle, target: CardMode, total: usize) {
+    log_info!(
+        "Converting the card to {} mode: {} renames",
+        target.toml_name(),
+        total
+    );
+    let mut fs = CardFs::new(handle, vol);
+    // SAFETY: the card loads; no disk runs a command and no bus phase
+    // runs.
+    let buf = unsafe { work_area() };
+    let mut runner = Runner::new(total);
+    let mut failed = Path::new();
+    loop {
+        match runner.step(&mut fs, buf) {
+            Progress::Working | Progress::Undid(_) => {}
+            Progress::Renamed(_) => {
+                if let Some(r) = runner.names(buf) {
+                    log_info!("Renamed {} to {}", Text(r.old), Text(r.new));
+                }
+            }
+            Progress::Failed(_, why) => {
+                failed.clear();
+                let name = runner.names(buf).map_or(&b"spork.new"[..], |r| r.old);
+                let _ = failed.extend_from_slice(name);
+                log_warn!(
+                    "Card conversion: renaming {} failed: {}; undoing the renames done",
+                    Text(&failed),
+                    why
+                );
+            }
+            Progress::Done => {
+                set_outcome(format_args!(
+                    "Converted to {} mode: {} files renamed",
+                    target.toml_name(),
+                    runner.total
+                ));
+                return;
+            }
+            Progress::Undone => {
+                let (_, why) = runner.failure.unwrap_or((0, mode_convert::Failure::Io));
+                set_outcome(format_args!(
+                    "Not converted: renaming {} failed: {}; the renames were undone",
+                    mode_convert::Shown(&failed),
+                    why
+                ));
+                return;
+            }
+            Progress::Stuck => {
+                STUCK.store(true, Ordering::Relaxed);
+                set_outcome(format_args!(
+                    "Not converted, and undoing failed: the journal stays on the card; try again to complete it"
+                ));
+                return;
+            }
+        }
+    }
+}
+
+/// Computes the plan of converting the card (SCF-81) and writes it onto
+/// the card; images and the configuration stay as they are. `f` gets
+/// the plan and its journal while they are in the work area.
+#[inline(never)]
+fn plan<R>(
+    vol: Volume,
+    handle: SdHandle,
+    req: &Request<'_>,
+    f: impl FnOnce(&Plan, &[u8]) -> R,
+) -> Result<R, &'static str> {
+    // SAFETY: the card loads: no disk runs a command and no bus phase
+    // runs while the plan is computed and `f` reads it.
     let work = unsafe { work_area() };
     let area = split(work).ok_or("the plan does not fit the work area")?;
     // SAFETY: the bytes after the text buffer take the `.ini` text before
@@ -340,8 +491,6 @@ pub fn plan<R>(
     let (plan_at, found_at) = (area.plan, area.found);
     let target = req.target;
     let len = run_plan(|| {
-        // The card configuration's source is read on the plan's stack too:
-        // its file reads would take the main stack's room (PLT-154).
         let source = source_of(vol, handle, &mut *text, ini_buf, target)?;
         // SAFETY: both places are aligned, inside the work area, apart
         // from the text buffer and from each other, and initialized
@@ -362,10 +511,10 @@ pub fn plan<R>(
     // returns.
     let plan = unsafe { &*plan_at };
     let st = state();
-    st.vol = Some(vol);
     st.planned = len > 0;
     st.shown = plan.fingerprint;
     st.target = plan.target;
+    st.error = "";
     if len == 0 {
         return Err("the plan could not be written to the SD card");
     }
@@ -373,7 +522,7 @@ pub fn plan<R>(
 }
 
 /// Runs the plan on its stack: on the RP2350 the PHY's chunk buffers, on
-/// the RP2040 the main stack. Logs the stack it left unused.
+/// the RP2040 the load's stack. Logs the stack it left unused.
 fn run_plan<R>(f: impl FnOnce() -> R) -> R {
     #[cfg(feature = "rp2350")]
     {
@@ -390,12 +539,7 @@ fn run_plan<R>(f: impl FnOnce() -> R) -> R {
     }
     #[cfg(feature = "rp2040")]
     {
-        let n = f();
-        crate::textlog::log_debug!(
-            "Conversion plan: {} bytes of the main stack never used",
-            crate::stack::unused()
-        );
-        n
+        f()
     }
 }
 
@@ -432,17 +576,30 @@ fn source_of(
 }
 
 /// Writes a page of the plan on the card for the dialog (WEB-145): the
-/// items from `from` on, for the plan with the fingerprint `shown`.
+/// items from `from` on, of the plan with the fingerprint `shown`, or of
+/// the start-up's plan for `None`.
 pub fn page(
     shared: &'static SharedCard,
+    target: CardMode,
     shown: Option<u32>,
     from: usize,
     out: &mut [u8],
 ) -> Result<usize, &'static str> {
+    let st = state();
+    if shown.is_none() {
+        if !st.error.is_empty() {
+            return Err(st.error);
+        }
+        if !st.planned || st.target != target {
+            return Err("no plan on the card; plan again");
+        }
+    }
+    let shown = shown.unwrap_or(st.shown);
     let mut handle = SdHandle(shared);
     let vol = embassy_futures::block_on(Volume::mount(&mut handle))
         .map_err(|_| "the SD card has no file system")?;
-    // SAFETY: between commands, as `plan`.
+    // SAFETY: between commands: no disk runs a command and no bus phase
+    // runs while the page is written.
     let work = unsafe { work_area() };
     let mut fs = CardFs::new(handle, vol);
     let n = match fs.read(mode_convert::JOURNAL_NEW, work) {
@@ -450,7 +607,7 @@ pub fn page(
         _ => return Err("no plan on the card; plan again"),
     };
     let j = Journal::new(&work[..n]).ok_or("no plan on the card; plan again")?;
-    if shown.is_none() || shown != j.fingerprint() {
+    if Some(shown) != j.fingerprint() {
         return Err("the card changed: the plan differs from the one shown");
     }
     let ini = ini_on_card(vol, handle);
@@ -466,136 +623,15 @@ pub fn ini_on_card(vol: Volume, mut handle: SdHandle) -> bool {
         .is_some()
 }
 
-/// Starts the run of the plan shown (`shown`, the console's own when
-/// `None`) after computing it again: the run stops before any change
-/// when the plan differs (SCF-81). The number of renames.
-pub fn start(
-    shared: &'static SharedCard,
-    req: &Request<'_>,
-    shown: Option<u32>,
-    console: bool,
-) -> Result<u16, &'static str> {
-    let before = state();
-    let shown = match shown {
-        Some(s) => s,
-        None if before.planned => before.shown,
-        None => return Err("plan the conversion first"),
-    };
-    let (blocked, fingerprint, total) = plan(shared, req, |p, _| {
-        (p.blocked(), p.fingerprint, p.rename_count())
-    })?;
-    if blocked {
-        return Err("conflicts block the conversion");
-    }
-    if fingerprint != shown {
-        return Err("the card changed: the plan differs from the one shown");
-    }
+/// The fingerprint of the start-up's plan for the console's `y`
+/// (SCF-90).
+pub fn planned(target: CardMode) -> Option<u32> {
     let st = state();
-    st.console = console;
-    st.runner = Some(Runner::new(total));
-    st.failed.clear();
-    OUTCOME.with(|o| o.clear());
-    log_info!(
-        "Converting the card to {} mode: {} renames",
-        st.target.toml_name(),
-        total
-    );
-    Ok(total as u16)
+    (st.planned && st.target == target).then_some(st.shown)
 }
 
-/// One step of a running conversion while the bus is free (SCF-85):
-/// `Some(true)` when it ended with the configuration to apply,
-/// `Some(false)` for another step, `None` without a run.
-#[inline(never)]
-pub fn step(shared: &'static SharedCard) -> Option<bool> {
-    let st = state();
-    let runner = st.runner.as_mut().filter(|r| !r.finished())?;
-    let vol = st.vol?;
-    let mut fs = CardFs::new(SdHandle(shared), vol);
-    // SAFETY: called while the bus is free, between commands; the journal
-    // read into it is used within this step.
-    let buf = unsafe { work_area() };
-    let progress = runner.step(&mut fs, buf);
-    let target = st.target.toml_name();
-    match progress {
-        Progress::Working | Progress::Undid(_) => Some(false),
-        Progress::Renamed(_) => {
-            if let Some(r) = runner.names(buf) {
-                log_info!("Renamed {} to {}", Text(r.old), Text(r.new));
-                if st.console {
-                    crate::bcf::cmd::say(format_args!(
-                        "{} -> {}\r\n",
-                        mode_convert::Shown(r.old),
-                        mode_convert::Shown(r.new)
-                    ));
-                }
-                crate::web::service::renamed(r.old, r.new);
-            }
-            Some(false)
-        }
-        Progress::Failed(_, why) => {
-            st.failed.clear();
-            let name = runner.names(buf).map_or(&b"spork.new"[..], |r| r.old);
-            let _ = st.failed.extend_from_slice(name);
-            log_warn!(
-                "Card conversion: renaming {} failed: {}; undoing the renames done",
-                Text(&st.failed),
-                why
-            );
-            Some(false)
-        }
-        Progress::Done => {
-            let n = runner.total;
-            st.planned = false;
-            set_outcome(format_args!(
-                "Converted to {target} mode: {n} files renamed"
-            ));
-            let c = converted();
-            c.native = u32::from(st.target == CardMode::Native);
-            c.renamed = n as u32;
-            c.crc = c.crc();
-            c.magic = CONVERTED_MAGIC;
-            Some(true)
-        }
-        Progress::Undone => {
-            let (_, why) = runner.failure.unwrap_or((0, mode_convert::Failure::Io));
-            st.planned = false;
-            let failed = st.failed.clone();
-            set_outcome(format_args!(
-                "Not converted: renaming {} failed: {}; the renames were undone",
-                mode_convert::Shown(&failed),
-                why
-            ));
-            Some(false)
-        }
-        Progress::Stuck => {
-            STUCK.store(true, Ordering::Relaxed);
-            st.planned = false;
-            set_outcome(format_args!(
-                "Not converted, and undoing failed: the journal stays on the card; try again to complete it"
-            ));
-            Some(false)
-        }
-    }
-}
-
-/// A conversion runs: its journal is not completed by a reload.
-pub fn running() -> bool {
-    state().runner.is_some_and(|r| !r.finished())
-}
-
-/// Runs the completion of a journal left on the card (WEB-146).
-pub fn try_again(shared: &'static SharedCard) -> Result<bool, &'static str> {
-    let mut handle = SdHandle(shared);
-    let vol = embassy_futures::block_on(Volume::mount(&mut handle))
-        .map_err(|_| "the SD card has no file system")?;
-    // SAFETY: between commands, as `plan`. On the RP2350 this runs on the
-    // PHY's chunk buffers as its stack, so the journal and the
-    // configuration it checks go into the transfer buffer behind them
-    // (32 KiB: a journal of JOURNAL_BYTES and a `spork.toml` of 16 KiB).
-    #[cfg(feature = "rp2040")]
-    let region = unsafe { SharedBuffer::scratch() };
-    #[cfg(feature = "rp2350")]
-    let region = unsafe { SharedBuffer::transfer_scratch() };
-    Ok(!complete_at_load(vol, handle, region))
+/// Completes a journal left on the card (WEB-146): the start-up after
+/// the restart runs the completion of SCF-86 again (PLT-057b).
+pub fn try_again() {
+    crate::boot::restart_to_load("the conversion journal");
 }

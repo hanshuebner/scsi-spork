@@ -22,7 +22,10 @@ use crate::textlog::{log_info, log_warn};
 /// What a request asks of core 0.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Api {
+    /// A page of the start-up's plan (WEB-145).
     ConvertPlan,
+    /// A plan, computed in the start-up after a restart (SCF-81).
+    ConvertAsk,
     ConvertRun,
     ConvertRetry,
     List,
@@ -168,7 +171,7 @@ pub fn card_changed() {
 pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
     // `service::serve` runs a conversion's plan and run itself, outside
     // the frames of the other jobs (PLT-154).
-    if matches!(api, Api::ConvertPlan | Api::ConvertRun) {
+    if matches!(api, Api::ConvertPlan | Api::ConvertAsk | Api::ConvertRun) {
         return fail(mb, format_args!("a conversion runs on its own path"));
     }
     if matches!(
@@ -179,10 +182,6 @@ pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) 
     }
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
         return fail(mb, format_args!("no SD card"));
-    }
-    if api == Api::ConvertRetry {
-        forget_part();
-        return retry(shared, mb);
     }
     // Another file operation can rename or remove the `.part` file, or
     // change the file being downloaded.
@@ -227,40 +226,42 @@ pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) 
 /// run through the listing's or the journal completion's frames
 /// (PLT-154).
 #[inline(never)]
-pub fn serve_convert(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) -> Done {
+pub fn serve_convert(
+    shared: &'static SharedCard,
+    api: Api,
+    mb: &mut [u8],
+    qlen: usize,
+) -> (Done, bool) {
     if !matches!(&*shared.borrow(), CardState::Ready(_)) {
-        return fail(mb, format_args!("no SD card"));
+        return (fail(mb, format_args!("no SD card")), false);
     }
     forget_part();
+    if api == Api::ConvertRetry {
+        // WEB-146: the start-up after the restart completes the journal.
+        if !crate::convert::journal_stuck() {
+            return (
+                fail(mb, format_args!("no conversion journal to complete")),
+                false,
+            );
+        }
+        crate::convert::try_again();
+        return (ok(mb, format_args!("{{\"restarting\":true}}")), true);
+    }
     let mut q = [0u8; 512];
     let qn = qlen.min(q.len());
     q[..qn].copy_from_slice(&mb[..qn]);
     let mut dev = SdHandle(shared);
     if block_on(Volume::mount(&mut dev)).is_err() {
-        return fail(mb, format_args!("the SD card has no file system"));
+        return (
+            fail(mb, format_args!("the SD card has no file system")),
+            false,
+        );
     }
     convert(shared, api, &q[..qn], mb)
 }
 
-/// Completes a conversion journal that stayed on the card (WEB-146);
-/// runs inside [`serve`], on the idle region's stack on the RP2350.
-#[inline(never)]
-fn retry(shared: &'static SharedCard, mb: &mut [u8]) -> Done {
-    match crate::convert::try_again(shared) {
-        Ok(true) => ok(mb, format_args!("{{\"completed\":true}}")),
-        Ok(false) => fail(
-            mb,
-            format_args!("the conversion journal still fails, see the log"),
-        ),
-        Err(e) => fail(mb, format_args!("{e}")),
-    }
-}
-
 /// Why file operations wait (WEB-146, WEB-167).
 fn busy() -> Option<&'static str> {
-    if crate::convert::running() {
-        return Some("a card conversion is running");
-    }
     if crate::convert::journal_stuck() {
         return Some("a conversion journal is on the card; complete it first");
     }
@@ -273,15 +274,44 @@ fn busy() -> Option<&'static str> {
     None
 }
 
-/// The conversion dialog's requests (WEB-145, WEB-146): the plan and its
-/// pages, the run, and the completion of a journal that stayed.
+/// The conversion dialog's requests (WEB-145, WEB-146): a plan or a run,
+/// each carried out by the start-up after a restart (`true`), and the
+/// pages of the start-up's plan.
 #[inline(never)]
-fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> Done {
+fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> (Done, bool) {
     use spork_config::settings::CardMode;
     let target = match query::raw(q, b"to").next() {
         Some(b"native") => CardMode::Native,
         Some(b"compatible") => CardMode::Compatible,
-        _ => return fail(mb, format_args!("to=native or to=compatible")),
+        _ => return (fail(mb, format_args!("to=native or to=compatible")), false),
+    };
+    // The fingerprint of the plan the page shows (SCF-81).
+    let shown = query::number(q, b"fingerprint").and_then(|f| u32::try_from(f).ok());
+    if api == Api::ConvertPlan {
+        let from = query::number(q, b"from").unwrap_or(0) as usize;
+        return match crate::convert::page(shared, target, shown, from, mb) {
+            Ok(n) => (
+                Done {
+                    len: n,
+                    ..Done::default()
+                },
+                false,
+            ),
+            Err(e) => (fail(mb, format_args!("{e}")), false),
+        };
+    }
+    let run = if api == Api::ConvertRun {
+        match shown {
+            Some(s) => Some(s),
+            None => {
+                return (
+                    fail(mb, format_args!("fingerprint= names the plan shown")),
+                    false,
+                );
+            }
+        }
+    } else {
+        None
     };
     let mut keep_buf = [[0u8; 96]; 8];
     let mut keep: heapless::Vec<&[u8], 8> = heapless::Vec::new();
@@ -295,44 +325,10 @@ fn convert(shared: &'static SharedCard, api: Api, q: &[u8], mb: &mut [u8]) -> Do
         keep_protocol: query::raw(q, b"keep-protocol").next() == Some(b"1"),
         keep_names: &keep,
     };
-    // The fingerprint of the plan the page shows (SCF-81).
-    let shown = query::number(q, b"fingerprint").and_then(|f| u32::try_from(f).ok());
-    if api == Api::ConvertRun {
-        let Some(shown) = shown else {
-            return fail(mb, format_args!("fingerprint= names the plan shown"));
-        };
-        return match crate::convert::start(shared, &req, Some(shown), false) {
-            Ok(n) => ok(mb, format_args!("{{\"running\":true,\"total\":{n}}}")),
-            Err(e) => fail(mb, format_args!("{e}")),
-        };
-    }
-    // A later page comes from the plan on the card.
-    if let Some(from) = query::number(q, b"from") {
-        return match crate::convert::page(shared, shown, from as usize, mb) {
-            Ok(n) => Done {
-                len: n,
-                ..Done::default()
-            },
-            Err(e) => fail(mb, format_args!("{e}")),
-        };
-    }
-    let ini = {
-        let mut dev = SdHandle(shared);
-        block_on(Volume::mount(&mut dev))
-            .ok()
-            .is_some_and(|vol| crate::convert::ini_on_card(vol, dev))
-    };
-    let page = crate::convert::plan(shared, &req, |_, journal| {
-        let j = mode_convert::Journal::new(journal)?;
-        card_files::plan_page(mb, &j, 0, ini)
-    });
-    match page {
-        Ok(Some(n)) => Done {
-            len: n,
-            ..Done::default()
-        },
-        Ok(None) => fail(mb, format_args!("the plan does not fit the answer")),
-        Err(e) => fail(mb, format_args!("{e}")),
+    let r = crate::boot::on_idle_stack(None, || crate::convert::request(shared, &req, run, false));
+    match r {
+        Ok(()) => (ok(mb, format_args!("{{\"restarting\":true}}")), true),
+        Err(e) => (fail(mb, format_args!("{e}")), false),
     }
 }
 

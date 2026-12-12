@@ -163,9 +163,13 @@ SECTIONS {
         *(.text._R*5spork3bcf*)
         *(.text._R*3bcf*)
         *(.text._R*5spork8cardfile*)
-        /* Card conversions and ROM drive programming, a step at a time
-         * between commands. */
+        /* Card conversions (their requests, and the plan and run in the
+         * start-up, SCF-81, SCF-85) and ROM drive programming, a step at
+         * a time between commands. */
         *(.text._R*5spork7convert*)
+        /* Their trampolines onto the idle stack, named after spork::stack
+         * and the conversion only by a back reference. */
+        *(.text._R*5spork5stack8on_stack*7convert*)
         *(.text._R*5spork8romdrive5start*)
         *(.text._R*5spork8romdrive4step*)
         /* The flash driver's erase and write: they check the range, pad

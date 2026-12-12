@@ -150,14 +150,8 @@ pub fn note_no_room(id: u8, tape: bool) {
     }
 }
 
-/// The card part of the snapshot is read again at the next publish: a
-/// conversion moved on (WEB-145).
-pub fn card_part_changed() {
-    local().card_events = None;
-}
-
-/// A conversion renamed `old` to `new`: an image path that is `old` or
-/// lies in the renamed directory shows its new path (SCF-85).
+/// A rename of `old` to `new` (WEB-169): an image path that is `old` or
+/// lies in the renamed directory shows its new path.
 pub fn renamed(old: &[u8], new: &[u8]) {
     for n in local().images.iter_mut() {
         let p = n.path.clone();
@@ -415,7 +409,7 @@ async fn card_part(shared: &'static SharedCard, out: &mut String<768>) {
     let mut outcome = String::<160>::new();
     crate::convert::outcome(&mut outcome);
     let c = status::Conversion {
-        running: crate::convert::progress(),
+        running: None,
         outcome: outcome.as_bytes(),
         journal: crate::convert::journal_stuck(),
     };
@@ -711,7 +705,11 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
         // The conversion's path is the deepest of the main stack (PLT-154):
         // it runs outside the frame of the other jobs.
         Job::Api {
-            api: api @ (super::files::Api::ConvertPlan | super::files::Api::ConvertRun),
+            api:
+                api @ (super::files::Api::ConvertPlan
+                | super::files::Api::ConvertAsk
+                | super::files::Api::ConvertRun
+                | super::files::Api::ConvertRetry),
             qlen,
         } => {
             serve_convert(card, targets, api, qlen);
@@ -726,9 +724,12 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
 fn serve_convert(card: &mut Card, targets: &mut Targets, api: super::files::Api, qlen: usize) {
     // SAFETY: core 0 holds the mailbox from receiving the job until DONE.
     let mb = unsafe { super::mailbox() };
-    // A conversion's plan and run switch to the idle region as their stack
-    // themselves (PLT-154); its end restarts the board (SCF-85).
-    let done = super::files::serve_convert(card.shared(), api, mb, qlen);
+    // A plan or a run restarts the board, whose start-up carries it out
+    // (SCF-81, SCF-85, PLT-057b).
+    let (done, restart) = super::files::serve_convert(card.shared(), api, mb, qlen);
+    if restart {
+        RESTARTING.store(true, core::sync::atomic::Ordering::Relaxed);
+    }
     DONE.signal(done);
     local().card_events = None;
     publish(card, targets);

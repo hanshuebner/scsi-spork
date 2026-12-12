@@ -124,12 +124,6 @@ impl fmt::Write for Reply {
     }
 }
 
-/// Writes a line to the console from work that runs after its command
-/// answered: the renames of a conversion (SCF-90).
-pub(crate) fn say(args: fmt::Arguments<'_>) {
-    let _ = Reply::new().write_fmt(args);
-}
-
 /// How a changed key takes effect (WEB-131).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Apply {
@@ -158,37 +152,9 @@ pub(crate) fn apply_class(k: Key) -> Apply {
 /// when a changed RAM disk, passthrough or other key read when the
 /// targets are set up is to apply at once, by reloading them (BCF-81).
 fn run(line: &[u8]) -> bool {
-    // A conversion's plan switches to the idle region as its stack
-    // itself (SCF-90).
-    if line.trim_ascii().starts_with(b"convert") {
-        return convert_line(line);
-    }
-    other_command(line)
-}
-
-/// Any command but `:convert`, in a frame of its own: the future of every
-/// console command is several KiB, which would otherwise sit in the frame
-/// of the conversion's path as well (on the RP2040 `on_idle_stack` runs
-/// it on the main stack).
-#[inline(never)]
-fn other_command(line: &[u8]) -> bool {
     on_idle_stack(Some("Console command"), || {
         embassy_futures::block_on(command(line))
     })
-}
-
-/// `:convert` on the main stack, in a frame of its own: the main stack
-/// holds the conversion's frames and no other command's.
-#[inline(never)]
-fn convert_line(line: &[u8]) -> bool {
-    match board::parse_command(line) {
-        Ok(Command::Convert { target, confirmed }) => {
-            crate::textlog::log_info!("Console: :{}", spork_log::Text(line));
-            convert(&mut Reply::new(), target, confirmed);
-            false
-        }
-        _ => other_command(line),
-    }
 }
 
 async fn command(line: &[u8]) -> bool {
@@ -355,13 +321,10 @@ fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed:
         return;
     };
     if crate::convert::journal_stuck() {
-        // On the idle region's stack, as from the web page (PLT-154).
-        let r = crate::boot::on_idle_stack(None, || crate::convert::try_again(shared));
-        let _ = match r {
-            Ok(true) => out.write_str("conversion journal completed\r\n"),
-            Ok(false) => out.write_str("the conversion journal still fails, see the log\r\n"),
-            Err(e) => write!(out, "{e}\r\n"),
-        };
+        crate::convert::try_again();
+        let _ = out.write_str(
+            "completing the conversion journal after a restart; the outcome comes into the log\r\n",
+        );
         return;
     }
     let req = crate::convert::Request {
@@ -369,26 +332,32 @@ fn convert(out: &mut Reply, target: spork_config::settings::CardMode, confirmed:
         keep_protocol: false,
         keep_names: &[],
     };
-    if confirmed {
-        match crate::convert::start(shared, &req, None, true) {
-            Ok(_) => {
-                let _ = out.write_str("converting...\r\n");
-            }
-            Err(e) => {
-                let _ = write!(out, "not converted: {e}\r\n");
+    // The start-up after a restart plans or runs it (SCF-81, SCF-85);
+    // the plan comes into the log, which the console shows when it
+    // attaches again.
+    let run = if confirmed {
+        match crate::convert::planned(target) {
+            Some(f) => Some(f),
+            None => {
+                let _ = write!(out, "plan first: :convert {}\r\n", target.toml_name());
+                return;
             }
         }
-        return;
-    }
-    let shown = crate::convert::plan(shared, &req, |plan, _| {
-        let _ = spork_config::mode_convert::write_plan(&mut *out, plan);
-        plan.blocked()
-    });
-    let _ = match shown {
-        Ok(true) => out.write_str("conflicts block the conversion; any key continues\r\n"),
-        Ok(false) => out.write_str("press y to convert, any other key cancels\r\n"),
-        Err(e) => write!(out, "{e}\r\n"),
+    } else {
+        None
     };
+    match crate::convert::request(shared, &req, run, true) {
+        Ok(()) => {
+            let _ = out.write_str(if run.is_some() {
+                "converting after a restart; the outcome comes into the log\r\n"
+            } else {
+                "planning after a restart; the plan comes into the log\r\n"
+            });
+        }
+        Err(e) => {
+            let _ = write!(out, "not converted: {e}\r\n");
+        }
+    }
 }
 
 /// `:rom <path>`: the file, its size and the ROM drive's content and

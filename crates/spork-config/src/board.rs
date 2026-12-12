@@ -1299,8 +1299,9 @@ pub const HELP: &str = "line commands (end with Enter, Esc cancels):\r\n\
     \x20 :reset-board        factory defaults (y confirms), then restart\r\n\
     \x20 :wifi-from-card     store the card's WiFi settings on the board\r\n\
     \x20 :mode               card mode and configuration source\r\n\
-    \x20 :convert native     convert the card to native mode (y confirms)\r\n\
-    \x20 :convert compatible convert the card to compatible mode (y confirms)\r\n\
+    \x20 :convert native     plan the conversion to native mode (restarts)\r\n\
+    \x20 :convert compatible plan the conversion to compatible mode (restarts)\r\n\
+    \x20 :convert <mode> y   run the plan the log shows (restarts)\r\n\
     \x20 :convert-ini        write spork.toml from bluescsi.ini (key c)\r\n\
     \x20 :rom <path>         program a file into the ROM drive (y confirms)\r\n\
     \x20 :help               this list\r\n";

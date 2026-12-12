@@ -117,25 +117,19 @@ const MAILBOX: usize = 8 * 1024;
 #[derive(Default)]
 pub struct Conversion {
     plan: Option<Box<Plan>>,
-    runner: Option<Runner>,
-    /// The fingerprint of the plan last shown (SCF-81).
+    /// The fingerprint of the plan last computed (SCF-81).
     shown: Option<u32>,
+    /// A request the next load carries out: its query, and for a run the
+    /// fingerprint of the plan shown.
+    request: Option<(String, Option<u32>)>,
+    /// Why the last plan failed, for the dialog.
+    error: String,
     pub outcome: String,
     /// A journal stays on the card (WEB-146).
     pub stuck: bool,
 }
 
 impl Conversion {
-    pub fn running(&self) -> bool {
-        self.runner.is_some_and(|r| !r.finished())
-    }
-
-    pub fn progress(&self) -> Option<(u16, u16)> {
-        self.runner
-            .filter(|r| !r.finished())
-            .map(|r| (r.done, r.total))
-    }
-
     pub fn completed(&mut self, c: Completion) {
         self.stuck = matches!(c, Completion::Failed { .. });
     }
@@ -206,9 +200,6 @@ impl Sim {
         let c = self.card.as_ref().ok_or("no SD card")?;
         if c.volume.is_none() {
             return Err("the SD card has no file system".into());
-        }
-        if self.conv.running() {
-            return Err("a card conversion is running".into());
         }
         if self.conv.stuck
             || self
@@ -284,24 +275,34 @@ impl Sim {
         Ok(())
     }
 
-    /// `GET /api/convert/plan` (WEB-145): the plan computed, its first
-    /// page; with `from` a later page, read from the plan on the card.
-    pub fn convert_plan(&mut self, q: &str) -> Done {
-        let from: Option<usize> = query(q, "from").and_then(|f| f.parse().ok());
-        if from.is_none() {
-            if let Err(e) = self.make_plan(q) {
-                return Done::failed(&e);
-            }
-            self.conv.shown = self.conv.plan.as_ref().map(|p| p.fingerprint);
+    /// `POST /api/convert/plan` (SCF-81, PLT-057b): the plan, computed
+    /// in the start-up after a restart.
+    pub fn convert_ask(&mut self, q: &str) -> Done {
+        if let Err(e) = self.files_busy() {
+            return Done::failed(&e);
         }
+        self.conv.request = Some((q.to_string(), None));
+        self.restart_to_load("the conversion plan");
+        Done::ok("{\"restarting\":true}".into())
+    }
+
+    /// `GET /api/convert/plan` (WEB-145): a page of the plan on the card,
+    /// from `from` on, of the plan with `fingerprint`, or without it of
+    /// the start-up's plan.
+    pub fn convert_plan(&mut self, q: &str) -> Done {
+        let from: usize = query(q, "from").and_then(|f| f.parse().ok()).unwrap_or(0);
+        let given = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok());
+        if given.is_none() && !self.conv.error.is_empty() {
+            return Done::failed(&self.conv.error.clone());
+        }
+        let shown = given.or(self.conv.shown);
         let Some(journal) = self.volume().and_then(|v| v.read("spork-convert.new")) else {
             return Done::failed("no plan on the card; plan again");
         };
         let Some(j) = Journal::new(journal) else {
             return Done::failed("no plan on the card; plan again");
         };
-        let shown = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok());
-        if from.is_some() && shown != j.fingerprint() {
+        if shown.is_none() || shown != j.fingerprint() {
             return Done::failed("the card changed: the plan differs from the one shown");
         }
         // The dialog notes a bluescsi.ini that stays on the card.
@@ -309,113 +310,123 @@ impl Sim {
             .volume()
             .is_some_and(|v| v.file("bluescsi.ini").is_some());
         let mut buf = vec![0u8; MAILBOX];
-        match card_files::plan_page(&mut buf, &j, from.unwrap_or(0), ini) {
+        match card_files::plan_page(&mut buf, &j, from, ini) {
             Some(n) => Done::ok(String::from_utf8_lossy(&buf[..n]).into_owned()),
             None => Done::failed("the plan does not fit the answer"),
         }
     }
 
-    /// `POST /api/convert/run`: the plan again, compared with the one
-    /// shown (`fingerprint`), then the run in steps (SCF-81, SCF-85).
+    /// `POST /api/convert/run`: the start-up after a restart computes the
+    /// plan again, compares it with the one shown (`fingerprint`) and runs
+    /// it to its end (SCF-81, SCF-85).
     pub fn convert_run(&mut self, q: &str) -> Done {
-        let shown = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok());
-        if let Err(e) = self.make_plan(q) {
+        let Some(shown) = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok()) else {
+            return Done::failed("fingerprint= names the plan shown");
+        };
+        if let Err(e) = self.files_busy() {
             return Done::failed(&e);
         }
-        let plan = self.conv.plan.as_ref().expect("made");
-        if plan.blocked() {
-            return Done::failed("conflicts block the conversion");
-        }
-        if shown.is_none() || shown != Some(plan.fingerprint) {
-            return Done::failed("the card changed: the plan differs from the one shown");
-        }
-        let n = plan.rename_count();
-        self.log(&format!(
-            "Converting the card to {} mode: {n} renames",
-            plan.target.toml_name()
-        ));
-        self.conv.runner = Some(Runner::new(n));
-        self.conv.outcome.clear();
-        self.publish();
-        Done::ok(format!("{{\"running\":true,\"total\":{n}}}"))
+        self.conv.request = Some((q.to_string(), Some(shown)));
+        self.restart_to_load("the card conversion");
+        Done::ok("{\"restarting\":true}".into())
     }
 
-    /// One step of a running conversion per tick (SCF-85).
-    pub(crate) fn tick_convert(&mut self) {
-        if !self.conv.running() {
+    /// In the load, after a journal's completion: the request of the last
+    /// boot (SCF-81, SCF-85).
+    pub(crate) fn convert_at_load(&mut self) {
+        let Some((q, run)) = self.conv.request.take() else {
+            return;
+        };
+        self.conv.error.clear();
+        if let Err(e) = self.make_plan(&q) {
+            self.log(&format!("Card conversion plan: {e}"));
+            self.conv.error = e;
             return;
         }
-        let mut buf = vec![0u8; mode_convert::WORK_BYTES];
-        let mut runner = self.conv.runner.take().expect("running");
-        let progress = match self.volume_mut() {
-            Some(v) => runner.step(v, &mut buf),
-            None => Progress::Stuck,
+        let plan = self.conv.plan.as_ref().expect("made");
+        self.conv.shown = Some(plan.fingerprint);
+        let Some(shown) = run else {
+            return;
         };
-        self.conv.runner = Some(runner);
-        let plan = self.conv.plan.as_ref().expect("planned");
-        let target = plan.target.toml_name();
-        match progress {
-            Progress::Renamed(_) => {
-                let Some(r) = runner.names(&buf) else {
-                    return;
-                };
-                let line = format!(
-                    "Renamed {} to {}",
-                    String::from_utf8_lossy(r.old),
-                    String::from_utf8_lossy(r.new)
-                );
-                self.log(&line);
-                self.files_changed();
-            }
-            Progress::Done => {
-                let n = plan.rename_count();
-                self.conv.outcome = format!("Converted to {target} mode: {n} files renamed");
-                let o = self.conv.outcome.clone();
-                self.log(&o);
-                self.files_changed();
-                self.reload();
-            }
-            Progress::Undone => {
-                let (i, why) = runner.failure.unwrap_or((0, mode_convert::Failure::Io));
-                let name = plan.rename(usize::from(i)).map_or("spork.new".into(), |r| {
-                    String::from_utf8_lossy(r.old).into_owned()
-                });
-                self.conv.outcome = format!(
-                    "Not converted: renaming {name} failed: {why}; the renames were undone"
-                );
-                let o = self.conv.outcome.clone();
-                self.log(&o);
-                self.files_changed();
-            }
-            Progress::Stuck => {
-                self.conv.stuck = true;
-                self.conv.outcome = "Not converted, and undoing failed: the journal stays on the card; try again to complete it".into();
-                let o = self.conv.outcome.clone();
-                self.log(&o);
-            }
-            Progress::Working | Progress::Undid(_) | Progress::Failed(..) => {}
+        if plan.blocked() {
+            self.set_outcome("Not converted: conflicts block the conversion".into());
+        } else if shown != plan.fingerprint {
+            self.set_outcome(
+                "Not converted: the card changed, the plan differs from the one shown".into(),
+            );
+        } else {
+            self.run_plan();
         }
+    }
+
+    fn set_outcome(&mut self, o: String) {
+        self.log(&o);
+        self.conv.outcome = o;
+    }
+
+    /// The run of the plan to its end (SCF-85).
+    fn run_plan(&mut self) {
+        let plan = self.conv.plan.take().expect("planned");
+        let target = plan.target.toml_name();
+        let n = plan.rename_count();
+        self.log(&format!(
+            "Converting the card to {target} mode: {n} renames"
+        ));
+        let mut buf = vec![0u8; mode_convert::WORK_BYTES];
+        let mut runner = Runner::new(n);
+        loop {
+            let progress = match self.volume_mut() {
+                Some(v) => runner.step(v, &mut buf),
+                None => Progress::Stuck,
+            };
+            match progress {
+                Progress::Renamed(_) => {
+                    if let Some(r) = runner.names(&buf) {
+                        let line = format!(
+                            "Renamed {} to {}",
+                            String::from_utf8_lossy(r.old),
+                            String::from_utf8_lossy(r.new)
+                        );
+                        self.log(&line);
+                    }
+                }
+                Progress::Done => {
+                    self.set_outcome(format!("Converted to {target} mode: {n} files renamed"));
+                    break;
+                }
+                Progress::Undone => {
+                    let (i, why) = runner.failure.unwrap_or((0, mode_convert::Failure::Io));
+                    let name = plan.rename(usize::from(i)).map_or("spork.new".into(), |r| {
+                        String::from_utf8_lossy(r.old).into_owned()
+                    });
+                    self.set_outcome(format!(
+                        "Not converted: renaming {name} failed: {why}; the renames were undone"
+                    ));
+                    break;
+                }
+                Progress::Stuck => {
+                    self.conv.stuck = true;
+                    self.set_outcome("Not converted, and undoing failed: the journal stays on the card; try again to complete it".into());
+                    break;
+                }
+                Progress::Working | Progress::Undid(_) | Progress::Failed(..) => {}
+            }
+        }
+        self.conv.plan = Some(plan);
+        self.files_changed();
     }
 
     /// `POST /api/convert/retry`: the completion of a journal that stayed
-    /// (WEB-146).
+    /// (WEB-146), in the start-up after the restart (PLT-057b).
     pub fn convert_retry(&mut self) -> Done {
-        let Some(v) = self.volume_mut() else {
+        if self.volume().is_none() {
             return Done::failed("no SD card");
-        };
-        let mut buf = vec![0u8; 64 * 1024];
-        let c = mode_convert::complete(v, &mut buf);
-        self.conv.completed(c);
-        if let Some(l) = completion_line(c) {
-            self.log(&l);
         }
-        self.files_changed();
-        self.reload();
-        if self.conv.stuck {
-            Done::failed("the conversion journal still fails, see the log")
-        } else {
-            Done::ok("{\"completed\":true}".into())
+        if !self.conv.stuck {
+            return Done::failed("no conversion journal to complete");
         }
+        self.restart_to_load("the conversion journal");
+        Done::ok("{\"restarting\":true}".into())
     }
 
     /// The settings of the card configuration, for the mapping column.

@@ -1470,9 +1470,7 @@ impl Sim {
     fn reload_targets(&mut self) {
         // A conversion journal is completed before the card is read
         // (SCF-86).
-        if !self.conv.running()
-            && let Some(v) = self.volume_mut()
-        {
+        if let Some(v) = self.volume_mut() {
             let mut buf = vec![0u8; 64 * 1024];
             let c = spork_config::mode_convert::complete(v, &mut buf);
             self.conv.completed(c);
@@ -1480,6 +1478,7 @@ impl Sim {
                 self.log(&l);
             }
         }
+        self.convert_at_load();
         let hw = self.hw;
         let board = self.board.cfg.clone();
         let mut lines = Vec::new();
@@ -1938,7 +1937,7 @@ impl Sim {
             ini
         );
         let c = status::Conversion {
-            running: self.conv.progress(),
+            running: None,
             outcome: self.conv.outcome.as_bytes(),
             journal: self.conv.stuck,
         };
@@ -2266,7 +2265,6 @@ impl Sim {
         if self.ctl.activity {
             self.tick_activity();
         }
-        self.tick_convert();
         self.tick_rom();
         if self.ctl.chatter && now - self.last_chatter >= Duration::from_millis(1500) {
             self.last_chatter = now;
@@ -2400,6 +2398,16 @@ impl Sim {
         let now = Instant::now();
         self.ctl.restart_at = Some(now + Duration::from_millis(1500));
         self.ctl.down_until = Some(now + Duration::from_millis(4000));
+        self.ctl.reset_board = false;
+    }
+
+    /// The restart that loads the card again (PLT-057b): after a
+    /// conversion's plan or run (SCF-81, SCF-85).
+    pub fn restart_to_load(&mut self, what: &str) {
+        self.log(&format!("Restarting to load {what}"));
+        let now = Instant::now();
+        self.ctl.restart_at = Some(now + Duration::from_millis(300));
+        self.ctl.down_until = Some(now + Duration::from_millis(2500));
         self.ctl.reset_board = false;
     }
 

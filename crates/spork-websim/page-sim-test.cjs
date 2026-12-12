@@ -243,14 +243,24 @@ test("web_161_web_163_picker", ["--scenario", "spork-toml"], async (base) => {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Text with a space after each cell, button, link and line.
 const words = (h) => text(h.replace(/<\/(td|th|button|a|span|li|p|h3|h4|b)>/g, "</$1> "));
-// Waits for a started conversion's outcome in the status (WEB-145).
-async function converted(base) {
-  for (let i = 0; i < 100; i++) {
-    const s = await api(base, "/api/status");
-    if (!s.config.convert.running && s.config.convert.outcome) return s;
+// Sends a request whose answer restarts the device and waits until it is
+// back (PLT-057b); the answer.
+async function restarting(base, path, opts) {
+  const boot = (await api(base, "/api/ping")).boot;
+  const j = await api(base, path, opts);
+  if (!j.restarting) return j;
+  for (let i = 0; i < 200; i++) {
     await sleep(100);
+    try { if ((await api(base, "/api/ping")).boot !== boot) return j; } catch (e) { /* away */ }
   }
-  throw new Error("no outcome");
+  throw new Error("no restart");
+}
+// A plan, computed in the start-up after a restart, and its first page
+// (SCF-81, WEB-145).
+async function planned(base, q) {
+  const j = await restarting(base, "/api/convert/plan?" + q, {method: "POST"});
+  if (j.error) return j;
+  return api(base, `/api/convert/plan?${q}&from=0`);
 }
 
 test("web_80_web_104a_web_144_compatible_card", ["--scenario", "disks"], async (base) => {
@@ -267,13 +277,13 @@ test("web_80_web_104a_web_144_compatible_card", ["--scenario", "disks"], async (
 });
 
 test("web_145_convert_to_native", ["--scenario", "disks"], async (base) => {
-  const plan = await api(base, "/api/convert/plan?" + page.convertQuery({to: "native"}));
+  const plan = await planned(base, page.convertQuery({to: "native"}));
   const h = words(page.convertDialogHtml({to: "native", phase: "plan", plan}));
   assert.match(h, /Renames ID Name now New name 0 HD0_512\.hda scsi0-fixed\.hda/);
   assert.match(h, /Quirks written into the card configuration System: apple/);
-  const run = await api(base, `/api/convert/run?${page.convertQuery({to: "native"})}&fingerprint=${plan.fingerprint}`, {method: "POST"});
-  assert.strictEqual(run.total, plan.renames.length);
-  const s = await converted(base);
+  const run = await restarting(base, `/api/convert/run?${page.convertQuery({to: "native"})}&fingerprint=${plan.fingerprint}`, {method: "POST"});
+  assert.strictEqual(run.restarting, true);
+  const s = await api(base, "/api/status");
   const done = page.convertDialogHtml({to: "native", phase: "done", outcome: s.config.convert.outcome});
   assert.match(done, /<p class="ok">Converted to native mode: 5 files renamed/);
   assert.match(text(page.boardRows(s)), /on the SD card · native mode/);
@@ -283,8 +293,8 @@ test("web_145_convert_to_native", ["--scenario", "disks"], async (base) => {
   assert.deepStrictEqual([...page.cardSubList(schema, c).map(([x]) => x)].includes("defaults"), false);
   assert.match(page.renderCardForm(schema, c, s, "0"), /data-f="device\.0\.image" value="\/scsi0-fixed\.hda"/);
   // A stale plan is refused (SCF-81).
-  const again = await api(base, "/api/convert/run?to=compatible&fingerprint=1", {method: "POST"});
-  assert.match(again.error, /plan differs/);
+  await restarting(base, "/api/convert/run?to=compatible&fingerprint=1", {method: "POST"});
+  assert.match((await api(base, "/api/status")).config.convert.outcome, /plan differs/);
 });
 
 test("web_104c_web_145_native_card", ["--scenario", "native"], async (base) => {
@@ -301,13 +311,13 @@ test("web_104c_web_145_native_card", ["--scenario", "native"], async (base) => {
   assert.match(text(page.renderCardForm(schema, c, s, "5")), /an image without type is a fixed disk; set type/);
   // To compatible: what stays configured, the file that gets "_" with its switch, the quirks.
   const cv = {to: "compatible", keep: [], keepProtocol: false};
-  const plan = await api(base, "/api/convert/plan?" + page.convertQuery(cv));
+  const plan = await planned(base, page.convertQuery(cv));
   const h = page.convertDialogHtml(Object.assign({phase: "plan", plan}, cv));
   assert.match(words(h), /Stays in the card configuration, file names cannot express it ID 2/);
   assert.match(h, /data-keep="\/HD6\.img">/);
   assert.match(words(h), /keep the current protocol behaviour/);
   cv.keep = ["/HD6.img"];
-  const kept = await api(base, "/api/convert/plan?" + page.convertQuery(cv));
+  const kept = await planned(base, page.convertQuery(cv));
   assert.match(page.convertDialogHtml(Object.assign({phase: "plan", plan: kept}, cv)), /data-keep="\/HD6\.img" checked/);
   // Use at ID (WEB-166) as edits of the working copy.
   const ops = page.useOps(c.model, 3, 0, "HD6.img", "image", false);

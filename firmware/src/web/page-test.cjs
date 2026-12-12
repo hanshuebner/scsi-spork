@@ -901,10 +901,12 @@ test("web_145_conversion_dialog_to_native", () => {
   assert.match(b, /data-cv="run" disabled/);
   assert.match(text(b), /Conflicts ?ID 1: the name is too long; shorten \/a/);
   assert.doesNotMatch(text(b), /bluescsi\.ini/);
-  // Unsaved changes first (SCF-80), then the progress without cancel, then the outcome.
+  // Unsaved changes first (SCF-80), then the restart that converts
+  // without cancel (SCF-85, PLT-057b), then the outcome.
   assert.match(text(page.convertDialogHtml({to: "native", phase: "unsaved", changes: 2})), /2 unsaved changes\. Save or discard them before the conversion\. Save and continue Discard and continue Cancel/);
-  const r = page.convertDialogHtml({to: "native", phase: "running", done: 3, total: 7});
-  assert.match(text(r), /Renaming files: 3 of 7 done/);
+  assert.match(text(page.convertDialogHtml({to: "native", phase: "loading"})), /The device restarts and computes the plan; nothing changes on the card yet/);
+  const r = page.convertDialogHtml({to: "native", phase: "running", total: 7});
+  assert.match(text(r), /The device restarts and converts the card: 7 files to rename\./);
   assert.doesNotMatch(r, /data-cv/);
   const d = page.convertDialogHtml({to: "native", phase: "done", outcome: "Converted to native mode: 7 files renamed"});
   assert.match(d, /<p class="ok">Converted to native mode: 7 files renamed<\/p>/);

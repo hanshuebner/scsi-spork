@@ -47,7 +47,13 @@ MAIN_ROOTS = [
 # configuration texts and their work area, 64 KiB - CONFIG_BYTES -
 # INI_BYTES - PLAN_WORK_BYTES (`boot::run_load`).
 LOAD_ROOT = r"^spork::stack::on_stack::<\(\), spork::boot::start::\{closure#0\}::\{closure#0\}>::\{closure#0\}$"
-PLAN_ROOT = r"^spork::stack::on_stack::<\(\), spork::boot::run_load::\{closure#0\}::\{closure#5\}>::\{closure#0\}$"
+# A root given as (pattern, callee) is a function matching the pattern
+# that calls, directly or one level down, a function matching the
+# callee: closures are told apart by what they run, not by their numbers.
+PLAN_ROOT = (
+    r"^spork::stack::on_stack::<\(\), spork::boot::run_load::\{closure#0\}::\{closure#\d+\}>::\{closure#0\}$",
+    r"^spork::boot::plan$",
+)
 CHECKS = {
     # The RP2040's card load runs on the 64 KiB RAM region of BCF-48 as its
     # stack, before the region goes to its use (PLT-057b, `boot::start`).
@@ -59,7 +65,7 @@ CHECKS = {
         # The other work `boot::on_idle_stack` and the conversions run on
         # the 32 KiB of chunk buffers, through `stack::on_stack`'s
         # trampoline.
-        (32 * 1024, r"^spork::stack::on_stack::<(?!\(\), spork::boot::run_load::\{closure#0\}::\{closure#5\}>).*>::\{closure#0\}$"),
+        (32 * 1024, (r"^spork::stack::on_stack::<.*>::\{closure#0\}$", None, PLAN_ROOT)),
     ],
 }
 
@@ -69,12 +75,12 @@ MARGIN = 1.25
 # Roots that fit their stack without the 25 %, open in OQ-PLT-17: they
 # are checked against the whole stack.
 OPEN = [
-    # Opening a tape (`tapes::load`) on the RP2350's chunk buffers
-    # (the closure numbers follow the closures of `boot::run_load`).
-    r"^spork::stack::on_stack::<bool, spork::boot::run_load::\{closure#0\}::\{closure#11\}::\{closure#0\}>::\{closure#0\}$",
+    # Opening a tape (`tapes::load`) on the RP2350's chunk buffers.
+    (r"^spork::stack::on_stack::<bool, spork::boot::run_load::.*>::\{closure#0\}$", r"^spork::tapes::(load|open)$"),
     r"^spork::stack::on_stack::<\(\), spork::tapes::after_command::\{closure#1\}>::\{closure#0\}$",
-    # `:convert` on the console and the card listing of the web page.
-    r"^spork::stack::on_stack::<bool, spork::bcf::cmd::convert_line::\{closure#0\}>::\{closure#0\}$",
+    # A conversion's plan in the start-up (SCF-81) and the card listing
+    # of the web page.
+    r"^spork::stack::on_stack::<.*spork::convert::plan<",
     r"^spork::stack::on_stack::<spork::web::Done, spork::web::service::serve_job::\{closure#5\}>::\{closure#0\}$",
 ]
 
@@ -306,13 +312,35 @@ def show(elf, root, total, path, limit=8):
         print(f"         {elf.frames.get(f, 0):6d}  {elf.names.get(f, hex(f))[:110]}")
 
 
+def matches(elf, root, spec):
+    """Whether `root` is a root of `spec`: a pattern, (pattern, callee)
+    or (pattern, None, excluded spec)."""
+    if isinstance(spec, str):
+        return re.search(spec, elf.names[root]) is not None
+    if len(spec) == 3:
+        return matches(elf, root, spec[0]) and not matches(elf, root, spec[2])
+    pattern, callee = spec
+    if not re.search(pattern, elf.names[root]):
+        return False
+    near = set(elf.calls.get(root, ()))
+    for c in list(near):
+        near |= set(elf.calls.get(c, ()))
+    return any(re.search(callee, elf.names.get(c, "")) for c in near)
+
+
+def select(elf, spec):
+    """The roots of `spec` (see `matches`)."""
+    first = spec if isinstance(spec, str) else spec[0]
+    return [r for r in elf.find(first) if matches(elf, r, spec)]
+
+
 def check(chip, path):
     elf = Elf(path)
     room = elf.stack_room()
     print(f"{chip}: main stack {room} bytes")
     failed = False
     for stack, pattern in CHECKS[chip]:
-        roots = elf.find(pattern)
+        roots = select(elf, pattern)
         if not roots:
             print(f"no function matches {pattern}")
             failed = True
@@ -320,7 +348,7 @@ def check(chip, path):
         size = room if stack == "main" else stack
         for root in roots:
             name = elf.names[root]
-            margin = 1.0 if any(re.search(o, name) for o in OPEN) else MARGIN
+            margin = 1.0 if any(matches(elf, root, o) for o in OPEN) else MARGIN
             budget = int(size / margin)
             total, p = elf.deepest(root)
             ok = total <= budget

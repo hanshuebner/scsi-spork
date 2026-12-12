@@ -259,7 +259,9 @@ impl Session {
                     );
                 } else if !line.trim().is_empty() {
                     let word = line.trim().split(' ').next().unwrap_or("");
-                    let confirm = matches!(word, "convert" | "rom").then(|| {
+                    // `:convert` restarts the board, so its `y` is typed
+                    // as `:convert <mode> y` after the plan (SCF-90).
+                    let confirm = (word == "rom").then(|| {
                         let mut c = Line::new();
                         let _ = c.push_str(line.trim());
                         let _ = c.push_str(" y");

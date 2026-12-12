@@ -1068,17 +1068,22 @@ Hence:
     get a leading `_` with their keep switches, and the quirks that apply
     again with the switch of SCF-88.
 
-  "Convert" runs it. The dialog shows the progress, renames done of the
-  total, through WEB-70, offers no cancel once the journal is written,
-  and ends with the outcome: "Converted to native mode: 7 files renamed,
-  no device changed", or the failed rename, its reason and that the
-  renames were undone (SCF-87). The page then reloads the configuration
-  and the images.
+  The plan is computed in the board's start-up (SCF-81): the dialog
+  asks for it with `POST /api/convert/plan`, whose answer restarts the
+  board, and reads its pages with `GET /api/convert/plan` once the board
+  is back. A changed keep switch asks for a new plan the same way.
+  "Convert" runs it (`POST /api/convert/run` with the fingerprint),
+  which restarts the board again; the dialog says that the board
+  restarts to convert the card, offers no cancel, and ends with the
+  outcome from the status (WEB-70): "Converted to native mode: 7 files
+  renamed", or the failed rename, its reason and that the renames were
+  undone (SCF-87). The page then reloads the configuration and the
+  images.
 - WEB-146: While a conversion journal stays on the card after a failed
   undo (SCF-87), the SD card tab begins with a note naming the failed
-  rename and its reason and the action "Try again", which runs the
-  completion of SCF-86; file operations and conversions wait until the
-  journal is gone.
+  rename and its reason and the action "Try again", which restarts the
+  board: its start-up runs the completion of SCF-86 again (PLT-057b).
+  File operations and conversions wait until the journal is gone.
 
 ## 18. Board configuration
 
@@ -1320,8 +1325,9 @@ Hence:
   image. The same holds for a folder that contains such a file. Renaming
   it is allowed (WEB-171).
 - WEB-169: The card configuration files (`spork.toml`, `spork.new`,
-  `bluescsi.ini`, `bluescsi_timings.ini`), the conversion journal
-  (`spork-convert.toml`, `spork-convert.new`) and `log.txt` can be
+  `bluescsi.ini`, `bluescsi_timings.ini`), the conversion's files
+  (`spork-convert.toml`, `spork-convert.new`, `spork-convert.cfg`,
+  `spork-convert.req`) and `log.txt` can be
   downloaded and are neither renamed, replaced nor deleted from the
   Images sub-tab (SCF-3).
 - WEB-170: Upload of files chosen or dropped into the folder shown:

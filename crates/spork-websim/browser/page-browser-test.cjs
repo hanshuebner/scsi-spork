@@ -310,8 +310,10 @@ test("web_166_web_104_web_165_rename_for_id", {args: ["--scenario", "disks"]}, a
 
 for (const sc of ["disks", "spork-toml"]) {
   // Converted to native mode on the RP2040, the SD card tab shows its
-  // form with the ID tabs and no error line.
-  test(`web_145_web_102_convert_to_native_rp2040_${sc}`, {args: ["--chip", "rp2040", "--scenario", sc]}, async ({base, ctx}) => {
+  // form with the ID tabs and no error line. The plan and the run each
+  // restart the device (SCF-81, SCF-85, PLT-057b), so requests fail
+  // while it is away: the problems are not counted.
+  test(`web_145_web_102_convert_to_native_rp2040_${sc}`, {args: ["--chip", "rp2040", "--scenario", sc], problems: false}, async ({base, ctx}) => {
     const {page, problems} = await open(ctx, base, "card/system");
     await cardLoaded(page);
     await page.click('button[data-convert="native"]');

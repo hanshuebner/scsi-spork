@@ -1106,31 +1106,49 @@ fn scf_53_web_80_status_names_the_card_mode() {
     assert_eq!(config(s.addr.port()).get("mode").s(), "native");
 }
 
+/// Waits for the restart an answer of `{"restarting":true}` announced
+/// (PLT-057b).
+fn restarted(port: u16, boot: &str) {
+    wait_for("the restart", || {
+        try_request(port, "GET", "/api/ping", b"", "")
+            .is_some_and(|a| a.json().get("boot").s() != boot)
+    });
+}
+
+/// Asks for a plan, which the board computes after a restart, and reads
+/// its first page (SCF-81).
+fn planned(port: u16, query: &str) -> J {
+    let boot = get(port, "/api/ping").get("boot").s().to_string();
+    let a = post(port, &format!("/api/convert/plan?{query}"), "");
+    assert_eq!(a.body, "{\"restarting\":true}");
+    restarted(port, &boot);
+    get(port, &format!("/api/convert/plan?{query}&from=0"))
+}
+
 fn run_conversion(port: u16, query: &str) -> J {
-    let plan = get(port, &format!("/api/convert/plan?{query}"));
+    let plan = planned(port, query);
     assert!(!plan.get("blocked").b(), "{plan:?}");
     // Without the fingerprint of the plan shown the run does not start.
     let a = post(port, &format!("/api/convert/run?{query}"), "");
     assert_eq!(a.status, 409, "{}", a.body);
     let f = plan.get("fingerprint").n() as u64;
+    let boot = get(port, "/api/ping").get("boot").s().to_string();
     let a = post(
         port,
         &format!("/api/convert/run?{query}&fingerprint={f}"),
         "",
     );
     assert_eq!(a.status, 200, "{}", a.body);
-    wait_for("the conversion", || {
-        let c = config(port);
-        !c.get("convert").get("running").b() && !c.get("convert").get("outcome").s().is_empty()
-    });
+    restarted(port, &boot);
+    assert!(!config(port).get("convert").get("outcome").s().is_empty());
     plan
 }
 
 #[test]
-fn web_145_conversion_to_native_runs_in_steps() {
+fn web_145_scf_85_conversion_to_native_after_a_restart() {
     let s = sim("disks", |_| {});
     let p = s.addr.port();
-    let plan = get(p, "/api/convert/plan?to=native");
+    let plan = planned(p, "to=native");
     let renames: Vec<(String, String)> = plan
         .get("renames")
         .arr()
@@ -1197,7 +1215,7 @@ fn web_145_conversion_to_native_runs_in_steps() {
 fn web_145_conversion_to_compatible_hides_and_keeps() {
     let s = sim("native", |_| {});
     let p = s.addr.port();
-    let plan = get(p, "/api/convert/plan?to=compatible");
+    let plan = planned(p, "to=compatible");
     let notes = plan.get("notes").arr();
     assert!(
         notes
@@ -1212,7 +1230,7 @@ fn web_145_conversion_to_compatible_hides_and_keeps() {
     );
     assert!(!plan.get("quirks").arr().is_empty());
     // The switch keeps HD6.img; the plan says which device it makes.
-    let kept = get(p, "/api/convert/plan?to=compatible&keep=%2FHD6.img");
+    let kept = planned(p, "to=compatible&keep=%2FHD6.img");
     assert!(
         kept.get("notes")
             .arr()

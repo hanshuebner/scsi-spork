@@ -164,8 +164,11 @@ def wait_converted(to, timeout=180):
 
 def convert_web(to):
     """The plan and the conversion through the web interface (WEB-145):
-    (renames, outcome)."""
-    st, plan = web(f'/api/convert/plan?to={to}', timeout=60)
+    (renames, outcome). Each request restarts the board, whose start-up
+    plans or runs it (SCF-81, SCF-85); `web` waits for it."""
+    st, j = web(f'/api/convert/plan?to={to}', b'', timeout=60)
+    assert st == 200 and j and j.get('restarting'), f'plan request: HTTP {st} {j}'
+    st, plan = web(f'/api/convert/plan?to={to}&from=0', timeout=60)
     assert st == 200 and plan and not plan.get('error'), f'plan: HTTP {st} {plan}'
     fp = plan['fingerprint']
     while plan.get('next') is not None:
@@ -176,15 +179,25 @@ def convert_web(to):
         plan['next'] = k.get('next')
     assert not plan.get('blocked'), f'plan blocked: {plan.get("notes")}'
     st, j = web(f'/api/convert/run?to={to}&fingerprint={fp}', b'', timeout=60)
-    assert st == 200 and j and not j.get('error'), f'run: HTTP {st} {j}'
+    assert st == 200 and j and j.get('restarting'), f'run: HTTP {st} {j}'
     return [tuple(r) for r in plan['renames']], wait_converted(to)
 
 
 def convert_console(to):
-    """The plan and the conversion through the console (SCF-90)."""
-    out = console(20, f':convert {to}\r', 'y')
-    assert 'press y to convert' in out, f'the console showed no plan: {out.strip()[-160:]}'
-    renames = re.findall(r'^\s+(/[^\r\n]*?) -> (/[^\r\n]*?)\r?$', out.split('press y')[0], re.M)
+    """The plan and the conversion through the console (SCF-90): each
+    line restarts the board, and the plan comes into the log, which the
+    console shows when it attaches again."""
+    out = console(20, f':convert {to}\r')
+    assert 'planning after a restart' in out, f'no plan request: {out.strip()[-160:]}'
+    cdrom.wait_restarted()
+    out = console(5)
+    at = out.rfind(f'Conversion to {to} mode:')
+    end = out.find(f'Type :convert {to} y to convert', at)
+    assert at >= 0 and end > at, f'the console showed no plan: {out.strip()[-200:]}'
+    renames = re.findall(r'\s(/[^\r\n]*?) -> (/[^\r\n]*?)\r?$', out[at:end], re.M)
+    out = console(20, f':convert {to} y\r')
+    assert 'converting after a restart' in out, f'no run: {out.strip()[-160:]}'
+    cdrom.wait_restarted()
     return renames, wait_converted(to)
 
 

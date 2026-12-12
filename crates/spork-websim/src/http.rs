@@ -573,6 +573,7 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
         ("POST", "/api/images/cancel") => shared.job(|s| s.cancel_image()).answer("409 Conflict"),
         ("POST", "/api/config/convert") => shared.job(|s| s.card_convert()).answer("409 Conflict"),
         ("GET", "/api/convert/plan") => shared.job(|s| s.convert_plan(q)).answer("409 Conflict"),
+        ("POST", "/api/convert/plan") => shared.job(|s| s.convert_ask(q)).answer("409 Conflict"),
         ("POST", "/api/convert/run") => shared.job(|s| s.convert_run(q)).answer("409 Conflict"),
         ("POST", "/api/convert/retry") => shared.job(|s| s.convert_retry()).answer("409 Conflict"),
         ("GET", "/api/files") => shared.job(|s| s.files_list(q)).answer("404 Not Found"),

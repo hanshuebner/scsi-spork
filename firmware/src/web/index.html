@@ -1782,6 +1782,7 @@ function restarted() {
   if (tab === "log") loadLog(true);
   if (cfgLoaded && !cardDirty()) loadConfig();
   if (!boardDirty()) loadBoard();
+  convertRestarted();
 }
 
 // The in-page requester (WEB-63e): the message with Cancel and the
@@ -2960,11 +2961,10 @@ function convertDialogHtml(cv) {
     return dlgBox(title, `<p>The SD card tab has ${plural(cv.changes || 1, "unsaved change")}. Save or discard them before the conversion.</p>${err}
       <p><button class="primary" data-cv="save">Save and continue</button> <button data-cv="discard">Discard and continue</button> <button data-cv="close">Cancel</button></p>`);
   }
-  if (cv.phase === "loading") return dlgBox(title, '<p class="note">Computing the plan; nothing changes on the card yet…</p>');
+  if (cv.phase === "loading") return dlgBox(title, '<p class="note">The device restarts and computes the plan; nothing changes on the card yet…</p>');
   if (cv.phase === "running") {
-    const total = cv.total || 0, done = Math.min(cv.done || 0, total);
-    return dlgBox(title, `<p>Renaming files: ${num(done)} of ${num(total)} done <progress max="${total || 1}" value="${done}"></progress></p>
-      <p class="note">The conversion runs to its end once started.</p>`);
+    return dlgBox(title, `<p>The device restarts and converts the card: ${plural(cv.total || 0, "file")} to rename.</p>
+      <p class="note">The conversion runs to its end once started; the outcome shows when the device is back.</p>`);
   }
   if (cv.phase === "done") {
     return dlgBox(title, `<p class="${/^Converted/.test(cv.outcome) ? "ok" : "bad"}">${esc(cv.outcome)}</p>${err}<p><button data-cv="close">Close</button></p>`);
@@ -3668,14 +3668,25 @@ async function openConvert(to) {
   else await planConvert();
   $("cConv").scrollIntoView({block: "start"});
 }
+// SCF-81, SCF-85, PLT-057b: the device plans and converts in its
+// start-up; each request restarts it, and the dialog goes on when it is
+// back (`restarted`).
 async function planConvert() {
   if (!conv) return;
-  if (!conv.plan) conv.phase = "loading";
+  conv.phase = "loading";
   conv.error = "";
   renderConv();
   let j;
-  try { j = await api("/api/convert/plan?" + convertQuery(conv), null, 15000); }
+  try { j = await api("/api/convert/plan?" + convertQuery(conv), {method: "POST"}, 15000); }
   catch (e) { fail(); conv.error = "Not connected."; conv.phase = "plan"; renderConv(); return; }
+  if (j.error) { conv.error = j.error; conv.phase = "plan"; conv.plan = null; renderConv(); return; }
+  conv.waiting = "plan";
+}
+async function fetchPlan() {
+  if (!conv) return;
+  let j;
+  try { j = await api(`/api/convert/plan?${convertQuery(conv)}&from=0`, null, 15000); }
+  catch (e) { fail(); j = {error: "Not connected."}; }
   // The firmware serves the plan in pages that fit its mailbox.
   while (!j.error && j.next != null && conv) {
     let k;
@@ -3694,19 +3705,21 @@ async function runConvert() {
   let j;
   try { j = await api("/api/convert/run?" + q, {method: "POST"}, 15000); }
   catch (e) { fail(); conv.error = "Not connected; the conversion may not have started."; renderConv(); return; }
-  if (j.error) { conv.error = j.error; if (/plan differs/.test(j.error)) await planConvert(); renderConv(); return; }
-  conv.phase = "running"; conv.done = 0; conv.total = j.total != null ? j.total : conv.plan.renames.length;
+  if (j.error) { conv.error = j.error; renderConv(); return; }
+  conv.phase = "running"; conv.total = conv.plan.renames.length; conv.waiting = "run";
   renderConv();
-  // The progress comes with the status (WEB-70): renames done of the total, then the outcome.
-  for (let i = 0; i < 4000 && conv && conv.phase === "running"; i++) {
-    await sleep(300);
-    try { await loadStatus(); } catch (e) { fail(); continue; }
-    const c = status && status.config && status.config.convert;
-    if (!c || !conv) continue;
-    conv.done = c.done; if (c.total) conv.total = c.total;
-    if (!c.running && c.outcome) { conv.phase = "done"; conv.outcome = c.outcome; }
-    renderConv();
-  }
+}
+// The device is back after a plan or a run the dialog asked for.
+async function convertRestarted() {
+  const w = conv && conv.waiting;
+  if (!w) return;
+  conv.waiting = "";
+  if (w === "plan") { await fetchPlan(); return; }
+  try { await loadStatus(); } catch (e) { fail(); }
+  const c = status && status.config && status.config.convert;
+  conv.phase = "done";
+  conv.outcome = (c && c.outcome) || "The device restarted without a conversion outcome; see the log.";
+  renderConv();
   await loadConfig();
   if (cardSub() === "images") loadFiles();
 }
@@ -3730,8 +3743,11 @@ async function convertAction(e) {
   }
 }
 async function retryJournal() {
+  // WEB-146: the board restarts and its start-up completes the journal;
+  // the page reloads after the restart (restarted).
   const j = await api("/api/convert/retry", {method: "POST"}, 30000).catch(() => ({error: "not connected"}));
   if (j.error) note(j.error);
+  if (j.restarting) return;
   await loadStatus().catch(fail);
   if (!cardDirty()) loadConfig();
 }

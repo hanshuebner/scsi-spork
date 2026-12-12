@@ -931,6 +931,17 @@ writes it.
   no run installed them (SCF-86). The plan is computed again when the
   run starts; when it differs from the plan shown, the run stops before
   any change and the new plan is shown.
+  - The plan and the run are computed in the start-up (PLT-057b): the
+    web interface or the console writes the request to
+    `spork-convert.req` (the target mode, the names to keep, the option
+    of SCF-88, and for a run the fingerprint of the plan shown) and the
+    board restarts. The start-up removes the request, completes a
+    journal by SCF-86, then computes the plan; for a run it compares the
+    plan with the one shown and runs it (SCF-85) before it reads the card
+    configuration, so the converted configuration is the one it loads.
+    Rationale: the plan's discovery takes the deepest stack of the
+    firmware; in the start-up it runs on the stack of the load (PLT-057b)
+    and the main stack holds only the paths of serving the bus.
 - SCF-82: Compatible to native, configuration. The new `spork.toml`
   holds the effective mapping explicitly, written through the
   format-preserving editor (SCF-41), so comments and untouched lines
@@ -1013,8 +1024,8 @@ writes it.
   without regard to case, or that another rename of the plan takes, gets
   `-2`, `-3`, … appended to its base until it is free (`a-2.iso`). A
   name longer than the file system allows is a conflict.
-- SCF-85: Run. Each step runs while the bus is free, within the bound of
-  PLT-161:
+- SCF-85: Run. The start-up after the request's restart (SCF-81) runs it
+  to its end:
   1. The plan is computed again (SCF-81), which writes
      `spork-convert.new` and `spork-convert.cfg`; then
      `spork-convert.new` is renamed to `spork-convert.toml`, the journal.
@@ -1029,14 +1040,12 @@ writes it.
      makes the folder first.
   4. `spork.new` becomes `spork.toml` (WEB-130).
   5. The journal is removed.
-  6. The board restarts to load the configuration (WEB-132, PLT-057b).
-     The outcome (`Converted to <mode> mode: <n> files renamed`) outlives
-     the restart in the RAM start-up leaves alone (TGT-42b), so the web
-     interface and the status show it afterwards as before.
+  6. The start-up loads the new configuration. The outcome (`Converted
+     to <mode> mode: <n> files renamed`, or why the run stopped) goes to
+     the log, and the web interface and the status show it.
 
-  The targets keep answering during the run. A target whose image or
-  image directory is renamed keeps it open, its reads and writes reach
-  the same data, and the status shows the new path until the restart.
+  No target is served during the run; hosts see the board's targets go
+  away for the restart and come back converted.
 - SCF-86: Power loss and card removal. At the next (re)initialization,
   before kiosk restore and image configuration, a journal on the card is
   completed: an interrupted rename of step 1 or 2 of SCF-85 (both names
@@ -1114,10 +1123,12 @@ writes it.
   the name and stay.
 - SCF-90: Console line commands (BCF-83 lists them):
   - `:mode` prints the card mode and the configuration source;
-  - `:convert native` and `:convert compatible` print the plan (renames,
-    warnings, conflicts) and wait for `y` to run it; any other key
-    cancels. The console prints each rename as it is done and the
-    outcome.
+  - `:convert native` and `:convert compatible` ask for the plan, which
+    the start-up after the restart computes (SCF-81) and writes into the
+    log (renames, warnings, conflicts) with the line that runs it;
+    the console shows it when it attaches again. `:convert native y`
+    and `:convert compatible y` run the plan the start-up computed last
+    (SCF-85); each rename and the outcome go to the log.
   - `:rom <path>` names the file, its size and the ROM drive's current
     content and capacity, and waits for `y` to program the file into the
     ROM drive (SCF-63, CFG-077, PLT-122); the console prints the start
@@ -1126,11 +1137,12 @@ writes it.
     the name has none, and the file is renamed as DSK-44 says.
 - SCF-91: Working memory. A conversion runs on every board, whatever
   holds the region of BCF-48, within a fixed budget:
-  - the plan, each step of the run, the completion and each page of the
-    plan use a work area of 32 KiB of the RAM that the PHY's chunk
-    buffers and the disks' transfer buffer leave idle while the bus is
-    free, and a stack of at most 32 KiB: on the RP2350 the chunk
-    buffers, on the RP2040 the main stack;
+  - the plan, the run, the completion and each page of the plan use a
+    work area of 32 KiB of the RAM that the PHY's chunk buffers and the
+    disks' transfer buffer leave idle while the bus is free or the card
+    loads, and a stack of at most 32 KiB: on the RP2350 the chunk
+    buffers, on the RP2040 the stack of the load (PLT-057b) for the plan
+    and the run;
   - the work area holds the configuration text (16 KiB, SCF-5), the
     plan (about 10 KiB: at most 64 renames in 4 KiB of paths, 32
     warnings and conflicts in 1.5 KiB, the devices before and after in
@@ -1140,9 +1152,9 @@ writes it.
     one to `spork-convert.cfg` between its passes, so one text buffer
     holds in turn the configuration, its parsed copy, the new
     configuration and the parsed copy that discovery runs on (SCF-88);
-  - between the steps of a run the firmware keeps the step, the counts
-    of renames, the target mode and the plan's fingerprint in RAM; the
-    plan, the new configuration and the journal stay on the card.
+  - between the start-up's plan and the dialog the firmware keeps the
+    target mode and the plan's fingerprint in RAM; the plan, the new
+    configuration and the journal stay on the card.
 
 ### 15.11 Sector format cards (later)
 

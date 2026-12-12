@@ -18,6 +18,7 @@ section `Unreleased` collects changes until the release renames it to
 - A board whose USB cable was moved to another computer or port while it ran is found there again without a restart.
 - The console key c writes spork.toml converted from bluescsi.ini, as the web interface's Convert does.
 - The log shows the supply voltage at start-up and warns when it drops below 2.8 V.
+- A card conversion's plan and its run each restart the board, which plans or converts the card before it loads it; on the console, :convert <mode> puts the plan into the log and :convert <mode> y runs it.
 
 ## 0.1.5 (2026-12-11)
 

@@ -10,6 +10,7 @@ pub mod board_flash;
 pub mod card_files;
 pub mod card_form;
 pub mod convert;
+pub mod convert_request;
 pub mod discovery;
 pub mod form;
 pub mod identity;
