@@ -1841,6 +1841,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "spork-initiator"
+version = "0.1.5"
+dependencies = [
+ "defmt 1.2.0",
+ "embassy-futures",
+ "scsi-core",
+ "scsi-target",
+ "spork-cdrom",
+ "spork-config",
+ "spork-disk",
+ "spork-tape",
+]
+
+[[package]]
 name = "spork-led"
 version = "0.1.5"
 

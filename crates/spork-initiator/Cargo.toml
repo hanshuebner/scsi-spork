@@ -1,0 +1,24 @@
+[package]
+name = "spork-initiator"
+description = "Initiator mode: command execution, target probing and imaging of disks, optical drives and tapes to image files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+scsi-core.workspace = true
+scsi-target.workspace = true
+embassy-futures.workspace = true
+defmt = { workspace = true, optional = true }
+
+[dev-dependencies]
+scsi-target = { workspace = true, features = ["mock"] }
+spork-disk.workspace = true
+spork-tape.workspace = true
+spork-cdrom.workspace = true
+spork-config.workspace = true
+
+[features]
+defmt = ["dep:defmt", "scsi-core/defmt", "scsi-target/defmt"]

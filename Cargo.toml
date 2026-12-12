@@ -10,6 +10,7 @@ members = [
     "crates/spork-disk",
     "crates/spork-fs",
     "crates/spork-fuzz",
+    "crates/spork-initiator",
     "crates/spork-led",
     "crates/spork-log",
     "crates/spork-pio",
@@ -33,6 +34,7 @@ default-members = [
     "crates/spork-disk",
     "crates/spork-fs",
     "crates/spork-fuzz",
+    "crates/spork-initiator",
     "crates/spork-led",
     "crates/spork-log",
     "crates/spork-pio",
@@ -60,6 +62,7 @@ spork-config = { path = "crates/spork-config" }
 spork-disk = { path = "crates/spork-disk" }
 spork-fs = { path = "crates/spork-fs" }
 spork-fuzz = { path = "crates/spork-fuzz" }
+spork-initiator = { path = "crates/spork-initiator" }
 spork-led = { path = "crates/spork-led" }
 spork-log = { path = "crates/spork-log" }
 spork-pio = { path = "crates/spork-pio" }
