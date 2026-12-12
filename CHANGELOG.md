@@ -10,6 +10,12 @@ section `Unreleased` collects changes until the release renames it to
 ## Unreleased
 
 - Boards with an RP2040 (Pico, Pico W) run the SD card at 25 MHz instead of 33 MHz, so cards that failed reads and writes at the higher clock work; large reads from the card are about 15 % slower.
+- Over WiFi the board sets its clock from NTP servers.
+- A disk image with a .ori copy next to it is restored from the copy once after power-up (kiosk mode).
+- Printers: a PRn folder, a PR image name or Type = 9 puts an Apple Personal LaserWriter SC on the ID, and its pages are saved as files in the PRn folder.
+- Initiator mode on the BlueSCSI v2 board images the disks and tapes on the bus onto the SD card.
+- A card inserted, a configuration applied, a file change that affects the configuration and the end of a card conversion now restart the board instead of reloading while it runs; the web interface waits for it.
+- A board whose USB cable was moved to another computer or port while it ran is found there again without a restart.
 
 ## 0.1.5 (2026-12-11)
 
