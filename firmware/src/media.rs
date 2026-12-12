@@ -223,6 +223,7 @@ pub fn eject_button(targets: &mut [Target<Unit>], masks: &[u8; 8], button: u8, p
                     tape.eject();
                 }
             }
+            Unit::Printer(_) => {}
         }
         t.unit_mut().after_command(id);
     }

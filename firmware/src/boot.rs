@@ -340,6 +340,7 @@ impl Targets {
                                     && self.images[usize::from(id) & 7] == slot_crc(slot)
                             }
                             (UnitConfig::Cd(c), Unit::Cd(cd)) => cd.config() == c,
+                            (UnitConfig::Printer, Unit::Printer(_)) => true,
                             _ => false,
                         }
                 });
@@ -399,6 +400,7 @@ impl Targets {
             let removable = match t.unit() {
                 Unit::Disk(d) => d.is_removable(),
                 Unit::Tape(_) | Unit::Cd(_) => true,
+                Unit::Printer(_) => false,
             };
             if removable && Some(t.id()) != ram && Some(t.id()) != self.rom {
                 ejectable |= 1 << t.id();
@@ -676,6 +678,8 @@ enum UnitConfig {
     Disk(DiskConfig),
     Tape(TapeConfig),
     Cd(CdConfig),
+    /// A printer at `/PR<n>` (PRN-1).
+    Printer,
 }
 
 /// What the settings and discovery decided: per ID the unit and target
@@ -957,6 +961,20 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                     targets.push_disk(target, config, img);
                 }
             }
+            UnitConfig::Printer => {
+                let Some(vol) = vol else { continue };
+                let dir = crate::printers::dir_char(id);
+                crate::printers::prepare(handle.0, &vol, dir);
+                // SAFETY: the targets run one command at a time in this task.
+                let buf = unsafe { SharedBuffer::new() };
+                let unit = spork_printer::Printer::new(
+                    id,
+                    crate::printers::CardSpool,
+                    buf,
+                    crate::printers::PrinterLog,
+                );
+                targets.push(target, Unit::Printer(unit));
+            }
             UnitConfig::Tape(_) | UnitConfig::Cd(_) => {
                 if targets.media.full() {
                     log_warn!(
@@ -975,7 +993,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets, keep: bool
                     UnitConfig::Cd(config) => on_idle_stack(Some("Opening a CD"), || {
                         crate::cdroms::open(&vol, handle, slot, config, out)
                     }),
-                    UnitConfig::Disk(_) => false,
+                    UnitConfig::Disk(_) | UnitConfig::Printer => false,
                 });
                 if let Some(unit) = opened.and_then(Unit::of) {
                     targets.push(target, unit);
@@ -1321,6 +1339,10 @@ fn plan(
                 false,
             );
             let _ = plan.images.push((id, slot, UnitConfig::Cd(config), target));
+            continue;
+        }
+        if slot.device_type == DeviceType::Printer {
+            let _ = plan.images.push((id, slot, UnitConfig::Printer, target));
             continue;
         }
         if !is_disk(slot.device_type) {

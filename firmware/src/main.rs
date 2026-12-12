@@ -20,6 +20,7 @@ mod latency;
 mod led;
 mod media;
 mod phy;
+mod printers;
 mod profile;
 mod ram_image;
 mod region;

@@ -101,10 +101,10 @@ impl MediaSlots {
     }
 
     /// Frees the slot of `unit`, a tape or CD-ROM whose target is gone
-    /// (PLT-155); a disk holds no slot.
+    /// (PLT-155); a disk or a printer holds no slot.
     pub fn free(&mut self, unit: &Unit) {
         let at = match unit {
-            Unit::Disk(_) => return,
+            Unit::Disk(_) | Unit::Printer(_) => return,
             Unit::Tape(t) => core::ptr::from_ref::<TapeUnit>(t) as usize,
             Unit::Cd(c) => core::ptr::from_ref::<CdUnit>(c) as usize,
         };
@@ -124,7 +124,12 @@ pub enum Unit {
     Disk(DiskUnit),
     Tape(&'static mut TapeUnit),
     Cd(&'static mut CdUnit),
+    Printer(PrinterUnit),
 }
+
+/// A printer recording into the shared spool slot (PRN-1 to PRN-13).
+pub type PrinterUnit =
+    spork_printer::Printer<crate::printers::CardSpool, SharedBuffer, crate::printers::PrinterLog>;
 
 impl Unit {
     /// The unit of a filled media slot.
@@ -150,6 +155,7 @@ impl Unit {
             }
             Unit::Tape(t) => tapes::after_command(t, id),
             Unit::Cd(c) => cdroms::after_command(c, id),
+            Unit::Printer(_) => {}
         }
     }
 }
@@ -178,6 +184,9 @@ macro_rules! each {
             Unit::Disk($u) => $disk,
             Unit::Tape($u) => $tape,
             Unit::Cd($u) => $cd,
+            // The disk's expression calls the unit's own LogicalUnit
+            // methods, which the printer has as well.
+            Unit::Printer($u) => $disk,
         }
     };
 }
@@ -217,6 +226,9 @@ impl LogicalUnit for Unit {
             Unit::Disk(u) => u.execute(ctx, cdb, data).await,
             Unit::Tape(u) => u.execute(ctx, cdb, data).await,
             Unit::Cd(u) => u.execute(ctx, cdb, data).await,
+            // Out of line, so its code stays out of the engine's dispatch,
+            // which runs from SRAM on the RP2350 (`memory/rp2350.x`).
+            Unit::Printer(u) => crate::OutOfLine::new(u.execute(ctx, cdb, data)).await,
         }
     }
 

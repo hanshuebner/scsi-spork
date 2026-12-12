@@ -258,6 +258,10 @@ SECTIONS {
          * initiator's output. */
         *(.text._R*8spork_fs4file*Kj10_E*)
         *(.text._R*8spork_fs4free*)
+        /* Printers (module `printers`, crate `spork_printer`): a page is
+         * recorded at the speed of the card. */
+        *(.text._R*5spork8printers*)
+        *(.text._R*13spork_printer*)
         /* The firmware update (module `update`, crate `spork_update`):
          * the image check and its signature, a step at a time between
          * commands. */

@@ -309,6 +309,11 @@ fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a>
             };
             (Device::CdRom, medium, capacity)
         }
+        Unit::Printer(_) => (
+            Device::Printer,
+            file_medium(noted, false),
+            Capacity::Unknown,
+        ),
     };
     let (period, offset, width) = target.transfer_mode();
     TargetInfo {
