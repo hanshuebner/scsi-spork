@@ -256,15 +256,28 @@ sd_image() {
 }
 
 host_errors() {
-    local e
-    e=$(kernel_log | grep -iE 'parity|busfree|offline|dropping|timed out|timeout|error' | grep -v usb)
+    local e w
+    # Selection timeouts of ID 3 while the probe stopped the cores for the
+    # console line under load (board_save) are the rig's, not the board's.
+    w=$(cat "$work/probe-window" 2>/dev/null)
+    e=$(kernel_log | python3 -c '
+import re, sys
+w = sys.argv[1].split()
+a, b = (float(w[0]), float(w[1]) + 0.5) if len(w) == 2 else (0, -1)
+for l in sys.stdin:
+    m = re.match(r"\[\s*([0-9.]+)\]", l)
+    if m and a <= float(m.group(1)) <= b and re.search(r"DID_NO_CONNECT|CDB: |I/O error", l):
+        continue
+    sys.stdout.write(l)' "$w" | grep -iE 'parity|busfree|offline|dropping|timed out|timeout|error' | grep -v usb)
     if [ -n "$e" ]; then echo "$e"; echo "$(echo "$e" | wc -l) SCSI error lines in the kernel log"; return 1; fi
     echo "none"
 }
 
 board_save() {
     # Two saves of the board configuration over the probe's console line
-    # (BCF-4, BCF-81): the first into the sector the provisioning left
+    # (BCF-4, BCF-81), of a key that takes effect after a restart: a key
+    # that applies at once restarts the board (PLT-057b), which ends the
+    # counters and the host's reads. The first into the sector the provisioning left
     # erased, the second erases the provisioned copy's sector. The first
     # line command arrives while the host keeps the bus busy with reads
     # of ID 3 and must be answered within 1 s. Then the RAM disk must
@@ -278,13 +291,20 @@ board_save() {
         dd if="$bdev" of=/dev/null bs=65536 iflag=direct status=none 2>/dev/null; done ) &
     load=$!
     sleep 1
-    "$HIL_DIR/console.sh" "$elf" "set passthrough.read-only false" || { kill $load; return 1; }
+    # Every probe-rs call stops the cores for about 0.3 s (measured on the
+    # RP2040 with every firmware version): a selection of ID 3 then may
+    # time out. host_errors leaves out what falls in this window.
+    local w0 w1
+    w0=$(cut -d' ' -f1 /proc/uptime)
+    "$HIL_DIR/console.sh" "$elf" "set time.timezone \"CET-1\"" || { kill $load; return 1; }
+    w1=$(cut -d' ' -f1 /proc/uptime)
+    echo "$w0 $w1" > "$work/probe-window"
+    wait $load
     # saves, failed saves, erase us, program us, save number, line us
     read -r -a s <<< "$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
     local busy_us=$((16#${s[5]:-ffffffff}))
-    wait $load
     sleep 6
-    "$HIL_DIR/console.sh" "$elf" "unset passthrough.read-only" || return 1
+    "$HIL_DIR/console.sh" "$elf" "unset time.timezone" || return 1
     sleep 3
     read -r -a s <<< "$("$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "0x$stats" 6 2>/dev/null | cut -d: -f2)"
     echo "stats: ${s[*]}"

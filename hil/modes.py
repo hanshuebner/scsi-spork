@@ -391,17 +391,7 @@ def restore(start_targets, start_source, cfg):
 
 
 def web_delete(path):
-    import base64
-    import json
-    import urllib.error
-    import urllib.request
-    req = urllib.request.Request(cdrom.BOARD + path, method='DELETE')
-    req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + cdrom.PASSWORD.encode()).decode())
-    try:
-        with urllib.request.urlopen(req, timeout=60) as r:
-            return r.status, json.loads(r.read() or b'null')
-    except urllib.error.HTTPError as e:
-        return e.code, json.loads(e.read() or b'null')
+    return cdrom.web(path, method='DELETE')
 
 
 if __name__ == '__main__':

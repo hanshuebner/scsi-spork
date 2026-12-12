@@ -52,14 +52,37 @@ PREFIX = ''
 
 # ---- The web interface ----
 
-def web(path, data=None, timeout=60):
-    req = urllib.request.Request(BOARD + path, data=data, method='POST' if data is not None else 'GET')
+def web(path, data=None, timeout=60, method=None):
+    req = urllib.request.Request(BOARD + path, data=data,
+                                 method=method or ('POST' if data is not None else 'GET'))
     req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + PASSWORD.encode()).decode())
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, json.loads(r.read() or b'null')
+            st, body = r.status, json.loads(r.read() or b'null')
+            restarting = r.headers.get('X-Spork-Restarting') == '1'
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b'null')
+    if restarting:
+        wait_restarted()
+    return st, body
+
+
+def wait_restarted(limit=90):
+    """After an answer the board restarts after (PLT-057b, WEB-132): waits
+    until the web interface answers again."""
+    time.sleep(2)
+    end = time.time() + limit
+    while time.time() < end:
+        req = urllib.request.Request(BOARD + '/api/status')
+        req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + PASSWORD.encode()).decode())
+        try:
+            with urllib.request.urlopen(req, timeout=5) as r:
+                if r.status == 200:
+                    return
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(1)
+    raise RigFailure(f'the board did not answer for {limit} s after restarting to load')
 
 
 def call(path, data=b''):

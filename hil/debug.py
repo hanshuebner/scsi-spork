@@ -67,7 +67,16 @@ def log_lines():
     text = cdrom.download('/log.txt').decode(errors='replace')
     writes = len(re.findall(r'DBG ID 4 from \d+: CDB 2A 00 ', text))
     reads = len(re.findall(r'DBG ID 4 from \d+: CDB 28 00 ', text))
-    cd = len(re.findall(r'DBG ID 5 from \d+: CDB ', text))
+    # The CD-ROM pass restarts the board (PLT-057b), and every start-up
+    # moves log.txt to lastlog.txt: its lines are in the older logs. Debug
+    # lines come only from this suite, which switched debug logging on.
+    older = ''
+    for name in ('lastlog.txt', 'lastlog2.txt', 'lastlog3.txt'):
+        try:
+            older += cdrom.download('/' + name).decode(errors='replace')
+        except Exception:
+            pass
+    cd = len(re.findall(r'DBG ID 5 from \d+: CDB ', text + older))
     assert writes == BLOCKS, f'{writes} WRITE(10) lines for ID 4, expected {BLOCKS}'
     assert reads >= BLOCKS, f'{reads} READ(10) lines for ID 4, expected at least {BLOCKS}'
     assert cd > 0, 'no command lines for ID 5'
