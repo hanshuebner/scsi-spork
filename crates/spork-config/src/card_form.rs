@@ -179,6 +179,9 @@ fn device_value(key: &str, d: &DeviceSettings<'_>) -> Val {
         "disable-mac-sanity-check" => {
             let _ = write!(v, "{}", d.disable_mac_sanity_check);
         }
+        "overlay" => {
+            let _ = write!(v, "{}", d.overlay);
+        }
         "sector-sd-begin" => num(&mut v, d.sector_sd_begin),
         "sector-sd-end" => num(&mut v, d.sector_sd_end),
         "vendor-extensions" => list(

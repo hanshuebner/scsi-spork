@@ -137,6 +137,9 @@ impl Unit {
                 if events != spork_disk::Events::default() {
                     crate::media::disk_events(d, id, lun, events);
                 }
+                if let Some(img) = d.image_mut() {
+                    crate::overlays::keep_room(img);
+                }
             }
             Unit::Tape(t) => tapes::after_command(t, id),
             Unit::Cd(c) => cdroms::after_command(c, id),

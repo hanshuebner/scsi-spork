@@ -160,6 +160,12 @@ SECTIONS {
         *(.text._R*10spork_disk5eject*)
         /* Dynamic VHDs (DSK-36b): header and block table reads. */
         *(.text._R*10spork_disk3vhd*)
+        /* Overlays (DSK-100): their file and table work, and the whole
+         * firmware module; a read or write through an overlay costs a
+         * table lookup per block from the flash. */
+        *(.text._R*10spork_disk7overlay*)
+        *(.text._R*5spork8overlays*)
+        *(.text._R*OverlayState*OvlFile*)
         *(.text._R*5spork7textlog*)
         /* The board configuration: start-up, console commands and saves.
          * The flash driver's routine that runs while XIP is off stays in

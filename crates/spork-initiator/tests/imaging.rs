@@ -51,6 +51,7 @@ fn disk_config(device_type: DeviceType, block_size: u32) -> DiskConfig {
         start_ejected: false,
         prefetch_bytes: 0,
         sasi: None,
+        overlay: false,
     }
 }
 

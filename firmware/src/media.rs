@@ -308,6 +308,10 @@ pub fn disk_events(d: &mut DiskUnit, id: u8, lun: u8, events: spork_disk::Events
     });
     if let Some(img) = img {
         log_info!("SCSI ID {}: next image {}", id, Text(&m.slot.path));
+        // The image before frees its overlay slot first.
+        d.replace_image(None);
+        let config = *d.config();
+        let img = crate::boot::with_overlay(vol.as_ref(), handle, &m.slot, img, &config);
         d.replace_image(Some(img));
         moved(id, &m.slot, m.first);
         if d.config().sasi.is_some() {

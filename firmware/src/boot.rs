@@ -988,7 +988,9 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     for (id, lun, slot, config, target) in plan.images.iter() {
         let (id, lun, config, target) = (*id, *lun, *config, *target);
         if lun != 0 {
-            serve_lun(targets, vol, handle, id, lun, slot, config, target);
+            on_idle_stack(Some("Serving a LUN"), || {
+                serve_lun(targets, vol, handle, id, lun, slot, config, target)
+            });
             continue;
         }
         let image = slot_crc(slot);
@@ -1007,11 +1009,15 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                 if config.prefetch_bytes == 0 {
                     log_info!("---- Read prefetch disabled");
                 }
-                if let Some((img, vhd)) = open_disk(vol.as_ref(), handle, slot).await {
+                let opened = on_idle_stack(Some("Opening a disk"), || {
+                    embassy_futures::block_on(open_disk(vol.as_ref(), handle, slot))
+                });
+                if let Some((img, vhd)) = opened {
                     let mut config = config;
                     if let Some(v) = vhd {
                         apply_vhd(&mut config, &v);
                     }
+                    let img = with_overlay(vol.as_ref(), handle, slot, img, &config);
                     // SAS-3a: the geometry the host set before.
                     let geometry = match (config.sasi, vol) {
                         (Some(_), Some(v)) => crate::media::load_geometry(v, handle, &slot.path),
@@ -1023,7 +1029,9 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
             UnitConfig::Printer => {
                 let Some(vol) = vol else { continue };
                 let dir = crate::printers::dir_char(id);
-                crate::printers::prepare(handle.0, &vol, dir);
+                on_idle_stack(Some("Preparing a printer"), || {
+                    crate::printers::prepare(handle.0, &vol, dir)
+                });
                 // SAFETY: the targets run one command at a time in this task.
                 let buf = unsafe { SharedBuffer::new() };
                 let unit = spork_printer::Printer::new(
@@ -1494,9 +1502,38 @@ fn plan_luns(plan: &mut Plan, found: &mut Discovery, settings: &Settings<'_>) {
     }
 }
 
+/// The image of a LUN with its overlay and stored geometry; `config`
+/// takes the VHD's identity. Out of line: the image passes through its
+/// frame, not the caller's.
+#[inline(never)]
+fn open_lun(
+    vol: Option<Volume>,
+    handle: SdHandle,
+    slot: &Slot,
+    config: &mut DiskConfig,
+) -> Option<(Image, Option<spork_disk::HostGeometry>)> {
+    // On the idle stack already (`serve_lun`'s caller).
+    if let Some(v) = vol.as_ref().filter(|_| config.overlay) {
+        crate::overlays::prepare(v, handle, slot);
+    }
+    let (img, vhd) = embassy_futures::block_on(open_disk(vol.as_ref(), handle, slot))?;
+    if let Some(v) = vhd {
+        apply_vhd(config, &v);
+    }
+    let img = match vol.as_ref() {
+        Some(v) if config.overlay => crate::overlays::attach(v, handle, slot, img, config),
+        _ => img,
+    };
+    let geometry = match (config.sasi, vol) {
+        (Some(_), Some(v)) => crate::media::load_geometry(v, handle, &slot.path),
+        _ => None,
+    };
+    Some((img, geometry))
+}
+
 /// Opens the image of LUN `lun` (1 to 7) of `id` and adds its target
-/// (SCF-71). Synchronous and out of line, so its state is not part of
-/// the load's future.
+/// (SCF-71). Synchronous and out of line, on the idle stack, so its state
+/// is not part of the load's future.
 #[allow(
     clippy::too_many_arguments,
     reason = "one call site, all inputs are distinct"
@@ -1523,18 +1560,8 @@ fn serve_lun(
         slot.device_type,
         slot.block_size
     );
-    let opened = on_idle_stack(Some("Opening a LUN"), || {
-        embassy_futures::block_on(open_disk(vol.as_ref(), handle, slot))
-    });
-    let Some((img, vhd)) = opened else {
+    let Some((img, geometry)) = open_lun(vol, handle, slot, &mut config) else {
         return;
-    };
-    if let Some(v) = vhd {
-        apply_vhd(&mut config, &v);
-    }
-    let geometry = match (config.sasi, vol) {
-        (Some(_), Some(v)) => crate::media::load_geometry(v, handle, &slot.path),
-        _ => None,
     };
     crate::media::remember_lun(id, lun, slot);
     if !targets.push_lun_disk(target, lun, config, img, geometry) {
@@ -1858,6 +1885,24 @@ fn apply_vhd(config: &mut DiskConfig, v: &Vhd) {
         });
     }
     config.identity.serial = Some(v.serial);
+}
+
+/// `img` with its overlay when `config` asks for one (DSK-100), on the
+/// idle stack.
+pub fn with_overlay(
+    vol: Option<&Volume>,
+    handle: SdHandle,
+    slot: &Slot,
+    img: Image,
+    config: &DiskConfig,
+) -> Image {
+    match vol {
+        Some(v) if config.overlay => on_idle_stack(Some("Opening an overlay"), || {
+            crate::overlays::prepare(v, handle, slot);
+            crate::overlays::attach(v, handle, slot, img, config)
+        }),
+        _ => img,
+    }
 }
 
 /// Whether `path` names a VHD (DSK-35).

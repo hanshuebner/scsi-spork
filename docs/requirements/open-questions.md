@@ -888,6 +888,12 @@ before implementing the affected requirement.
 - Options: a) independent Rust implementation from CDR-4 and the cue sheet format; b) port of the MIT library.
 - Decision (adopted recommendation): a), which keeps the clean-room boundary simple; CDR-4 is complete enough to implement from.
 
+### OQ-DSK-4: Overlays in the RP2040's RAM
+- Document: block-and-optical.md (DSK-100, DSK-105, DSK-106, DSK-108)
+- Question: How many overlays does a board serve at a time, how does the overlay file grow, and what happens to it after a consolidation at load?
+- Options: a) an overlay per ID, each with 4 table and 4 bitmap sectors cached (DSK-106's limit), the file grown a chunk at a time; b) a fixed pool of overlay states: 2 table sectors and 4 bitmaps cached (DSK-106 allows up to 4), 2 states on the RP2350 and 1 on the RP2040, the file grown in doubling steps of at least 1 MiB so a run of new chunks does not resize the file each time.
+- Decision (adopted recommendation): b). On the RP2040 the card load's stack (PLT-057b) and the main stack leave room for one state (about 3.9 KB, 1.9 KB per state); a further ID with `overlay = true` loads write-protected and logs that the board serves no more overlays. Growing per chunk costs a directory update per new 64 KiB; doubling bounds that to a logarithmic count. The chunk no entry names after a power loss (DSK-105) is reused by the next append instead of cut off the file, which is equivalent for the host. A consolidation finished at load (DSK-108) empties the overlay file instead of deleting it: the ID still has `overlay = true`, so DSK-101 would create it again at once.
+
 ### OQ-TAP-1: Disconnect during COPY
 - Document: tape-printer-network.md (TAP-107, TGT-7)
 - Question: A real TDC 3820 disconnects after receiving the COPY parameter list and reselects the host when the copy ends (manual appendix A); this personality holds the bus for the whole copy. Does TAMOS time out on long copies without disconnect?

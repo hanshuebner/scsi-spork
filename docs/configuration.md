@@ -96,6 +96,15 @@ frees its media slot. The other keys of the table stay and apply again
 with `enabled = true` or the key removed. The web interface's ID
 sub-tab writes it with the switch "On the bus".
 
+The key `overlay`, set to `true` in `[device.<id>]` or `[defaults]`, keeps the image
+unchanged: the host's writes go to `<image>.ovl` next to it, made when
+the ID loads, and reads take each block from there once written
+(DSK-100 to DSK-106). It applies to fixed, removable and magneto-optical
+disks, raw or VHD; a dynamic VHD becomes writable this way (DSK-36b).
+An overlay made for another image (its size or first cluster changed)
+is not used, and the ID is then write-protected. `.ovl` files are never
+served as images.
+
 LUN tables `[device.<id>.lun.<n>]` (n 1 to 7) take every key they do not
 set from `[device.<id>]`, their image source excepted; `max-sync-speed`
 and `enabled` belong to the ID and are ignored there. A LUN is served

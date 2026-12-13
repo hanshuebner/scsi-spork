@@ -220,6 +220,7 @@ static REMOVABLE: &[&str] = &["removable", "cdrom", "floppy", "mo", "zip100", "t
 static DISK: &[&str] = &["fixed", "removable", "floppy", "mo", "zip100"];
 static CDROM: &[&str] = &["cdrom"];
 static TAPE: &[&str] = &["tape"];
+static OVERLAY: &[&str] = &["fixed", "removable", "mo"];
 
 const fn sys(
     key: &'static str,
@@ -261,7 +262,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 127] = [
+pub const FIELDS: [Field; 128] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -878,6 +879,15 @@ pub const FIELDS: [Field; 127] = [
     .range(0, U32)
     .def("8192")
     .adv(),
+    dev(
+        "overlay",
+        "image",
+        "Overlay",
+        "Writes go to <image>.ovl; the image stays unchanged",
+        Ty::Bool,
+    )
+    .def("false")
+    .on(OVERLAY),
     dev(
         "disable-mac-sanity-check",
         "advanced",

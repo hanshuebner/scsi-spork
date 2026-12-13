@@ -109,6 +109,9 @@ pub struct DiskConfig {
     /// The SASI controller personality of the device preset (SAS-2,
     /// SAS-8).
     pub sasi: Option<SasiController>,
+    /// Writes go to an overlay (DSK-100): fixed, removable and
+    /// magneto-optical disks with `overlay = true`.
+    pub overlay: bool,
 }
 
 impl DiskConfig {
@@ -140,6 +143,11 @@ impl DiskConfig {
             start_ejected: device.start_ejected,
             prefetch_bytes: device.prefetch_bytes,
             sasi: device.preset.and_then(|p| p.sasi()),
+            overlay: device.overlay
+                && matches!(
+                    device_type,
+                    DeviceType::Fixed | DeviceType::Removable | DeviceType::MagnetoOptical
+                ),
         }
     }
 }

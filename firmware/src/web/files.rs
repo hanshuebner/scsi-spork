@@ -339,6 +339,7 @@ fn with_settings<R>(
     dev: SdHandle,
     text: &mut [u8],
     doc: &mut [u8],
+    slots: &mut [Option<Slot>; 16],
     f: impl FnOnce(&Settings<'_>, &[u8], &Open<'_>) -> R,
 ) -> R {
     let mut fs = CardFs::new(dev, vol);
@@ -351,15 +352,14 @@ fn with_settings<R>(
     doc[..n].copy_from_slice(&text[..n]);
     let d = Document::parse(&mut doc[..n], |_| {});
     let s = Settings::from_toml_with(&d, crate::BOARD, crate::bcf::board(), crate::HW, |_| {});
-    let mut slots: [Option<Slot>; 16] = Default::default();
     let mut answers = 0u16;
-    super::service::open_slots(&mut slots, &mut answers);
-    let open = Open {
-        slots: &slots,
-        answers,
-    };
+    super::service::open_slots(slots, &mut answers);
+    let open = Open { slots, answers };
     f(&s, &text[..n], &open)
 }
+
+/// Bytes the listing keeps for the open images' slots.
+const SLOTS_BYTES: usize = core::mem::size_of::<[Option<Slot>; 16]>() + 8;
 
 /// One packed listing entry: name length, flags (bit 0 folder, 1
 /// read-only, 2 hidden), size, name.
@@ -380,6 +380,16 @@ fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let from = query::number(q, b"from").unwrap_or(0) as usize;
     let hidden = query::raw(q, b"hidden").next() == Some(b"1");
     let region = work_area();
+    // The open images' slots at the end of the area, off the stack.
+    let (region, tail) = region.split_at_mut(region.len() - SLOTS_BYTES);
+    let (slots_at, _) =
+        crate::storage::carve::<[Option<Slot>; 16]>(tail).expect("SLOTS_BYTES holds the slots");
+    // SAFETY: aligned, inside the work area apart from the other parts,
+    // initialized here; nothing else uses the area during the job.
+    let slots = unsafe {
+        slots_at.write([const { None }; 16]);
+        &mut *slots_at
+    };
     let third = region.len() * 3 / 8;
     let (text, rest) = region.split_at_mut(third);
     let (doc, names) = rest.split_at_mut(third);
@@ -424,7 +434,7 @@ fn list(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     let free = super::images::free_for_listing();
     let size = vol.size_bytes();
     let names = &*names;
-    with_settings(vol, dev, text, doc, |settings, text, open| {
+    with_settings(vol, dev, text, doc, slots, |settings, text, open| {
         let mut luns = heapless::Vec::new();
         card_files::lun_images(text, &mut luns);
         let mut w = SliceWriter { buf: mb, len: 0 };

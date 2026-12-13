@@ -410,6 +410,9 @@ pub enum Diagnostic<'a> {
     /// fixed disk (SCF-61). A warning of the check (WEB-126), not a
     /// problem.
     NoType { line: u32, id: u8 },
+    /// `overlay = true` on a device type without overlays (DSK-100);
+    /// it has no effect.
+    OverlayNotForType { line: u32, id: u8 },
     /// A board configuration key in the card configuration (BCF-30,
     /// BCF-32); ignored.
     BoardSetting {
@@ -452,6 +455,7 @@ impl Diagnostic<'_> {
             | NotInLun { .. }
             | NativeIgnored { .. }
             | BoardSetting { .. }
+            | OverlayNotForType { .. }
             | IncompleteStaticAddress => true,
         }
     }
@@ -474,6 +478,7 @@ impl Diagnostic<'_> {
             | NativeIgnored { line, .. }
             | NoScaConnector { line }
             | NoType { line, .. }
+            | OverlayNotForType { line, .. }
             | BoardSetting { line, .. } => Some(line),
             _ => None,
         }
@@ -651,6 +656,11 @@ impl<'a> Diagnostic<'a> {
                 "{}[device.{id}] has an image and no type; it is a fixed disk",
                 At(line, lines)
             ),
+            OverlayNotForType { line, id } => write!(
+                f,
+                "{}[device.{id}] overlay: only fixed, removable and magneto-optical disks have an overlay",
+                At(line, lines)
+            ),
             BoardSetting { line, table, key } => write!(
                 f,
                 "{}{table}.{}: board setting, ignored on the card",
@@ -823,6 +833,8 @@ pub struct DeviceSettings<'a> {
     pub reinsert_after_eject: bool,
     pub start_ejected: bool,
     pub disable_mac_sanity_check: bool,
+    /// Writes go to the image's overlay `<image>.ovl` (DSK-100).
+    pub overlay: bool,
     pub sector_sd_begin: u64,
     pub sector_sd_end: u64,
     pub vendor_extensions: u32,
@@ -871,6 +883,7 @@ impl Default for DeviceSettings<'_> {
             reinsert_after_eject: true,
             start_ejected: false,
             disable_mac_sanity_check: false,
+            overlay: false,
             sector_sd_begin: 0,
             sector_sd_end: 0,
             vendor_extensions: 0,

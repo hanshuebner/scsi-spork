@@ -706,3 +706,26 @@ fn sas_8_sasi_personalities_are_device_presets() {
     // bluescsi.ini has no SASI device preset.
     assert_eq!(DevicePreset::from_name(b"xebec-s1410"), None);
 }
+
+#[test]
+fn dsk_100_the_overlay_key_and_its_device_types() {
+    let (s, d) = settings(
+        "[defaults]\n\
+         overlay = true\n\
+         [device.1]\n\
+         type = \"cdrom\"\n\
+         overlay = true\n\
+         [device.2]\n\
+         type = \"mo\"\n\
+         [device.3]\n\
+         overlay = false\n",
+    );
+    assert_eq!(
+        d,
+        [
+            "line 5: [device.1] overlay: only fixed, removable and magneto-optical disks have an overlay"
+        ]
+    );
+    assert!(s.devices[0].overlay && s.devices[2].overlay);
+    assert!(!s.devices[3].overlay);
+}

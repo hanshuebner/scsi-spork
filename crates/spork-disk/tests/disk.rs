@@ -114,6 +114,7 @@ fn config(device_type: DeviceType) -> DiskConfig {
         start_ejected: false,
         prefetch_bytes: 8192,
         sasi: None,
+        overlay: false,
     }
 }
 

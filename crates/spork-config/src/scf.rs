@@ -56,7 +56,7 @@ pub static SYSTEM_KEYS: [&str; 36] = [
 ];
 
 /// Keys of `[defaults]` and `[device.<id>]`. `image` counts as `images`.
-pub static DEVICE_KEYS: [&str; 35] = [
+pub static DEVICE_KEYS: [&str; 36] = [
     "enabled",
     "type",
     "quirks",
@@ -82,6 +82,7 @@ pub static DEVICE_KEYS: [&str; 35] = [
     "reinsert-after-eject",
     "start-ejected",
     "disable-mac-sanity-check",
+    "overlay",
     "sector-sd-begin",
     "sector-sd-end",
     "vendor-extensions",
@@ -1060,6 +1061,28 @@ impl<'a> Settings<'a> {
             }
         }
 
+        // DSK-100: an overlay only on fixed, removable and MO disks.
+        for e in doc.entries() {
+            if let Some((id, b"overlay")) = device_entry(&e, board) {
+                let d = &devices[usize::from(id)];
+                if d.overlay
+                    && d.device_type.is_some_and(|t| {
+                        !matches!(
+                            t,
+                            DeviceType::Fixed | DeviceType::Removable | DeviceType::MagnetoOptical
+                        )
+                    })
+                {
+                    cx.pos = e.pos;
+                    let d = Diagnostic::OverlayNotForType {
+                        line: cx.line(),
+                        id,
+                    };
+                    cx.report(d);
+                }
+            }
+        }
+
         Settings {
             system: s,
             devices,
@@ -1565,6 +1588,7 @@ fn device_key<'a>(
         "reinsert-after-eject" => cx.set_bool(v, &mut d.reinsert_after_eject),
         "start-ejected" => cx.set_bool(v, &mut d.start_ejected),
         "disable-mac-sanity-check" => cx.set_bool(v, &mut d.disable_mac_sanity_check),
+        "overlay" => cx.set_bool(v, &mut d.overlay),
         "sector-sd-begin" => cx.set_int(v, 0..=i64::MAX, &mut d.sector_sd_begin),
         "sector-sd-end" => cx.set_int(v, 0..=i64::MAX, &mut d.sector_sd_end),
         "vendor-extensions" => {

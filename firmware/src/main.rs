@@ -20,6 +20,7 @@ mod initiator;
 mod latency;
 mod led;
 mod media;
+mod overlays;
 mod phy;
 mod printers;
 mod profile;

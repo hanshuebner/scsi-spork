@@ -268,7 +268,10 @@ fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a>
                 Some(img @ Image::Raw(..)) => Medium::Passthrough {
                     read_only: img.read_only(),
                 },
-                Some(img @ (Image::File(_) | Image::Vhd(_))) => file_medium(noted, img.read_only()),
+                Some(
+                    img
+                    @ (Image::File(_) | Image::Vhd(_) | Image::Overlay(_) | Image::Protected(_)),
+                ) => file_medium(noted, img.read_only()),
             };
             let capacity = Capacity::Blocks {
                 blocks: d.capacity(),
@@ -600,6 +603,24 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
         );
         json::string(s, crate::media::image_path(id, lun).map_or(&[][..], |p| p));
         let _ = s.push_str("}");
+    }
+    // The overlays in use and the blocks they hold (DSK-112).
+    let _ = s.push_str("],\"overlays\":[");
+    let mut n = 0;
+    for t in targets.targets.iter() {
+        if let Unit::Disk(d) = t.unit()
+            && let Some(blocks) = d.image().and_then(crate::overlays::held)
+        {
+            let _ = write!(
+                s,
+                "{}{{\"id\":{},\"lun\":{},\"blocks\":{}}}",
+                if n > 0 { "," } else { "" },
+                t.id(),
+                t.lun(),
+                blocks
+            );
+            n += 1;
+        }
     }
     let _ = s.push_str("],\"create\":");
     super::images::progress_json(s);

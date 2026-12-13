@@ -127,6 +127,7 @@ const SILENT: &[&[u8]] = &[
     b"mp3",
     b"m4a",
     b"ori",
+    b"ovl",
 ];
 
 const ARCHIVES: &[&[u8]] = &[

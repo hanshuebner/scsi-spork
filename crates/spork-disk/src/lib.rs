@@ -13,6 +13,7 @@ pub mod disk;
 pub mod eject;
 pub mod geometry;
 pub mod mac;
+pub mod overlay;
 pub mod sasi;
 pub mod store;
 pub mod vhd;

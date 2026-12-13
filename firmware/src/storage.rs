@@ -258,6 +258,10 @@ pub enum Image {
     Rom(crate::romdrive::RomImage),
     /// A dynamic VHD, read through its block table (DSK-36b).
     Vhd(spork_disk::vhd::DynamicVhd<FileStore<SdHandle, EXTENTS>>),
+    /// An image with its overlay (DSK-100).
+    Overlay(crate::overlays::OverlayImage),
+    /// An image whose overlay cannot be used: write-protected (DSK-103).
+    Protected(crate::overlays::Base),
 }
 
 impl ImageStore for Image {
@@ -268,6 +272,8 @@ impl ImageStore for Image {
             Image::Raw(i, _) => i.size(),
             Image::Rom(i) => i.size(),
             Image::Vhd(i) => i.size(),
+            Image::Overlay(i) => i.get().size(),
+            Image::Protected(i) => i.size(),
         }
     }
 
@@ -278,6 +284,8 @@ impl ImageStore for Image {
             Image::Raw(i, ro) => *ro || i.read_only(),
             Image::Rom(i) => i.read_only(),
             Image::Vhd(i) => i.read_only(),
+            Image::Overlay(_) => false,
+            Image::Protected(_) => true,
         }
     }
 
@@ -291,6 +299,8 @@ impl ImageStore for Image {
             // Out of line: its code stays in the flash on the RP2350
             // (memory/rp2350.x), next to the hot paths' RAM code.
             Image::Vhd(i) => crate::OutOfLine::new(i.read(offset, buf)).await,
+            Image::Overlay(i) => crate::OutOfLine::new(i.overlay().read(offset, buf)).await,
+            Image::Protected(i) => i.read(offset, buf).await,
         }
     }
 
@@ -301,6 +311,8 @@ impl ImageStore for Image {
             Image::Raw(i, _) => i.write(offset, data).await,
             Image::Rom(i) => i.write(offset, data).await,
             Image::Vhd(i) => i.write(offset, data).await,
+            Image::Overlay(i) => crate::OutOfLine::new(i.overlay().write(offset, data)).await,
+            Image::Protected(_) => Err(StoreError::Write),
         }
     }
 
@@ -311,6 +323,8 @@ impl ImageStore for Image {
             Image::Raw(i, _) => i.flush().await,
             Image::Rom(i) => i.flush().await,
             Image::Vhd(i) => i.flush().await,
+            Image::Overlay(i) => i.overlay().flush().await,
+            Image::Protected(i) => i.flush().await,
         }
     }
 }
