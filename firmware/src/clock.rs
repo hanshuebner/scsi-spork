@@ -4,7 +4,7 @@
 //! (PLT-197), and the stamps of the files the board writes (PLT-198).
 //! Both cores read it; it changes in critical sections.
 
-use core::cell::Cell;
+use core::cell::{Cell, RefCell};
 
 use critical_section::Mutex;
 use embassy_time::Instant;
@@ -17,6 +17,10 @@ use crate::textlog::log_info;
 
 static CLOCK: Mutex<Cell<Clock>> = Mutex::new(Cell::new(Clock::new()));
 static ZONE: Mutex<Cell<Tz>> = Mutex::new(Cell::new(Tz::UTC));
+/// `[time] ntp-servers` as kept (PLT-192), and a count of its changes:
+/// a new list starts a new NTP round at once (BCF-55).
+static NTP_SERVERS: Mutex<RefCell<(u32, heapless::Vec<u8, 64>)>> =
+    Mutex::new(RefCell::new((0, heapless::Vec::new())));
 static FROM_BROWSER: AtomicBool = AtomicBool::new(true);
 
 /// The firmware's commit time, the floor of the estimate (PLT-191b).
@@ -38,8 +42,33 @@ const fn parse_seconds(s: &str) -> i64 {
 pub fn configure(c: &BoardConfig) {
     let tz = c.time_zone();
     critical_section::with(|cs| ZONE.borrow(cs).set(tz));
+    let servers: &[u8] = match c.get(spork_config::board::Key::TimeNtpServers) {
+        Some(spork_config::board::Val::Str(s)) => s,
+        _ => b"",
+    };
+    critical_section::with(|cs| {
+        let mut n = NTP_SERVERS.borrow_ref_mut(cs);
+        if n.1.as_slice() != servers {
+            n.1.clear();
+            let _ = n.1.extend_from_slice(servers);
+            n.0 = n.0.wrapping_add(1);
+        }
+    });
     FROM_BROWSER.store(c.time_from_browser(crate::HW), Ordering::Relaxed);
     spork_log::set_time_of_day(c.log_time_of_day(crate::HW));
+}
+
+/// The count of changes of `[time] ntp-servers` (BCF-55).
+pub fn ntp_generation() -> u32 {
+    critical_section::with(|cs| NTP_SERVERS.borrow_ref(cs).0)
+}
+
+/// Calls `f` with the `i`th configured NTP server, `None` past the last.
+pub fn with_ntp_server<R>(i: usize, f: impl FnOnce(Option<&[u8]>) -> R) -> R {
+    critical_section::with(|cs| {
+        let n = NTP_SERVERS.borrow_ref(cs);
+        f(spork_config::board::server_names(&n.1).nth(i))
+    })
 }
 
 fn mono_us() -> u64 {

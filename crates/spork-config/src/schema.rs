@@ -56,6 +56,8 @@ pub enum Ty {
     Ext,
     /// `true`, `false` or `"auto"`.
     BoolAuto,
+    /// An array of host names or IPv4 addresses.
+    Hosts,
 }
 
 impl Ty {
@@ -70,6 +72,7 @@ impl Ty {
             Ty::Sync => "sync",
             Ty::Nums => "nums",
             Ty::Paths => "paths",
+            Ty::Hosts => "hosts",
             Ty::Path => "path",
             Ty::Quirks => "quirks",
             Ty::Ip => "ip",
@@ -258,7 +261,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 125] = [
+pub const FIELDS: [Field; 126] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -1374,6 +1377,14 @@ pub const FIELDS: [Field; 125] = [
         Ty::Bool,
     )
     .def("true"),
+    brd(
+        "time",
+        "ntp-servers",
+        "NTP servers",
+        "Host names or IPv4 addresses, tried in order; empty uses the servers DHCP names, then pool.ntp.org",
+        Ty::Hosts,
+    )
+    .range(0, 4),
     brd(
         "log",
         "time-of-day",

@@ -201,6 +201,7 @@ keys; `[system]` holds the board defaults listed above.
 | `[board]` | `export-on-change` | boolean | `true` |
 | `[time]` | `timezone` | POSIX TZ string up to 64, like `"CET-1CEST,M3.5.0,M10.5.0/3"`, not an IANA name; Board settings offer the browser's zone | `"UTC0"` |
 | `[time]` | `from-browser` | boolean | `true` |
+| `[time]` | `ntp-servers` | array of up to 4 host names or IPv4 addresses, like `["ntp.example.org"]`; empty uses the servers DHCP names, then `pool.ntp.org` | `[]` |
 | `[log]` | `time-of-day` | boolean | `false` |
 | `[log]` | `file-size` | size from `"64K"` to `"1024M"`: `log.txt` starts anew before it passes it | `"16M"` |
 | `[log]` | `keep` | 1 to 20: older logs kept as `lastlog.txt`, `lastlog2.txt`, … | `3` |

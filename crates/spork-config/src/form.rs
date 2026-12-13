@@ -521,6 +521,9 @@ fn expect(f: &mut dyn Write, field: &Check, ctx: &Ctx<'_>) -> fmt::Result {
             "a list of paths in quotes, at most 10, like [\"HD0.hda\"]"
         )),
         Ty::Path => f.write_str(crate::flash!("a path in quotes, like \"images/HD0.hda\"")),
+        Ty::Hosts => f.write_str(crate::flash!(
+            "a list of up to 4 host names or IPv4 addresses, like [\"ntp.example.org\"]"
+        )),
         Ty::Quirks => f.write_str(crate::flash!(
             "a list of quirk names, like [\"apple\", \"-apple-cd-audio\"]"
         )),

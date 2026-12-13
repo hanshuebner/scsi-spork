@@ -58,6 +58,34 @@ pub enum Kind {
     Tz,
     /// Exactly this many hexadecimal digits.
     Hex(usize),
+    /// Up to [`SERVERS_MAX`] host names or IPv4 addresses: a TOML array
+    /// of strings, or one string with the names apart by spaces or
+    /// commas (BCF-81a). Kept as written, at most 64 bytes.
+    Servers,
+}
+
+/// The most servers of a [`Kind::Servers`] key.
+pub const SERVERS_MAX: usize = 4;
+
+/// The names of a [`Kind::Servers`] value as kept: the separators of the
+/// array or list fall away.
+pub fn server_names(s: &[u8]) -> impl Iterator<Item = &[u8]> {
+    s.split(|b| matches!(b, b' ' | b',' | b'[' | b']' | b'"' | b'\'' | b'\t'))
+        .filter(|n| !n.is_empty())
+}
+
+/// A host name or IPv4 address of a server: letters, digits, `-` and `.`,
+/// at most 63 bytes.
+fn server_name_ok(n: &[u8]) -> bool {
+    !n.is_empty()
+        && n.len() <= 63
+        && n.iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'.'))
+}
+
+/// A server list `s`, as kept: every name valid, at most [`SERVERS_MAX`].
+fn servers_ok(s: &[u8]) -> bool {
+    s.len() <= 64 && server_names(s).count() <= SERVERS_MAX && server_names(s).all(server_name_ok)
 }
 
 /// One key of the board configuration (BCF-21, BCF-22).
@@ -131,13 +159,14 @@ keys! {
     EnableUsbMassStorage: "system" "enable-usb-mass-storage" Kind::Bool, false;
     TimeZone: "time" "timezone" Kind::Tz, false;
     TimeFromBrowser: "time" "from-browser" Kind::Bool, false;
+    TimeNtpServers: "time" "ntp-servers" Kind::Servers, false;
     LogTimeOfDay: "log" "time-of-day" Kind::Bool, false;
     LogFileSize: "log" "file-size" Kind::Size { min: 64 << 10, max: 1 << 30 }, false;
     LogKeep: "log" "keep" Kind::Count { min: 1, max: 20 }, false;
 }
 
 impl Key {
-    pub const COUNT: usize = 38;
+    pub const COUNT: usize = 39;
 
     pub fn def(self) -> &'static KeyDef {
         &KEYS[self as usize]
@@ -167,6 +196,7 @@ impl Key {
             Key::TimeZone => 5,
             Key::WebUpdateFeed => 6,
             Key::WebUpdateId => 7,
+            Key::TimeNtpServers => 8,
             _ => return None,
         })
     }
@@ -212,7 +242,7 @@ enum Small {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardConfig {
     vals: [Option<Small>; Key::COUNT],
-    strs: [Vec<u8, 64>; 8],
+    strs: [Vec<u8, 64>; 9],
 }
 
 impl Default for BoardConfig {
@@ -226,7 +256,7 @@ impl BoardConfig {
     pub const fn new() -> Self {
         BoardConfig {
             vals: [None; Key::COUNT],
-            strs: [const { Vec::new() }; 8],
+            strs: [const { Vec::new() }; 9],
         }
     }
 }
@@ -252,6 +282,7 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
             Val::Bool(true)
         }
         TimeZone => Val::Str(b"UTC0"),
+        TimeNtpServers => Val::Str(b""),
         LogTimeOfDay => Val::Bool(false),
         LogFileSize => Val::Int(16 << 20),
         LogKeep => Val::Int(3),
@@ -312,6 +343,14 @@ pub fn check<'a>(k: Key, v: Value<'a>, hw: Hw) -> Result<Val<'a>, Bad<'a>> {
         }
         (Kind::Hex(n), Value::Str(s)) if s.len() == n && s.iter().all(u8::is_ascii_hexdigit) => {
             Ok(Val::Str(s))
+        }
+        (Kind::Servers, Value::Str(s)) if servers_ok(s) => Ok(Val::Str(s)),
+        (Kind::Servers, Value::Array(a))
+            if a.iter()
+                .all(|(v, _)| matches!(v, Value::Str(n) if server_name_ok(n)))
+                && servers_ok(a.text()) =>
+        {
+            Ok(Val::Str(a.text()))
         }
         (Kind::Name(names), Value::Str(s)) => {
             match names.iter().position(|n| same_name(n.as_bytes(), s)) {
@@ -488,7 +527,7 @@ impl BoardConfig {
                 let slot = k.str_slot().ok_or(TooLong)?;
                 let max = match k.def().kind {
                     Kind::Str { max, .. } => max,
-                    Kind::Tz => 64,
+                    Kind::Tz | Kind::Servers => 64,
                     Kind::Hex(n) => n,
                     _ => 0,
                 };
@@ -595,6 +634,16 @@ impl BoardConfig {
             Some(Val::Str(s)) => spork_time::Tz::parse(s).unwrap_or(spork_time::Tz::UTC),
             _ => spork_time::Tz::UTC,
         }
+    }
+
+    /// `[time] ntp-servers` (PLT-192): the configured servers, none when
+    /// the list is empty.
+    pub fn ntp_servers(&self) -> impl Iterator<Item = &[u8]> {
+        let s: &[u8] = match self.get(Key::TimeNtpServers) {
+            Some(Val::Str(s)) => s,
+            _ => b"",
+        };
+        server_names(s)
     }
 
     /// `[time] from-browser` (PLT-191a).
@@ -946,6 +995,20 @@ impl fmt::Display for Toml<'_> {
             (Kind::Size { .. }, Val::Int(n)) if n % (1 << 10) == 0 => write!(f, "\"{}K\"", n >> 10),
             (_, Val::Int(n)) => write!(f, "{n}"),
             (_, Val::Bool(b)) => write!(f, "{b}"),
+            (Kind::Servers, Val::Str(s)) => {
+                f.write_char('[')?;
+                for (i, n) in server_names(s).enumerate() {
+                    if i > 0 {
+                        f.write_str(", ")?;
+                    }
+                    f.write_char('"')?;
+                    for &b in n {
+                        f.write_char(char::from(b))?;
+                    }
+                    f.write_char('"')?;
+                }
+                f.write_char(']')
+            }
             (_, Val::Str(s)) => {
                 f.write_char('"')?;
                 for &b in s {
@@ -1386,8 +1449,9 @@ pub fn check_text<'s>(
     let value = value.trim_ascii();
     let bare = matches!(
         k.def().kind,
-        Kind::Str { .. } | Kind::Ipv4 | Kind::Mac | Kind::Name(_) | Kind::Tz
+        Kind::Str { .. } | Kind::Ipv4 | Kind::Mac | Kind::Name(_) | Kind::Tz | Kind::Servers
     ) && !value.is_empty()
+        && !value.starts_with(b"[")
         && !value.starts_with(b"\"")
         && !value.starts_with(b"'");
     let quoted = if bare {
@@ -1474,6 +1538,10 @@ impl fmt::Display for Expected {
                 "a POSIX time zone in double quotes, like \"CET-1CEST,M3.5.0,M10.5.0/3\"",
             ),
             Kind::Hex(n) => write!(f, "{n} hexadecimal digits in double quotes"),
+            Kind::Servers => write!(
+                f,
+                "up to {SERVERS_MAX} host names or IPv4 addresses, like [\"ntp.example.org\", \"10.0.0.1\"]"
+            ),
             Kind::Name(names) => {
                 f.write_str("one of ")?;
                 for (i, n) in names.iter().enumerate() {
@@ -1593,7 +1661,7 @@ mod tests {
              [system]\ninvert-status-led = true\ndisable-status-led = true\nsca-model-led-enable = true\n\
              debug = true\nspeed-grade = \"Turbo\"\ndisable-i2c = true\nenable-front-panel = true\n\
              enable-usb-mass-storage = false\n\
-             [time]\ntimezone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\nfrom-browser = false\n\
+             [time]\ntimezone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\nfrom-browser = false\nntp-servers = [\"ntp.lan\"]\n\
              [log]\ntime-of-day = true\nfile-size = \"4M\"\nkeep = 7\n",
         );
         assert_eq!(d, std::vec::Vec::<String>::new());
@@ -1614,6 +1682,49 @@ mod tests {
         assert_eq!(c.reset_sensing(HW), 1);
         assert_eq!(c.get(Key::WifiSecurity), Some(Val::Name(2)));
         assert_eq!(c.get(Key::WebHostname), Some(Val::Str(b"lab-1")));
+    }
+
+    #[test]
+    fn bcf_55_plt_192_ntp_servers_from_an_array_or_a_list() {
+        let (c, d) = parse("[time]\nntp-servers = [\"ntp.lan\", \"10.0.0.1\"]\n");
+        assert!(d.is_empty(), "{d:?}");
+        let names: std::vec::Vec<&[u8]> = c.ntp_servers().collect();
+        assert_eq!(names, [&b"ntp.lan"[..], b"10.0.0.1"]);
+        let v = c.get(Key::TimeNtpServers).unwrap();
+        assert_eq!(
+            Toml(Key::TimeNtpServers, v).to_string(),
+            "[\"ntp.lan\", \"10.0.0.1\"]"
+        );
+        // Unset: none, and DHCP or pool.ntp.org take over.
+        assert_eq!(BoardConfig::new().ntp_servers().count(), 0);
+        // The console's bare text: names apart by spaces or commas.
+        let mut s = [0u8; 128];
+        let v = check_text(Key::TimeNtpServers, b"a.lan, b.lan", &mut s, HW).unwrap();
+        let mut c = BoardConfig::new();
+        c.set(Key::TimeNtpServers, v).unwrap();
+        assert_eq!(c.ntp_servers().count(), 2);
+        let mut s = [0u8; 128];
+        let v = check_text(Key::TimeNtpServers, b"[]", &mut s, HW).unwrap();
+        c.set(Key::TimeNtpServers, v).unwrap();
+        assert_eq!(c.ntp_servers().count(), 0);
+    }
+
+    #[test]
+    fn bcf_55_bad_ntp_servers_are_refused() {
+        for bad in [
+            "[\"a b\"]",
+            "[1, 2]",
+            "[\"a\", \"b\", \"c\", \"d\", \"e\"]",
+            "\"under_score\"",
+        ] {
+            let (c, d) = parse(&format!("[time]\nntp-servers = {bad}\n"));
+            assert_eq!(
+                d,
+                ["line 2: invalid value for time.ntp-servers, ignored"],
+                "{bad}"
+            );
+            assert_eq!(c.ntp_servers().count(), 0);
+        }
     }
 
     #[test]

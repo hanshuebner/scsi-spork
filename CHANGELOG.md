@@ -9,6 +9,7 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- NTP servers can be set in the board configuration (`[time] ntp-servers`, up to four names or addresses); without them the board asks the NTP servers its DHCP server names, then pool.ntp.org.
 - Boards with an RP2040 (Pico, Pico W) run the SD card at 25 MHz instead of 33 MHz, so cards that failed reads and writes at the higher clock work; large reads from the card are about 15 % slower.
 - Over WiFi the board sets its clock from NTP servers.
 - A disk image with a .ori copy next to it is restored from the copy once after power-up (kiosk mode).

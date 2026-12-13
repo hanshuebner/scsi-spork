@@ -872,6 +872,12 @@ impl<'a> Array<'a> {
             pos: self.start + 1,
         }
     }
+
+    /// The array's text from `[` to its `]`.
+    pub fn text(&self) -> &'a [u8] {
+        let end = skip_value(self.text, self.start).min(self.text.len());
+        &self.text[self.start..end]
+    }
 }
 
 /// Elements of an array, each with its position in the text.

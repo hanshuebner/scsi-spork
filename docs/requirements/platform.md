@@ -1702,7 +1702,10 @@ drive.
   configuration, not on the USB network link, whose computer offers no
   NTP server. Servers, tried in this order:
   - the `[time] ntp-servers` list (BCF-55), when it is not empty;
-  - otherwise the NTP servers of DHCP option 42, then `pool.ntp.org`.
+  - otherwise the NTP servers of DHCP option 42 (the first two), then
+    `pool.ntp.org`.
+  The server of the last accepted time is asked first in the next round
+  while its address is valid.
   A server given by name is resolved through the DNS servers of DHCP
   option 6 or of the static configuration (PLT-196).
 - **PLT-193** A reply is accepted when its mode is 4 (server), its

@@ -813,6 +813,7 @@ function tomlValue(f, raw) {
     case "name": return JSON.stringify(s);
     case "size": case "dur": case "sync": return /^\d+$/.test(s) ? s : JSON.stringify(s);
     case "boolauto": return s === "true" || s === "false" ? s : JSON.stringify(s);
+    case "hosts": return "[" + s.split(/[\s,]+/).filter(Boolean).map((x) => JSON.stringify(x)).join(", ") + "]";
     default: return JSON.stringify(s);
   }
 }
@@ -833,6 +834,10 @@ function checkInput(f, raw, ids) {
     case "id": return /^\d+$/.test(s) && +s < ids ? "" : `SCSI ID must be from 0 to ${ids - 1}`;
     case "str": return [...s].length <= f.max ? "" : `at most ${f.max} characters`;
     case "host": return /^[A-Za-z0-9-]{1,32}$/.test(s) ? "" : "1 to 32 letters, digits or -";
+    case "hosts": {
+      const l = s.split(/[\s,]+/).filter(Boolean);
+      return l.length <= 4 && l.every((x) => /^[A-Za-z0-9.-]{1,63}$/.test(x)) ? "" : "up to 4 host names or IPv4 addresses, apart by commas";
+    }
     case "ip": return /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/.test(s) ? "" : "an IPv4 address like 10.83.0.1";
     case "mac": return /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s) ? "" : "a MAC address like 02:12:34:56:78:9a";
     case "size": {
