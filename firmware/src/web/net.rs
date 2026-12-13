@@ -162,6 +162,20 @@ async fn main_task(spawner: Spawner, usb: Peri<'static, USB>, watchdog: Peri<'st
     static USB_EVENTS: StaticCell<UsbEvents> = StaticCell::new();
     builder.handler(USB_EVENTS.init(UsbEvents));
 
+    static ACM_STATE: StaticCell<cdc_acm::State> = StaticCell::new();
+    // Card-reader mode: the console and the card, no network
+    // (PLT-104, PLT-107).
+    if crate::cardreader::active() {
+        let acm = CdcAcmClass::new(&mut builder, ACM_STATE.init(cdc_acm::State::new()), 64);
+        let class = crate::cardreader::Class::new(&mut builder);
+        interrupt::SWI_IRQ_0.set_priority(Priority::P3);
+        let usb_spawner = USB_EXECUTOR.start(interrupt::SWI_IRQ_0);
+        usb_spawner.spawn(usb_task(OnCore1(builder.build())).unwrap());
+        spawner.spawn(console::console_task(acm, id, watchdog).unwrap());
+        crate::cardreader::run(class).await;
+        return;
+    }
+
     static NCM_STATE: StaticCell<cdc_ncm::State> = StaticCell::new();
     let ncm = CdcNcmClass::new(
         &mut builder,
@@ -170,7 +184,6 @@ async fn main_task(spawner: Spawner, usb: Peri<'static, USB>, watchdog: Peri<'st
         64,
     );
 
-    static ACM_STATE: StaticCell<cdc_acm::State> = StaticCell::new();
     let acm = CdcAcmClass::new(&mut builder, ACM_STATE.init(cdc_acm::State::new()), 64);
 
     let drive = launch::LaunchDrive::new(&mut builder, id);

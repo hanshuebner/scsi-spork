@@ -9,6 +9,7 @@ mod board;
 mod boot;
 mod buttons;
 mod cardfile;
+mod cardreader;
 mod cdroms;
 mod cell;
 mod clock;
@@ -219,6 +220,13 @@ async fn main(_spawner: Spawner) {
     fast_ram_init();
     stack::guard();
     let running = OutOfLine::new(startup()).await;
+    if cardreader::active() {
+        OutOfLine::new(cardreader::serve(
+            running.card.shared(),
+            &mut running.targets,
+        ))
+        .await
+    }
     // INI-002: initiator mode images the bus instead of serving targets.
     if let Some((s, parity)) = initiator::requested() {
         // SAFETY: no target runs and the PHY is stopped from here on.
@@ -309,7 +317,14 @@ async fn startup() -> &'static mut Running {
     diag::stage(30);
     bcf::init(flash, flash_bytes);
     romdrive::init(flash_bytes);
-    let holder = region::decide(wireless, bcf::board(), HW);
+    // PLT-103: card-reader mode takes no region, and its USB device
+    // starts after the load, with the LUNs known.
+    let card_reader = cardreader::at_start();
+    let holder = if card_reader {
+        region::Use::Unused
+    } else {
+        region::decide(wireless, bcf::board(), HW)
+    };
     // The whole region goes to the start-up: the SD measurement and, on
     // the RP2040, the card load as its stack (PLT-057b); its use gets it
     // afterwards.
@@ -324,7 +339,7 @@ async fn startup() -> &'static mut Running {
         watchdog: p.WATCHDOG,
     });
     #[cfg(feature = "rp2040")]
-    if holder != region::Use::Usb {
+    if holder != region::Use::Usb && !card_reader {
         usb::start(usb_parts.take().unwrap(), _serial.clone(), holder, None);
     }
     // GPIO17 is the RST input with reset sensing mode 1, else eject
@@ -386,7 +401,7 @@ async fn startup() -> &'static mut Running {
 
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
-    let (card, targets, _spare) = OutOfLine::new(boot::start(
+    let (card, mut targets, _spare) = OutOfLine::new(boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
             pwm: p.PWM_SLICE5,
@@ -443,6 +458,22 @@ async fn startup() -> &'static mut Running {
     #[cfg(feature = "diag-bootsel")]
     diag::stage(50);
     region::decided();
+    // PLT-103: initiator mode is decided first.
+    if cardreader::active() && initiator::requested().is_some() {
+        cardreader::cancel();
+    }
+    if cardreader::active() {
+        // SAFETY: no target runs and the PHY serves no bus in card-reader
+        // mode.
+        let buf = unsafe { storage::SharedBuffer::scratch() };
+        if !cardreader::prepare(card.shared(), &mut targets, buf) {
+            bcf::restart(bcf::Restart::Normal);
+        }
+    }
+    #[cfg(feature = "rp2040")]
+    if let Some(parts) = usb_parts.take() {
+        usb::start(parts, _serial.clone(), holder, None);
+    }
 
     phy.self_test();
     textlog::log_debug!(
@@ -461,6 +492,11 @@ async fn startup() -> &'static mut Running {
     web::start(p.CORE1, p.USB, p.WATCHDOG);
     #[cfg(feature = "rp2040")]
     web::start();
+    // PLT-103: the first start after power-up may restart into
+    // card-reader mode.
+    if !cardreader::active() {
+        cardreader::decide(wireless).await;
+    }
     RUNNING.init(Running {
         phy,
         card,

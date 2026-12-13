@@ -1801,6 +1801,7 @@ dependencies = [
  "spork-initiator",
  "spork-led",
  "spork-log",
+ "spork-msc",
  "spork-pio",
  "spork-printer",
  "spork-sd",
@@ -1861,6 +1862,13 @@ name = "spork-log"
 version = "0.1.5"
 dependencies = [
  "spork-time",
+]
+
+[[package]]
+name = "spork-msc"
+version = "0.1.5"
+dependencies = [
+ "defmt 1.2.0",
 ]
 
 [[package]]

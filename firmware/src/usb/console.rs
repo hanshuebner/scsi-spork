@@ -131,6 +131,8 @@ async fn write_packet(acm: &mut Acm, data: &[u8]) -> Result<(), EndpointError> {
 enum Reboot {
     Normal,
     Bootloader,
+    /// Card-reader mode after the restart (PLT-102, PLT-103).
+    MassStorage,
     /// `:reset-board` (BCF-70), run by core 0.
     ResetBoard,
     /// A line command that `y` confirms: `:convert` and `:rom` (SCF-90);
@@ -195,8 +197,8 @@ impl Session {
                     crate::say!("Press y to reboot into the UF2 bootloader");
                 }
                 b'm' => {
-                    self.armed = None;
-                    crate::say!("USB mass storage mode is not available in this firmware");
+                    self.armed = Some(Reboot::MassStorage);
+                    crate::say!("Press y to reboot into USB mass storage");
                 }
                 b'c' => {
                     self.armed = None;
@@ -309,6 +311,16 @@ impl Session {
                 self.watchdog.pause_on_debug(false);
                 self.watchdog.start(Duration::from_secs(5));
                 Timer::after_millis(100).await;
+                crate::bcf::request_restart(crate::bcf::Restart::Normal);
+            }
+            Some(Reboot::MassStorage) => {
+                // PLT-102: the magic, 200 ms of USB, then the restart,
+                // which keeps the scratch register.
+                let _ = write_all(acm, b"Rebooting into USB mass storage\r\n").await;
+                crate::cardreader::request();
+                Timer::after_millis(200).await;
+                self.watchdog.pause_on_debug(false);
+                self.watchdog.start(Duration::from_secs(5));
                 crate::bcf::request_restart(crate::bcf::Restart::Normal);
             }
             Some(Reboot::Bootloader) => {

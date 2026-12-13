@@ -60,6 +60,7 @@ spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }
 spork-initiator = { workspace = true, features = ["defmt"] }
 spork-printer = { workspace = true, features = ["defmt"] }
+spork-msc = { workspace = true, features = ["defmt"] }
 spork-time = { workspace = true, features = ["defmt"] }
 spork-update = { workspace = true, features = ["defmt"] }
 spork-inflate.workspace = true

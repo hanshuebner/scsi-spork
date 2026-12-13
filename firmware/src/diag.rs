@@ -141,11 +141,11 @@ fn reg(addr: usize) -> *mut u32 {
 pub fn check_after_reset() {
     // SAFETY: WATCHDOG.REASON is a read-only status register.
     let reason = unsafe { reg(WATCHDOG + 0x08).read_volatile() };
-    // SAFETY: SCRATCH0 survives the watchdog reset; [`arm`] sets it, so a
+    // SAFETY: SCRATCH3 survives the watchdog reset; [`arm`] sets it, so a
     // timer reset the boot ROM causes (after a UF2 download) does not count.
-    let armed = unsafe { reg(WATCHDOG + 0x0c).read_volatile() } == MAGIC;
+    let armed = unsafe { reg(WATCHDOG + 0x18).read_volatile() } == MAGIC;
     // SAFETY: clears the marker for the next start.
-    unsafe { reg(WATCHDOG + 0x0c).write_volatile(0) };
+    unsafe { reg(WATCHDOG + 0x18).write_volatile(0) };
     if reason & 1 != 0 && armed {
         // SAFETY: the record lies in .uninit, which start-up does not touch.
         unsafe {
@@ -173,7 +173,7 @@ pub fn arm() {
         (*c).marks = [0; 16];
         (*c).irq = 0;
         reg(PSM_WDSEL).write_volatile(0x1_f03c);
-        reg(WATCHDOG + 0x0c).write_volatile(MAGIC);
+        reg(WATCHDOG + 0x18).write_volatile(MAGIC);
         feed();
         reg(WATCHDOG).write_volatile(1 << 30 | 1 << 26 | 1 << 25 | 1 << 24);
     }

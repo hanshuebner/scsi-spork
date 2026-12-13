@@ -13,6 +13,7 @@ members = [
     "crates/spork-initiator",
     "crates/spork-led",
     "crates/spork-log",
+    "crates/spork-msc",
     "crates/spork-pio",
     "crates/spork-printer",
     "crates/spork-sd",
@@ -38,6 +39,7 @@ default-members = [
     "crates/spork-initiator",
     "crates/spork-led",
     "crates/spork-log",
+    "crates/spork-msc",
     "crates/spork-pio",
     "crates/spork-printer",
     "crates/spork-sd",
@@ -58,6 +60,7 @@ rust-version = "1.85"
 
 [workspace.dependencies]
 scsi-core = { path = "crates/scsi-core" }
+spork-msc = { path = "crates/spork-msc" }
 scsi-target = { path = "crates/scsi-target" }
 spork-cdrom = { path = "crates/spork-cdrom" }
 spork-config = { path = "crates/spork-config" }

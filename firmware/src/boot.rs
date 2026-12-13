@@ -623,6 +623,19 @@ pub async fn start(
     (card, targets, spare)
 }
 
+/// The card answers a status query: card-reader mode's presence check
+/// (PLT-104).
+#[allow(
+    clippy::await_holding_refcell_ref,
+    reason = "card-reader mode's loop is the card's only user"
+)]
+pub async fn card_answers(shared: &'static SharedCard) -> bool {
+    match &mut *shared.borrow_mut() {
+        CardState::Ready(card) => card.0.status().await.is_ok(),
+        CardState::Absent(_) => false,
+    }
+}
+
 impl Card {
     /// The card, for work of the main task between commands.
     pub fn shared(&self) -> &'static SharedCard {
@@ -1283,6 +1296,7 @@ fn plan(
     // INI-001, INI-002: initiator mode configures no targets and no RAW
     // fallback; the imaging loop takes the bus instead of the targets.
     let initiator = system.initiator.mode && crate::initiator::request(settings);
+    crate::cardreader::note_settings(system);
     match vol.filter(|_| !initiator) {
         Some(vol) => {
             let opts = discovery::Options {

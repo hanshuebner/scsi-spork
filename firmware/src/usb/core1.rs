@@ -184,6 +184,22 @@ async fn main_task(
     static USB_EVENTS: StaticCell<UsbEvents> = StaticCell::new();
     builder.handler(USB_EVENTS.init(UsbEvents));
     let id = crate::web::net::identity(region == Use::Usb);
+    static ACM_STATE: StaticCell<cdc_acm::State> = StaticCell::new();
+    // Card-reader mode: the console and the card, no network
+    // (PLT-104, PLT-107).
+    if crate::cardreader::active() {
+        let acm = CdcAcmClass::new(&mut builder, ACM_STATE.init(cdc_acm::State::new()), 64);
+        let class = crate::cardreader::Class::new(&mut builder);
+        interrupt::SWI_IRQ_0.set_priority(Priority::P3);
+        let usb_spawner = USB_EXECUTOR.start(interrupt::SWI_IRQ_0);
+        usb_spawner.spawn(usb_task(OnCore1(builder.build())).unwrap());
+        embassy_futures::join::join(
+            crate::web::console::run(acm, id, watchdog),
+            crate::cardreader::run(class),
+        )
+        .await;
+        return;
+    }
     // The network adapter takes interfaces 0 and 1, as on the RP2350
     // (USB-1).
     static NCM_STATE: StaticCell<cdc_ncm::State> = StaticCell::new();
@@ -195,7 +211,6 @@ async fn main_task(
             64,
         )
     });
-    static ACM_STATE: StaticCell<cdc_acm::State> = StaticCell::new();
     let acm = CdcAcmClass::new(&mut builder, ACM_STATE.init(cdc_acm::State::new()), 64);
     interrupt::SWI_IRQ_0.set_priority(Priority::P3);
     let usb_spawner = USB_EXECUTOR.start(interrupt::SWI_IRQ_0);

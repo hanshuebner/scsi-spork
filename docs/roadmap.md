@@ -65,7 +65,10 @@ Done since 2026-12-12: initiator mode (INI-001 to INI-106, waiting for
 its hardware test), NTP (PLT-191, PLT-192), kiosk restore (CFG-105), the
 printer (PRN-1 to PRN-13), supply voltage monitoring (PLT-077), the
 console `c` key (SCF-4, PLT-102), card conversion and card loading as
-start-up run modes (PLT-057b), the bus path profile (BCF-84).
+start-up run modes (PLT-057b), the bus path profile (BCF-84); since
+2026-12-13 items 1 to 4 below: NTP servers, tape density, the SASI
+geometry file, dynamic VHD images, the LUN pool, copy-on-write overlays
+with their web actions, and USB card-reader mode (OQ-PLT-26).
 
 Fits on the Pico boards:
 

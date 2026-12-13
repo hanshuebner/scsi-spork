@@ -804,6 +804,42 @@ Questions raised while implementing, with the source that resolved them.
   the halt left the flash chip in a state (deep power-down, continuous
   read mode) that the rescue reset does not clear; it matters only for
   debugging the installer.
+- OQ-PLT-26 (PLT-101 to PLT-107, PLT-057b): card-reader mode as a
+  start-up mode. Decided:
+  - The mode runs from a start of its own, like a conversion: the
+    console's `m` (PLT-102) and the first start after power-up that
+    finds the settings asking for it and a host enumerating the device
+    within `USBMassStorageWaitPeriod` both write the magic to watchdog
+    scratch register 0 and restart. The next start loads the card as
+    usual and starts USB with the console and the mass-storage
+    interface, without the network functions, the launch drive or WiFi.
+    Exiting (every LUN ejected, the card gone, a console restart)
+    restarts the board, so "the full initialization again" (PLT-106) is
+    the normal start.
+  - "Once per power-up": watchdog scratch register 1 marks the
+    decision; it survives the board's restarts and is cleared by
+    power-on. A probe reset that keeps the register also counts as the
+    same power-up.
+  - In card-reader mode the USB device enumerates after the card load,
+    not from the start of boot (PLT-101): the LUN count is known
+    before the host asks for it, so the device never re-attaches for a
+    changed count (PLT-105).
+  - VBUS (PLT-103) is read on GPIO24 of a module without WiFi. On a W
+    module it is on the WiFi chip, which runs only with WiFi; there the
+    enumeration wait alone decides, so a W module powered without a
+    USB host waits `USBMassStorageWaitPeriod` once per power-up.
+  - The status LED of a W module stays dark in card-reader mode: WiFi
+    does not run, and with it the chip that drives the LED.
+  - The log file stays closed while the host owns the card's file
+    system; the console shows the log.
+  - Unknown commands fail with ILLEGAL REQUEST, invalid command
+    operation code (PLT-106); a phase disagreement between the host's
+    length and the command answers phase error with the data padded
+    or dropped, and a short data-in phase ends with a short or
+    zero-length packet (no endpoint stall).
+  Open: whether the default of `EnableUSBMassStorage` (true) fits
+  boards that a computer powers over USB while they serve the SCSI
+  bus: such a board enters card-reader mode at every power-up.
 - OQ-PLT-25 (PLT-054): the SD clock above 25 MHz in High Speed on v2.
   Measured on 2026-12-12 on the RP2040 board (200 MHz, CLK 6 cycles,
   33.3 MHz): a SanDisk SL08G and a 32 GB "NCard" (manufacturer 0x83)

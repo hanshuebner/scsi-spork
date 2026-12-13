@@ -140,6 +140,8 @@ SECTIONS {
         *(.text._R*7sd_card10write_test*)
         *(.text._R*7sd_card13measure_reads*)
         *(.text._R*8spork_sd4card*4init*)
+        /* The status query of the slot checks (PLT-058, PLT-104). */
+        *(.text._R*8spork_sd4card*6status*)
         *(.text._R*9drop_glue*5spork4sdio4Sdio*)
         *(.text._R*8spork_fs6volume*)
         *(.text._R*8spork_fs3dir*)
@@ -283,6 +285,14 @@ SECTIONS {
          * initiator's output. */
         *(.text._R*8spork_fs4file*Kj10_E*)
         *(.text._R*8spork_fs4free*)
+        /* Card-reader mode (module `cardreader`, crate `spork_msc`): USB
+         * full speed moves a block slower than the XIP cache reads its
+         * code. */
+        *(.text._R*5spork10cardreader*)
+        *(.text._R*_10cardreader*)
+        *(.text._R*9spork_msc*)
+        *(.rodata._R*9spork_msc*)
+        *(.rodata._R*5spork10cardreader*)
         /* Printers (module `printers`, crate `spork_printer`): a page is
          * recorded at the speed of the card. */
         *(.text._R*5spork8printers*)
