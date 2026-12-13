@@ -256,6 +256,8 @@ pub enum Image {
     Raw(RawStore<SdHandle>, bool),
     /// The ROM drive in the flash (DSK-45).
     Rom(crate::romdrive::RomImage),
+    /// A dynamic VHD, read through its block table (DSK-36b).
+    Vhd(spork_disk::vhd::DynamicVhd<FileStore<SdHandle, EXTENTS>>),
 }
 
 impl ImageStore for Image {
@@ -265,6 +267,7 @@ impl ImageStore for Image {
             Image::File(i) => i.size(),
             Image::Raw(i, _) => i.size(),
             Image::Rom(i) => i.size(),
+            Image::Vhd(i) => i.size(),
         }
     }
 
@@ -274,6 +277,7 @@ impl ImageStore for Image {
             Image::File(i) => i.read_only(),
             Image::Raw(i, ro) => *ro || i.read_only(),
             Image::Rom(i) => i.read_only(),
+            Image::Vhd(i) => i.read_only(),
         }
     }
 
@@ -284,6 +288,9 @@ impl ImageStore for Image {
             Image::File(i) => i.read(offset, buf).await,
             Image::Raw(i, _) => i.read(offset, buf).await,
             Image::Rom(i) => i.read(offset, buf).await,
+            // Out of line: its code stays in the flash on the RP2350
+            // (memory/rp2350.x), next to the hot paths' RAM code.
+            Image::Vhd(i) => crate::OutOfLine::new(i.read(offset, buf)).await,
         }
     }
 
@@ -293,6 +300,7 @@ impl ImageStore for Image {
             Image::File(i) => i.write(offset, data).await,
             Image::Raw(i, _) => i.write(offset, data).await,
             Image::Rom(i) => i.write(offset, data).await,
+            Image::Vhd(i) => i.write(offset, data).await,
         }
     }
 
@@ -302,6 +310,7 @@ impl ImageStore for Image {
             Image::File(i) => i.flush().await,
             Image::Raw(i, _) => i.flush().await,
             Image::Rom(i) => i.flush().await,
+            Image::Vhd(i) => i.flush().await,
         }
     }
 }

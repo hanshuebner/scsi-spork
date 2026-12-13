@@ -9,6 +9,7 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- Dynamic VHD images are served, write-protected: sectors the image does not hold read as zeros.
 - SASI disks keep the drive geometry the host sets: it is stored next to the image as `<image>.geometry.txt` and read again when the image is mounted.
 - Initiator mode selects the tape density from `Density` in `bluescsi.ini` (`[initiator] density` in spork.toml) before it images a tape; 0, the default, keeps the drive's own.
 - NTP servers can be set in the board configuration (`[time] ntp-servers`, up to four names or addresses); without them the board asks the NTP servers its DHCP server names, then pool.ntp.org.

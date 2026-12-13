@@ -268,7 +268,7 @@ fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a>
                 Some(img @ Image::Raw(..)) => Medium::Passthrough {
                     read_only: img.read_only(),
                 },
-                Some(img @ Image::File(_)) => file_medium(noted, img.read_only()),
+                Some(img @ (Image::File(_) | Image::Vhd(_))) => file_medium(noted, img.read_only()),
             };
             let capacity = Capacity::Blocks {
                 blocks: d.capacity(),

@@ -1680,6 +1680,7 @@ pub async fn open_disk(
         vhd::parse_footer(&footer, size)
     };
     match checked {
+        Ok(Some(v)) if v.dynamic.is_some() => open_dynamic(store, v),
         Ok(Some(v)) => {
             log_info!(
                 "---- Fixed VHD, {} blocks of 512 bytes, serial {}",
@@ -1692,6 +1693,31 @@ pub async fn open_disk(
         Ok(None) => {
             log_info!("---- No VHD footer, served as a raw image");
             Some((Image::File(store), None))
+        }
+        Err(e) => {
+            log_warn!("---- VHD rejected: {:?}", e);
+            None
+        }
+    }
+}
+
+/// A dynamic VHD (DSK-36b): read through its block table, write-protected
+/// while the firmware has no overlays (DSK-100).
+/// Synchronous and out of line: the header read's state is on the stack
+/// only during this call, not part of the load's future.
+#[inline(never)]
+fn open_dynamic(mut store: FileStore<SdHandle, EXTENTS>, v: Vhd) -> Option<(Image, Option<Vhd>)> {
+    let h = embassy_futures::block_on(spork_disk::vhd::DynamicHeader::read(&mut store, &v));
+    match h {
+        Ok(h) => {
+            let d = spork_disk::vhd::DynamicVhd::new(store, &v, h);
+            log_info!(
+                "---- Dynamic VHD, {} blocks of 512 bytes, serial {}",
+                v.blocks(),
+                Text(&v.serial)
+            );
+            log_info!("---- Dynamic VHD: read-only unless the ID has an overlay");
+            Some((Image::Vhd(d), Some(v)))
         }
         Err(e) => {
             log_warn!("---- VHD rejected: {:?}", e);

@@ -158,6 +158,8 @@ SECTIONS {
         *(.text._R*5spork5media*)
         *(.text._R*5spork7buttons*)
         *(.text._R*10spork_disk5eject*)
+        /* Dynamic VHDs (DSK-36b): header and block table reads. */
+        *(.text._R*10spork_disk3vhd*)
         *(.text._R*5spork7textlog*)
         /* The board configuration: start-up, console commands and saves.
          * The flash driver's routine that runs while XIP is off stays in
