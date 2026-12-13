@@ -1774,3 +1774,81 @@ fn tgt_68_identify_lun_and_own_id_map_too() {
     assert!(!handed);
     assert_eq!(ini.status(), [0x00]);
 }
+
+#[test]
+fn tgt_2a_a_served_lun_runs_on_its_own_target() {
+    // LUN 0 of ID 0 is not ready, its LUN 2 is.
+    let (mut a, mut lun2) = (disk(0, false), disk(0, true));
+    a.set_luns(0b100);
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut lun2,
+        Initiator::default().send(Phase::Command, &[0x00, 0x40, 0, 0, 0, 0]),
+    );
+    assert!(handed);
+    assert_eq!(ini.status(), [0x00]);
+    // LUN 1 is not served: 5/25/00 on LUN 0's target.
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut lun2,
+        Initiator::default().send(Phase::Command, &[0x00, 0x20, 0, 0, 0, 0]),
+    );
+    assert!(!handed);
+    assert_eq!(ini.status(), [0x02]);
+    // A served LUN of the ID comes before MapLunsToIDs.
+    a.set_lun_map(0b101);
+    let mut ini = Initiator::default().send(Phase::Command, &[0x00, 0x40, 0, 0, 0, 0]);
+    let sel = Selection {
+        target: 0,
+        initiator: Some(7),
+        atn: false,
+    };
+    assert_eq!(block_on(a.run(&mut ini, sel)), Ok(()));
+    let h = a.take_handoff().unwrap();
+    assert_eq!((h.id, h.lun), (0, 2));
+}
+
+#[test]
+fn tgt_112_tgt_2a_report_luns_at_a_served_lun_lists_the_ids_luns() {
+    // The LUN's own target carries the ID's LUN bits too; the handed-on
+    // command runs there and is not handed on again.
+    let (mut a, mut lun2) = (disk(0, true), disk(0, true));
+    a.set_luns(0b100);
+    lun2.set_lun(2);
+    lun2.set_luns(0b100);
+    let report = [0xA0, 0x40, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0, 0];
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut lun2,
+        Initiator::default().send(Phase::Command, &report),
+    );
+    assert!(handed);
+    assert_eq!(ini.status(), [0x00]);
+    let d = ini.sent(Phase::DataIn).concat();
+    assert_eq!(&d[..4], [0, 0, 0, 16]);
+    assert_eq!(&d[8..10], [0, 0]);
+    assert_eq!(&d[16..18], [0, 2]);
+}
+
+#[test]
+fn tgt_112_report_luns_lists_the_served_luns() {
+    let mut a = disk(0, true);
+    let report = [0xA0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0, 0];
+    let ini = select(&mut a, Initiator::default().send(Phase::Command, &report));
+    assert_eq!(
+        ini.sent(Phase::DataIn).concat(),
+        [0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    );
+    a.set_luns(0b1010);
+    let ini = select(&mut a, Initiator::default().send(Phase::Command, &report));
+    let d = ini.sent(Phase::DataIn).concat();
+    assert_eq!(d.len(), 32);
+    assert_eq!(&d[..4], [0, 0, 0, 24]);
+    assert_eq!(d[8..16], [0; 8]);
+    assert_eq!(d[16..24], [0, 1, 0, 0, 0, 0, 0, 0]);
+    assert_eq!(d[24..32], [0, 3, 0, 0, 0, 0, 0, 0]);
+    // The allocation length shortens the list.
+    let short = [0xA0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, 0];
+    let ini = select(&mut a, Initiator::default().send(Phase::Command, &short));
+    assert_eq!(ini.sent(Phase::DataIn).concat().len(), 20);
+}

@@ -9,8 +9,9 @@ use crate::board::{BoardConfig, Hw};
 use crate::image_name::{BLOCK_SIZES, DeviceType};
 use crate::quirks::{BUS, EXCLUSIVE, QuirkSet};
 use crate::settings::{
-    Board, CardMode, DevicePreset, DeviceSettings, Diagnostic, Settings, SystemPreset,
-    SystemSettings, WifiSecurity, apply_device_preset, apply_system_preset, parse_mac, same_name,
+    Board, CardMode, DevicePreset, DeviceSettings, Diagnostic, LUN_POOL, LunSettings, Settings,
+    SystemPreset, SystemSettings, WifiSecurity, apply_device_preset, apply_system_preset,
+    parse_mac, same_name,
 };
 use crate::toml::{Array, Document, Entry, Value};
 
@@ -926,15 +927,6 @@ impl<'a> Settings<'a> {
                     if lun_n != 0 {
                         let lun_n = lun_n as u8;
                         devices[usize::from(id)].luns |= 1 << lun_n;
-                        if reported_luns[usize::from(id)] & 1 << lun_n == 0 {
-                            reported_luns[usize::from(id)] |= 1 << lun_n;
-                            let d = Diagnostic::LunNotServed {
-                                line: cx.line(),
-                                id,
-                                lun: u32::from(lun_n),
-                            };
-                            cx.report(d);
-                        }
                         if let Some(i) = known(&mut cx, &e, 4, "device", &DEVICE_KEYS) {
                             let key = DEVICE_KEYS[i];
                             let seen = &mut seen_luns[usize::from(id)][usize::from(lun_n)];
@@ -977,25 +969,75 @@ impl<'a> Settings<'a> {
         }
 
         // SCF-70: a LUN table without keys configures its LUN too.
-        for (pos, id, lun) in lun_headers(doc.text()) {
-            if u32::from(id) >= u32::from(board.ids) {
+        for (_, id, lun) in lun_headers(doc.text()) {
+            if u32::from(id) < u32::from(board.ids) {
+                devices[usize::from(id)].luns |= 1 << lun;
+            }
+        }
+        // SCF-71: the first LUN_POOL LUN tables are kept, each with the
+        // keys of its ID's table but the image source; the keys were
+        // checked above, so they are read again without messages.
+        let mut luns: [Option<LunSettings<'a>>; LUN_POOL] = [None; LUN_POOL];
+        let order =
+            lun_headers(doc.text()).chain(doc.entries().filter_map(|e| match e.path.segments() {
+                [b"device", id, b"lun", n, _, ..] if !e.array_table => {
+                    let id = u8::try_from(crate::ini::parse_int(id)?).ok()?;
+                    let n = u8::try_from(crate::ini::parse_int(n)?).ok()?;
+                    (1..8).contains(&n).then_some((e.pos, id, n))
+                }
+                _ => None,
+            }));
+        for (pos, id, lun) in order {
+            if u32::from(id) >= u32::from(board.ids)
+                || luns.iter().flatten().any(|l| l.id == id && l.lun == lun)
+            {
                 continue;
             }
-            let d = &mut devices[usize::from(id)];
-            if d.luns & 1 << lun != 0 {
+            let Some(free) = luns.iter_mut().find(|l| l.is_none()) else {
+                if reported_luns[usize::from(id)] & 1 << lun == 0 {
+                    reported_luns[usize::from(id)] |= 1 << lun;
+                    cx.pos = pos;
+                    let d = Diagnostic::LunNotServed {
+                        line: cx.line(),
+                        id,
+                        lun: u32::from(lun),
+                    };
+                    cx.report(d);
+                }
                 continue;
-            }
-            d.luns |= 1 << lun;
-            if reported_luns[usize::from(id)] & 1 << lun == 0 {
-                reported_luns[usize::from(id)] |= 1 << lun;
-                cx.pos = pos;
-                let d = Diagnostic::LunNotServed {
-                    line: cx.line(),
-                    id,
-                    lun: u32::from(lun),
+            };
+            let mut d = devices[usize::from(id)];
+            d.images = [None; 10];
+            d.image_block_sizes = [0; 10];
+            d.img_dir = None;
+            d.luns = 0;
+            let mut quiet = |_: Diagnostic<'a>| {};
+            let mut qcx = Cx {
+                doc,
+                diag: &mut quiet,
+                pos: 0,
+                key: "device",
+            };
+            let mut seen = 0u64;
+            for e in doc.entries() {
+                let [b"device", eid, b"lun", n, _, ..] = e.path.segments() else {
+                    continue;
                 };
-                cx.report(d);
+                if e.array_table
+                    || crate::ini::parse_int(eid) != Some(i64::from(id))
+                    || crate::ini::parse_int(n) != Some(i64::from(lun))
+                {
+                    continue;
+                }
+                qcx.pos = e.pos;
+                if let Some(i) = known(&mut qcx, &e, 4, "device", &DEVICE_KEYS) {
+                    let key = DEVICE_KEYS[i];
+                    if first(&mut seen, i) && !TARGET_KEYS.contains(&key) {
+                        side_key(&mut qcx, key, e.value, &mut d, id_scope(id));
+                    }
+                }
             }
+            *free = Some(LunSettings { id, lun, device: d });
         }
 
         // SCF-61: in native mode an image without `type` is a fixed disk.
@@ -1018,7 +1060,11 @@ impl<'a> Settings<'a> {
             }
         }
 
-        Settings { system: s, devices }
+        Settings {
+            system: s,
+            devices,
+            luns,
+        }
     }
 }
 

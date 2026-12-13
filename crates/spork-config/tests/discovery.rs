@@ -155,6 +155,10 @@ fn render(e: Event<'_>) -> String {
         Event::CouldNotOpenDir(d) => format!("no dir {}", s(d)),
         Event::IdInUse { path, id } => format!("in use {} {id}", s(path)),
         Event::LunNotSupported { name, lun } => format!("lun {} {lun}", s(name)),
+        Event::LunFromName { name, lun } => format!("lun from name {} {lun}", s(name)),
+        Event::LunNotServed { id, lun, reason } => {
+            format!("lun not served {id} {lun}: {}", reason.text())
+        }
         Event::Compressed(n) => format!("compressed {}", s(n)),
         Event::Empty(n) => format!("empty {}", s(n)),
         Event::NetworkUnsupported(p) => format!("no network {}", s(p)),
@@ -275,11 +279,92 @@ fn cfg_072_network_images_need_wifi() {
 }
 
 #[test]
-fn cfg_074_lun_digit_is_reported() {
-    let mut card = Card::new(&["/HD13.img"]);
+fn cfg_074_scf_71_a_lun_digit_makes_a_lun_of_the_id() {
+    let mut card = Card::new(&["/HD10.img", "/HD13.img", "/HD13_1024.img", "/HD19.img"]);
     let (d, events) = run(&mut card, "");
-    assert!(d.slots[1].is_some());
-    assert_eq!(events, ["lun HD13.img 3"]);
+    assert_eq!(path(&d, 1), "/HD10.img");
+    let luns: Vec<_> = d
+        .luns
+        .iter()
+        .flatten()
+        .map(|l| {
+            (
+                l.id,
+                l.lun,
+                std::str::from_utf8(&l.slot.path).unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(luns, [(1, 3, "/HD13.img".to_string())]);
+    assert_eq!(
+        events,
+        [
+            "lun from name HD13.img 3",
+            "in use /HD13_1024.img 1",
+            "lun HD19.img 9"
+        ]
+    );
+}
+
+#[test]
+fn scf_71_a_lun_needs_lun_0_and_a_disk_type() {
+    let mut card = Card::new(&["/HD23.img", "/CD31.iso", "/CD30.iso"]);
+    let (d, events) = run(&mut card, "");
+    assert!(d.luns.iter().all(Option::is_none));
+    assert_eq!(
+        events,
+        [
+            "lun from name HD23.img 3",
+            "lun from name CD31.iso 1",
+            "lun not served 3 1: only disks are served at LUNs 1 to 7",
+            "lun not served 2 3: the ID serves no LUN 0"
+        ]
+    );
+}
+
+fn toml_settings(text: &str) -> Settings<'static> {
+    let buf: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
+    let doc = spork_config::toml::Document::parse(buf, |_| {});
+    let doc: &'static spork_config::toml::Document<'static> = Box::leak(Box::new(doc));
+    let board = Board {
+        ids: 8,
+        max_width: 0,
+        cd_audio_default: false,
+    };
+    Settings::from_toml(doc, board, |_| {})
+}
+
+#[test]
+fn scf_70_71_lun_tables_give_their_luns_an_image() {
+    let mut card = Card::new(&["/a.img", "/b.img", "/c.iso"]);
+    let s = toml_settings(
+        "[system]\ncard-mode = \"native\"\n\
+         [device.2]\nimage = \"/a.img\"\n\
+         [device.2.lun.1]\nimage = \"/b.img\"\nblock-size = 1024\n\
+         [device.2.lun.2]\n\
+         [device.2.lun.4]\ntype = \"cdrom\"\nimage = \"/c.iso\"\n\
+         [device.5.lun.1]\nimage = \"/b.img\"\n",
+    );
+    let mut events = Vec::new();
+    let d = discover(&mut card, &s, NARROW, PASSTHROUGH, |e| {
+        events.push(render(e))
+    });
+    assert_eq!(path(&d, 2), "/a.img");
+    let luns: Vec<_> = d
+        .luns
+        .iter()
+        .flatten()
+        .map(|l| (l.id, l.lun, l.slot.block_size))
+        .collect();
+    assert_eq!(luns, [(2, 1, 1024)]);
+    assert_eq!(
+        events,
+        [
+            "lun not served 2 2: no image",
+            "lun not served 2 4: only disks are served at LUNs 1 to 7",
+            "lun not served 5 1: the ID serves no LUN 0"
+        ]
+    );
 }
 
 #[test]

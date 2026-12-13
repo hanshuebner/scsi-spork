@@ -512,8 +512,8 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             for t in targets.targets.iter_mut() {
                 t.bus_reset();
                 // CDR-66: a CD-ROM goes back to the first image.
-                let id = t.id();
-                t.unit_mut().after_command(id);
+                let (id, lun) = (t.id(), t.lun());
+                t.unit_mut().after_command(id, lun);
                 if !started && let Some(a) = agreements::restore(id) {
                     t.restore_agreements(&a);
                     log_info!(
@@ -774,18 +774,14 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         let mut result = target.run(phy, sel).await;
         agreements::save(sel.target, &target.agreements());
         let handoff = target.take_handoff();
-        target.unit_mut().after_command(sel.target);
-        // TGT-68: the command runs on the target of its LUN.
+        target.unit_mut().after_command(sel.target, 0);
+        // TGT-2a, TGT-68: the command runs on the target of its LUN.
         if let Some(h) = handoff
-            && let Some(other) = targets
-                .ids
-                .iter()
-                .position(|&id| id == h.id)
-                .and_then(|i| targets.targets.get_mut(i))
+            && let Some(other) = targets.target_of(h.id, h.lun)
         {
             spork_log::select(Some(h.id));
             result = other.run_handoff(phy, sel, h).await;
-            other.unit_mut().after_command(h.id);
+            other.unit_mut().after_command(h.id, h.lun);
         } else if handoff.is_some() {
             // The map holds only served IDs; bus free all the same.
             scsi_target::TargetPhy::release(phy).await;

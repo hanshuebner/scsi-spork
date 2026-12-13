@@ -10,7 +10,7 @@
 use heapless::Vec;
 
 use crate::image_name::{self, CreateCommand, CreateError, DeviceType, NameKind};
-use crate::settings::Settings;
+use crate::settings::{DeviceSettings, LUN_POOL, Settings};
 
 /// Longest image path kept (CFG-064 requires 64).
 pub const PATH_MAX: usize = 128;
@@ -82,6 +82,41 @@ pub struct Slot {
     pub rom: bool,
 }
 
+/// Why a LUN from 1 to 7 is not served (SCF-71).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LunReason {
+    /// Its table names no image, or the image is missing.
+    NoImage,
+    /// The ID serves no LUN 0.
+    NoLunZero,
+    /// The board's [`LUN_POOL`] LUNs are taken.
+    Pool,
+    /// No target slot is left (the firmware's).
+    Slots,
+    /// A device type other than a disk.
+    NotADisk,
+}
+
+impl LunReason {
+    pub fn text(self) -> &'static str {
+        match self {
+            LunReason::NoImage => "no image",
+            LunReason::NoLunZero => "the ID serves no LUN 0",
+            LunReason::Pool => "the board serves 4 LUN tables",
+            LunReason::Slots => "no free target slot",
+            LunReason::NotADisk => "only disks are served at LUNs 1 to 7",
+        }
+    }
+}
+
+/// A LUN from 1 to 7 and its image (SCF-71).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LunSlot {
+    pub id: u8,
+    pub lun: u8,
+    pub slot: Slot,
+}
+
 /// Log events of discovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event<'a> {
@@ -89,8 +124,12 @@ pub enum Event<'a> {
     CouldNotOpenDir(&'a [u8]),
     /// CFG-063: `-- Ignoring <path>, SCSI ID <n> is already in use!`.
     IdInUse { path: &'a [u8], id: u8 },
-    /// CFG-074: `-- LUN <d> in <name> is not supported, using LUN 0`.
+    /// CFG-074: `-- LUN <d> in <name> is not supported`: digits 8 and 9.
     LunNotSupported { name: &'a [u8], lun: u8 },
+    /// CFG-074: `<name>: LUN <d> (the name's LUN digit)`.
+    LunFromName { name: &'a [u8], lun: u8 },
+    /// SCF-71: `SCSI ID <id> LUN <n> configured, not served: <reason>`.
+    LunNotServed { id: u8, lun: u8, reason: LunReason },
     /// CFG-076: `-- Ignoring compressed file <name>`.
     Compressed(&'a [u8]),
     /// CFG-079: `---- Error: image file <name> is empty`.
@@ -153,6 +192,8 @@ pub struct Options {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Discovery {
     pub slots: [Option<Slot>; 16],
+    /// LUNs 1 to 7 with an image (SCF-71).
+    pub luns: [Option<LunSlot>; LUN_POOL],
     /// The RAM disk's ID, held while discovery runs.
     reserved: Option<u8>,
     /// An image was found, including one skipped for the RAM disk.
@@ -172,6 +213,9 @@ impl Discovery {
             for i in 0..16 {
                 core::ptr::addr_of_mut!((*p).slots[i]).write(None);
             }
+            for i in 0..LUN_POOL {
+                core::ptr::addr_of_mut!((*p).luns[i]).write(None);
+            }
             core::ptr::addr_of_mut!((*p).reserved).write(None);
             core::ptr::addr_of_mut!((*p).any).write(false);
         }
@@ -180,6 +224,36 @@ impl Discovery {
     fn taken(&self, id: u8) -> bool {
         self.slots[usize::from(id)].is_some() || self.reserved == Some(id)
     }
+
+    /// Adds LUN `lun` of `id`; `false` when the pool is full.
+    fn add_lun(&mut self, id: u8, lun: u8, slot: Slot) -> bool {
+        match self.luns.iter_mut().find(|l| l.is_none()) {
+            Some(free) => {
+                *free = Some(LunSlot { id, lun, slot });
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn lun_taken(&self, id: u8, lun: u8) -> bool {
+        self.luns
+            .iter()
+            .flatten()
+            .any(|l| l.id == id && l.lun == lun)
+    }
+}
+
+/// Device types served at LUNs 1 to 7 (SCF-71).
+fn lun_type(t: DeviceType) -> bool {
+    matches!(
+        t,
+        DeviceType::Fixed
+            | DeviceType::Removable
+            | DeviceType::Floppy
+            | DeviceType::MagnetoOptical
+            | DeviceType::Zip100
+    )
 }
 
 /// `name` in the directory `dir`; `None` when longer than [`PATH_MAX`].
@@ -293,6 +367,9 @@ pub fn discover_in<F: Fs>(
     for s in found.slots.iter_mut() {
         *s = None;
     }
+    for l in found.luns.iter_mut() {
+        *l = None;
+    }
     found.reserved = opts.ramdisk;
     found.any = false;
 
@@ -318,6 +395,41 @@ pub fn discover_in<F: Fs>(
         }
     }
 
+    // Step 1b: the LUN tables (SCF-70, SCF-71).
+    for l in settings.luns.iter().flatten() {
+        if l.id >= hw.ids {
+            continue;
+        }
+        let slot = match l.device.img_dir {
+            Some(_) => image_directory_of(
+                fs,
+                settings,
+                &l.device,
+                hw,
+                l.id,
+                &mut root_dirs,
+                &mut event,
+            ),
+            None => image_list_of(settings, &l.device),
+        };
+        let reason = match &slot {
+            None => Some(LunReason::NoImage),
+            Some(s) if !lun_type(s.device_type) || s.rom => Some(LunReason::NotADisk),
+            Some(_) => None,
+        };
+        match (slot, reason) {
+            (Some(slot), None) => {
+                found.add_lun(l.id, l.lun, slot);
+            }
+            (_, Some(reason)) => event(Event::LunNotServed {
+                id: l.id,
+                lun: l.lun,
+                reason,
+            }),
+            (None, None) => {}
+        }
+    }
+
     // Step 2: scanned directories. IDs from names are claimed first; names
     // without an ID then take the lowest free ID (OQ-PLT-1).
     let dirs = settings.system.dirs;
@@ -330,6 +442,20 @@ pub fn discover_in<F: Fs>(
             for dir in dirs.iter().flatten() {
                 scan(fs, settings, hw, dir, pass, found, &mut event);
             }
+        }
+    }
+
+    // SCF-71: a LUN is served only beside its ID's LUN 0.
+    for l in found.luns.iter_mut() {
+        if let Some(s) = l
+            && found.slots[usize::from(s.id)].is_none()
+        {
+            event(Event::LunNotServed {
+                id: s.id,
+                lun: s.lun,
+                reason: LunReason::NoLunZero,
+            });
+            *l = None;
         }
     }
 
@@ -367,8 +493,12 @@ enum Pass {
 }
 
 fn block_size(settings: &Settings<'_>, id: u8, t: DeviceType, from_name: Option<u32>) -> u32 {
+    block_size_of(&settings.devices[usize::from(id)], t, from_name)
+}
+
+fn block_size_of(device: &DeviceSettings<'_>, t: DeviceType, from_name: Option<u32>) -> u32 {
     from_name
-        .or(settings.devices[usize::from(id)].block_size)
+        .or(device.block_size)
         .unwrap_or_else(|| t.default_block_size())
 }
 
@@ -475,11 +605,25 @@ fn claim(
     found: &mut Discovery,
     event: &mut impl FnMut(Event<'_>),
 ) {
+    // CFG-074: a LUN digit from 1 to 7 makes the image a LUN of its ID;
+    // 8 and 9 are no LUN.
+    let lun = img.lun.filter(|&l| l != 0);
+    if let Some(l) = lun.filter(|&l| l >= 8) {
+        event(Event::LunNotSupported { name, lun: l });
+        return;
+    }
     let id = match img.id {
         Some(id) if found.reserved == Some(id) => {
             found.any = true;
             event(Event::RamDiskId { path, id });
             return;
+        }
+        Some(id) if lun.is_some() => {
+            if found.lun_taken(id, lun.unwrap_or(0)) {
+                event(Event::IdInUse { path, id });
+                return;
+            }
+            id
         }
         Some(id) => {
             if found.taken(id) {
@@ -502,9 +646,6 @@ fn claim(
         event(Event::NetworkUnsupported(path));
         return;
     }
-    if let Some(lun) = img.lun.filter(|&l| l != 0) {
-        event(Event::LunNotSupported { name, lun });
-    }
     let block_size = block_size(settings, id, device_type, img.block_size);
     if img.vhd && (device_type != DeviceType::Fixed || block_size != 512) {
         event(Event::VhdRejected(path));
@@ -514,13 +655,29 @@ fn claim(
         event(Event::Empty(name));
         return;
     }
-    found.slots[usize::from(id)] = Some(Slot {
+    let slot = Slot {
         path: path_of(path).expect("joined path fits"),
         device_type,
         block_size,
         source: Source::Scan,
         rom: img.rom,
-    });
+    };
+    if let Some(lun) = lun {
+        found.any = true;
+        event(Event::LunFromName { name, lun });
+        let reason = if !lun_type(device_type) || img.rom {
+            Some(LunReason::NotADisk)
+        } else if !found.add_lun(id, lun, slot) {
+            Some(LunReason::Pool)
+        } else {
+            None
+        };
+        if let Some(reason) = reason {
+            event(Event::LunNotServed { id, lun, reason });
+        }
+        return;
+    }
+    found.slots[usize::from(id)] = Some(slot);
 }
 
 /// The image directory of `id`, from `ImgDir` or a root directory named
@@ -534,6 +691,23 @@ fn image_directory<F: Fs>(
     event: &mut impl FnMut(Event<'_>),
 ) -> Option<Slot> {
     let device = &settings.devices[usize::from(id)];
+    image_directory_of(fs, settings, device, hw, id, root_dirs, event)
+}
+
+/// [`image_directory`] for the keys of `device`.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "two call sites, all inputs are distinct"
+)]
+fn image_directory_of<F: Fs>(
+    fs: &mut F,
+    settings: &Settings<'_>,
+    device: &DeviceSettings<'_>,
+    hw: Hardware,
+    id: u8,
+    root_dirs: &mut Option<RootDirs>,
+    event: &mut impl FnMut(Event<'_>),
+) -> Option<Slot> {
     let native = settings.system.card_mode.is_native();
     let (dir, dir_type) = match device.img_dir {
         Some(dir) => (path_of(dir)?, None),
@@ -560,7 +734,7 @@ fn image_directory<F: Fs>(
     Some(Slot {
         path,
         device_type,
-        block_size: block_size(settings, id, device_type, from_name),
+        block_size: block_size_of(device, device_type, from_name),
         source: Source::Directory(dir),
         rom: false,
     })
@@ -705,7 +879,11 @@ fn directory_image<F: Fs>(
 
 /// The first non-empty `IMGn` entry (CFG-095).
 fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
-    let device = &settings.devices[usize::from(id)];
+    image_list_of(settings, &settings.devices[usize::from(id)])
+}
+
+/// [`image_list`] for the keys of `device`.
+fn image_list_of(settings: &Settings<'_>, device: &DeviceSettings<'_>) -> Option<Slot> {
     let (index, img) = device
         .images
         .iter()
@@ -723,7 +901,7 @@ fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
     Some(Slot {
         path: path_of(img)?,
         device_type,
-        block_size: block_size(settings, id, device_type, from_entry.or(from_name)),
+        block_size: block_size_of(device, device_type, from_entry.or(from_name)),
         source: Source::List(index),
         rom: img == b"ROM:",
     })

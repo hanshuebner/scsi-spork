@@ -175,18 +175,44 @@ fn scf_70_71_lun_tables_are_kept_checked_and_logged_once_per_lun() {
     // LUN tables do not change LUN 0.
     assert_eq!(s.devices[2].images[0], None);
     assert_eq!(s.devices[2].max_sync_speed, None);
+    // SCF-71: each LUN keeps its table, with LUN 0's keys but the image.
+    let l1 = s.lun(2, 1).expect("LUN 1 is kept");
+    assert_eq!(l1.images[0], Some(&b"a.iso"[..]));
+    assert_eq!(l1.vendor.device, Some(&b"X"[..]));
+    assert_eq!(l1.max_sync_speed, None);
+    let l3 = s.lun(2, 3).expect("LUN 3 is kept");
+    assert_eq!(l3.images[0], Some(&b"b.iso"[..]));
+    assert_eq!(l3.vendor.device, Some(&b"ZERO"[..]));
+    assert_eq!(l3.device_type, s.devices[2].device_type);
     assert_eq!(
         texts(&d),
         [
-            "line 4: SCSI ID 2 LUN 1 configured, not served: only LUN 0 is supported",
             "line 6: max-sync-speed acts on the whole target and belongs in [device.<id>]; ignored in a LUN table",
             "line 7: invalid value for block-size, ignored",
-            "line 9: SCSI ID 2 LUN 3 configured, not served: only LUN 0 is supported",
             "line 13: unknown key 9 in [device]",
         ]
     );
+    assert!(d[0].is_problem());
+}
+
+#[test]
+fn scf_71_the_board_keeps_four_lun_tables() {
+    let (s, d) = parse(
+        "[device.1]\nimage = \"a.img\"\n\
+         [device.1.lun.1]\nimage = \"b.img\"\n\
+         [device.1.lun.2]\nimage = \"c.img\"\n\
+         [device.3.lun.1]\nimage = \"d.img\"\n\
+         [device.1.lun.3]\nimage = \"e.img\"\n\
+         [device.4.lun.5]\nimage = \"f.img\"\n",
+    );
+    let kept: Vec<_> = s.luns.iter().flatten().map(|l| (l.id, l.lun)).collect();
+    assert_eq!(kept, [(1, 1), (1, 2), (3, 1), (1, 3)]);
+    assert_eq!(s.lun(4, 5), None);
+    assert_eq!(
+        texts(&d),
+        ["line 11: SCSI ID 4 LUN 5 configured, not served: the board serves 4 LUN tables"]
+    );
     assert!(!d[0].is_problem());
-    assert!(d[1].is_problem());
 }
 
 #[test]
@@ -197,14 +223,12 @@ fn scf_70_an_empty_lun_table_configures_its_lun() {
     );
     assert_eq!(s.devices[2].luns, 0b10_0110);
     assert_eq!(s.devices[2].images[0], None);
-    assert_eq!(
-        texts(&d),
-        [
-            "line 9: SCSI ID 2 LUN 1 configured, not served: only LUN 0 is supported",
-            "line 4: SCSI ID 2 LUN 2 configured, not served: only LUN 0 is supported",
-            "line 6: SCSI ID 2 LUN 5 configured, not served: only LUN 0 is supported",
-        ]
-    );
+    assert!(d.is_empty());
+    // An empty table configures its LUN with LUN 0's keys and no image.
+    let l2 = s.lun(2, 2).expect("LUN 2 is kept");
+    assert_eq!(l2.images[0], None);
+    assert_eq!(l2.device_type, s.devices[2].device_type);
+    assert_eq!(s.lun(2, 1).unwrap().vendor.device, Some(&b"X"[..]));
 }
 
 #[test]

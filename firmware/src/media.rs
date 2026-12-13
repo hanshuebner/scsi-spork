@@ -80,6 +80,20 @@ struct Media {
     lists: ImageLists,
 }
 
+/// The image paths of the LUNs 1 to 7 being served (SCF-71), for their
+/// geometry files (SAS-3a); in the main RAM, apart from [`MEDIA`].
+static mut LUN_PATHS: [Option<(u8, u8, Path)>; spork_config::settings::LUN_POOL] =
+    [const { None }; spork_config::settings::LUN_POOL];
+
+fn lun_paths() -> &'static mut [Option<(u8, u8, Path)>; spork_config::settings::LUN_POOL] {
+    // SAFETY: as for `media`: the targets task is the only user, one
+    // command or step at a time.
+    #[allow(static_mut_refs, reason = "the one user, see above")]
+    unsafe {
+        &mut LUN_PATHS
+    }
+}
+
 #[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 static mut MEDIA: Media = Media {
     card: None,
@@ -112,6 +126,31 @@ pub fn lists() -> &'static mut ImageLists {
 pub fn remember(id: u8, slot: &Slot) {
     if let Some(h) = media().held.get_mut(usize::from(id)) {
         *h = Some(Holding::of(slot, true));
+    }
+}
+
+/// Records the image of LUN `lun` (1 to 7) of `id` (SCF-71).
+pub fn remember_lun(id: u8, lun: u8, slot: &Slot) {
+    let luns = lun_paths();
+    if let Some(free) = luns
+        .iter_mut()
+        .find(|l| l.as_ref().is_none_or(|l| (l.0, l.1) == (id, lun)))
+    {
+        *free = Some((id, lun, slot.path.clone()));
+    }
+}
+
+/// The image path of LUN `lun` of `id`: the held image for LUN 0.
+pub fn image_path(id: u8, lun: u8) -> Option<&'static Path> {
+    let m = media();
+    if lun == 0 {
+        m.held.get(usize::from(id))?.as_ref().map(|h| &h.path)
+    } else {
+        lun_paths()
+            .iter()
+            .flatten()
+            .find(|l| (l.0, l.1) == (id, lun))
+            .map(|l| &l.2)
     }
 }
 
@@ -203,14 +242,14 @@ pub fn load_geometry(
 /// Stores the geometry the host set on disk `id` next to its image
 /// (SAS-3a).
 #[inline(never)]
-fn store_geometry(d: &DiskUnit, id: u8) {
+fn store_geometry(d: &DiskUnit, id: u8, lun: u8) {
     use spork_config::mode_convert::Files as _;
     let Some(g) = d.host_geometry() else { return };
     let Some((vol, card)) = card() else { return };
-    let Some(held) = media().held.get(usize::from(id)).and_then(Option::as_ref) else {
+    let Some(image) = image_path(id, lun) else {
         return;
     };
-    let Some(path) = geometry_path(&held.path) else {
+    let Some(path) = geometry_path(image) else {
         return;
     };
     crate::boot::on_idle_stack(None, || {
@@ -235,9 +274,9 @@ fn store_geometry(d: &DiskUnit, id: u8) {
 /// mounts the next image of its set after an eject, so that closing the
 /// tray presents it.
 #[inline(never)]
-pub fn disk_events(d: &mut DiskUnit, id: u8, events: spork_disk::Events) {
+pub fn disk_events(d: &mut DiskUnit, id: u8, lun: u8, events: spork_disk::Events) {
     if events.geometry_set {
-        store_geometry(d, id);
+        store_geometry(d, id, lun);
     }
     if events.geometry_mismatch {
         log_warn!(
@@ -249,6 +288,11 @@ pub fn disk_events(d: &mut DiskUnit, id: u8, events: spork_disk::Events) {
         log_info!("ID {}: eject prevented by the host", id);
     }
     if !events.ejected {
+        return;
+    }
+    // A LUN from 1 to 7 has no image list; its medium stays out.
+    if lun != 0 {
+        log_info!("SCSI ID {} LUN {}: medium ejected", id, lun);
         return;
     }
     log_info!("SCSI ID {}: medium ejected", id);
@@ -297,7 +341,8 @@ pub fn eject_button(targets: &mut [Target<Unit>], masks: &[u8; 8], button: u8, p
             }
             Unit::Printer(_) => {}
         }
-        t.unit_mut().after_command(id);
+        let lun = t.lun();
+        t.unit_mut().after_command(id, lun);
     }
     if !any {
         log_info!(

@@ -291,6 +291,11 @@ Questions raised while implementing, with the source that resolved them.
   any backplane slot (SCF-63).
 - OQ-CFG-9 (configuration-files SCF-55, SCF-71, CFG-074): resolved: once LUNs are served, a LUN digit d in a
   compatible-mode name gives LUN d, and the load logs it (SCF-71).
+- OQ-TGT-10 (target-core TGT-2, configuration-files SCF-71): resolved:
+  LUNs 1 to 7 are served from the target slots the IDs leave free and a
+  pool of 4 LUN tables, so serving them adds no RAM; only disk types are
+  served there, since tapes and CD-ROMs keep per-ID state in the media
+  slots (PLT-155).
 - OQ-CFG-10 (configuration-files SCF-61, SCF-82): resolved: an `images` entry may be an inline table with
   its own `block-size`; the images of an `image-dir` take the device's
   (SCF-61, SCF-82).

@@ -353,8 +353,12 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
     ID <n>`.
   - If the name has exactly 2 characters, the ID shall be 1.
 - **CFG-074** The fourth character, when it is a digit, is the LUN digit.
-  Only LUN 0 is supported (TGT-2). A non-zero LUN digit shall be treated as
-  LUN 0 and logged as `-- LUN <d> in <name> is not supported, using LUN 0`.
+  A digit d from 1 to 7 makes the image LUN d of its ID (TGT-2,
+  SCF-71), with the ID's device settings, and the load logs
+  `<name>: LUN <d> (the name's LUN digit)`. Another image with the same ID
+  and LUN digit gets the message of an ID in use. Digits 8 and 9 make
+  no LUN: the image is not served, logged as `-- LUN <d> in <name> is
+  not supported`.
 - **CFG-075** Block size: if the name contains `_`, the decimal number
   right after the first `_` shall be the block size, provided it lies in
   the supported block size range (open question OQ-DSK-1
@@ -895,13 +899,19 @@ writes it.
   from `[device.<id>]`, its image source excepted (OQ-CFG-6). A LUN
   table without keys configures the LUN with the keys it takes from
   `[device.<id>]` and no image source.
-- SCF-71: The target serves LUN 0 only (TGT-2). The firmware reads and
-  checks the tables of LUNs 1 to 7 and keeps them in the file; it opens
-  none of their images and presents nothing at those LUNs, so a host
-  addressing them gets the answer of TGT-2. Each load logs, once per such
-  LUN, `SCSI ID <id> LUN <n> configured, not served: only LUN 0 is
-  supported`. This line is a notice and counts as no problem (SCF-10).
-  The web interface shows these LUNs marked "not served" (WEB-104c).
+- SCF-71: A LUN from 1 to 7 is served (TGT-2) when its table, or in
+  compatible mode its image name (CFG-074), gives it an image, its ID
+  serves LUN 0, and the board has room: the board keeps 4 LUN tables
+  in all, in the order of the file, and each served LUN takes a target
+  slot of its own (8 in all, LUN 0 of every ID first). Each load logs
+  `SCSI ID <id> LUN <n>: <path>, <type>, <block size>-byte blocks` for a
+  served LUN, and once per LUN that is not served `SCSI ID <id> LUN <n>
+  configured, not served: <reason>`, the reason one of `no image`, `the
+  ID serves no LUN 0`, `the board serves 4 LUN tables` or `no free
+  target slot`. A tape, CD-ROM, printer, network or ROM drive device
+  type is not served at a LUN from 1 to 7 (`only disks are served at
+  LUNs 1 to 7`). The not-served line is a notice and counts as no problem
+  (SCF-10). The web interface shows each LUN's state (WEB-104c).
 
 ### 15.10 Conversion between the modes
 

@@ -502,6 +502,9 @@ function noRoom(n) {
   return "not served: not enough system RAM for another tape or CD-ROM" + (n ? ` (this board serves ${n} at a time)` : "");
 }
 const unserved = (s) => (s && s.load && s.load.unserved) || [];
+// The LUNs 1 to 7 served, of one ID or all (SCF-71, WEB-104c).
+const servedLuns = (s, id) => ((s && s.luns) || []).filter((l) => id == null || l.id === id);
+const lunServed = (s, id, n) => servedLuns(s, id).some((l) => l.lun === n);
 // IDs `enabled = false` takes off the bus (SCF-15, WEB-104f).
 const offBus = (s) => (s && s.load && s.load.off) || [];
 function deviceRows(s) {
@@ -515,6 +518,14 @@ function deviceRows(s) {
     ${cell("Capacity", capacity(t))}
     ${cell("Transfer", transfer(t.sync))}
     ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`]);
+  // The LUNs 1 to 7 of an ID, under it (WEB-104c).
+  for (const l of servedLuns(s)) {
+    rows.push([l.id + l.lun / 10, `<tr>
+    <td data-l="ID"><b>${l.id}</b> <span class="dim">LUN ${l.lun}</span></td>
+    <td data-l="Device">LUN ${l.lun}: ${filePath(l.path)}</td>
+    <td data-l="Reports as" class="dim">–</td>
+    <td data-l="Medium" colspan="4">${filePath(l.path)}</td></tr>`]);
+  }
   // Tapes and CD-ROMs without a media slot (WEB-81a).
   for (const u of unserved(s)) {
     rows.push([u.id, `<tr>
@@ -2564,8 +2575,8 @@ function devicePanel(schema, c, d, ids, dirty, status) {
     return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${img0}${c.readonly ? "" : ramHere(c.board, d)}</div>`;
   }
   const lun = c.lun || 0;
-  const luns = lunRow(d, lun, c.lunsAdded && c.lunsAdded[d.id]);
-  if (lun) return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${luns}${lunPanel(schema, c, d, lun, ids)}</div>`;
+  const luns = lunRow(d, lun, c.lunsAdded && c.lunsAdded[d.id], status);
+  if (lun) return `<div class="dev" data-id="${d.id}"><p class="devline">${head}</p>${luns}${lunPanel(schema, c, d, lun, ids, status)}</div>`;
   const m = scopeModel(c.model, table, d.eff, d.preset);
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
   const dm = scopeModel(c.model, "defaults", [], "");
@@ -2609,16 +2620,16 @@ function namedField(f, d) {
 }
 // The LUN row (WEB-104c): LUN 0, the configured LUNs, those added in the
 // page and not written yet, and "Add LUN".
-function lunRow(d, sel, added) {
+function lunRow(d, sel, added, status) {
   const all = [...new Set([0, ...(d.luns || []), ...(added || [])])].sort((a, b) => a - b);
-  const link = (n) => `<a href="#card/${d.id}${n ? "/lun/" + n : ""}"${n === sel ? ' class="on"' : ""}>LUN ${n}${n ? ' <span class="dim">· not served</span>' : ""}</a>`;
+  const link = (n) => `<a href="#card/${d.id}${n ? "/lun/" + n : ""}"${n === sel ? ' class="on"' : ""}>LUN ${n}${n && !lunServed(status, d.id, n) ? ' <span class="dim">· not served</span>' : ""}</a>`;
   return `<div class="lunrow">${all.map(link).join("")}${all.length < 8 ? `<button class="link" data-addlun="${d.id}">Add LUN</button>` : ""}</div>`;
 }
 // The lowest LUN from 1 to 7 not in use, or null.
 const nextLun = (d, added) => [1, 2, 3, 4, 5, 6, 7].find((n) => !(d.luns || []).includes(n) && !(added || []).includes(n)) ?? null;
 // A LUN from 1 to 7 (WEB-104c, SCF-70): its image source and device keys,
-// under the note that the firmware serves LUN 0 only.
-function lunPanel(schema, c, d, n, ids) {
+// under its state: served, or not served with the reason in the log.
+function lunPanel(schema, c, d, n, ids, status) {
   const table = `device.${d.id}.lun.${n}`;
   // A LUN table takes every key it does not set from [device.<id>], its image source excepted (SCF-70).
   const up = (d.eff || []).filter(([k]) => !["image", "images", "image-dir"].includes(k)).map(([k, v]) => [k, v, "lun0"]);
@@ -2632,7 +2643,10 @@ function lunPanel(schema, c, d, n, ids) {
   const src = sourceOf(m, cSource[table]);
   const pick = pickButton(c, src, d.id, n);
   const written = (d.luns || []).includes(n);
-  return `<div class="alert"><p>Configured, not served: this firmware serves LUN 0 only. The host sees no device at this LUN.</p>` +
+  const served = servedLuns(status, d.id).find((l) => l.lun === n);
+  const state = served ? `<p>Served: ${filePath(served.path)}.</p>`
+    : "<p>Configured, not served (the log of the last load gives the reason). The host sees no device at this LUN.</p>";
+  return `<div class="${served ? "note" : "alert"}">${state}` +
     (written ? "" : `<p class="note">The table [${table}] is written with its first setting.</p>`) +
     (c.readonly ? "" : `<p><button data-droplun="${d.id}/${n}">Remove LUN ${n}</button></p>`) + "</div>" +
     deviceGroups(fs, one, "", group("Image", imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt) + pick));
@@ -3118,7 +3132,7 @@ function configUses(set, p) {
   for (const d of Object.values(tables)) {
     const same = (x) => normPath(x) === want;
     if (d.lun) {
-      if ([d.image, d["image-dir"]].some((v) => v != null && tomlPaths(v).some(same))) out.set(`${d.id}/${d.lun}`, `ID ${d.id} LUN ${d.lun} · not served`);
+      if ([d.image, d["image-dir"]].some((v) => v != null && tomlPaths(v).some(same))) out.set(`${d.id}/${d.lun}`, `ID ${d.id} LUN ${d.lun}${lunServed(status, d.id, d.lun) ? "" : " · not served"}`);
       continue;
     }
     if (d["image-dir"] != null && tomlPaths(d["image-dir"]).some(same)) { out.set(`${d.id}/0`, `ID ${d.id} · image directory`); continue; }
@@ -3257,7 +3271,7 @@ function fileDialogHtml(d, o) {
     case "mkdir":
       return dlgBox(`New folder in ${o.dir ? "/" + o.dir : "the card root"}`, fieldRow("fName", "Name", "", '<input type="text" class="w-m" id="fName" spellcheck="false">') + btns("mkdir-go", "Make folder"));
     case "use": {
-      const luns = [...Array(8).keys()].map((n) => option(String(n), n ? `LUN ${n} (not served)` : "LUN 0", n === 0)).join("");
+      const luns = [...Array(8).keys()].map((n) => option(String(n), `LUN ${n}`, n === 0)).join("");
       const acts = d.e.d ? '<button class="primary" data-fd="use-dir">As image directory</button> <button data-fd="use-image">As the image</button>'
         : '<button class="primary" data-fd="use-image">As the image</button> <button data-fd="use-list">Added to the list</button>';
       return dlgBox(`Use ${name} at an ID`, fieldRow("fId", "ID", "", `<select id="fId">${idOptions(o.ids || 8, 0)}</select> <select id="fLun">${luns}</select>`) +

@@ -389,9 +389,9 @@ pub enum Diagnostic<'a> {
     },
     /// `[device.<id>]` for an ID the board does not have; ignored.
     NoSuchId { line: u32, id: u32 },
-    /// `[device.<id>.lun.<n>]` with a LUN other than 0: read, checked
-    /// and kept, and not served while the target serves LUN 0 only
-    /// (SCF-71). A notice.
+    /// `[device.<id>.lun.<n>]` with a LUN other than 0 beyond the
+    /// [`LUN_POOL`] tables the board keeps: read, checked and kept in the
+    /// file, not served (SCF-71). A notice.
     LunNotServed { line: u32, id: u8, lun: u32 },
     /// A key that acts on the whole target in a LUN table; ignored
     /// (SCF-70).
@@ -617,7 +617,7 @@ impl<'a> Diagnostic<'a> {
             NoSuchId { line, id } => write!(f, "{}this board has no SCSI ID {id}", At(line, lines)),
             LunNotServed { line, id, lun } => write!(
                 f,
-                "{}SCSI ID {id} LUN {lun} configured, not served: only LUN 0 is supported",
+                "{}SCSI ID {id} LUN {lun} configured, not served: the board serves {LUN_POOL} LUN tables",
                 At(line, lines)
             ),
             NotInLun { line, key } => write!(
@@ -911,6 +911,34 @@ pub struct Settings<'a> {
     pub system: SystemSettings<'a>,
     /// Indexed by SCSI ID; only the board's IDs are filled from the file.
     pub devices: [DeviceSettings<'a>; 16],
+    /// The tables of LUNs 1 to 7, the first [`LUN_POOL`] of the file
+    /// (SCF-70, SCF-71).
+    pub luns: [Option<LunSettings<'a>>; LUN_POOL],
+}
+
+/// The LUN tables (`[device.<id>.lun.<n>]`, n from 1 to 7) the board keeps
+/// (SCF-71).
+pub const LUN_POOL: usize = 4;
+
+/// A LUN from 1 to 7 with a table of its own (SCF-70): its device keys,
+/// with every key the table leaves taken from `[device.<id>]` but the
+/// image source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LunSettings<'a> {
+    pub id: u8,
+    pub lun: u8,
+    pub device: DeviceSettings<'a>,
+}
+
+impl<'a> Settings<'a> {
+    /// The table of LUN `lun` (1 to 7) of `id`, when the board keeps it.
+    pub fn lun(&self, id: u8, lun: u8) -> Option<&DeviceSettings<'a>> {
+        self.luns
+            .iter()
+            .flatten()
+            .find(|l| l.id == id && l.lun == lun)
+            .map(|l| &l.device)
+    }
 }
 
 impl<'a> SystemSettings<'a> {
@@ -1135,7 +1163,11 @@ impl<'a> Settings<'a> {
             read_device(&mut r, d, false);
         }
 
-        Settings { system: s, devices }
+        Settings {
+            system: s,
+            devices,
+            luns: [None; LUN_POOL],
+        }
     }
 
     /// The highest synchronous rate ID `id` offers, MB/s: its device

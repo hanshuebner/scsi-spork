@@ -305,7 +305,7 @@ test("web_104c_web_145_native_card", ["--scenario", "native"], async (base) => {
   assert.deepStrictEqual([...d2.luns], [1]);
   assert.match(page.renderCardForm(schema, c, s, "2"), /<a href="#card\/2\/lun\/1">LUN 1/);
   const l1 = page.renderCardForm(schema, Object.assign({}, c, {lun: 1}), s, "2");
-  assert.match(text(l1), /Configured, not served: this firmware serves LUN 0 only/);
+  assert.match(text(l1), /Configured, not served \(the log of the last load gives the reason\)/);
   assert.match(l1, /data-f="device\.2\.lun\.1\.image" value="discs\/extra\.iso"/);
   // An image without type: the warning of SCF-61 at its ID.
   assert.match(text(page.renderCardForm(schema, c, s, "5")), /an image without type is a fixed disk; set type/);

@@ -588,6 +588,19 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
             *slot = Some((g.sectors_per_track, g.heads));
         }
     }
+    // The LUNs 1 to 7 served (WEB-104c, SCF-71).
+    let _ = s.push_str("],\"luns\":[");
+    for (n, &(id, lun)) in targets.luns.iter().enumerate() {
+        let _ = write!(
+            s,
+            "{}{{\"id\":{},\"lun\":{},\"path\":",
+            if n > 0 { "," } else { "" },
+            id,
+            lun
+        );
+        json::string(s, crate::media::image_path(id, lun).map_or(&[][..], |p| p));
+        let _ = s.push_str("}");
+    }
     let _ = s.push_str("],\"create\":");
     super::images::progress_json(s);
     let generation = l.generation.observe(s.as_bytes());

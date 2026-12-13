@@ -713,7 +713,7 @@ impl<'a> Message<'a> {
             BusQuirkInDevice { quirk, .. } => pieces!(f, {At(p.table, p.key)}, " = ", {Bytes(p.value)}, ": quirk \"", {quirk}, "\" acts on the bus and is used only in [system] quirks"),
             QuirkConflict { dropped, kept, .. } => pieces!(f, {At(p.table, p.key)}, " = ", {Bytes(p.value)}, ": quirks \"", {dropped}, "\" and \"", {kept}, "\" answer the same question differently; \"", {kept}, "\" is used, remove one of them"),
             NoSuchId { id, .. } => pieces!(f, "[device.", {id}, "]: this board has SCSI IDs 0 to ", {ctx.ids.saturating_sub(1)}, "; the table is ignored"),
-            LunNotServed { id, lun, .. } => pieces!(f, "[device.", {id}, ".lun.", {lun}, "]: configured, not served: this firmware serves LUN 0 only"),
+            LunNotServed { id, lun, .. } => pieces!(f, "[device.", {id}, ".lun.", {lun}, "]: configured, not served: the board serves ", {crate::settings::LUN_POOL}, " LUN tables"),
             NotInLun { key, .. } => pieces!(f, {At(p.table, key.as_bytes())}, ": acts on the whole target; set it in [device.<id>], it is ignored in a LUN table"),
             NativeIgnored { table, key: [], .. } => pieces!(f, "[", {table}, "]: native card mode has no device defaults; the table is ignored (copy its keys into each device)"),
             NativeIgnored { table, key, .. } => pieces!(f, "[", {table}, "] ", {Bytes(key)}, ": native card mode assigns no image by its name; the key is ignored"),

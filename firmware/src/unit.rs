@@ -130,12 +130,12 @@ impl Unit {
     /// reset: the next image after an eject, the first after a reset,
     /// and the log lines of its events.
     #[inline(never)]
-    pub fn after_command(&mut self, id: u8) {
+    pub fn after_command(&mut self, id: u8, lun: u8) {
         match self {
             Unit::Disk(d) => {
                 let events = d.take_events();
                 if events != spork_disk::Events::default() {
-                    crate::media::disk_events(d, id, events);
+                    crate::media::disk_events(d, id, lun, events);
                 }
             }
             Unit::Tape(t) => tapes::after_command(t, id),

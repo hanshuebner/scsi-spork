@@ -158,6 +158,9 @@ pub struct Targets {
     sasi: u16,
     /// `MapLunsToIDs` (TGT-68).
     map_luns: bool,
+    /// The ID and LUN of each target after the IDs' own, in order: LUNs 1
+    /// to 7 served by targets of their own (TGT-2, SCF-71).
+    pub luns: heapless::Vec<(u8, u8), 8>,
     /// The slots of the tape and CD-ROM targets.
     media: MediaSlots,
     /// The eject buttons of each ID (bit 0 button 1, bit 1 button 2;
@@ -200,7 +203,7 @@ impl Targets {
         self.ram.is_some() || self.rom.is_some()
     }
 
-    fn push(&mut self, target: TargetConfig, unit: Unit) {
+    fn make(&self, target: TargetConfig, unit: Unit) -> Target<Unit> {
         let id = target.id;
         let mut target = Target::new(target, unit);
         target.set_quirks(self.core[usize::from(id & 0x0F)]);
@@ -212,10 +215,62 @@ impl Targets {
         if let Some(a) = crate::agreements::restore(id) {
             target.restore_agreements(&a);
         }
-        if self.targets.push(target).is_ok() {
+        target
+    }
+
+    /// Adds the target of an ID's LUN 0, before the targets of LUNs 1
+    /// to 7.
+    fn push(&mut self, target: TargetConfig, unit: Unit) {
+        let id = target.id;
+        let target = self.make(target, unit);
+        let at = self.ids.len();
+        if self.targets.insert(at, target).is_ok() {
             let _ = self.ids.push(id);
         }
         crate::tapes::set_disks(self.targets);
+    }
+
+    /// Adds the target of LUN `lun` (1 to 7) of an ID that serves LUN 0
+    /// (TGT-2, SCF-71); `false` without a free target slot.
+    fn push_lun(&mut self, target: TargetConfig, lun: u8, unit: Unit) -> bool {
+        let id = target.id;
+        let Some(zero) = self.ids.iter().position(|&x| x == id) else {
+            return false;
+        };
+        let mut t = self.make(target, unit);
+        t.set_lun(lun);
+        if self.targets.push(t).is_err() {
+            return false;
+        }
+        let _ = self.luns.push((id, lun));
+        let served = self
+            .luns
+            .iter()
+            .filter(|l| l.0 == id)
+            .fold(0u8, |m, l| m | 1 << l.1);
+        // Every target of the ID knows its LUNs: REPORT LUNS lists the
+        // same from each (TGT-112); a handed-on command is not handed on
+        // again (TGT-2a).
+        self.targets[zero].set_luns(served);
+        let base = self.ids.len();
+        for (i, l) in self.luns.iter().enumerate() {
+            if l.0 == id {
+                self.targets[base + i].set_luns(served);
+            }
+        }
+        crate::tapes::set_disks(self.targets);
+        true
+    }
+
+    /// The target of LUN `lun` of `id`: LUN 0 is the ID's own (TGT-2a,
+    /// TGT-68).
+    pub fn target_of(&mut self, id: u8, lun: u8) -> Option<&mut Target<Unit>> {
+        let i = if lun == 0 {
+            self.ids.iter().position(|&x| x == id)?
+        } else {
+            self.ids.len() + self.luns.iter().position(|&l| l == (id, lun))?
+        };
+        self.targets.get_mut(i)
     }
 
     fn push_disk(
@@ -232,6 +287,22 @@ impl Targets {
         self.push(target, Unit::Disk(unit));
     }
 
+    /// [`Targets::push_disk`] for LUN `lun` (1 to 7) of the ID.
+    fn push_lun_disk(
+        &mut self,
+        target: TargetConfig,
+        lun: u8,
+        config: DiskConfig,
+        img: Image,
+        geometry: Option<spork_disk::HostGeometry>,
+    ) -> bool {
+        // SAFETY: the targets run one command at a time in this task.
+        let buf = unsafe { SharedBuffer::new() };
+        let mut unit = Disk::with_buffer(config, Some(img), TimerDelay, buf);
+        unit.set_host_geometry(geometry);
+        self.push_lun(target, lun, Unit::Disk(unit))
+    }
+
     /// The RAM disk's ID.
     pub fn ram_id(&self) -> Option<u8> {
         self.ram.map(|r| r.id)
@@ -241,6 +312,10 @@ impl Targets {
         if let Some(i) = self.ids.iter().position(|&x| x == id) {
             self.ids.remove(i);
             self.targets.remove(i);
+        }
+        while let Some(k) = self.luns.iter().position(|l| l.0 == id) {
+            self.luns.remove(k);
+            self.targets.remove(self.ids.len() + k);
         }
     }
 
@@ -393,6 +468,9 @@ impl Targets {
                 self.targets.remove(i);
             }
         }
+        // The LUNs 1 to 7 are images on the card.
+        self.targets.truncate(self.ids.len());
+        self.luns.clear();
         self.media.release();
         crate::media::retain(0);
         crate::media::set_card(None);
@@ -505,6 +583,7 @@ pub async fn start(
         as400: 0,
         sasi: 0,
         map_luns: false,
+        luns: heapless::Vec::new(),
         // SAFETY: the one owner of the media slots.
         media: unsafe { MediaSlots::new() },
         buttons: [0; 8],
@@ -684,7 +763,8 @@ struct Plan {
     /// The card is not presented for lack of images (CFG-110).
     no_images: bool,
     ram: Option<(RamDisk, DiskConfig, TargetConfig)>,
-    images: heapless::Vec<(u8, Slot, UnitConfig, TargetConfig), 8>,
+    /// ID, LUN (0, or 1 to 7 for a disk, SCF-71), image and configuration.
+    images: heapless::Vec<(u8, u8, Slot, UnitConfig, TargetConfig), 8>,
     /// The ROM drive to serve (DSK-45).
     rom: Option<(u8, DiskConfig, TargetConfig)>,
     /// A `.rom` file to program, with its header (CFG-077, DSK-44).
@@ -905,8 +985,12 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     crate::web::keep_images(plan.images.iter().fold(plan.off, |m, i| m | 1 << i.0));
     // Tapes and CD-ROMs without a free media slot stay shown (WEB-104e).
     let mut no_room = 0u16;
-    for (id, slot, config, target) in plan.images.iter() {
-        let (id, config, target) = (*id, *config, *target);
+    for (id, lun, slot, config, target) in plan.images.iter() {
+        let (id, lun, config, target) = (*id, *lun, *config, *target);
+        if lun != 0 {
+            serve_lun(targets, vol, handle, id, lun, slot, config, target);
+            continue;
+        }
         let image = slot_crc(slot);
         targets.images[usize::from(id) & 7] = image;
         crate::web::note_image(id, slot);
@@ -1302,7 +1386,7 @@ fn plan(
             }
             let _ = plan
                 .images
-                .push((id, slot, UnitConfig::Tape(config), target));
+                .push((id, 0, slot, UnitConfig::Tape(config), target));
             continue;
         }
         if slot.device_type == DeviceType::Optical {
@@ -1315,11 +1399,13 @@ fn plan(
                 crate::firmware_id(),
                 false,
             );
-            let _ = plan.images.push((id, slot, UnitConfig::Cd(config), target));
+            let _ = plan
+                .images
+                .push((id, 0, slot, UnitConfig::Cd(config), target));
             continue;
         }
         if slot.device_type == DeviceType::Printer {
-            let _ = plan.images.push((id, slot, UnitConfig::Printer, target));
+            let _ = plan.images.push((id, 0, slot, UnitConfig::Printer, target));
             continue;
         }
         if !is_disk(slot.device_type) {
@@ -1341,12 +1427,122 @@ fn plan(
         );
         let _ = plan
             .images
-            .push((id, slot, UnitConfig::Disk(config), target));
+            .push((id, 0, slot, UnitConfig::Disk(config), target));
     }
     crate::romdrive::note_table(rom_table);
     if plan.rom_program.is_none() {
         let card = vol.is_some() || card_ready;
         plan.rom = rom_plan(settings, taken, ram_id, rom_table, card);
+    }
+    plan_luns(plan, found, settings);
+}
+
+/// SCF-71: the LUNs 1 to 7 of discovery, beside their ID's LUN 0 and in
+/// the target slots the IDs, the RAM disk and the ROM drive leave.
+#[inline(never)]
+fn plan_luns(plan: &mut Plan, found: &mut Discovery, settings: &Settings<'_>) {
+    let system = &settings.system;
+    for l in found.luns.iter_mut() {
+        let Some(l) = l.take() else { continue };
+        let not_served = |reason: discovery::LunReason| {
+            log_event(&Event::LunNotServed {
+                id: l.id,
+                lun: l.lun,
+                reason,
+            })
+        };
+        if !plan
+            .images
+            .iter()
+            .any(|e| e.0 == l.id && e.1 == 0 && matches!(e.3, UnitConfig::Disk(_)))
+        {
+            // The ID's LUN 0 is off, not a disk or not served.
+            if plan.off & 1 << l.id == 0 {
+                not_served(discovery::LunReason::NoLunZero);
+            }
+            continue;
+        }
+        let used =
+            plan.images.len() + usize::from(plan.ram.is_some()) + usize::from(plan.rom.is_some());
+        if used >= 8 {
+            not_served(discovery::LunReason::Slots);
+            continue;
+        }
+        let device = settings
+            .lun(l.id, l.lun)
+            .unwrap_or(&settings.devices[usize::from(l.id)]);
+        let name = l.slot.path.rsplit(|&b| b == b'/').next().unwrap_or(&[]);
+        let ident = identity(
+            device,
+            l.slot.device_type,
+            device.profile(),
+            crate::PLATFORM,
+            name,
+        );
+        let config = DiskConfig::from_settings(
+            system,
+            device,
+            l.slot.device_type,
+            l.slot.block_size,
+            ident,
+            crate::firmware_id(),
+        );
+        let target = target_config(l.id, settings);
+        let _ = plan
+            .images
+            .push((l.id, l.lun, l.slot, UnitConfig::Disk(config), target));
+    }
+}
+
+/// Opens the image of LUN `lun` (1 to 7) of `id` and adds its target
+/// (SCF-71). Synchronous and out of line, so its state is not part of
+/// the load's future.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "one call site, all inputs are distinct"
+)]
+#[inline(never)]
+fn serve_lun(
+    targets: &mut Targets,
+    vol: Option<Volume>,
+    handle: SdHandle,
+    id: u8,
+    lun: u8,
+    slot: &Slot,
+    config: UnitConfig,
+    target: TargetConfig,
+) {
+    let UnitConfig::Disk(mut config) = config else {
+        return;
+    };
+    log_info!(
+        "SCSI ID {} LUN {}: {}, {:?}, {}-byte blocks",
+        id,
+        lun,
+        Text(&slot.path),
+        slot.device_type,
+        slot.block_size
+    );
+    let opened = on_idle_stack(Some("Opening a LUN"), || {
+        embassy_futures::block_on(open_disk(vol.as_ref(), handle, slot))
+    });
+    let Some((img, vhd)) = opened else {
+        return;
+    };
+    if let Some(v) = vhd {
+        apply_vhd(&mut config, &v);
+    }
+    let geometry = match (config.sasi, vol) {
+        (Some(_), Some(v)) => crate::media::load_geometry(v, handle, &slot.path),
+        _ => None,
+    };
+    crate::media::remember_lun(id, lun, slot);
+    if !targets.push_lun_disk(target, lun, config, img, geometry) {
+        log_event(&Event::LunNotServed {
+            id,
+            lun,
+            reason: discovery::LunReason::Slots,
+        });
     }
 }
 
@@ -1426,7 +1622,7 @@ const CONFIG_BYTES: usize = 16 * 1024;
 const INI_BYTES: usize = 4096;
 /// Bytes after the configuration texts that hold the settings and the
 /// discovery's result while [`plan`] runs, apart from its frame.
-const PLAN_WORK_BYTES: usize = 10 * 1024;
+const PLAN_WORK_BYTES: usize = 12 * 1024;
 const _: () = assert!(
     core::mem::size_of::<Settings<'_>>() + core::mem::size_of::<Discovery>() + 16
         <= PLAN_WORK_BYTES
@@ -1607,10 +1803,17 @@ fn log_event(e: &Event<'_>) {
         ),
         Event::CouldNotOpenDir(d) => log_info!("Could not open directory: {}", Text(d)),
         Event::Empty(n) => log_info!("---- Error: image file {} is empty", Text(n)),
-        Event::LunNotSupported { name, lun } => log_info!(
-            "-- LUN {} in {} is not supported, using LUN 0",
+        Event::LunNotSupported { name, lun } => {
+            log_info!("-- LUN {} in {} is not supported", lun, Text(name))
+        }
+        Event::LunFromName { name, lun } => {
+            log_info!("{}: LUN {} (the name's LUN digit)", Text(name), lun)
+        }
+        Event::LunNotServed { id, lun, reason } => log_info!(
+            "SCSI ID {} LUN {} configured, not served: {}",
+            id,
             lun,
-            Text(name)
+            reason.text()
         ),
         Event::Compressed(n) => log_info!("-- Ignoring compressed file {}", Text(n)),
         Event::NetworkUnsupported(n) => log_info!(

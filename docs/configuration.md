@@ -14,7 +14,7 @@ lists the `spork.toml` names, value types and the mapping (SCF-30).
 | `[system]` | System preset, quirks, bus settings, delays, logging, LED, USB, image directories |
 | `[defaults]` | Device keys for every ID; compatible mode only |
 | `[device.<id>]` | One SCSI ID, decimal 0–15; `[device.<id>.lun.0]` is the same table |
-| `[device.<id>.lun.<n>]` | LUN 1 to 7 of an ID: read, checked and kept; not served (SCF-70, SCF-71) |
+| `[device.<id>.lun.<n>]` | LUN 1 to 7 of an ID: a disk served beside LUN 0 (SCF-70, SCF-71) |
 | `[device.sca]` | The SCA drive of an Ultra Wide SCA board, at the ID its connector gives (SCF-63) |
 | `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) |
 | `[initiator]` | Initiator mode |
@@ -98,9 +98,14 @@ sub-tab writes it with the switch "On the bus".
 
 LUN tables `[device.<id>.lun.<n>]` (n 1 to 7) take every key they do not
 set from `[device.<id>]`, their image source excepted; `max-sync-speed`
-and `enabled` belong to the ID and are ignored there. The target serves LUN 0 only:
-each load logs `SCSI ID <id> LUN <n> configured, not served: only LUN 0
-is supported` once per LUN (a notice, no problem).
+and `enabled` belong to the ID and are ignored there. A LUN is served
+as a disk (fixed, removable, floppy, magneto-optical or Zip) when its
+table gives it an image and its ID serves LUN 0; in compatible mode an
+image name's LUN digit does the same (`HD31.img` is LUN 1 of ID 3). The
+board serves 4 LUN tables, and each served LUN takes one of the 8 target
+slots. A LUN that is not served gets a log line with the reason
+`SCSI ID <id> LUN <n> configured, not served: <reason>` (a notice, no
+problem).
 
 ### Converting between the modes
 

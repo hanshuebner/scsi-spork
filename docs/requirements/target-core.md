@@ -32,7 +32,18 @@ Conventions:
 - TGT-1: The firmware shall emulate up to 8 targets (IDs 0-7) on narrow
   boards and up to 16 targets (IDs 0-15) on the Ultra Wide board,
   simultaneously, each answering selection on its own ID.
-- TGT-2: Each target shall implement exactly one logical unit, LUN 0.
+- TGT-2: Each target ID shall implement LUN 0, and LUNs 1 to 7 that the
+  configuration gives an image (SCF-70, SCF-71, CFG-074), as long as the
+  board has room for them: each LUN from 1 to 7 takes a target slot of
+  its own (8 in all, the IDs' LUN 0 first) and one of the 4 LUN tables
+  the board keeps (SCF-71). A LUN is a target of its own for sense data,
+  unit attention, reservation and the device's state (SCSI-2 7.5.3); the
+  transfer agreement belongs to the ID (TGT-42).
+- TGT-2a: A command for a served LUN n ≠ 0 of the selected ID, by
+  IDENTIFY or CDB byte 1 (TGT-67), runs on that LUN's target as soon as
+  its CDB is in, before every rule of TGT-73; that target sends its
+  status and messages and ends the connection. A served LUN of the ID
+  comes before `MapLunsToIDs` (TGT-68).
 - TGT-3: A target ID responds to selection only when an image or device is
   configured for it. Unconfigured IDs shall not respond.
 - TGT-4: When the selection data carries the IDs of two configured
@@ -505,7 +516,8 @@ Conventions:
   5. INQUIRY (12h).
   6. REQUEST SENSE (03h).
   7. REPORT LUNS (A0h).
-  8. LUN ≠ 0, for every operation code: CHECK CONDITION `5/25/00`
+  8. LUN ≠ 0 that the ID does not serve (TGT-2a), for every operation
+     code: CHECK CONDITION `5/25/00`
      (LOGICAL UNIT NOT SUPPORTED, SCSI-2 7.5.3). The pending unit
      attention of LUN 0 stays pending. `MapLunsToIDs` (TGT-68) has
      redirected the command before this rule.
@@ -558,7 +570,8 @@ Conventions:
   7.2.6). Otherwise the target shall return min(allocation length, sense data
   length) bytes, where the sense data length is 8 + additional length
   (SCSI-2 8.2.14); exceptions are the quirk formats below.
-- TGT-79: REQUEST SENSE addressed to a LUN other than 0 shall report
+- TGT-79: REQUEST SENSE addressed to a LUN other than 0 that the ID
+  does not serve (TGT-2a) shall report
   `5/25/00` with information 0, and leave the sense data of LUN 0 for that
   initiator unchanged (SCSI-2 7.5.3).
 - TGT-80: Fixed-format sense: byte 0 `70h`; byte 2 sense key; byte 7
@@ -734,7 +747,8 @@ Conventions:
   network) → 03h; optical → 05h; MO → 07h. Removable bit (byte 1 bit 7) for
   optical, tape, MO, floppy, removable and Zip. This byte 0/byte 1
   treatment also applies to VPD and custom responses.
-- TGT-101: For LUN ≠ 0, byte 0 shall be `7Fh` (no device on this LUN); the
+- TGT-101: For a LUN ≠ 0 that the ID does not serve (TGT-2a), byte 0
+  shall be `7Fh` (no device on this LUN); the
   rest of the data is returned as for LUN 0.
 - TGT-102: VPD pages (EVPD = 1), page code in CDB byte 2:
 
@@ -837,9 +851,11 @@ Conventions:
 
 - TGT-112: For any device type: SELECT REPORT (byte 2) must be 0 and the
   allocation length (bytes 6-9) at least 16, else CHECK CONDITION `5/24/00`
-  (SPC-3 REPORT LUNS). Response 16 bytes: LUN list length `00 00 00 08`, 4
-  reserved bytes, one all-zero LUN 0 entry. Dispatched before the
-  unit-attention and LUN checks.
+  (SPC-3 REPORT LUNS). Response: LUN list length (8 per LUN), 4 reserved
+  bytes, an all-zero entry for LUN 0, then an entry for each served LUN
+  n (TGT-2), with n in byte 1, in ascending order; 16 bytes with LUN 0
+  alone. The allocation length shortens the transfer. Dispatched before
+  the unit-attention and LUN checks.
 
 ## 13. Host quirk modes
 

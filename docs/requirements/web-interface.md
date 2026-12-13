@@ -779,10 +779,13 @@ Hence:
   lowest unused LUN into the working copy (WEB-115) and selects it; Save
   writes it like any other change. The selected LUN is part of
   the URL fragment (`#card/3/lun/1`). A LUN from 1 to 7 shows its image
-  source and device fields, checked as LUN 0's, under the note
-  "Configured, not served: this firmware serves LUN 0 only. The host
-  sees no device at this LUN." with an action that removes its table.
-  The Status tab lists no device for it.
+  source and device fields, checked as LUN 0's, and an action that
+  removes its table. A served LUN shows "Served: <image>."; one that is
+  not served (SCF-71) shows the note "Configured, not served (the log of
+  the last load gives the reason). The host sees no device at this LUN."
+  and is marked "not served" in the LUN row. The Status tab lists each
+  served LUN in a row under its ID: "LUN <n>: <image>". The status JSON
+  carries them as `luns`, a list of `{id, lun, path}`.
 - WEB-105: "Device defaults", in compatible mode, has the fields of an
   ID sub-tab without the image source and the status line, and writes
   `[defaults]`. Native mode has no Device defaults sub-tab; a

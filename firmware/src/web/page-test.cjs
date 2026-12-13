@@ -976,7 +976,13 @@ test("web_104c_luns", () => {
   assert.strictEqual(page.nextLun(d, [1]), 3);
   assert.strictEqual(page.nextLun({luns: [1, 2, 3, 4, 5, 6, 7]}, []), null);
   const h = page.devicePanel(schema, Object.assign({}, c, {lun: 2}), d, 8, false, null);
-  assert.match(text(h), /Configured, not served: this firmware serves LUN 0 only\. The host sees no device at this LUN\. ?Remove LUN 2/);
+  assert.match(text(h), /Configured, not served \(the log of the last load gives the reason\)\. The host sees no device at this LUN\. ?Remove LUN 2/);
+  // A served LUN (SCF-71): its image, no "not served" mark.
+  const st = {luns: [{id: 1, lun: 2, path: "/cd/extra.iso"}]};
+  assert.match(text(page.lunRow(d, 0, [1], st)), /^LUN 0LUN 1 · not servedLUN 2Add LUN$/);
+  const hs = page.devicePanel(schema, Object.assign({}, c, {lun: 2}), d, 8, false, st);
+  assert.match(text(hs), /Served: \/?cd\/extra\.iso\. ?Remove LUN 2/);
+  assert.doesNotMatch(text(hs), /not served/);
   assert.match(h, /data-droplun="1\/2"/);
   assert.match(h, /data-imgsrc="device\.1\.lun\.2"/);
   assert.match(h, /data-f="device\.1\.lun\.2\.image" value="cd\/extra\.iso"/);
@@ -1094,7 +1100,7 @@ test("web_166_use_at_id", () => {
   const d = page.fileDialogHtml({kind: "use", p: "discs/b.iso", e: {n: "b.iso", d: false}}, {mode: "native", ids: 8});
   assert.match(text(d), /Use b\.iso at an ID.*As the image Added to the list Cancel/);
   assert.match(d, /<option value="7">ID 7<\/option>/);
-  assert.match(d, /LUN 1 \(not served\)/);
+  assert.match(d, /<option value="1">LUN 1<\/option>/);
   const r = page.fileDialogHtml({kind: "renameid", p: "MacOS9.img", e: {n: "MacOS9.img"}, id: 1, type: "fixed"}, {mode: "compatible", ids: 8});
   assert.match(r, /id="fNew">HD1-MacOS9\.img<\/span> <span class="src">the name implies Hard disk, ID 1/);
 });

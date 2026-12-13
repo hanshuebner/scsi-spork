@@ -258,17 +258,26 @@ pub struct Target<L> {
     /// `MapLunsToIDs` (TGT-68): one bit per configured target ID that a
     /// non-zero LUN redirects to; 0 when off.
     lun_map: u16,
-    /// A command this connection hands to the target of its LUN (TGT-68).
+    /// LUNs 1 to 7 of this ID that targets of their own serve (TGT-2), as
+    /// bits.
+    luns: u8,
+    /// The LUN this target serves: 0, or 1 to 7 for a LUN of its own
+    /// (TGT-2).
+    lun: u8,
+    /// A command this connection hands to the target of its LUN (TGT-2a,
+    /// TGT-68).
     handoff: Option<Handoff>,
 }
 
-/// A command one target received for a LUN that `MapLunsToIDs` maps to
-/// another target ID (TGT-68): the caller runs it there with
-/// [`Target::run_handoff`].
+/// A command one target received for a LUN that another target serves:
+/// a LUN of the same ID (TGT-2a), or the ID that `MapLunsToIDs` maps it to
+/// (TGT-68). The caller runs it there with [`Target::run_handoff`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Handoff {
     /// The target ID that executes the command.
     pub id: u8,
+    /// The LUN of that ID: 0 for `MapLunsToIDs`.
+    pub lun: u8,
     cdb: [u8; 16],
     len: u8,
 }
@@ -298,8 +307,29 @@ impl<L: LogicalUnit> Target<L> {
             failure: [0; SLOTS],
             quirks: CoreQuirks::default(),
             lun_map: 0,
+            luns: 0,
+            lun: 0,
             handoff: None,
         }
+    }
+
+    /// The LUNs 1 to 7 of this ID that targets of their own serve (TGT-2),
+    /// as bits; a command for one of them is handed on (TGT-2a), and
+    /// REPORT LUNS lists them (TGT-112). The LUN targets get the same
+    /// bits: a command handed to them is not handed on again.
+    pub fn set_luns(&mut self, luns: u8) {
+        self.luns = luns & 0xFE;
+    }
+
+    /// Makes this target LUN `lun` of its ID (TGT-2); its commands come
+    /// from the ID's LUN 0 target (TGT-2a).
+    pub fn set_lun(&mut self, lun: u8) {
+        self.lun = lun;
+    }
+
+    /// The LUN this target serves.
+    pub fn lun(&self) -> u8 {
+        self.lun
     }
 
     /// `MapLunsToIDs` (TGT-68): a command for LUN n ≠ 0 runs on target ID
@@ -599,6 +629,16 @@ impl<L: LogicalUnit> Target<L> {
             } else {
                 lun.unwrap_or_else(|| Cdb::new(&buf[..len]).expect("length checked").cdb_lun())
             };
+            // TGT-2a: a served LUN of this ID runs on its own target.
+            if l != 0 && l < 8 && self.luns & 1 << l != 0 {
+                self.handoff = Some(Handoff {
+                    id: self.config.id,
+                    lun: l,
+                    cdb: buf,
+                    len: len as u8,
+                });
+                return Ok(());
+            }
             // TGT-68: LUN n runs on target ID n as LUN 0.
             if l != 0 && self.lun_map & 1 << l != 0 {
                 if l == self.config.id {
@@ -606,6 +646,7 @@ impl<L: LogicalUnit> Target<L> {
                 } else {
                     self.handoff = Some(Handoff {
                         id: l,
+                        lun: 0,
                         cdb: buf,
                         len: len as u8,
                     });
@@ -981,7 +1022,7 @@ impl<L: LogicalUnit> Target<L> {
             }
             opcode::REQUEST_SENSE => return self.request_sense(phy, slot, lun, cdb).await,
             opcode::REPORT_LUNS if set == CommandSet::Standard => {
-                return report_luns(phy, cdb).await;
+                return report_luns(phy, cdb, self.luns).await;
             }
             _ => {}
         }
@@ -1522,13 +1563,27 @@ fn may_release(r: Reservation, slot: usize, third_party: bool, id: usize) -> boo
 }
 
 /// REPORT LUNS (TGT-112): LUN 0 only.
-async fn report_luns<P: TargetPhy>(phy: &mut P, cdb: &Cdb<'_>) -> Result<(), CommandError> {
-    if cdb.field(2, 1) != 0 || cdb.field(6, 4) < 16 {
+async fn report_luns<P: TargetPhy>(
+    phy: &mut P,
+    cdb: &Cdb<'_>,
+    luns: u8,
+) -> Result<(), CommandError> {
+    let alloc = cdb.field(6, 4);
+    if cdb.field(2, 1) != 0 || alloc < 16 {
         return Err(illegal(asc::INVALID_FIELD_IN_CDB));
     }
-    let mut list = [0u8; 16];
-    list[3] = 0x08;
-    phy.send(Phase::DataIn, &list).await?;
+    // TGT-112: LUN 0, then the served LUNs (TGT-2).
+    let mut list = [0u8; 8 + 8 * 8];
+    let mut n = 1;
+    for l in 1..8u8 {
+        if luns & 1 << l != 0 {
+            list[8 + 8 * n + 1] = l;
+            n += 1;
+        }
+    }
+    list[3] = (8 * n) as u8;
+    let len = (8 + 8 * n).min(alloc as usize);
+    phy.send(Phase::DataIn, &list[..len]).await?;
     Ok(())
 }
 
