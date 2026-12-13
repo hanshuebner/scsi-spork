@@ -9,6 +9,7 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- An installation or restart asked for in the web interface waits until its answer has left, so the page gets it before WiFi stops.
 - LUNs 1 to 7 are served as disks: from `[device.<id>.lun.<n>]` tables with an image, or in compatible mode from an image name's LUN digit (`HD31.img` is LUN 1 of ID 3). The board serves up to 4 of them, in the target slots the IDs leave free.
 - `MapLunsToIDs` (and the `MegaSTE` preset) works: a command for LUN n runs on the target at SCSI ID n, as Atari Mega STE and ICD host adapters address their drives.
 - Dynamic VHD images are served, write-protected: sectors the image does not hold read as zeros.

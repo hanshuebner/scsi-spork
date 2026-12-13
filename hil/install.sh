@@ -55,6 +55,14 @@ ls $TTY > /dev/null 2>&1 || skip "no USB console of the board"
 
 save_board || rig_fail "board configuration not saved; not changing it"
 finish() {
+    # An installation that may still write the flash (PLT-115) ends
+    # before the probe touches the chip: a reset during it leaves the
+    # first sector erased and the board in its USB bootloader.
+    local i
+    for i in $(seq 1 90); do
+        ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1 && break
+        sleep 1
+    done
     restore_board
     rm -rf "$work"
 }

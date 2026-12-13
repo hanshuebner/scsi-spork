@@ -1147,8 +1147,10 @@ absent is left out of the snapshot.
   builds stay installable by every path that needs access to the
   board, and over the web after the owner allows it there.
 - **PLT-115** Installation, run from RAM:
-  1. The firmware waits until no command is in progress on the bus, then
-     stops answering selection on every ID, writes the log line
+  1. The firmware waits until no command is in progress on the bus and
+     the web interface's answer to the installation request has left
+     (about 0.3 s), then stops answering selection on every ID, writes
+     the log line
      `Installing firmware <version>, the board restarts`, flushes the
      log and closes the open images.
   2. It turns off WiFi, the USB link and the SCSI PIO programs, stops

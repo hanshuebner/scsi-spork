@@ -92,9 +92,14 @@ def main():
 
     def install():
         boot = before.get('boot')
-        st, j = web('/api/firmware/install', b'', timeout=10)
-        assert st == 200 and j and not j.get('error'), f'install: HTTP {st} {j}'
         t0 = time.time()
+        try:
+            st, j = web('/api/firmware/install', b'', timeout=10)
+        except OSError as e:
+            # The board answers before it stops WiFi (PLT-115); a lost
+            # answer is a failure, and the installation may run anyway.
+            raise AssertionError(f'install: no answer ({e})') from e
+        assert st == 200 and j and not j.get('error'), f'install: HTTP {st} {j}'
         time.sleep(5)
         end = t0 + 180
         while time.time() < end:

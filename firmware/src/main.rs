@@ -710,7 +710,12 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             match waited {
                 Either::First(selected) => selected,
                 // BCF-7a: a pending save is written before the restart.
-                Either::Second(Either::Second(Either3::Third(r))) => bcf::restart(r),
+                // The web answer that asked for it (an installation, a
+                // restart) leaves on core 1 first, as for PLT-057b.
+                Either::Second(Either::Second(Either3::Third(r))) => {
+                    cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+                    bcf::restart(r)
+                }
                 Either::Second(_) => continue,
             }
         };
