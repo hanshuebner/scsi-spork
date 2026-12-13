@@ -65,19 +65,32 @@ def answer(out, line):
 def console(secs, *keys, tty=None):
     """The board's USB console: sends keys (\\r ends a line) with a pause
     and returns what the board printed within secs, quoted values masked."""
-    # The console goes away for a moment while the board restarts.
-    fd = None
+    # The console goes away for a moment while the board restarts, also
+    # right after it opened (the board restarts 0.3 s after its answer,
+    # PLT-115): a session that fails before its first key starts again.
     end = time.time() + 15
-    while fd is None:
-        devs = sorted(glob.glob(tty or os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork_scsi-spork_E6614103E77F932F-*')))
+    while True:
         try:
-            fd = os.open(devs[0], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK) if devs else None
-        except OSError:
-            fd = None
-        if fd is None:
+            return session(secs, keys, tty)
+        except Retry:
             if time.time() > end:
                 raise RigFailure('no USB console of the board for 15 s')
             time.sleep(0.5)
+
+
+class Retry(Exception):
+    pass
+
+
+def session(secs, keys, tty):
+    devs = sorted(glob.glob(tty or os.environ.get('TTY', '/dev/serial/by-id/usb-scsi-spork_scsi-spork_E6614103E77F932F-*')))
+    try:
+        fd = os.open(devs[0], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK) if devs else None
+    except OSError:
+        fd = None
+    if fd is None:
+        raise Retry()
+    sent = False
     try:
         a = termios.tcgetattr(fd)
         a[0] = 0
@@ -106,14 +119,23 @@ def console(secs, *keys, tty=None):
                     out += d
             return True
 
-        pump(1.0)
+        if not pump(1.0) and not out:
+            raise Retry()
         for k in keys:
             os.write(fd, k.encode())
+            sent = True
             if not pump(0.7):
                 break
         pump(max(0.0, end - time.time()))
+    except OSError:
+        if sent:
+            raise
+        raise Retry()
     finally:
-        os.close(fd)
+        try:
+            os.close(fd)
+        except OSError:
+            pass
     text = out.decode(errors='replace').replace('\r', '')
     return re.sub(r'"[^"]*"', '"…"', text)
 
@@ -136,7 +158,10 @@ def board_unset(*keys, tty=None):
 
 def restart(tty=None):
     console(1, 'r', 'y', tty=tty)
-    return time.time()
+    t = time.time()
+    # The old console goes away after the answer (PLT-115).
+    time.sleep(1.0)
+    return t
 
 
 def answers(ip, timeout):
