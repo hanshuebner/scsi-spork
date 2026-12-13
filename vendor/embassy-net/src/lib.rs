@@ -958,12 +958,21 @@ impl Inner {
                                 }
                             }
                             set_dhcp_ntp_servers(ntp);
-                            self.static_v4 = Some(StaticConfigV4 {
+                            let new = StaticConfigV4 {
                                 address: config.address,
                                 gateway: config.router,
                                 dns_servers: config.dns_servers,
-                            });
-                            true
+                            };
+                            // scsi-spork: with the packet buffer, smoltcp
+                            // reports every renewal as Configured; an
+                            // unchanged lease leaves the interface alone,
+                            // as without the buffer.
+                            if self.static_v4.as_ref() == Some(&new) {
+                                false
+                            } else {
+                                self.static_v4 = Some(new);
+                                true
+                            }
                         }
                     }
                 } else if old_link_up {
