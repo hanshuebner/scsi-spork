@@ -1661,3 +1661,116 @@ fn qrk_106_tgt_127_tgt_82_sense_22_ignores_the_allocation_length() {
     assert!(s[18..].iter().all(|&b| b == 0));
     assert_eq!(request(&mut t, 252).len(), 22);
 }
+
+/// Target `id`, ready or not.
+fn disk(id: u8, ready: bool) -> Target<Disk> {
+    Target::new(TargetConfig { id, ..config() }, Disk { ready, resets: 0 })
+}
+
+/// One selection of `a` by initiator 7 without ATN; a command handed on
+/// (TGT-68) runs on `b`.
+fn select_mapped(a: &mut Target<Disk>, b: &mut Target<Disk>, ini: Initiator) -> (Initiator, bool) {
+    let sel = Selection {
+        target: a.id(),
+        initiator: Some(7),
+        atn: false,
+    };
+    let mut ini = ini;
+    assert_eq!(block_on(a.run(&mut ini, sel)), Ok(()));
+    let handed = match a.take_handoff() {
+        Some(h) => {
+            assert_eq!(h.id, b.id());
+            assert!(!ini.released, "the connection stays open for the handoff");
+            assert_eq!(block_on(b.run_handoff(&mut ini, sel, h)), Ok(()));
+            true
+        }
+        None => false,
+    };
+    assert!(ini.released, "target must go bus free");
+    (ini, handed)
+}
+
+#[test]
+fn tgt_68_lun_runs_on_the_target_of_its_id() {
+    // ID 0 is not ready, ID 1 is: TEST UNIT READY for LUN 1 of ID 0 gets
+    // ID 1's GOOD.
+    let (mut a, mut b) = (disk(0, false), disk(1, true));
+    a.set_lun_map(0b11);
+    let tur_lun1 = [0x00, 0x20, 0, 0, 0, 0];
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut b,
+        Initiator::default().send(Phase::Command, &tur_lun1),
+    );
+    assert!(handed);
+    assert_eq!(ini.status(), [0x00]);
+    assert_eq!(b.activity().commands, 1);
+    assert_eq!(a.activity().commands, 0);
+
+    // LUN 0 stays on ID 0.
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut b,
+        Initiator::default().send(Phase::Command, &[0x00, 0, 0, 0, 0, 0]),
+    );
+    assert!(!handed);
+    assert_eq!(ini.status(), [0x02]);
+}
+
+#[test]
+fn tgt_68_lun_without_a_target_stays_and_is_not_supported() {
+    // No target at ID 2: LUN 2 stays on ID 0 and gets 5/25/00 (TGT-73).
+    let (mut a, mut b) = (disk(0, true), disk(1, true));
+    a.set_lun_map(0b11);
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut b,
+        Initiator::default()
+            .send(Phase::Command, &[0x00, 0x40, 0, 0, 0, 0])
+            .send(Phase::Command, &[0x03, 0x40, 0, 0, 18, 0]),
+    );
+    assert!(!handed);
+    assert_eq!(ini.status(), [0x02]);
+    // Off: LUN 1 is not supported either.
+    a.set_lun_map(0);
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut b,
+        Initiator::default().send(Phase::Command, &[0x00, 0x20, 0, 0, 0, 0]),
+    );
+    assert!(!handed);
+    assert_eq!(ini.status(), [0x02]);
+}
+
+#[test]
+fn tgt_68_identify_lun_and_own_id_map_too() {
+    // IDENTIFY with LUN 1 hands on as well.
+    let (mut a, mut b) = (disk(0, false), disk(1, true));
+    a.set_lun_map(0b11);
+    let sel = Selection {
+        target: 0,
+        initiator: Some(7),
+        atn: true,
+    };
+    let mut ini = Initiator::default()
+        .send(Phase::MessageOut, &[0x81])
+        .send(Phase::Command, &[0x00, 0, 0, 0, 0, 0]);
+    assert_eq!(block_on(a.run(&mut ini, sel)), Ok(()));
+    let h = a
+        .take_handoff()
+        .expect("LUN 1 of the IDENTIFY maps to ID 1");
+    assert_eq!(block_on(b.run_handoff(&mut ini, sel, h)), Ok(()));
+    assert!(ini.released);
+    assert_eq!(ini.status(), [0x00]);
+
+    // LUN 1 of ID 1 is ID 1 itself, as LUN 0.
+    let (mut a, mut b) = (disk(1, true), disk(0, true));
+    a.set_lun_map(0b11);
+    let (ini, handed) = select_mapped(
+        &mut a,
+        &mut b,
+        Initiator::default().send(Phase::Command, &[0x00, 0x20, 0, 0, 0, 0]),
+    );
+    assert!(!handed);
+    assert_eq!(ini.status(), [0x00]);
+}

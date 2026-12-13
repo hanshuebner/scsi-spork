@@ -771,12 +771,28 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             continue;
         };
         spork_log::select(Some(sel.target));
-        let result = target.run(phy, sel).await;
+        let mut result = target.run(phy, sel).await;
         agreements::save(sel.target, &target.agreements());
+        let handoff = target.take_handoff();
+        target.unit_mut().after_command(sel.target);
+        // TGT-68: the command runs on the target of its LUN.
+        if let Some(h) = handoff
+            && let Some(other) = targets
+                .ids
+                .iter()
+                .position(|&id| id == h.id)
+                .and_then(|i| targets.targets.get_mut(i))
+        {
+            spork_log::select(Some(h.id));
+            result = other.run_handoff(phy, sel, h).await;
+            other.unit_mut().after_command(h.id);
+        } else if handoff.is_some() {
+            // The map holds only served IDs; bus free all the same.
+            scsi_target::TargetPhy::release(phy).await;
+        }
         led::active(false);
         away.connection_ended();
         spork_log::select(None);
-        target.unit_mut().after_command(sel.target);
         mark = phy.prof.end_connection(mark);
         bus_idle_since = Instant::now();
         textlog::command_ended();

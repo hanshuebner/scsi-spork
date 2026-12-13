@@ -70,7 +70,8 @@ mod phy;
 mod unit;
 
 pub use engine::{
-    AGREEMENT_SLOTS, Activity, Agreements, CoreQuirks, HostMode, SyncLimits, Target, TargetConfig,
+    AGREEMENT_SLOTS, Activity, Agreements, CoreQuirks, Handoff, HostMode, SyncLimits, Target,
+    TargetConfig,
 };
 pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, XEBEC_SEL_HOLD_MS,

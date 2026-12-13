@@ -9,6 +9,7 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- `MapLunsToIDs` (and the `MegaSTE` preset) works: a command for LUN n runs on the target at SCSI ID n, as Atari Mega STE and ICD host adapters address their drives.
 - Dynamic VHD images are served, write-protected: sectors the image does not hold read as zeros.
 - SASI disks keep the drive geometry the host sets: it is stored next to the image as `<image>.geometry.txt` and read again when the image is mounted.
 - Initiator mode selects the tape density from `Density` in `bluescsi.ini` (`[initiator] density` in spork.toml) before it images a tape; 0, the default, keeps the drive's own.

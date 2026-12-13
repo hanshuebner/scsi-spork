@@ -156,6 +156,8 @@ pub struct Targets {
     as400: u16,
     /// IDs in SASI target mode (SAS-1, SAS-6, SAS-8).
     sasi: u16,
+    /// `MapLunsToIDs` (TGT-68).
+    map_luns: bool,
     /// The slots of the tape and CD-ROM targets.
     media: MediaSlots,
     /// The eject buttons of each ID (bit 0 button 1, bit 1 button 2;
@@ -177,6 +179,19 @@ pub struct Targets {
 impl Targets {
     pub fn id_mask(&self) -> u8 {
         self.ids.iter().fold(0, |m, &id| m | 1 << id)
+    }
+
+    /// TGT-68: with `MapLunsToIDs`, LUN n of every target runs on target
+    /// ID n; set once every target is in place.
+    fn map_luns(&mut self) {
+        let ids = if self.map_luns {
+            u16::from(self.id_mask())
+        } else {
+            0
+        };
+        for t in self.targets.iter_mut() {
+            t.set_lun_map(ids);
+        }
     }
 
     /// A ROM drive or a RAM disk is served, which needs no card
@@ -489,6 +504,7 @@ pub async fn start(
         vms: 0,
         as400: 0,
         sasi: 0,
+        map_luns: false,
         // SAFETY: the one owner of the media slots.
         media: unsafe { MediaSlots::new() },
         buttons: [0; 8],
@@ -659,6 +675,8 @@ struct Plan {
     as400: u16,
     /// IDs in SASI target mode (SAS-1).
     sasi: u16,
+    /// `MapLunsToIDs` (TGT-68).
+    map_luns: bool,
     /// `Debug` and `DebugLogMask` (PLT-074).
     debug: (bool, u16),
     /// An image is a RAW mapping of the card (CFG-111).
@@ -847,6 +865,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
     targets.vms = plan.vms;
     targets.as400 = plan.as400;
     targets.sasi = plan.sasi;
+    targets.map_luns = plan.map_luns;
     spork_log::configure(plan.debug.0, plan.debug.1);
     crate::bcf::set_raw(plan.raw);
     crate::web::note_load(
@@ -965,6 +984,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
             .fold(no_room | plan.off, |m, &id| m | 1 << id),
     );
     targets.assign_buttons(plan.eject, plan.disable_i2c);
+    targets.map_luns();
     if ready {
         crate::led::loaded(plan.no_images);
     }
@@ -1136,6 +1156,7 @@ fn plan(
         as400,
         sasi,
         debug: (system.debug, system.debug_log_mask),
+        map_luns: system.map_luns_to_ids,
         raw: false,
         no_images: false,
         ram: None,

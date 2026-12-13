@@ -255,6 +255,22 @@ pub struct Target<L> {
     /// for the 4-byte sense layouts (TGT-84a), packed by [`failure`].
     failure: [u32; SLOTS],
     quirks: CoreQuirks,
+    /// `MapLunsToIDs` (TGT-68): one bit per configured target ID that a
+    /// non-zero LUN redirects to; 0 when off.
+    lun_map: u16,
+    /// A command this connection hands to the target of its LUN (TGT-68).
+    handoff: Option<Handoff>,
+}
+
+/// A command one target received for a LUN that `MapLunsToIDs` maps to
+/// another target ID (TGT-68): the caller runs it there with
+/// [`Target::run_handoff`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Handoff {
+    /// The target ID that executes the command.
+    pub id: u8,
+    cdb: [u8; 16],
+    len: u8,
 }
 
 impl<L: LogicalUnit> Target<L> {
@@ -281,7 +297,23 @@ impl<L: LogicalUnit> Target<L> {
             ewsd_reported: false,
             failure: [0; SLOTS],
             quirks: CoreQuirks::default(),
+            lun_map: 0,
+            handoff: None,
         }
+    }
+
+    /// `MapLunsToIDs` (TGT-68): a command for LUN n ≠ 0 runs on target ID
+    /// n with LUN 0 when bit n of `ids` is set; `ids` holds the configured
+    /// target IDs, 0 turns the mapping off.
+    pub fn set_lun_map(&mut self, ids: u16) {
+        self.lun_map = ids;
+    }
+
+    /// The command the last [`Target::run`] handed on (TGT-68). The
+    /// connection is still open: the caller runs it on the target of
+    /// [`Handoff::id`] with [`Target::run_handoff`].
+    pub fn take_handoff(&mut self) -> Option<Handoff> {
+        self.handoff.take()
     }
 
     /// Sets the core quirks (`quirks.md`). Called after [`Target::new`],
@@ -434,7 +466,34 @@ impl<L: LogicalUnit> Target<L> {
         phy.set_transfer_mode(a.period, a.offset, a.width);
         self.last_in = None;
         self.sdtr_in_connection = false;
+        self.handoff = None;
         let result = self.connected(phy, sel).await;
+        match result {
+            Err(BusError::Reset) => self.bus_reset(),
+            // TGT-68: the connection continues on the handoff's target.
+            Ok(()) if self.handoff.is_some() => {}
+            Ok(()) | Err(_) => phy.release().await,
+        }
+        result
+    }
+
+    /// Runs a command another target of the selection handed on (TGT-68)
+    /// as LUN 0 of this target, with this target's sense, unit attention
+    /// and reservation state, to bus free. The transfer agreement stays
+    /// the selected target's.
+    pub async fn run_handoff<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        sel: Selection,
+        h: Handoff,
+    ) -> Result<(), BusError> {
+        self.last_in = None;
+        self.sdtr_in_connection = false;
+        self.handoff = None;
+        let slot = self.begin(phy, sel);
+        let result = self
+            .commands(phy, slot, sel.initiator, Some(0), Some(h))
+            .await;
         match result {
             Err(BusError::Reset) => self.bus_reset(),
             Ok(()) | Err(_) => phy.release().await,
@@ -447,6 +506,19 @@ impl<L: LogicalUnit> Target<L> {
         phy: &mut P,
         sel: Selection,
     ) -> Result<(), BusError> {
+        let slot = self.begin(phy, sel);
+        let mut lun = None;
+        if sel.atn {
+            if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
+                return Ok(());
+            }
+        }
+        self.commands(phy, slot, sel.initiator, lun, None).await
+    }
+
+    /// The connection state of a selection: initiator slot, host mode and
+    /// bus delays (TGT-17 to TGT-24).
+    fn begin<P: TargetPhy>(&mut self, phy: &mut P, sel: Selection) -> usize {
         let slot = slot_of(sel.initiator);
         self.connection = slot as u8;
         if slot != UNIDENTIFIED {
@@ -471,32 +543,45 @@ impl<L: LogicalUnit> Target<L> {
         if !sel.atn && !self.config.report_unit_attention && !self.quirks.ewsd_unit_attention {
             self.unit_attention[slot] = None;
         }
-        let mut lun = None;
-        if sel.atn {
-            if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
-                return Ok(());
-            }
-        }
+        slot
+    }
 
+    /// Commands of a connection to bus free; `first` is a command another
+    /// target received (TGT-68).
+    async fn commands<P: TargetPhy>(
+        &mut self,
+        phy: &mut P,
+        slot: usize,
+        initiator: Option<u8>,
+        mut lun: Option<u8>,
+        mut first: Option<Handoff>,
+    ) -> Result<(), BusError> {
         loop {
             let mut buf = [0u8; 16];
-            phy.receive(Phase::Command, &mut buf[..1]).await?;
-            // TGT-63: the ICD prefix is discarded and the CDB follows.
-            if buf[0] == ICD_PREFIX && self.quirks.icd_prefix {
-                phy.receive(Phase::Command, &mut buf[..1]).await?;
-            }
             self.initiator_error = false;
-            let len = standard_length(buf[0])
-                .or_else(|| self.unit.vendor_cdb_length(buf[0]))
-                .unwrap_or(6)
-                .clamp(6, 16);
-            phy.receive(Phase::Command, &mut buf[1..len]).await?;
-            if phy.atn() {
-                if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
-                    return Ok(());
+            let handed = first.take();
+            let len = if let Some(h) = handed {
+                buf = h.cdb;
+                usize::from(h.len)
+            } else {
+                phy.receive(Phase::Command, &mut buf[..1]).await?;
+                // TGT-63: the ICD prefix is discarded and the CDB follows.
+                if buf[0] == ICD_PREFIX && self.quirks.icd_prefix {
+                    phy.receive(Phase::Command, &mut buf[..1]).await?;
                 }
-            }
-            match sel.initiator {
+                let len = standard_length(buf[0])
+                    .or_else(|| self.unit.vendor_cdb_length(buf[0]))
+                    .unwrap_or(6)
+                    .clamp(6, 16);
+                phy.receive(Phase::Command, &mut buf[1..len]).await?;
+                if phy.atn() {
+                    if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
+                        return Ok(());
+                    }
+                }
+                len
+            };
+            match initiator {
                 Some(from) => trace!(
                     "ID {} from {}: CDB {=[u8]:02x}",
                     self.config.id,
@@ -509,8 +594,26 @@ impl<L: LogicalUnit> Target<L> {
                     &buf[..len]
                 ),
             }
+            let mut l = if handed.is_some() {
+                0
+            } else {
+                lun.unwrap_or_else(|| Cdb::new(&buf[..len]).expect("length checked").cdb_lun())
+            };
+            // TGT-68: LUN n runs on target ID n as LUN 0.
+            if l != 0 && self.lun_map & 1 << l != 0 {
+                if l == self.config.id {
+                    l = 0;
+                } else {
+                    self.handoff = Some(Handoff {
+                        id: l,
+                        cdb: buf,
+                        len: len as u8,
+                    });
+                    return Ok(());
+                }
+            }
+            let lun = l;
             let cdb = Cdb::new(&buf[..len]).expect("length checked");
-            let lun = lun.unwrap_or_else(|| cdb.cdb_lun());
             // TGT-118, TGT-121: control bytes that carry vendor options
             // read as 0.
             let plain = self.quirks.xebec_status
