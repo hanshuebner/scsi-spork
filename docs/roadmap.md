@@ -18,18 +18,24 @@ lands.
 What the requirements specify and the firmware does not do yet, checked
 against the code, with whether it fits the Pico boards.
 
-The budget on the RP2040 (builds of 0.1.5 plus the 25 MHz change):
+The budget on the RP2040, measured on 882f288 (2026-12-13, after the
+card load moved onto the region's stack and the transfer buffer grew to
+16 KiB):
 
-- RAM, 252 KiB below the persistent records: 193 KiB are static (the
-  64 KiB region of BCF-48, which WiFi fills to 65,404 bytes; the 40 KiB
-  transfer buffer; the 16 KiB log ring; 15.5 KiB of targets; two media
-  slots of 6.5 KiB); the main stack gets the remaining 64 KiB, of which
-  about 20 KiB stay unused at its deepest and 16 KiB are the 25 % reserve
-  of PLT-154. About 4 KiB are free for new static data.
-- Flash: about 47 KiB free in the 1,664 KiB firmware region (the
+- RAM, 252 KiB below the persistent records: about 201 KiB are static
+  (the 64 KiB region of BCF-48, which WiFi fills to 65,284 bytes; the
+  transfer buffers; the 16 KiB log ring; the targets; two media slots);
+  the main stack gets the remaining 50.6 KiB. Its deepest path while
+  serving takes 34.7 KiB, so with the 25 % reserve of PLT-154 about
+  7 KiB of new static data fit.
+- The card load runs on the 64 KiB region before the region goes to its
+  use and takes 51.4 of the 52.4 KiB it may use: code that deepens the
+  load (LUNs, overlays, VHD images) keeps its frames small.
+- Core 1 (WiFi, web, NTP) uses 13.0 of its 16.9 KiB stack.
+- Flash: about 330 KiB free in the 1,664 KiB firmware region (the
   CYW43439 firmware and the web page take 227 KiB).
-- The RP2350 has 9.5 KiB of main stack unused and 151 KiB of code in
-  SRAM; its flash has room.
+- The RP2350 has a 128 KiB region, a 26.1 KiB main stack and room in
+  its flash.
 
 Ways to make room: modes that exclude target mode (initiator, USB card
 reader) borrow the transfer buffer and the targets' RAM; the log ring
@@ -55,24 +61,32 @@ cause of OQ-PLT-25 is found, and per connection about 0.7 ms of phases
 and engine work outside the card read at 4 KiB, where code in RAM can
 help.
 
-Fits on the Pico boards, in this order:
+Done since 2026-12-12: initiator mode (INI-001 to INI-106, waiting for
+its hardware test), NTP (PLT-191, PLT-192), kiosk restore (CFG-105), the
+printer (PRN-1 to PRN-13), supply voltage monitoring (PLT-077), the
+console `c` key (SCF-4, PLT-102), card conversion and card loading as
+start-up run modes (PLT-057b), the bus path profile (BCF-84).
 
-1. Initiator mode and imaging (INI-001 to INI-106), an exclusive mode on
-   the target buffers; v2 boards from 2023_09a.
-2. NTP (PLT-191, PLT-192) and kiosk restore (CFG-105).
-3. Printer (PRN-1 to PRN-13), into files over the transfer buffer.
-4. The custom timing file and `SpeedGrade` (CFG-140 to CFG-143), log over
-   UART (PLT-075a), supply voltage monitoring (PLT-077), the console `c`
-   key (SCF-4, PLT-102).
-5. Several LUNs per ID (SAS-4, `MapLunsToIDs`), copy-on-write overlays
-   (DSK-100 to DSK-112), dynamic VHD images (DSK-36b), the SASI geometry
-   file in the firmware (SAS-3a).
-6. USB card-reader mode (PLT-103 to PLT-107), an exclusive mode with a
-   restart.
+Fits on the Pico boards:
 
-Needs a measurement first: WiFi access-point mode on the RP2040 (WEB-31,
-OQ-WEB-13); the generated USB drive (USB-1 to USB-51) within the RP2040's
-flash.
+1. NTP servers from the configuration and from DHCP, the initiator's
+   tape density, the SASI geometry file in the firmware (SAS-3a).
+2. Dynamic VHD images (DSK-36b), with one cached lookup sector per
+   image.
+3. Several LUNs per ID (SAS-4, `MapLunsToIDs`) as a small shared pool of
+   LUN slots, and copy-on-write overlays (DSK-100 to DSK-112) for one or
+   two IDs; their bookkeeping stays small or lives on the card.
+4. USB card-reader mode (PLT-103 to PLT-107), an exclusive mode with a
+   restart on the target buffers.
+5. Log over UART (PLT-075a), for boards before 2023_09a.
+
+Needs a measurement first: the custom timing file and `SpeedGrade`
+(CFG-140 to CFG-143), which change the PIO timing against the 2940; the
+generated USB drive (USB-1 to USB-51), now that the flash has room.
+
+Does not fit on the Pico W: WiFi access-point mode (WEB-31, OQ-WEB-13),
+whose DHCP server does not fit beside WiFi in the full region;
+DaynaPORT (below); the front panel (PNL-002).
 
 RP2350 or new board: DaynaPORT (NET-15 to NET-41; its receive queue does
 not fit beside WiFi in the RP2040's region); the front panel on wireless
