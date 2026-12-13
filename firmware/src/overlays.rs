@@ -13,9 +13,13 @@ use core::sync::atomic::Ordering;
 use portable_atomic::AtomicU8;
 
 use spork_config::discovery::{Path, Slot};
+use spork_config::mode_convert::Files as _;
+use spork_config::overlay_request::{Action, REQUEST, REQUEST_BYTES, Request};
 use spork_disk::overlay::{Identity, OpenError, Overlay, OverlayFile, OverlayState};
 use spork_disk::vhd::DynamicVhd;
+use spork_disk::vhd::FOOTER_LEN;
 use spork_disk::{DiskConfig, ImageStore, StoreError};
+use spork_fs::CardFs;
 use spork_fs::{File, FileStore, Volume};
 
 use crate::storage::{EXTENTS, Image, SdHandle};
@@ -218,9 +222,17 @@ pub fn held(img: &Image) -> Option<u64> {
 }
 
 /// Between commands: keeps [`HEADROOM`] free at the end of an overlay
-/// file, so a write rarely grows it.
+/// file, so a write rarely grows it. Inline: an image without an overlay
+/// costs the bus loop one comparison, not a call into the flash.
+#[inline(always)]
 pub fn keep_room(img: &mut Image) {
-    let Image::Overlay(o) = img else { return };
+    if let Image::Overlay(o) = img {
+        keep_room_of(o);
+    }
+}
+
+#[inline(never)]
+fn keep_room_of(o: &mut OverlayImage) {
     let st = o.ov.state();
     let room = st.room();
     let want = HEADROOM.min(st.full_size().saturating_sub(st.file().size()) + room);
@@ -474,4 +486,270 @@ fn take_base(img: OverlayImage) -> (Base, u8) {
     unsafe { pool()[usize::from(slot)].assume_init_drop() };
     release(slot);
     (base, slot)
+}
+
+#[inline(never)]
+fn remove(vol: &Volume, mut dev: SdHandle, path: &[u8]) -> Result<(), FsError> {
+    embassy_futures::block_on(vol.remove(&mut dev, path))
+}
+
+/// Asks for an overlay action: writes the request to the card and
+/// restarts the board, whose start-up carries it out before the card is
+/// loaded (DSK-111, PLT-057b). The ID is offline from the answer until
+/// the board is back.
+pub fn request(vol: Volume, dev: SdHandle, r: &Request<'_>) -> Result<(), &'static str> {
+    if crate::bcf::raw_active() {
+        return Err("a RAW mapping of the card is presented (CFG-111)");
+    }
+    let Some(ovl) = ovl_path(r.image) else {
+        return Err("the image's path is too long");
+    };
+    if entry_of(&vol, dev, r.image).is_err() {
+        return Err("the image is not on the card");
+    }
+    if entry_of(&vol, dev, &ovl).is_err() {
+        return Err("the image has no overlay file");
+    }
+    if let Some(to) = r.to
+        && entry_of(&vol, dev, to).is_ok()
+    {
+        return Err("a file of the new name exists");
+    }
+    let mut text = [0u8; REQUEST_BYTES];
+    let n = r
+        .write(&mut text)
+        .ok_or("a path is too long or holds a line break")?;
+    let mut fs = CardFs::new(dev, vol);
+    fs.write(REQUEST, &text[..n])
+        .map_err(|_| "writing the overlay request to the SD card failed")?;
+    crate::boot::restart_to_load(match r.action {
+        Action::Discard => "the overlay's discard",
+        Action::Consolidate => "the overlay's consolidation",
+        Action::Copy => "the overlay's copy",
+    });
+    Ok(())
+}
+
+/// In the start-up, before the card configuration is loaded: carries out
+/// an overlay request on the card (DSK-107, DSK-109, DSK-110). Out of
+/// line: its frames are not part of the load's other paths (PLT-154).
+#[inline(never)]
+pub fn at_load(vol: Volume, handle: SdHandle, buf: &mut [u8]) {
+    let mut text = [0u8; REQUEST_BYTES];
+    let Some(n) = crate::boot::on_idle_stack(None, || take_request(vol, handle, &mut text)) else {
+        return;
+    };
+    let Some(r) = Request::parse(&text[..n]) else {
+        log_warn!("Overlay request not understood; it is not carried out");
+        return;
+    };
+    crate::boot::on_idle_stack(Some("Overlay action"), || carry_out(&vol, handle, &r, buf));
+}
+
+#[inline(never)]
+fn take_request(vol: Volume, handle: SdHandle, text: &mut [u8]) -> Option<usize> {
+    let mut fs = CardFs::new(handle, vol);
+    let n = match fs.read(REQUEST, text) {
+        Ok(Some(n)) => n,
+        _ => return None,
+    };
+    if fs.remove(REQUEST).is_err() {
+        log_warn!("Removing the overlay request failed; it is not carried out");
+        return None;
+    }
+    Some(n)
+}
+
+#[inline(never)]
+fn carry_out(vol: &Volume, dev: SdHandle, r: &Request<'_>, buf: &mut [u8]) {
+    let Some(ovl) = ovl_path(r.image) else {
+        return;
+    };
+    if r.action == Action::Discard {
+        match remove(vol, dev, &ovl) {
+            Ok(()) => log_info!("---- Overlay {}: discarded", Text(&ovl)),
+            Err(e) => log_warn!("---- Overlay {}: not discarded: {:?}", Text(&ovl), e),
+        }
+        return;
+    }
+    let Some(mut img) = open_merged(vol, dev, r.image, &ovl) else {
+        return;
+    };
+    match r.to {
+        None => {
+            if matches!(img.ov.base(), Base::Vhd(_)) {
+                // DSK-107: a dynamic VHD keeps its overlay.
+                log_warn!(
+                    "---- Overlay {}: a dynamic VHD is not consolidated into",
+                    Text(&ovl)
+                );
+                return;
+            }
+            log_info!(
+                "---- Overlay {}: consolidating {} blocks into the image",
+                Text(&ovl),
+                img.ov.held()
+            );
+            let done = consolidate(&mut img);
+            drop(img);
+            if done.is_err() {
+                log_warn!(
+                    "---- Overlay {}: the consolidation failed; it runs again at the next start",
+                    Text(&ovl)
+                );
+                return;
+            }
+            match remove(vol, dev, &ovl) {
+                Ok(()) => log_info!("---- Overlay consolidated into the image"),
+                Err(e) => log_warn!("---- Overlay {}: not deleted: {:?}", Text(&ovl), e),
+            }
+        }
+        Some(to) => copy_to(vol, dev, &mut img, to, buf),
+    }
+}
+
+/// The image of `image` with its overlay `ovl`, in a pool slot.
+#[inline(never)]
+fn open_merged(vol: &Volume, dev: SdHandle, image: &[u8], ovl: &Path) -> Option<OverlayImage> {
+    let Some(header) = read_header(vol, dev, ovl) else {
+        log_warn!("---- Overlay {}: no valid header", Text(ovl));
+        return None;
+    };
+    let mut path = Path::new();
+    path.extend_from_slice(image).ok()?;
+    let slot = Slot {
+        path,
+        device_type: spork_config::DeviceType::Fixed,
+        block_size: header.block_size,
+        source: spork_config::discovery::Source::Scan,
+        rom: false,
+    };
+    let (img, _) = embassy_futures::block_on(crate::boot::open_disk(Some(vol), dev, &slot))?;
+    let base = match img {
+        Image::File(f) => Base::File(f),
+        Image::Vhd(v) => Base::Vhd(v),
+        _ => return None,
+    };
+    let Some(slot_no) = reserve() else {
+        log_warn!("---- Overlay {}: no overlay slot free", Text(ovl));
+        return None;
+    };
+    let blocks = base.size() / u64::from(header.block_size);
+    if let Err(e) = open_into(vol, dev, image, ovl, header.block_size, blocks, slot_no) {
+        release(slot_no);
+        log_warn!("---- Overlay {}: not usable ({:?})", Text(ovl), e);
+        return None;
+    }
+    // SAFETY: `open_into` initialized the reserved slot.
+    let state = unsafe { pool()[usize::from(slot_no)].assume_init_mut() };
+    Some(OverlayImage {
+        ov: Overlay::new(base, state),
+        slot: slot_no,
+    })
+}
+
+/// The header of the overlay file `ovl`.
+#[inline(never)]
+fn read_header(vol: &Volume, dev: SdHandle, ovl: &[u8]) -> Option<spork_disk::overlay::Header> {
+    let e = entry_of(vol, dev, ovl).ok()?;
+    let file = open_file(vol, dev, &e).ok()?;
+    let mut store = FileStore::new(dev, file);
+    let mut sector = [0u8; 512];
+    embassy_futures::block_on(store.read(0, &mut sector)).ok()?;
+    spork_disk::overlay::Header::decode(sector[..64].try_into().ok()?)
+}
+
+/// Most bytes a copy moves at a time.
+const COPY_PIECE: usize = 16 * 1024;
+
+/// DSK-109: the image as the host sees it into the new file `to`, raw for
+/// a raw image and a fixed VHD for a VHD; `<to>.part` until it is
+/// complete, as an upload (WEB-170).
+#[inline(never)]
+fn copy_to(vol: &Volume, dev: SdHandle, img: &mut OverlayImage, to: &[u8], buf: &mut [u8]) {
+    let data = img.ov.size();
+    let vhd = is_vhd(to);
+    let size = data + if vhd { FOOTER_LEN as u64 } else { 0 };
+    let Some(part) = part_path(to) else {
+        return;
+    };
+    let mut file = match make_part(vol, dev, &part, size) {
+        Ok(f) => f,
+        Err(e) => {
+            log_warn!(
+                "---- Overlay copy {}: the file cannot be made: {:?}",
+                Text(to),
+                e
+            );
+            return;
+        }
+    };
+    log_info!("---- Overlay copy into {}: {} bytes", Text(to), size);
+    let piece = (buf.len().min(COPY_PIECE) / 512 * 512) as u64;
+    if piece == 0 {
+        return;
+    }
+    let mut at = 0u64;
+    let mut tenth = 0;
+    let r = embassy_futures::block_on(async {
+        while at < data {
+            let n = (data - at).min(piece) as usize;
+            img.ov.read(at, &mut buf[..n]).await?;
+            file.write(at, &buf[..n]).await?;
+            at += n as u64;
+            if at * 10 / data > tenth {
+                tenth = at * 10 / data;
+                log_info!("---- Overlay copy: {} %", tenth * 10);
+            }
+        }
+        if vhd {
+            let footer = spork_initiator::vhd::footer(data, 0);
+            file.write(data, &footer).await?;
+        }
+        file.flush().await
+    });
+    if let Err(e) = r {
+        log_warn!("---- Overlay copy into {} failed: {:?}", Text(to), e);
+        let _ = remove(vol, dev, &part);
+        return;
+    }
+    let mut fs = CardFs::new(dev, *vol);
+    if fs.rename(&part, to).is_err() {
+        log_warn!(
+            "---- Overlay copy: {} not renamed to {}",
+            Text(&part),
+            Text(to)
+        );
+        return;
+    }
+    log_info!("---- Overlay copied into {}", Text(to));
+}
+
+fn is_vhd(path: &[u8]) -> bool {
+    path.len() > 4 && path[path.len() - 4..].eq_ignore_ascii_case(b".vhd")
+}
+
+fn part_path(path: &[u8]) -> Option<Path> {
+    let mut p = Path::new();
+    p.extend_from_slice(path).ok()?;
+    p.extend_from_slice(b".part").ok()?;
+    Some(p)
+}
+
+/// The file `part` of `size` bytes, made anew.
+#[inline(never)]
+fn make_part(
+    vol: &Volume,
+    mut dev: SdHandle,
+    part: &[u8],
+    size: u64,
+) -> Result<FileStore<SdHandle, EXTENTS>, FsError> {
+    let _ = remove(vol, dev, part);
+    let (dir, name) = spork_config::discovery::split_path(part);
+    let file = embassy_futures::block_on(async {
+        let mut e = vol.create_file(&mut dev, dir, name, size).await?.entry;
+        vol.set_valid_size(&mut dev, &mut e, size).await?;
+        File::open(vol, &mut dev, &e).await
+    })?;
+    Ok(FileStore::new(dev, file))
 }

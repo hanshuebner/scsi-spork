@@ -863,6 +863,7 @@ fn conversion_at_load(shared: &'static SharedCard) {
     if !crate::convert::journal_stuck() {
         // The plan switches to its own stack (`convert::run_plan`).
         crate::convert::at_load(vol, handle);
+        crate::overlays::at_load(vol, handle, buf);
     }
 }
 

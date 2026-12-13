@@ -1025,6 +1025,21 @@ test("plt_001a_firmware_name", () => {
   assert.strictEqual(page.fwName({version: "dev-6018bda298-dirty"}), "development build 6018bda298 with uncommitted changes");
 });
 
+test("web_175_dsk_112_an_image_with_an_overlay_file", () => {
+  const ents = [{n: "HD4.hda", s: 1 << 26, open: 4, uses: ["ID 4 · by its name · open"]}, {n: "HD4.hda.ovl", s: 2242048, open: null, uses: []},
+    {n: "HD5.hda", s: 1 << 20, open: null, uses: []}, {n: "hd5.HDA.OVL", s: 1 << 20, open: null, uses: []}, {n: "HD6.hda", s: 512, open: null, uses: []}];
+  const st = {overlays: [{id: 4, lun: 0, blocks: 2054}]};
+  const rows = page.filesHtml({dir: "", entries: ents, size: 1 << 30, free: 1 << 29}, {mode: "compatible", status: st}).split("<tr>").slice(2);
+  assert.match(words(rows[0]), /^HD4\.hda Overlay active · 2,054 blocks 64 MiB .* Discard overlay Consolidate into the image Consolidate into a new file…$/);
+  assert.match(words(rows[2]), /^HD5\.hda Overlay active · not served 1 MiB .* Consolidate into a new file…$/);
+  assert.doesNotMatch(rows[1], /Overlay active/);
+  assert.doesNotMatch(rows[4], /Overlay active|Discard overlay/);
+  assert.strictEqual(page.mergedName("HD4.vhd"), "merged-HD4.vhd");
+  const d = text(page.fileDialogHtml({kind: "ovlcopy", p: "HD4.hda"}, {mode: "compatible"}));
+  assert.match(d, /Consolidate HD4\.hda into a new file/);
+  assert.match(page.fileDialogHtml({kind: "ovlcopy", p: "HD4.hda"}, {mode: "compatible"}), /value="merged-HD4\.hda"/);
+});
+
 test("cfg_091_web_164_web_104d_name_order", () => {
   const names = ["10-c.iso", "2-b.iso", "1-A.iso", "01-z.iso", "IMG10", "img2", "a1", "a01", "b"];
   assert.deepStrictEqual(names.slice().sort(page.nameCmp), ["1-A.iso", "01-z.iso", "2-b.iso", "10-c.iso", "a01", "a1", "b", "img2", "IMG10"]);

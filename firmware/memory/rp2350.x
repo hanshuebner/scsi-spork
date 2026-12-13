@@ -166,6 +166,11 @@ SECTIONS {
         *(.text._R*10spork_disk7overlay*)
         *(.text._R*5spork8overlays*)
         *(.text._R*OverlayState*OvlFile*)
+        *(.rodata.*10spork_disk7overlay*)
+        /* The overlay actions of the Images sub-tab (WEB-175) and their
+         * trampolines onto the idle stack. */
+        *(.text._R*5spork3web5files7overlay*)
+        *(.text._R*5spork5stack8on_stack*8overlays*)
         *(.text._R*5spork7textlog*)
         /* The board configuration: start-up, console commands and saves.
          * The flash driver's routine that runs while XIP is off stays in

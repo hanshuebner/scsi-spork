@@ -10,6 +10,7 @@ section `Unreleased` collects changes until the release renames it to
 ## Unreleased
 
 - Copy-on-write overlays: with `overlay = true` an ID's disk keeps its writes in `<image>.ovl` next to the image and never changes the image itself. A Pico serves one overlay, a Pico 2 two.
+- The Images sub-tab shows "Overlay active" at an image with an overlay and offers "Discard overlay", "Consolidate into the image" and "Consolidate into a new file…"; the board restarts to carry them out. Renaming or deleting an image takes its overlay along.
 - An installation or restart asked for in the web interface waits until its answer has left, so the page gets it before WiFi stops.
 - LUNs 1 to 7 are served as disks: from `[device.<id>.lun.<n>]` tables with an image, or in compatible mode from an image name's LUN digit (`HD31.img` is LUN 1 of ID 3). The board serves up to 4 of them, in the target slots the IDs leave free.
 - `MapLunsToIDs` (and the `MegaSTE` preset) works: a command for LUN n runs on the target at SCSI ID n, as Atari Mega STE and ICD host adapters address their drives.

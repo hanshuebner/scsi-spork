@@ -300,7 +300,7 @@ impl ImageStore for Image {
             // (memory/rp2350.x), next to the hot paths' RAM code.
             Image::Vhd(i) => crate::OutOfLine::new(i.read(offset, buf)).await,
             Image::Overlay(i) => crate::OutOfLine::new(i.overlay().read(offset, buf)).await,
-            Image::Protected(i) => i.read(offset, buf).await,
+            Image::Protected(i) => crate::OutOfLine::new(i.read(offset, buf)).await,
         }
     }
 
@@ -323,8 +323,8 @@ impl ImageStore for Image {
             Image::Raw(i, _) => i.flush().await,
             Image::Rom(i) => i.flush().await,
             Image::Vhd(i) => i.flush().await,
-            Image::Overlay(i) => i.overlay().flush().await,
-            Image::Protected(i) => i.flush().await,
+            Image::Overlay(i) => crate::OutOfLine::new(i.overlay().flush()).await,
+            Image::Protected(i) => crate::OutOfLine::new(i.flush()).await,
         }
     }
 }

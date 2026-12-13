@@ -14,7 +14,7 @@ use crate::toml::{Document, Value};
 
 /// Files the Images sub-tab downloads and never renames, replaces or
 /// deletes (WEB-169), in the SD root.
-pub const PROTECTED: [&[u8]; 9] = [
+pub const PROTECTED: [&[u8]; 10] = [
     b"spork.toml",
     b"spork.new",
     b"bluescsi.ini",
@@ -23,6 +23,7 @@ pub const PROTECTED: [&[u8]; 9] = [
     b"spork-convert.new",
     b"spork-convert.cfg",
     b"spork-convert.req",
+    b"spork-overlay.req",
     b"log.txt",
 ];
 

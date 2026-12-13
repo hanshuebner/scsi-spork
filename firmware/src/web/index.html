@@ -3157,6 +3157,16 @@ function usesHtml(uses, pend) {
   if (pend) for (const [k, t] of pend.work) if (pend.saved.get(k) !== t) out.push(`${esc(t)} <span class="pill">after save</span>`);
   return out.length ? lines(out) : '<span class="dim">–</span>';
 }
+// The overlay line of an image with an overlay file (WEB-175, DSK-112):
+// the blocks it holds while a target has it open.
+function overlayLine(e, st) {
+  const o = e.open != null && ((st || status || {}).overlays || []).find((x) => x.id === e.open && !x.lun);
+  return `<br><span class="sub2">Overlay active${o ? ` · ${plural(o.blocks, "block")}` : " · not served"}</span>`;
+}
+// The new file of "Consolidate into a new file…" (DSK-109): "merged-"
+// before the image's name, so the name assigns no ID in compatible mode
+// (CFG-073) and the copy is not served in the image's place.
+const mergedName = (n) => "merged-" + n;
 // One row of the folder list (WEB-164 to WEB-171).
 function fileRow(e, dir, o) {
   const p = joinPath(dir, e.n), dp = ` data-p="${esc(p)}"`;
@@ -3172,8 +3182,10 @@ function fileRow(e, dir, o) {
   else if (e.d) acts = [b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : ""];
   else acts = [dl, b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : b("renameid", "Rename for ID…"),
     native && /\.rom$/i.test(e.n) ? b("rom", "Program into ROM drive") : ""];
+  const ovl = !e.d && !e.prot && !e.part && o.ovl && o.ovl(e.n) ? overlayLine(e, o.status) : "";
+  if (ovl) acts.push(b("ovl-discard", "Discard overlay"), b("ovl-merge", "Consolidate into the image"), b("ovl-copy", "Consolidate into a new file…"));
   const uses = usesHtml(e.uses || [], o.pend ? o.pend(p) : null);
-  return `<tr><td data-l="Name">${name}${pills}</td><td data-l="Size">${e.d ? '<span class="dim">folder</span>' : bytes(e.s)}</td>` +
+  return `<tr><td data-l="Name">${name}${pills}${ovl}</td><td data-l="Size">${e.d ? '<span class="dim">folder</span>' : bytes(e.s)}</td>` +
     `<td data-l="Used by">${uses}</td><td data-l=""><span class="acts">${acts.filter(Boolean).join("")}</span></td></tr>`;
 }
 // The Images sub-tab: breadcrumb, card size and free space, actions,
@@ -3185,7 +3197,9 @@ function filesHtml(v, o) {
   const crumbs = [parts.length ? `<a href="${fileHash("")}">SD card</a>` : "<b>SD card</b>"].concat(parts.map((p, i) =>
     i === parts.length - 1 ? `<b>${esc(p)}</b>` : `<a href="${fileHash(parts.slice(0, i + 1).join("/"))}">${esc(p)}</a>`));
   const space = v.size != null ? `${v.free != null ? bytes(v.free) + " free" : "free space: counting…"} of ${bytes(v.size)}` : "";
-  const list = v.entries ? sortEntries(v.entries).map((e) => fileRow(e, v.dir, o)).join("") : "";
+  const names = new Set((v.entries || []).map((e) => e.n.toLowerCase()));
+  const ro = Object.assign({}, o, {ovl: (n) => names.has((n + ".ovl").toLowerCase())});
+  const list = v.entries ? sortEntries(v.entries).map((e) => fileRow(e, v.dir, ro)).join("") : "";
   const body = v.error ? `<p class="bad">${esc(v.error)}</p>` : !v.entries ? '<p class="note">Reading the card…</p>'
     : `<table class="rows files"><thead><tr><th>Name</th><th>Size</th><th>Used by</th><th></th></tr></thead><tbody>${list ||
       '<tr><td colspan="4" class="dim">This folder is empty.</td></tr>'}</tbody></table>`;
@@ -3277,6 +3291,9 @@ function fileDialogHtml(d, o) {
       return dlgBox(`Use ${name} at an ID`, fieldRow("fId", "ID", "", `<select id="fId">${idOptions(o.ids || 8, 0)}</select> <select id="fLun">${luns}</select>`) +
         `<p>${acts} <button data-fd="close">Cancel</button> <span id="fDlgMsg"></span></p><p class="note">This changes the card configuration's working copy; Save writes it.${d.e.d ? " Use “As the image” for a cue folder or a folder tape." : ""}</p>`);
     }
+    case "ovlcopy":
+      return dlgBox(`Consolidate ${name} into a new file`, fieldRow("fTo", "New name", "The image as the host sees it, with the overlay's changes", `<input type="text" class="w-l" id="fTo" value="${esc(mergedName(name))}" spellcheck="false">`) +
+        `<p class="note">The board restarts to make the copy and is back when it is complete; the image and its overlay stay as they are.</p>` + btns("ovlcopy-go", "Make the copy"));
     case "renameid": {
       const id = d.id != null ? d.id : 0, type = d.type || typeFor(name, false), bs = d.bs || "";
       const to = compatName(id, type, bs, name);
@@ -3867,6 +3884,16 @@ async function fileAction(a, p) {
     fileDone(await deleteSteps(p, (n) => fileMsg(`<p class="dim">Deleting ${esc(p)}: ${plural(n, "file")} so far…</p>`)), `Deleted ${p}.`);
   }
   if (a === "again") { files.again = p.replace(/\.part$/i, ""); $("fAgain").click(); }
+  if (a === "ovl-copy") openDialog({kind: "ovlcopy", p, e});
+  if (a === "ovl-discard" || a === "ovl-merge") {
+    const id = e.open != null ? `ID ${e.open}` : "the ID that uses it";
+    const q = a === "ovl-discard"
+      ? `Discard the overlay of ${p}? The changes in it are lost and ${id} serves the image as it was.`
+      : `Consolidate the overlay of ${p} into the image? Its changes are written into the image, which a dynamic VHD does not allow.`;
+    if (!await ask(q + `\n\nThe board restarts to do it; ${id} is offline until the board is back.`, a === "ovl-discard" ? "Discard" : "Consolidate", true)) return;
+    fileDone(await filePost("/api/overlay", `path=${qp(p)}&action=${a === "ovl-discard" ? "discard" : "consolidate"}`),
+      a === "ovl-discard" ? `Discarding the overlay of ${p}.` : `Consolidating the overlay of ${p} into the image.`);
+  }
   if (a === "rom") {
     const r = status && status.rom;
     if (r && r.capacity && e.s > r.capacity) {
@@ -3913,6 +3940,10 @@ async function dialogAction(a) {
   if (a === "mkdir" || a === "blank") { openDialog({kind: a}); if (a === "blank") filesState(); return; }
   if (!d) return;
   if (a === "rename-go") renameFile(d.p, d.e, $("fTo").value.trim());
+  if (a === "ovlcopy-go") {
+    const n = $("fTo").value.trim();
+    if (n) fileDone(await filePost("/api/overlay", `path=${qp(d.p)}&action=copy&to=${qp(joinPath(files.dir, n))}`), `Copying ${d.p} with its overlay into ${joinPath(files.dir, n)}.`);
+  }
   if (a === "renameid-go") renameFile(d.p, d.e, compatName(+$("fId").value, $("fType").value, $("fBs").value.trim(), d.p.split("/").pop()));
   if (a === "mkdir-go") {
     const n = $("fName").value.trim();
@@ -4147,7 +4178,7 @@ if (typeof module === "object" && module.exports) {
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
-    sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
+    sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
     tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp, installQuestion,
     browserZone, zonePosix, zoneHintHtml};
 } else {

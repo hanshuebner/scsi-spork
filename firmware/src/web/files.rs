@@ -36,6 +36,8 @@ pub enum Api {
     Delete,
     Mkdir,
     Rom,
+    /// `POST /api/overlay?path=…&action=…[&to=…]` (WEB-175).
+    Overlay,
     /// `GET /api/firmware/check` (WEB-172f).
     FirmwareCheck,
     /// `POST /api/firmware/install` (WEB-172f).
@@ -205,6 +207,7 @@ pub fn serve(shared: &'static SharedCard, api: Api, mb: &mut [u8], qlen: usize) 
         Api::List => list(vol, dev, q, mb),
         Api::Download => download(vol, dev, q, mb),
         Api::Rom => rom(vol, dev, q, mb),
+        Api::Overlay => overlay(vol, dev, q, mb),
         _ => {
             if let Some(why) = busy() {
                 return fail(mb, format_args!("{why}"));
@@ -587,6 +590,55 @@ fn rom(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
                 rename
             ),
         ),
+        Err(e) => fail(mb, format_args!("{e}")),
+    }
+}
+
+/// `path` with `.ovl` appended: the overlay of an image (DSK-101).
+fn ovl_of(path: &[u8]) -> Option<Path> {
+    let mut p = Path::new();
+    p.extend_from_slice(path).ok()?;
+    p.extend_from_slice(b".ovl").ok()?;
+    Some(p)
+}
+
+/// `POST /api/overlay?path=…&action=discard|consolidate|copy[&to=…]`
+/// (WEB-175): writes the request the start-up carries out and restarts
+/// the board (DSK-111, PLT-057b); `a` bit 0 set asks for the restart.
+#[inline(never)]
+fn overlay(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
+    use spork_config::overlay_request::{Action, Request};
+    let Some(path) = path_of(q, b"path") else {
+        return fail(mb, format_args!("path= names the image"));
+    };
+    let Some(action) = query::raw(q, b"action").next().and_then(Action::from_word) else {
+        return fail(mb, format_args!("action= is discard, consolidate or copy"));
+    };
+    let to = path_of(q, b"to");
+    if action == Action::Copy {
+        match &to {
+            None => return fail(mb, format_args!("to= names the new file")),
+            Some(t) => {
+                if let Some(d) = guarded(t, mb) {
+                    return d;
+                }
+            }
+        }
+    }
+    let r = Request {
+        action,
+        image: &path,
+        to: if action == Action::Copy {
+            to.as_deref()
+        } else {
+            None
+        },
+    };
+    match crate::overlays::request(vol, dev, &r) {
+        Ok(()) => Done {
+            a: 1,
+            ..ok(mb, format_args!("{{\"restarting\":true}}"))
+        },
         Err(e) => fail(mb, format_args!("{e}")),
     }
 }
@@ -1011,6 +1063,13 @@ fn rename(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
     } else if fs.rename(&old, &new).is_err() {
         return fail(mb, format_args!("the rename failed"));
     }
+    // DSK-101: an image's overlay moves with it.
+    if let (Some(o), Some(n)) = (ovl_of(&old), ovl_of(&new))
+        && fs.exists(&o).unwrap_or(false)
+        && fs.rename(&o, &n).is_err()
+    {
+        log_warn!("{} was not renamed with its image", mode_convert::Shown(&o));
+    }
     log_info!(
         "Renamed {} to {}",
         mode_convert::Shown(&old),
@@ -1106,6 +1165,12 @@ fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
         let e = vol.lookup(&mut dev, &path).await.ok()??;
         if !e.attributes.is_dir() {
             vol.remove_entry(&mut dev, &e).await.ok()?;
+            // DSK-101: an image's overlay goes with it.
+            if let Some(o) = ovl_of(&path)
+                && let Ok(Some(oe)) = vol.lookup(&mut dev, &o).await
+            {
+                let _ = vol.remove_entry(&mut dev, &oe).await;
+            }
             dev_flush(&mut dev).await.ok()?;
             return Some((1u32, e.size, true));
         }

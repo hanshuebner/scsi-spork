@@ -843,6 +843,7 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
             let reload = match api {
                 Api::Rename => done.error.is_empty() && done.a & 1 != 0,
                 Api::Delete => done.a & 1 != 0,
+                Api::Overlay => done.error.is_empty() && done.a & 1 != 0,
                 _ => false,
             };
             if reload {

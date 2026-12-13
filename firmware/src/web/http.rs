@@ -762,6 +762,7 @@ fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
         ("POST", "/api/files/delete") => Api::Delete,
         ("POST", "/api/files/mkdir") => Api::Mkdir,
         ("POST", "/api/rom") => Api::Rom,
+        ("POST", "/api/overlay") => Api::Overlay,
         ("GET", "/api/firmware/check") => Api::FirmwareCheck,
         ("POST", "/api/firmware/install") => Api::FirmwareInstall,
         ("POST", "/api/firmware/cancel") => Api::FirmwareCancel,
