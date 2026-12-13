@@ -167,11 +167,78 @@ pub fn first(id: u8) -> Option<Slot> {
     first_in_set(&mut fs, &m.lists, id, &slot, false)
 }
 
+/// The geometry file of `image` (SAS-3a): its path with
+/// `.geometry.txt` appended.
+fn geometry_path(
+    image: &[u8],
+) -> Option<heapless::Vec<u8, { spork_config::discovery::PATH_MAX + 16 }>> {
+    let mut p = heapless::Vec::new();
+    p.extend_from_slice(image).ok()?;
+    p.extend_from_slice(b".geometry.txt").ok()?;
+    Some(p)
+}
+
+/// The geometry stored with `image` (SAS-3a), `None` without a readable
+/// file. Out of line, on the idle stack.
+#[inline(never)]
+pub fn load_geometry(
+    vol: Volume,
+    card: SdHandle,
+    image: &[u8],
+) -> Option<spork_disk::HostGeometry> {
+    use spork_config::mode_convert::Files as _;
+    crate::boot::on_idle_stack(None, || {
+        let path = geometry_path(image)?;
+        let mut text = [0u8; spork_disk::sasi::TEXT_MAX];
+        let mut fs = CardFs::new(card, vol);
+        let n = fs.read(&path, &mut text).ok()??;
+        let g = spork_disk::HostGeometry::from_text(&text[..n]);
+        if g.is_none() {
+            log_warn!("{}: no geometry in it, ignored", Text(&path));
+        }
+        g
+    })
+}
+
+/// Stores the geometry the host set on disk `id` next to its image
+/// (SAS-3a).
+#[inline(never)]
+fn store_geometry(d: &DiskUnit, id: u8) {
+    use spork_config::mode_convert::Files as _;
+    let Some(g) = d.host_geometry() else { return };
+    let Some((vol, card)) = card() else { return };
+    let Some(held) = media().held.get(usize::from(id)).and_then(Option::as_ref) else {
+        return;
+    };
+    let Some(path) = geometry_path(&held.path) else {
+        return;
+    };
+    crate::boot::on_idle_stack(None, || {
+        let mut text = [0u8; spork_disk::sasi::TEXT_MAX];
+        let n = g.to_text(&mut text);
+        let mut fs = CardFs::new(card, vol);
+        match fs.write(&path, &text[..n]) {
+            Ok(()) => log_info!(
+                "SCSI ID {}: geometry {} cylinders, {} heads, {} sectors stored in {}",
+                id,
+                g.cylinders,
+                g.heads,
+                g.sectors,
+                Text(&path)
+            ),
+            Err(_) => log_warn!("SCSI ID {}: writing {} failed", id, Text(&path)),
+        }
+    });
+}
+
 /// Acts on what happened in a disk (DSK-52, DSK-80, DSK-84): logs, and
 /// mounts the next image of its set after an eject, so that closing the
 /// tray presents it.
 #[inline(never)]
 pub fn disk_events(d: &mut DiskUnit, id: u8, events: spork_disk::Events) {
+    if events.geometry_set {
+        store_geometry(d, id);
+    }
     if events.geometry_mismatch {
         log_warn!(
             "SCSI ID {}: the capacity is not a whole number of cylinders of the reported geometry",
@@ -199,6 +266,10 @@ pub fn disk_events(d: &mut DiskUnit, id: u8, events: spork_disk::Events) {
         log_info!("SCSI ID {}: next image {}", id, Text(&m.slot.path));
         d.replace_image(Some(img));
         moved(id, &m.slot, m.first);
+        if d.config().sasi.is_some() {
+            let g = vol.and_then(|v| load_geometry(v, handle, &m.slot.path));
+            d.set_host_geometry(g);
+        }
     }
 }
 

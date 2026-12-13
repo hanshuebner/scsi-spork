@@ -203,10 +203,17 @@ impl Targets {
         crate::tapes::set_disks(self.targets);
     }
 
-    fn push_disk(&mut self, target: TargetConfig, config: DiskConfig, img: Image) {
+    fn push_disk(
+        &mut self,
+        target: TargetConfig,
+        config: DiskConfig,
+        img: Image,
+        geometry: Option<spork_disk::HostGeometry>,
+    ) {
         // SAFETY: the targets run one command at a time in this task.
         let buf = unsafe { SharedBuffer::new() };
-        let unit = Disk::with_buffer(config, Some(img), TimerDelay, buf);
+        let mut unit = Disk::with_buffer(config, Some(img), TimerDelay, buf);
+        unit.set_host_geometry(geometry);
         self.push(target, Unit::Disk(unit));
     }
 
@@ -275,7 +282,7 @@ impl Targets {
             if ram.removable { "removable" } else { "fixed" }
         );
         self.ram = Some(ram);
-        self.push_disk(target, config, Image::Ram(RamImage::new(data)));
+        self.push_disk(target, config, Image::Ram(RamImage::new(data)), None);
     }
 
     /// Serves the ROM drive (DSK-45, DSK-46): the target keeps running
@@ -304,7 +311,7 @@ impl Targets {
         log_info!("SCSI ID {}: ROM drive, {} bytes, read-only", id, img.size());
         self.rom = Some(id);
         crate::romdrive::note_active(Some(id));
-        self.push_disk(target, config, Image::Rom(img));
+        self.push_disk(target, config, Image::Rom(img), None);
     }
 
     /// Takes the ROM drive off the bus (PLT-122).
@@ -902,7 +909,12 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                     if let Some(v) = vhd {
                         apply_vhd(&mut config, &v);
                     }
-                    targets.push_disk(target, config, img);
+                    // SAS-3a: the geometry the host set before.
+                    let geometry = match (config.sasi, vol) {
+                        (Some(_), Some(v)) => crate::media::load_geometry(v, handle, &slot.path),
+                        _ => None,
+                    };
+                    targets.push_disk(target, config, img, geometry);
                 }
             }
             UnitConfig::Printer => {

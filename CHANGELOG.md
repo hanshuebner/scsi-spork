@@ -9,6 +9,7 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- SASI disks keep the drive geometry the host sets: it is stored next to the image as `<image>.geometry.txt` and read again when the image is mounted.
 - Initiator mode selects the tape density from `Density` in `bluescsi.ini` (`[initiator] density` in spork.toml) before it images a tape; 0, the default, keeps the drive's own.
 - NTP servers can be set in the board configuration (`[time] ntp-servers`, up to four names or addresses); without them the board asks the NTP servers its DHCP server names, then pool.ntp.org.
 - Boards with an RP2040 (Pico, Pico W) run the SD card at 25 MHz instead of 33 MHz, so cards that failed reads and writes at the higher clock work; large reads from the card are about 15 % slower.
