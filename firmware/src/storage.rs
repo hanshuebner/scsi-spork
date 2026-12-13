@@ -47,6 +47,7 @@ impl BlockDevice for SdHandle {
         reason = "one task uses the card, one command at a time"
     )]
     async fn read(&mut self, lba: u64, buf: &mut [u8]) -> Result<(), Self::Error> {
+        let _z = crate::profile::zone(crate::profile::Zone::CardRead);
         let r = match &mut *self.0.borrow_mut() {
             CardState::Ready(card) => card.read(lba, buf).await,
             CardState::Absent(_) => Err(NO_CARD),
@@ -112,7 +113,7 @@ impl BlockDevice for SdHandle {
 /// Bytes the disks move per data phase call: large pieces keep the bus
 /// streaming across the calls.
 #[cfg(feature = "rp2040")]
-pub const TRANSFER: usize = 8192;
+pub const TRANSFER: usize = 16384;
 #[cfg(feature = "rp2350")]
 pub const TRANSFER: usize = 32768;
 
@@ -277,6 +278,7 @@ impl ImageStore for Image {
     }
 
     async fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError> {
+        let _z = crate::profile::zone(crate::profile::Zone::ImageRead);
         match self {
             Image::Ram(i) => i.read(offset, buf).await,
             Image::File(i) => i.read(offset, buf).await,

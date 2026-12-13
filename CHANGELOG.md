@@ -19,6 +19,8 @@ section `Unreleased` collects changes until the release renames it to
 - The console key c writes spork.toml converted from bluescsi.ini, as the web interface's Convert does.
 - The log shows the supply voltage at start-up and warns when it drops below 2.8 V.
 - A card conversion's plan and its run each restart the board, which plans or converts the card before it loads it; on the console, :convert <mode> puts the plan into the log and :convert <mode> y runs it.
+- The console command :profile writes where the time of the SCSI connections went into the log and starts a new count.
+- Boards with an RP2040 read from the card in pieces of 8 KiB instead of 4 KiB, so large reads are about 25 % faster; spork.toml can be edited in the web interface up to 8 KiB instead of 4 KiB there.
 
 ## 0.1.5 (2026-12-11)
 

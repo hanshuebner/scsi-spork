@@ -379,12 +379,12 @@ fn converted_limited() -> &'static str {
 }
 #[cfg(feature = "rp2040")]
 fn toml_limited() -> &'static str {
-    const _: () = assert!(CARD_TEXT_BYTES == 4 * 1024);
-    flash!("spork.toml is limited to 4 KiB")
+    const _: () = assert!(CARD_TEXT_BYTES == 8 * 1024);
+    flash!("spork.toml is limited to 8 KiB")
 }
 #[cfg(feature = "rp2040")]
 fn converted_limited() -> &'static str {
-    flash!("the converted file is longer than 4 KiB")
+    flash!("the converted file is longer than 8 KiB")
 }
 
 /// Two text buffers of `CARD_TEXT_BYTES` in the transfer buffer.

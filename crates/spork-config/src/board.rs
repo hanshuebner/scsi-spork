@@ -1256,6 +1256,11 @@ pub enum Command<'a> {
         path: &'a [u8],
         confirmed: bool,
     },
+    /// `:profile` or `:profile cache`: the bus path's profile into the
+    /// log; `cache` counts the flash cache in the next one (BCF-84).
+    Profile {
+        cache: bool,
+    },
 }
 
 /// Why a line command is refused.
@@ -1304,6 +1309,7 @@ pub const HELP: &str = "line commands (end with Enter, Esc cancels):\r\n\
     \x20 :convert <mode> y   run the plan the log shows (restarts)\r\n\
     \x20 :convert-ini        write spork.toml from bluescsi.ini (key c)\r\n\
     \x20 :rom <path>         program a file into the ROM drive (y confirms)\r\n\
+    \x20 :profile [cache]   bus path time per stage into the log\r\n\
     \x20 :help               this list\r\n";
 
 /// Parses a line command, the text after `:` (BCF-80 to BCF-83).
@@ -1340,6 +1346,8 @@ pub fn parse_command<'a>(line: &'a [u8]) -> Result<Command<'a>, CommandError<'a>
         b"wifi-from-card" if rest.is_empty() => Command::WifiFromCard,
         b"mode" if rest.is_empty() => Command::Mode,
         b"convert-ini" if rest.is_empty() => Command::ConvertIni,
+        b"profile" if rest.is_empty() => Command::Profile { cache: false },
+        b"profile" if rest == b"cache" => Command::Profile { cache: true },
         b"convert" => {
             let (target, confirmed) = match rest.strip_suffix(b" y") {
                 Some(t) => (t.trim_ascii(), true),
@@ -2089,6 +2097,19 @@ mod tests {
         assert_eq!(parse_command(b"wifi-from-card"), Ok(Command::WifiFromCard));
         assert_eq!(parse_command(b"help"), Ok(Command::Help));
         assert_eq!(parse_command(b"frob"), Err(CommandError::Unknown(b"frob")));
+    }
+
+    #[test]
+    fn bcf_84_profile_command() {
+        assert_eq!(
+            parse_command(b"profile"),
+            Ok(Command::Profile { cache: false })
+        );
+        assert_eq!(
+            parse_command(b"profile cache"),
+            Ok(Command::Profile { cache: true })
+        );
+        assert!(HELP.contains(":profile"));
     }
 
     #[test]

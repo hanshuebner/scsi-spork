@@ -605,13 +605,22 @@ impl<'d> Sdio<'d> {
         };
         let mut checked = 0;
         let mut crc_failed = false;
+        let z = crate::profile::zone(crate::profile::Zone::CardCommand);
         let mut r = self.command_sync(frame, Resp::Short, out);
+        z.end();
         if r.is_ok() {
             let deadline = Instant::now() + READ_TIMEOUT * (blocks as u32).min(10);
+            let mut first = Some(crate::profile::zone(crate::profile::Zone::CardFirst));
             loop {
                 let done = (pac::DMA.ch(CRC).write_addr().read() - crcs as u32) as usize / 8;
+                if done > 0 || pac::DMA.ch(DATA).write_addr().read() != buf.as_ptr() as u32 {
+                    if let Some(z) = first.take() {
+                        z.end();
+                    }
+                }
                 while checked < done {
                     compiler_fence(Ordering::SeqCst);
+                    let _z = crate::profile::zone(crate::profile::Zone::CardCrc);
                     crc_failed |= !crc_ok(checked, &buf[checked * block..(checked + 1) * block]);
                     checked += 1;
                 }
@@ -622,12 +631,14 @@ impl<'d> Sdio<'d> {
                     r = Err(BusError::DataTimeout);
                     break;
                 }
+                let _z = crate::profile::zone(crate::profile::Zone::CardYield);
                 embassy_futures::yield_now().await;
             }
         }
         dma_abort(1 << DATA | 1 << CRC | 1 << COUNT);
         self.stop_rx();
         if let Some((f, o)) = stop {
+            let _z = crate::profile::zone(crate::profile::Zone::CardStop);
             self.command_sync(f, Resp::Short, o)?;
             self.wait_not_busy()?;
         }

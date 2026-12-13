@@ -279,6 +279,7 @@ struct Running {
 /// exists only while it runs.
 async fn startup() -> &'static mut Running {
     let p = embassy_rp::init(clock_config());
+    profile::start_cycles();
     #[cfg(feature = "diag-bootsel")]
     diag::arm();
     let (flash, flash_bytes, _serial) = bcf::flash_init(p.FLASH);
@@ -666,6 +667,10 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             }
             false
         };
+        // BCF-84.
+        if profile::take_request() {
+            phy.prof.report();
+        }
         let early = phy.disarm_early();
         // PLT-057b: the restart to load comes with the selection answer off;
         // a selection the interrupt answered meanwhile ends in bus free, and
@@ -772,7 +777,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         away.connection_ended();
         spork_log::select(None);
         target.unit_mut().after_command(sel.target);
-        mark = phy.prof.end_connection(mark, 1024);
+        mark = phy.prof.end_connection(mark);
         bus_idle_since = Instant::now();
         textlog::command_ended();
         if let Err(e) = result {

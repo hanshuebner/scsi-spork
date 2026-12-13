@@ -114,6 +114,8 @@ SECTIONS {
         *(.text._R*5spork3phy*11log_failure*)
         /* The supply voltage reading every 10 ms (PLT-077). */
         *(.text._R*5spork6supply*)
+        *(.text._R*5spork7profile*6report*)
+        *(.text._R*5spork7profile*8Permille*)
         *(.text._R*9spork_log6supply*)
         *(.text._R*10embassy_rp3adc*)
         /* SASI sense in the OMTI format (SAS-2, SAS-3). */

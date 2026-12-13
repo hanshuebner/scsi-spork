@@ -27,6 +27,9 @@ rp2350 = [
     "dep:edge-dhcp",
     "net",
 ]
+# The flash cache counts and zones of `:profile cache` (BCF-84); off in
+# releases, where the counting code costs throughput even while unused.
+profile-cache = []
 # The web interface over WiFi on W modules, on both chips (WEB-1).
 net = [
     "dep:embassy-net",

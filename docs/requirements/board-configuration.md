@@ -346,6 +346,23 @@ cancels it. Line commands work on every build.
   keys into the board configuration (BCF-32).
 - BCF-83: `:help` lists the line commands, the card mode commands of
   SCF-90 included; `h` (PLT-102) mentions them.
+- BCF-84: `:profile` writes the bus path's profile since start-up or the
+  previous `:profile` into the log and starts a new one: the number of
+  connections, and per stage of a connection (wait for a selection,
+  answer, phase entry, each phase's handshakes, engine and logical unit,
+  release) the microseconds and bytes per connection. Encoding, decoding
+  and synchronous bursts, which overlap the phases, show their time and
+  bytes. `:profile cache` does the same, and the next profile also
+  counts the flash cache's (XIP) accesses and misses per stage, and the
+  zones of the card read (image read, card read, its command, first
+  data, waits, CRC check and stop) with their calls, time and cache
+  counts. Rationale: code that runs from the flash costs its cache
+  misses; the profile shows which stage they come from without a debug
+  probe, which halts the cores and breaks the timing of the bus, the
+  card and WiFi. Only builds with the build option `profile-cache`
+  count the cache; elsewhere `:profile cache` says so and logs the
+  profile without it. The counting code in the bus path costs about 6 %
+  of 4 KiB transfers on the RP2040, even while it is off.
 
 ## 11. Status and logging
 

@@ -271,6 +271,16 @@ async fn command(line: &[u8]) -> bool {
                 );
             }
         }
+        Command::Profile { cache } => {
+            crate::profile::request(cache);
+            let _ = out.write_str(if cache && !crate::profile::CACHE_COUNTS {
+                "the profile goes into the log; this build does not count the flash cache\r\n"
+            } else if cache {
+                "the profile goes into the log; the next one counts the flash cache\r\n"
+            } else {
+                "the profile goes into the log\r\n"
+            });
+        }
         Command::Convert { target, confirmed } => convert(&mut out, target, confirmed),
         Command::ConvertIni => match files::volume().await {
             _ if super::raw_active() => {

@@ -38,6 +38,23 @@ stored compressed; the firmware region can grow into the ROM drive's
 area. Moving the SCSI hot path into RAM (WEB-37, OQ-WEB-15) competes for
 the same RAM.
 
+Measured with `:profile cache` (BCF-84, a build with `profile-cache`)
+on the Pico, 2026-12-13: the flash cache hits 93 to 98 % of accesses in
+every stage of a connection, and
+the card, not the code from the flash, sets the pace of reads. Each card
+read of a piece costs its command, the card's access time to the first
+block (about 250 µs) and the stop, so the piece size counts: with 8 KiB
+pieces (16 KiB transfer buffer, taken from the main stack's reserve)
+128 KiB reads went from 3.9 to 5.0 MB/s. A card read that stays open
+across pieces would pay the access time once per command, but it needs
+the clock to stop between blocks while the bus drains the other half;
+CLK comes from a free-running PWM slice and the three state machines
+take all 32 instructions of their PIO, so that is a redesign of the SD
+bus program. The other levers are the card clock above 25 MHz once the
+cause of OQ-PLT-25 is found, and per connection about 0.7 ms of phases
+and engine work outside the card read at 4 KiB, where code in RAM can
+help.
+
 Fits on the Pico boards, in this order:
 
 1. Initiator mode and imaging (INI-001 to INI-106), an exclusive mode on

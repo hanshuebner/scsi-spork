@@ -54,6 +54,8 @@ jobs:
           cargo clippy --locked --all-targets -- -D warnings
           cargo clippy --locked -p spork-firmware --target thumbv6m-none-eabi --no-default-features --features rp2040 -- -D warnings
           cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features rp2350 -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv6m-none-eabi --no-default-features --features rp2040,profile-cache -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features rp2350,profile-cache -- -D warnings
 
       - name: Firmware
         run: |
