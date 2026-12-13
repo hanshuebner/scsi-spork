@@ -261,7 +261,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 126] = [
+pub const FIELDS: [Field; 127] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -986,6 +986,14 @@ pub const FIELDS: [Field; 126] = [
     )
     .range(0, U32)
     .def("5"),
+    ini(
+        "density",
+        "Tape density",
+        "Density code selected before a tape is imaged; 0 is the drive's default",
+        Ty::Int,
+    )
+    .range(0, 255)
+    .def("0"),
     ini(
         "use-read10",
         "READ(10)",

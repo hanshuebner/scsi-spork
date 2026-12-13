@@ -290,6 +290,7 @@ fn scf_11_wifi_initiator_and_web() {
          [initiator]\n\
          mode = true\n\
          id = 6\n\
+         density = 0x13\n\
          use-read10 = \"auto\"\n\
          image-handling = \"overwrite\"\n\
          bus-width = 0\n\
@@ -310,6 +311,8 @@ fn scf_11_wifi_initiator_and_web() {
     assert_eq!(s.wifi_mac, Some([2, 0, 0xA1, 0xB2, 0xC3, 4]));
     assert!(s.initiator.mode);
     assert_eq!(s.initiator.id, 6);
+    // INI-090.
+    assert_eq!(s.initiator.density, 0x13);
     assert_eq!(s.initiator.use_read10, None);
     assert_eq!(s.initiator.image_handling, 2);
     assert_eq!(s.initiator.bus_width, Some(0));

@@ -343,6 +343,7 @@ and `ToolBoxSharedDir`, are reported as unknown keys and not converted.
 | `InitiatorMode` | `[initiator]` | `mode` | boolean |
 | `InitiatorID` | `[initiator]` | `id` | integer |
 | `InitiatorMaxRetry` | `[initiator]` | `max-retry` | integer |
+| `Density` | `[initiator]` | `density` | integer |
 | `InitiatorUseRead10` | `[initiator]` | `use-read10` | boolean |
 | `InitiatorIdentify` | `[initiator]` | `identify` | boolean |
 | `InitiatorVHD` | `[initiator]` | `vhd` | boolean |

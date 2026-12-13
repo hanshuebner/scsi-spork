@@ -90,7 +90,7 @@ use Scope::{Device as D, Initiator as I, System as S, Wifi as W};
 /// Every CFG- key of CFG-020 and CFG-030 with its `spork.toml` table, key
 /// and conversion (SCF-30). `MaxSyncSpeed` is both a global and a device
 /// key: in `[SCSI]` it sets both (CFG-021).
-pub static KEYS: [Key; 102] = [
+pub static KEYS: [Key; 103] = [
     k("System", S, "system", K::SystemPreset),
     k("Quirks", S, "quirks", K::Quirks),
     k("SelectionDelay", S, "selection-delay", K::MsAuto255),
@@ -155,6 +155,7 @@ pub static KEYS: [Key; 102] = [
     k("InitiatorMode", I, "mode", K::Bool),
     k("InitiatorID", I, "id", K::Int),
     k("InitiatorMaxRetry", I, "max-retry", K::Int),
+    k("Density", I, "density", K::Int),
     k("InitiatorUseRead10", I, "use-read10", K::Bool),
     k("InitiatorIdentify", I, "identify", K::Bool),
     k("InitiatorVHD", I, "vhd", K::Bool),

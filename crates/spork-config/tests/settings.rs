@@ -59,7 +59,7 @@ fn cfg_020_global_keys() {
     let (s, d) = settings(
         "[SCSI]\nQuirks=0\nSelectionDelay=0\nMaxSyncSpeed=10\nEnableSCSI2=No\n\
          PhaseChangeDelay=50\nDataPhaseDelay=0x100\nBusFreeDelay=3\nDir=/images\nDir3=/more\n\
-         EnableUnitAttention=yes\nInitiatorUseRead10=No\nInitiatorBusWidth=1\nInitiatorID=6\n\
+         EnableUnitAttention=yes\nInitiatorUseRead10=No\nInitiatorBusWidth=1\nInitiatorID=6\nDensity=0x10\n\
          WiFiSecurity=wpa3\nWiFiMACAddress=02:00:A1:b2:C3:04\nDebugLogMask=0x1FF\n",
     );
     assert!(d.is_empty(), "{d:?}");
@@ -82,6 +82,8 @@ fn cfg_020_global_keys() {
     assert_eq!(s.initiator.use_read10, Some(false));
     assert_eq!(s.initiator.bus_width, Some(1));
     assert_eq!(s.initiator.id, 6);
+    // INI-090, CFG-022.
+    assert_eq!(s.initiator.density, 0x10);
     assert_eq!(s.wifi_security, WifiSecurity::Wpa3);
     assert_eq!(s.wifi_mac, Some([0x02, 0x00, 0xA1, 0xB2, 0xC3, 0x04]));
     assert_eq!(s.debug_log_mask, 0xFF, "masked to the board's IDs");

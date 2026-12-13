@@ -667,8 +667,7 @@ pub fn settings(s: &spork_config::Settings<'_>) -> Settings {
         },
         max_retry: i.max_retry,
         use_read10: i.use_read10,
-        // `[SCSI] Density` is not read yet: the drive's default density.
-        density: 0,
+        density: i.density,
         start_sector,
     }
 }

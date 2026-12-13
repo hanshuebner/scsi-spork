@@ -97,10 +97,11 @@ pub static DEVICE_KEYS: [&str; 35] = [
 pub static WIFI_KEYS: [&str; 4] = ["ssid", "password", "security", "mac-address"];
 
 /// Keys of `[initiator]`.
-pub static INITIATOR_KEYS: [&str; 15] = [
+pub static INITIATOR_KEYS: [&str; 16] = [
     "mode",
     "id",
     "max-retry",
+    "density",
     "use-read10",
     "identify",
     "vhd",
@@ -1313,6 +1314,7 @@ fn initiator_key<'a>(
         "mode" => cx.set_bool(v, &mut i.mode),
         "id" => cx.set_int(v, 0..=i64::from(board.ids) - 1, &mut i.id),
         "max-retry" => cx.set_int(v, crate::settings::U32, &mut i.max_retry),
+        "density" => cx.set_int(v, 0..=255, &mut i.density),
         "use-read10" => match v {
             Value::Str(t) if t.eq_ignore_ascii_case(b"auto") => i.use_read10 = None,
             _ => {

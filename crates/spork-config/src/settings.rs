@@ -670,6 +670,9 @@ pub struct InitiatorSettings {
     pub mode: bool,
     pub id: u8,
     pub max_retry: u32,
+    /// `Density`: the density code of MODE SELECT before a tape is read
+    /// (INI-090); 0, the drive's default.
+    pub density: u8,
     /// `None`: auto-detect.
     pub use_read10: Option<bool>,
     pub identify: bool,
@@ -983,6 +986,7 @@ impl<'a> SystemSettings<'a> {
                 mode: false,
                 id: 7,
                 max_retry: 5,
+                density: 0,
                 use_read10: None,
                 identify: true,
                 vhd: false,
@@ -1370,6 +1374,7 @@ fn read_system<'a, F: FnMut(Diagnostic<'a>)>(
     r.bool("InitiatorMode", &mut i.mode);
     r.set_int("InitiatorID", 0..=i64::from(board.ids) - 1, &mut i.id);
     r.set_int("InitiatorMaxRetry", U32, &mut i.max_retry);
+    r.set_int("Density", 0..=255, &mut i.density);
     if let Some(v) = r.raw("InitiatorUseRead10") {
         match parse_bool(v) {
             Some(b) => i.use_read10 = Some(b),
