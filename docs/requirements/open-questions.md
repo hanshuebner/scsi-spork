@@ -345,6 +345,15 @@ Questions raised while implementing, with the source that resolved them.
   measurements of cards written by real SCSI2SD devices; its source
   code is not a source (clean-room rule). Until this is resolved,
   SCF-95 to SCF-98 cover the layout of `bluescsi.ini` cards alone.
+- OQ-CFG-15 (CFG-105, PLT-057b): kiosk restore and the board's own
+  restarts. The requirement came from a firmware that restarted only
+  at power-up or on request; here applying a configuration, a
+  conversion and a card change restart the board, and a restore at
+  each of them would undo the host's writes after any setting change.
+  Decided (2026-12-13): kiosk restore runs at the first start after
+  power-up only; watchdog scratch register 2 marks it done until power
+  goes off. A restart the user asks for (console `r`, the web page's
+  restart) does not restore either; a power cycle does.
 - OQ-WEB-1 (web-interface WEB-20): resolved by the USB network spike
   (`docs/research/usb-network-spike.md`): CDC-NCM works without drivers on
   macOS and Windows 11; no CDC-ECM alternate configuration. Windows 10
@@ -837,9 +846,10 @@ Questions raised while implementing, with the source that resolved them.
     length and the command answers phase error with the data padded
     or dropped, and a short data-in phase ends with a short or
     zero-length packet (no endpoint stall).
-  Open: whether the default of `EnableUSBMassStorage` (true) fits
-  boards that a computer powers over USB while they serve the SCSI
-  bus: such a board enters card-reader mode at every power-up.
+  - `EnableUSBMassStorage` defaults to off (decided 2026-12-13): with
+    it on, a board that a computer powers over USB while it serves the
+    SCSI bus would enter card-reader mode at every power-up. The
+    console's `m` works whatever the setting.
 - OQ-PLT-25 (PLT-054): the SD clock above 25 MHz in High Speed on v2.
   Measured on 2026-12-12 on the RP2040 board (200 MHz, CLK 6 cycles,
   33.3 MHz): a SanDisk SL08G and a 32 GB "NCard" (manufacturer 0x83)

@@ -519,7 +519,7 @@ pub const FIELDS: [Field; 128] = [
         "Offer the card over USB at boot",
         Ty::Bool,
     )
-    .def("true")
+    .def("false")
     .board_default()
     .restart(),
     sys(

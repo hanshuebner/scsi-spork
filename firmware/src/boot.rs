@@ -793,8 +793,17 @@ struct Plan {
 /// Mounts the card, reads the configuration (SCF-2), runs discovery and
 /// adds a target per disk image, and the RAM disk of the board
 /// configuration (BCF-40).
-/// Kiosk restore ran since power-up (CFG-105).
-static KIOSK_DONE: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+/// Watchdog scratch register 2: kiosk restore ran since power-up
+/// (CFG-105, OQ-CFG-15). The board's restarts keep it; power-on clears it.
+const KIOSK_DONE: u32 = 0x5EED_0105;
+
+/// Kiosk restore is due: the first start since power-up; marks it done.
+fn kiosk_due() -> bool {
+    let r = embassy_rp::pac::WATCHDOG.scratch2();
+    let due = r.read() != KIOSK_DONE;
+    r.write_value(KIOSK_DONE);
+    due
+}
 
 /// The log lines and LED of a kiosk restore (CFG-105).
 #[derive(Default)]
@@ -902,9 +911,9 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
             embassy_futures::block_on(crate::bcf::files::at_init(vol, handle))
         });
     }
-    // CFG-105: kiosk restore, once after power-up, before the settings
-    // and images are read.
-    if let Some(vol) = vol.filter(|_| !KIOSK_DONE.swap(true, portable_atomic::Ordering::Relaxed)) {
+    // CFG-105: kiosk restore, at the first start after power-up, before
+    // the settings and images are read.
+    if let Some(vol) = vol.filter(|_| kiosk_due()) {
         // SAFETY: no disk runs a command while the card is loaded.
         let buf = unsafe { SharedBuffer::transfer_scratch() };
         // On the idle stack, so its frame is not part of the main task's.

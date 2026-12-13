@@ -108,7 +108,7 @@ their `spork.toml` equivalents (SCF-30).
 | `UseFATAllocSize` | bool | No | Report capacity from the contiguous FAT allocation instead of the file length (DSK-25). |
 | `EnableCDAudio` | bool | RP2040: No, except Yes on S/PDIF builds; RP2350: Yes | Enable CD audio playback output. |
 | `MaxVolume` | int 0–100 | 100 | Master audio volume in percent. Applied on top of the per-device CD volume. |
-| `EnableUSBMassStorage` | bool | Yes | Allow USB card-reader mode at boot (PLT-USB). |
+| `EnableUSBMassStorage` | bool | No | Allow USB card-reader mode at power-up (PLT-USB, OQ-PLT-26). |
 | `USBMassStorageWaitPeriod` | int ms | 1000 | How long to wait for USB enumeration before giving up on card-reader mode. |
 | `USBMassStoragePresentImages` | bool | No | In card-reader mode, present the configured images as USB LUNs instead of the raw SD card. |
 | `InvertStatusLED` | bool | No | Invert the status LED polarity. |
@@ -469,8 +469,11 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
     scan.
   - The command shall be refused, with a log line, if the target exists,
     the target name is 5 characters or fewer, or the size can't be parsed.
-- **CFG-105** Kiosk restore: at every boot, before images are configured,
-  every file `<name>.ori` in the SD root shall be copied to `<name>`.
+- **CFG-105** Kiosk restore: at the first start after power-up, before
+  images are configured, every file `<name>.ori` in the SD root shall be
+  copied to `<name>`. The board's own restarts (applying a
+  configuration, a conversion, a card change, a console or web restart)
+  do not restore (OQ-CFG-15).
   - The target is first checked: if it exists with the same size it is
     reused; otherwise it is deleted and recreated, preallocated where
     possible.

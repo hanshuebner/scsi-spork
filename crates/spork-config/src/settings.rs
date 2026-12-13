@@ -990,7 +990,7 @@ impl<'a> SystemSettings<'a> {
             use_fat_alloc_size: false,
             enable_cd_audio: board.cd_audio_default,
             max_volume: 100,
-            enable_usb_mass_storage: true,
+            enable_usb_mass_storage: false,
             usb_mass_storage_wait_period_ms: 1000,
             usb_mass_storage_present_images: false,
             invert_status_led: false,

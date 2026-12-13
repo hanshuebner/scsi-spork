@@ -9,7 +9,8 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
-- USB card-reader mode: the board presents its SD card (or, with `USBMassStoragePresentImages`, its disk images) as a USB drive. It starts after the console's `m` and `y`, or at power-up when `EnableUSBMassStorage` is on and a computer enumerates the board within `USBMassStorageWaitPeriod`. Ejecting the drive restarts the board, which then serves the SCSI bus.
+- Kiosk restore (`.ori` files) runs at the first start after power-up only, no longer after the board restarts to apply a setting, a conversion or a card change.
+- USB card-reader mode: the board presents its SD card (or, with `USBMassStoragePresentImages`, its disk images) as a USB drive. It starts after the console's `m` and `y`, or at power-up when `EnableUSBMassStorage` is on (it is off by default) and a computer enumerates the board within `USBMassStorageWaitPeriod`. Ejecting the drive restarts the board, which then serves the SCSI bus.
 - Copy-on-write overlays: with `overlay = true` an ID's disk keeps its writes in `<image>.ovl` next to the image and never changes the image itself. A Pico serves one overlay, a Pico 2 two.
 - The Images sub-tab shows "Overlay active" at an image with an overlay and offers "Discard overlay", "Consolidate into the image" and "Consolidate into a new file…"; the board restarts to carry them out. Renaming or deleting an image takes its overlay along.
 - An installation or restart asked for in the web interface waits until its answer has left, so the page gets it before WiFi stops.
