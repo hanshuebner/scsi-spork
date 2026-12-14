@@ -492,9 +492,11 @@ impl<'d> Sdio<'d> {
             return Err(BusError::Timeout);
         }
         let bits = resp.bits();
-        // N_CC and N_RC: 8 clocks after the command or response before
-        // (PLT-051).
-        crate::spin::cycles(8 * self.period);
+        // N_CC and N_RC: at least 8 clocks after the command or response
+        // before (PLT-051). 24, the length this wait has had since the
+        // card clock dropped to 25 MHz (OQ-PLT-25): with 8, a write was
+        // rejected once on the rig (2026-12-14), after about 20 clean runs.
+        crate::spin::cycles(24 * self.period);
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         while pio().fstat().read().rxempty() & 1 << CMD_SM == 0 {
             pio().rxf(CMD_SM).read();
