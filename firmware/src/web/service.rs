@@ -819,7 +819,7 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
             log_info!("Web interface: restarting");
             DONE.signal(Done::default());
             // The answer leaves on core 1 while this core waits.
-            cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+            crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
             crate::bcf::restart(crate::bcf::Restart::Normal)
         }
         Job::ImagesState => {
@@ -846,7 +846,7 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
         Job::BoardReset => {
             DONE.signal(Done::default());
             // The answer leaves on core 1 while this core waits.
-            cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+            crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
             on_idle_stack(None, || block_on(crate::bcf::files::reset("web interface")))
         }
         Job::WifiFromCard => on_idle_stack(None, || super::form::wifi_from_card(mb)),

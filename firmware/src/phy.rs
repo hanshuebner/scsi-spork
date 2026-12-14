@@ -38,7 +38,6 @@
 
 use core::future::Future;
 
-use cortex_m::asm;
 use defmt::{debug, info, trace, warn};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
@@ -674,7 +673,7 @@ impl<'d> V2TargetPhy<'d> {
             f.set_as_output();
         }
         self.bsy.set_low();
-        asm::delay(self.cycles_100ns);
+        crate::spin::cycles(self.cycles_100ns);
         let atn = self.atn.is_low();
 
         // TGT-14: SEL released, or under `xebec-selection` 10 ms after BSY
@@ -770,7 +769,7 @@ impl<'d> V2TargetPhy<'d> {
         self.phase = Some(phase);
         // TGT-23: bus settle, and the direction change.
         let settle = if was_in != is_in { 8 } else { 4 };
-        asm::delay(settle * self.cycles_100ns);
+        crate::spin::cycles(settle * self.cycles_100ns);
         if is_in && !was_in {
             self.data_pins(true);
             self.dir.set_high();
@@ -1351,7 +1350,7 @@ impl TargetPhy for V2TargetPhy<'_> {
         }
         self.release_signals();
         // TGT-8: 800 ns before selections count again.
-        asm::delay(8 * self.cycles_100ns);
+        crate::spin::cycles(8 * self.cycles_100ns);
         self.prof.add(Stage::Release, t, 0);
     }
 }
@@ -1644,7 +1643,6 @@ async fn until(mut done: impl FnMut() -> bool) {
 mod early {
     use core::sync::atomic::{AtomicU32, Ordering};
 
-    use cortex_m::asm;
     use embassy_rp::interrupt;
     use embassy_rp::pac;
 
@@ -1749,7 +1747,7 @@ mod early {
             }
             let target = ours.trailing_zeros() as u8;
             if a.delay_cycles > 0 {
-                asm::delay(a.delay_cycles);
+                crate::spin::cycles(a.delay_cycles);
             }
             let now = input();
             let sel = now & (1 << pins::OCD_ISEL) == 0;
@@ -1758,7 +1756,7 @@ mod early {
                 continue;
             }
             assert_bsy();
-            asm::delay(a.cycles_100ns);
+            crate::spin::cycles(a.cycles_100ns);
             let atn = input() & (1 << pins::IATN_IMSG) == 0;
             HIT.store(
                 1 << 31 | u32::from(atn) << 16 | u32::from(data),
@@ -1793,7 +1791,7 @@ fn released_since_last_look(pin: usize) -> bool {
 }
 
 fn rst_filtered(rst: &Flex<'_>, filter_cycles: u32) -> bool {
-    asm::delay(filter_cycles);
+    crate::spin::cycles(filter_cycles);
     rst.is_low()
 }
 

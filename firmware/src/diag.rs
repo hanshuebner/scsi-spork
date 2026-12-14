@@ -236,7 +236,7 @@ fn sample_core1() {
         }
         cortex_m::asm::sev();
     }
-    cortex_m::asm::delay(10_000_000);
+    crate::spin::cycles(10_000_000);
 }
 
 core::arch::global_asm!(

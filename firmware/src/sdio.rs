@@ -494,7 +494,7 @@ impl<'d> Sdio<'d> {
         let bits = resp.bits();
         // N_CC and N_RC: 8 clocks after the command or response before
         // (PLT-051).
-        cortex_m::asm::delay(8 * self.period);
+        crate::spin::cycles(8 * self.period);
         let deadline = Instant::now() + COMMAND_TIMEOUT;
         while pio().fstat().read().rxempty() & 1 << CMD_SM == 0 {
             pio().rxf(CMD_SM).read();

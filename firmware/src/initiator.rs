@@ -49,7 +49,7 @@ fn cycles_us() -> u32 {
 }
 
 fn delay_us(us: u32) {
-    cortex_m::asm::delay(us * cycles_us());
+    crate::spin::cycles(us * cycles_us());
 }
 
 #[inline(always)]
@@ -466,7 +466,7 @@ impl InitiatorBus for V2Bus {
             }
             drive(data[n]);
             // At least 100 ns of setup (INI-014).
-            cortex_m::asm::delay(cycles_us() / 8);
+            crate::spin::cycles(cycles_us() / 8);
             assert(ACK_OUT, true);
             let start = Instant::now();
             while asserted(levels(), REQ) {
@@ -510,7 +510,7 @@ impl InitiatorBus for V2Bus {
                     let _ = self.ack_in();
                 } else {
                     drive(0);
-                    cortex_m::asm::delay(cycles_us() / 8);
+                    crate::spin::cycles(cycles_us() / 8);
                     assert(ACK_OUT, true);
                     while asserted(levels(), REQ) && start.elapsed() < Duration::from_secs(10) {}
                     release_data();
@@ -1067,7 +1067,7 @@ fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targe
         crate::bcf::restart_asked()
     };
     if let Some(r) = restart {
-        cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+        crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
         crate::bcf::restart(r);
     }
 }

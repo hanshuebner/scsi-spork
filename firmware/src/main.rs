@@ -30,6 +30,7 @@ mod region;
 mod romdrive;
 mod sd_card;
 mod sdio;
+mod spin;
 mod stack;
 mod storage;
 mod supply;
@@ -728,7 +729,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 phy.release_bus();
             }
             // A web answer leaves on core 1 meanwhile (as for WEB-134).
-            cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+            crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
             bcf::restart(bcf::Restart::Normal);
         }
         away.back();
@@ -761,7 +762,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 // The web answer that asked for it (an installation, a
                 // restart) leaves on core 1 first, as for PLT-057b.
                 Either::Second(Either::Second(Either3::Third(r))) => {
-                    cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+                    crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
                     bcf::restart(r)
                 }
                 Either::Second(_) => continue,
