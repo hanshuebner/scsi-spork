@@ -210,6 +210,30 @@ fn ini_031_ini_033_ini_037_probe_of_a_disk() {
 }
 
 #[test]
+fn ini_050_progress_is_logged_at_most_once_per_percent() {
+    // 40,000 sectors in batches of 64: 625 batches, 100 whole percents.
+    let data = pattern(40_000 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        0,
+        disk(0, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut card = Card::new();
+    let (lines, _, _) = image_pass(wire, t, settings(), &mut card, |_| {});
+    assert_eq!(card.file("HD00_imaged.hda"), data);
+    let progress: Vec<&String> = lines
+        .info
+        .iter()
+        .filter(|l| l.contains("SCSI read succeeded"))
+        .collect();
+    assert!(progress.len() <= 101, "{} progress lines", progress.len());
+    assert!(progress.len() >= 99, "{} progress lines", progress.len());
+    assert!(progress.last().unwrap().contains("40000 / 40000"));
+    assert!(progress.last().unwrap().ends_with("- 100%"));
+}
+
+#[test]
 fn ini_050_ini_070_disk_image_equals_the_drive() {
     let data = pattern(1000 * 512);
     let wire = Wire::default();

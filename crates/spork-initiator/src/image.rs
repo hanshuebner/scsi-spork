@@ -306,8 +306,8 @@ fn hex_digit(v: u8) -> u8 {
 }
 
 /// Copies the target's sectors from `opts.start` to the end into `file`
-/// (INI-050, INI-051): batches of [`batch_sectors`], each flushed and
-/// logged; while one half of `buf` is written to the card the next batch
+/// (INI-050, INI-051): batches of [`batch_sectors`], each flushed, with
+/// at most one progress line per percent; while one half of `buf` is written to the card the next batch
 /// is read into the other. Failed reads are retried, from the second
 /// retry on sector by sector, and a sector that keeps failing is
 /// skipped.
@@ -333,6 +333,8 @@ pub async fn copy<B: InitiatorBus, F: ImageFile, L: Log>(
     let mut bad = 0u64;
     // The batch in `b` waiting to be written: its LBA and sector count.
     let mut pending: Option<(u64, u32)> = None;
+    // INI-050: the percentage last logged; at most one line per percent.
+    let mut logged_pct = u64::MAX;
 
     while lba < t.sectors || pending.is_some() {
         let count = (t.sectors - lba).min(u64::from(per)) as u32;
@@ -367,12 +369,15 @@ pub async fn copy<B: InitiatorBus, F: ImageFile, L: Log>(
         }
         if let Some((plba, pcount)) = pending.take() {
             let done = plba + u64::from(pcount) - opts.start;
-            let ms = (bus.now_ms() - started).max(1);
-            log.info(format_args!(
-                "SCSI read succeeded, sectors done: {done} / {total} speed {} kB/s - {}%",
-                done * size as u64 / ms,
-                done * 100 / total.max(1)
-            ));
+            let pct = done * 100 / total.max(1);
+            if pct != logged_pct {
+                logged_pct = pct;
+                let ms = (bus.now_ms() - started).max(1);
+                log.info(format_args!(
+                    "SCSI read succeeded, sectors done: {done} / {total} speed {} kB/s - {pct}%",
+                    done * size as u64 / ms,
+                ));
+            }
             log.progress(done, total);
             // INI-006: the batch just written is the last one.
             if log.stop_requested() {

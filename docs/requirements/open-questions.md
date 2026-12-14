@@ -1021,3 +1021,9 @@ before implementing the affected requirement.
 - Question: The observed accelerator runs on state machine 0 alone, needs Wi-Fi off, and confirms a phase change for about 10 ms before it aborts. What should ours do, with Wi-Fi on and the target state machines idle?
 - Options: a) as observed; b) two state machines in step beside Wi-Fi's: one moves the bytes (four per word, as they lie in memory), the other the parity bits (32 per word), both at the full system clock, each stopping on the REQ that comes with C/D asserted, without an ACK, for the CPU path to take over.
 - Decision (adopted recommendation): b). The phase lines are stable before REQ (SCSI-2 5.1.2), so the REQ that comes with C/D asserted is a phase change and no confirmation is needed; the CPU path acknowledges or rejects that byte with the phase it reads. On the RP2040 rig the 64 MiB copy took 38.1 s (about 1,760 kB/s, image identical) against 60.9 s on the CPU path and 58.3 s for the reference firmware.
+
+### OQ-PLT-29: Progress lines while imaging
+- Document: initiator.md (INI-050)
+- Question: The observed firmware logs a progress line after every batch. A 64 MiB copy writes over 2,000 of them, which push the start of the run out of the log file and the console replay. How often should progress be logged?
+- Options: a) every batch, as observed; b) at most once per whole percent; c) once per second.
+- Decision (user, 2026-12-14): b). The imaging view (WEB-176) shows the progress continuously; every batch is still flushed.

@@ -400,8 +400,10 @@ requirements do not depend on them.
 - **INI-050** Copy loop:
   - Read batches of up to the per-command maximum (INI-037) and write each
     batch to the file in order.
-  - Each successful batch shall flush the file and log `SCSI read
-    succeeded, sectors done: <done> / <total> speed <kB/s> kB/s - <pct>%`.
+  - Each successful batch shall flush the file. When the batch changes
+    the whole percentage done, it shall log `SCSI read succeeded, sectors
+    done: <done> / <total> speed <kB/s> kB/s - <pct>%`; so a copy logs at
+    most one such line per percent (OQ-PLT-29).
   - SCSI reading and SD writing shall overlap: while one part of a 64 KiB
     ring buffer is written to the card, the next part is read from the
     bus.
