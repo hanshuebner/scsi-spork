@@ -759,6 +759,11 @@ Both are candidate features (see the introduction).
     stays on in initiator mode (OQ-PLT-28).
   - On RP2040 S/PDIF builds, the S/PDIF output shall be released when
     initiator mode starts (PLT-144).
+  - The copy loop's two halves (INI-050) are the targets' idle transfer
+    RAM. On the RP2350, initiator mode also takes 64 KiB and the parity
+    area from the end of the RAM region (BCF-48) before Wi-Fi gets the
+    rest, so each half holds the 64 KiB of INI-037; on the RP2040 the
+    idle transfer RAM is split in two (OQ-PLT-30).
 - **INI-104** Pre-09a v2 boards cannot run initiator mode. Their REQ input
   pin (GPIO19) is the SEL output, and they have no I2C.
 - **INI-105** In initiator mode the board shall not supply termination

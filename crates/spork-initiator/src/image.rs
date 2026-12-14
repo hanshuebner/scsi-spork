@@ -305,6 +305,44 @@ fn hex_digit(v: u8) -> u8 {
     b"0123456789ABCDEF"[v as usize & 15]
 }
 
+/// The initiator's working memory (INI-050). `main` serves the probe and
+/// tape records; the copy loop reads the bus into one half while the
+/// other goes to the card. Without a `second` buffer the halves are the
+/// two halves of `main`; with one, `main` and `second` are the halves,
+/// each cut to the shorter length.
+pub struct Buffers<'a> {
+    pub main: &'a mut [u8],
+    pub second: &'a mut [u8],
+}
+
+impl<'a> Buffers<'a> {
+    /// `main` alone, split in halves for the copy.
+    pub fn one(main: &'a mut [u8]) -> Self {
+        Self {
+            main,
+            second: &mut [],
+        }
+    }
+
+    /// Bytes in each half of the copy loop.
+    pub fn half(&self) -> usize {
+        if self.second.is_empty() {
+            self.main.len() / 2
+        } else {
+            self.main.len().min(self.second.len())
+        }
+    }
+
+    fn halves(&mut self) -> (&mut [u8], &mut [u8]) {
+        let half = self.half();
+        if self.second.is_empty() {
+            self.main.split_at_mut(half)
+        } else {
+            (&mut self.main[..half], &mut self.second[..half])
+        }
+    }
+}
+
 /// Copies the target's sectors from `opts.start` to the end into `file`
 /// (INI-050, INI-051): batches of [`batch_sectors`], each flushed, with
 /// at most one progress line per percent; while one half of `buf` is written to the card the next batch
@@ -317,17 +355,17 @@ pub async fn copy<B: InitiatorBus, F: ImageFile, L: Log>(
     cfg: &Config,
     t: &Target,
     file: &mut F,
-    buf: &mut [u8],
+    bufs: &mut Buffers<'_>,
     opts: &CopyOptions,
 ) -> CopyEnd {
     let size = t.sector_size as usize;
-    let half = buf.len() / 2;
+    let half = bufs.half();
     let per = batch_sectors(
         t.sector_size,
         t.max_sectors.min((half / size).max(1) as u32),
     );
     let total = t.sectors.saturating_sub(opts.start);
-    let (mut a, mut b) = buf.split_at_mut(half);
+    let (mut a, mut b) = bufs.halves();
     let started = bus.now_ms();
     let mut lba = opts.start;
     let mut bad = 0u64;

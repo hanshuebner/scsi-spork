@@ -2,7 +2,7 @@
 
 use crate::bus::InitiatorBus;
 use crate::command::Config;
-use crate::image::{self, CopyEnd, CopyOptions, Existing, Files, ImageFile};
+use crate::image::{self, Buffers, CopyEnd, CopyOptions, Existing, Files, ImageFile};
 use crate::log::{JobEnd, Log, Seen};
 use crate::probe::{self, Kind, Options, Probe, Target};
 use crate::sense::SenseKey;
@@ -65,7 +65,7 @@ pub async fn pass<B: InitiatorBus, F: Files, L: Log>(
     log: &mut L,
     s: &Settings,
     state: &mut State,
-    buf: &mut [u8],
+    bufs: &mut Buffers<'_>,
 ) -> bool {
     for id in 0..s.ids {
         if id == s.cmd.initiator_id || state.is_imaged(id) {
@@ -73,10 +73,10 @@ pub async fn pass<B: InitiatorBus, F: Files, L: Log>(
         }
         bus.idle_ms(1000).await;
         log.info(format_args!("Scanning SCSI ID {id}"));
-        match probe_id(bus, log, s, buf, id).await {
+        match probe_id(bus, log, s, bufs, id).await {
             Probe::NoResponse | Probe::NotReady | Probe::Failed(_) => {}
             Probe::NoDevice | Probe::Unsupported(_) => state.mark(id),
-            Probe::Ready(t) => image_target(bus, files, log, s, state, buf, &t, None).await,
+            Probe::Ready(t) => image_target(bus, files, log, s, state, bufs, &t, None).await,
         }
     }
     let done = state.complete(s);
@@ -94,14 +94,14 @@ async fn probe_id<B: InitiatorBus, L: Log>(
     bus: &mut B,
     log: &mut L,
     s: &Settings,
-    buf: &mut [u8],
+    bufs: &mut Buffers<'_>,
     id: u8,
 ) -> Probe {
     let opts = Options {
         use_read10: s.use_read10,
-        buffer: buf.len() / 2,
+        buffer: bufs.half(),
     };
-    let p = probe::probe(bus, log, &s.cmd, &opts, id, buf).await;
+    let p = probe::probe(bus, log, &s.cmd, &opts, id, bufs.main).await;
     let seen = match &p {
         Probe::NoResponse => Seen::NoResponse,
         Probe::NotReady => Seen::NotReady,
@@ -121,13 +121,18 @@ async fn probe_id<B: InitiatorBus, L: Log>(
 
 /// Probes every ID once without imaging (INI-005); the results go to
 /// [`Log::seen`].
-pub async fn scan<B: InitiatorBus, L: Log>(bus: &mut B, log: &mut L, s: &Settings, buf: &mut [u8]) {
+pub async fn scan<B: InitiatorBus, L: Log>(
+    bus: &mut B,
+    log: &mut L,
+    s: &Settings,
+    bufs: &mut Buffers<'_>,
+) {
     for id in 0..s.ids {
         if id == s.cmd.initiator_id {
             continue;
         }
         log.info(format_args!("Scanning SCSI ID {id}"));
-        probe_id(bus, log, s, buf, id).await;
+        probe_id(bus, log, s, bufs, id).await;
     }
 }
 
@@ -142,15 +147,15 @@ pub async fn image_one<B: InitiatorBus, F: Files, L: Log>(
     log: &mut L,
     s: &Settings,
     state: &mut State,
-    buf: &mut [u8],
+    bufs: &mut Buffers<'_>,
     id: u8,
     name: &str,
     vhd: bool,
 ) -> bool {
-    match probe_id(bus, log, s, buf, id).await {
+    match probe_id(bus, log, s, bufs, id).await {
         Probe::Ready(t) => {
             let s = Settings { vhd, ..*s };
-            image_target(bus, files, log, &s, state, buf, &t, Some(name)).await;
+            image_target(bus, files, log, &s, state, bufs, &t, Some(name)).await;
             true
         }
         _ => false,
@@ -166,7 +171,7 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     log: &mut L,
     s: &Settings,
     state: &mut State,
-    buf: &mut [u8],
+    bufs: &mut Buffers<'_>,
     t: &Target,
     explicit: Option<&str>,
 ) {
@@ -210,7 +215,7 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
             max_retry: s.max_retry,
         };
         log.job(id, name.as_str(), 0, 1);
-        let end = tape::image(bus, log, &s.cmd, t, &mut file, buf, &opts).await;
+        let end = tape::image(bus, log, &s.cmd, t, &mut file, bufs.main, &opts).await;
         let _ = files.close(file).await;
         log.job_done(
             id,
@@ -300,7 +305,7 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
         start,
     };
     log.job(id, name.as_str(), t.sectors - start, t.sector_size);
-    let end = image::copy(bus, log, &s.cmd, t, &mut file, buf, &opts).await;
+    let end = image::copy(bus, log, &s.cmd, t, &mut file, bufs, &opts).await;
     let bad = match end {
         CopyEnd::Done { bad } => bad,
         CopyEnd::Stopped { done, .. } => {

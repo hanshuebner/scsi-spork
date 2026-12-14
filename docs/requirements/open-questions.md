@@ -1027,3 +1027,9 @@ before implementing the affected requirement.
 - Question: The observed firmware logs a progress line after every batch. A 64 MiB copy writes over 2,000 of them, which push the start of the run out of the log file and the console replay. How often should progress be logged?
 - Options: a) every batch, as observed; b) at most once per whole percent; c) once per second.
 - Decision (user, 2026-12-14): b). The imaging view (WEB-176) shows the progress continuously; every batch is still flushed.
+
+### OQ-PLT-30: RAM for the RP2350 initiator's copy loop
+- Document: initiator.md (INI-037, INI-050, INI-103)
+- Question: The targets' idle transfer RAM is 64 KiB on the RP2350, so a READ carried 61 sectors while INI-037 allows 64 KiB. Each command costs a fixed time at the target (selection, reading the card before the first byte): imaging the Pico's 64 MiB disk took 46.6 s with 61-sector and 60.2 s with 30-sector commands, at the same 2.05 MB/s while the data moved. Where does a larger buffer come from?
+- Options: a) none, 61 sectors; b) the end of the RAM region, which Wi-Fi fills to 57,304 of 131,072 bytes.
+- Decision (user, 2026-12-14): b). In initiator mode 64 KiB plus the parity area come off the region's end before Wi-Fi gets the remaining 62,464 bytes. With 128-sector commands the copy took 37.7 s instead of 42.3 s (both with the corrected busy waits), image identical.

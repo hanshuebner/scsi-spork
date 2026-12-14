@@ -238,6 +238,7 @@ async fn main(_spawner: Spawner) {
             &mut running.card,
             &mut running.targets,
             buf,
+            core::mem::take(&mut running.initiator_extra),
             running.phy.initiator_pio(),
         ))
         .await
@@ -289,6 +290,8 @@ struct Running {
     _common: pio::Common<'static, PIO0>,
     _radio: Option<wifi::Parts>,
     _spare: Option<&'static mut [u8]>,
+    /// The end of the RAM region in initiator mode (RP2350).
+    initiator_extra: &'static mut [u8],
 }
 
 /// Start-up: the chip, the board configuration, the PHY, the card and
@@ -454,6 +457,18 @@ async fn startup() -> &'static mut Running {
         }
         s => s,
     };
+    // INI-050: initiator mode takes the end of the region for its copy
+    // loop; WiFi keeps the rest.
+    #[cfg(feature = "rp2350")]
+    let (_spare, initiator_extra): (_, &'static mut [u8]) = match _spare {
+        Some(buffer) if initiator::requested().is_some() => {
+            let (head, tail) = buffer.split_at_mut(buffer.len() - initiator::EXTRA_BYTES);
+            (Some(head), tail)
+        }
+        s => (s, &mut []),
+    };
+    #[cfg(feature = "rp2040")]
+    let initiator_extra: &'static mut [u8] = &mut [];
     let _spare = match _spare {
         Some(buffer) if holder == region::Use::Wifi => {
             if let Some(parts) = radio.take() {
@@ -518,6 +533,7 @@ async fn startup() -> &'static mut Running {
         _common: common,
         _radio: radio,
         _spare,
+        initiator_extra,
     })
 }
 

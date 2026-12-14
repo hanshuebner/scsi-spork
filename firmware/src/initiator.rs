@@ -14,7 +14,7 @@ use embassy_rp::pac;
 use embassy_time::{Duration, Instant, Timer};
 use spork_fs::{FreeCounter, FsType, TapeFileStore, Volume};
 use spork_initiator::bus::{BusError, InitiatorBus, Next, Phase};
-use spork_initiator::image::{Existing, FileError, Files, ImageFile};
+use spork_initiator::image::{Buffers, Existing, FileError, Files, ImageFile};
 use spork_initiator::imaging::{self, Settings, State};
 use spork_initiator::probe::Kind;
 use spork_initiator::{JobEnd, Seen};
@@ -1073,7 +1073,9 @@ fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targe
 }
 
 /// The imaging loop, forever (INI-030, INI-053), on `buf`, the idle
-/// transfer RAM the targets would use. Between passes, and once every ID
+/// transfer RAM the targets would use, and `extra`, the end of the RAM
+/// region on the RP2350 ([`EXTRA_BYTES`], empty on the RP2040). Between
+/// passes, and once every ID
 /// is imaged, it serves the web interface and the console's line commands
 /// (`serve_requests`).
 pub async fn run(
@@ -1082,12 +1084,20 @@ pub async fn run(
     card: &'static mut crate::boot::Card,
     targets: &'static mut crate::boot::Targets,
     buf: &'static mut [u8],
+    extra: &'static mut [u8],
     pio: u32,
 ) -> ! {
     let shared = card.shared();
-    // The end of the copy buffer takes the parity bits of the hardware
-    // receive path (INI-016).
-    let (buf, parity_area) = buf.split_at_mut(buf.len() - PARITY_BYTES);
+    // The parity bits of the hardware receive path (INI-016) take the end
+    // of `extra`, or without it the end of `buf`; the rest are the copy
+    // loop's buffers (INI-050).
+    let (mut bufs, parity_area) = if extra.len() > PARITY_BYTES {
+        let (second, parity_area) = extra.split_at_mut(extra.len() - PARITY_BYTES);
+        (Buffers { main: buf, second }, parity_area)
+    } else {
+        let (main, parity_area) = buf.split_at_mut(buf.len() - PARITY_BYTES);
+        (Buffers::one(main), parity_area)
+    };
     let mut bus = V2Bus::enter(parity, card, targets, pio, parity_area);
     log_info!("SCSI Initiator Mode");
     log_info!("InitiatorID set to ID {}", s.cmd.initiator_id);
@@ -1131,13 +1141,13 @@ pub async fn run(
         let mut log = TextLog;
         let mut done = false;
         if auto {
-            done = imaging::pass(&mut bus, &mut files, &mut log, &s, &mut state, buf).await;
+            done = imaging::pass(&mut bus, &mut files, &mut log, &s, &mut state, &mut bufs).await;
         } else {
             // INI-005: one scan, then what the web page asks for.
             match take_request() {
                 Some(Req::Image { id, name, vhd }) => {
                     let started = imaging::image_one(
-                        &mut bus, &mut files, &mut log, &s, &mut state, buf, id, &name, vhd,
+                        &mut bus, &mut files, &mut log, &s, &mut state, &mut bufs, id, &name, vhd,
                     )
                     .await;
                     if !started {
@@ -1149,7 +1159,7 @@ pub async fn run(
             }
             if !scanned {
                 set_scanning(true);
-                imaging::scan(&mut bus, &mut log, &s, buf).await;
+                imaging::scan(&mut bus, &mut log, &s, &mut bufs).await;
                 set_scanning(false);
                 scanned = true;
             }
@@ -1316,6 +1326,14 @@ const ACCEL_MIN: usize = 64;
 
 /// The bytes of copy buffer [`run`] keeps for [`Accel`]'s parity bits.
 pub const PARITY_BYTES: usize = 3072;
+
+/// What initiator mode takes from the end of the RP2350's RAM region
+/// before WiFi gets the rest (INI-050, INI-103): a second 64 KiB half for
+/// the copy loop, so a READ carries the 64 KiB of INI-037, and the parity
+/// area. WiFi keeps 62,464 bytes; it places 57,304 and borrows 4 KiB
+/// after them while the chip starts.
+#[cfg(feature = "rp2350")]
+pub const EXTRA_BYTES: usize = 64 * 1024 + PARITY_BYTES;
 
 /// How a hardware transfer ended.
 enum Ended {

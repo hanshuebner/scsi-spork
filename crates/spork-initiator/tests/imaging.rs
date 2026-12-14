@@ -11,7 +11,7 @@ use spork_config::identity::Identity;
 use spork_config::settings::Quirks;
 use spork_disk::{Disk, DiskConfig, NoDelay};
 use spork_initiator::command::{self, Config, Data};
-use spork_initiator::image::Existing;
+use spork_initiator::image::{Buffers, Existing};
 use spork_initiator::imaging::{self, Settings, State};
 use spork_initiator::probe::{self, Kind, Options, Probe, Read};
 use spork_tape::{Extension, NoPeers, Personality, SingleFile, Tape, TapeConfig};
@@ -135,7 +135,15 @@ fn image_pass(
     let mut state = State::default();
     let mut buf = vec![0u8; 64 * 1024];
     let done = run(targets, async {
-        imaging::pass(&mut bus, card, &mut lines, &s, &mut state, &mut buf).await
+        imaging::pass(
+            &mut bus,
+            card,
+            &mut lines,
+            &s,
+            &mut state,
+            &mut Buffers::one(&mut buf),
+        )
+        .await
     });
     (lines, state, done)
 }
@@ -207,6 +215,40 @@ fn ini_031_ini_033_ini_037_probe_of_a_disk() {
     assert!(log.has("SCSI ID 1 capacity 100 sectors x 512 bytes"));
     assert!(log.has("[SCSI1] Vendor = \"QUANTUM\" Product = \"FIREBALL1080S\" Version = \"1Q09\""));
     assert!(log.has("SCSI Device Type = Direct Access"));
+}
+
+#[test]
+fn ini_037_ini_050_a_second_buffer_makes_each_half_whole() {
+    // Two 64 KiB buffers: 128 sectors per READ, the 64 KiB cap of
+    // INI-037; one 64 KiB buffer alone gives 64.
+    let data = pattern(1000 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        0,
+        disk(0, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut card = Card::new();
+    let mut bus = Bus::new(wire);
+    let mut lines = Lines::default();
+    let mut state = State::default();
+    let (mut main, mut second) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    let mut bufs = Buffers {
+        main: &mut main,
+        second: &mut second,
+    };
+    assert_eq!(bufs.half(), 64 * 1024);
+    let s = settings();
+    run(t, async {
+        imaging::pass(&mut bus, &mut card, &mut lines, &s, &mut state, &mut bufs).await
+    });
+    assert_eq!(card.file("HD00_imaged.hda"), data);
+    let first = lines
+        .info
+        .iter()
+        .find(|l| l.contains("SCSI read succeeded"))
+        .unwrap();
+    assert!(first.contains("sectors done: 128 / 1000"), "{first}");
 }
 
 #[test]
@@ -287,7 +329,13 @@ fn ini_005_scan_images_nothing() {
     let mut lines = Lines::default();
     let mut buf = vec![0u8; 64 * 1024];
     run(t, async {
-        imaging::scan(&mut bus, &mut lines, &settings(), &mut buf).await
+        imaging::scan(
+            &mut bus,
+            &mut lines,
+            &settings(),
+            &mut Buffers::one(&mut buf),
+        )
+        .await
     });
     assert_eq!(lines.seen.len(), 7);
     assert_eq!(lines.seen[3], (3, "found Disk 100".to_string()));
@@ -318,7 +366,7 @@ fn ini_005_web_177_image_one_into_a_given_name() {
             &mut lines,
             &settings(),
             &mut state,
-            &mut buf,
+            &mut Buffers::one(&mut buf),
             2,
             "my disk.img",
             false,
@@ -361,7 +409,7 @@ fn ini_006_a_stopped_job_keeps_what_it_copied() {
             &mut lines,
             &settings(),
             &mut state,
-            &mut buf,
+            &mut Buffers::one(&mut buf),
         )
         .await
     });
