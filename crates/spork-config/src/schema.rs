@@ -262,7 +262,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 128] = [
+pub const FIELDS: [Field; 129] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -1403,6 +1403,14 @@ pub const FIELDS: [Field; 128] = [
         Ty::Hosts,
     )
     .range(0, 4),
+    brd(
+        "initiator",
+        "auto-image",
+        "Image automatically",
+        "In initiator mode, image every device found on the bus; off, the web page starts each copy",
+        Ty::Bool,
+    )
+    .def("true"),
     brd(
         "log",
         "time-of-day",

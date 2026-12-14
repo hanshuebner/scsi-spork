@@ -121,6 +121,89 @@ impl<const N: usize> File<N> {
         &self.extents
     }
 
+    /// The cluster holding the file's last sector, from its mapping.
+    fn last_cluster(&self, vol: &Volume) -> Option<u32> {
+        let e = self.extents.last()?;
+        let lba = e.lba + e.sectors - 1;
+        let first = vol.cluster_lba(2);
+        Some(((lba.checked_sub(first)? >> vol.cluster_shift()) + 2) as u32)
+    }
+
+    /// Grows the file `e` describes to `size` and maps the clusters added,
+    /// without following its FAT chain from the start: the chain is
+    /// extended at the mapped last cluster, and only the new clusters are
+    /// looked up. The cost of a growth step does not depend on the file's
+    /// length (INI-050).
+    pub async fn grow<D: BlockDevice>(
+        &mut self,
+        vol: &Volume,
+        dev: &mut D,
+        e: &mut DirEntry,
+        size: u64,
+    ) -> Result<(), Error<D::Error>> {
+        let last = self.last_cluster(vol);
+        let old_n = self.size.div_ceil(vol.cluster_bytes());
+        let r = vol.set_size_from(dev, e, size, last).await;
+        let new_n = e.size.div_ceil(vol.cluster_bytes());
+        // An empty file, a contiguous one, or a mapping that does not fit
+        // the entry: mapped afresh.
+        let Some(mut c) = last.filter(|_| old_n > 0 && !e.contiguous && new_n >= old_n) else {
+            *self = File::open(vol, dev, e).await?;
+            return r;
+        };
+        let shift = vol.cluster_shift();
+        let mut map = Mapper {
+            file: File {
+                extents: Vec::new(),
+                size: e.size,
+                valid_size: e.valid_size.min(e.size),
+                attributes: e.attributes,
+            },
+            shift,
+            total: e.size.div_ceil(SECTOR_SIZE as u64),
+            remaining: e.size.div_ceil(SECTOR_SIZE as u64),
+            fragments: 0,
+        };
+        // The old extents as runs of whole clusters; the last one stays
+        // open to take the new clusters that follow it.
+        let first_lba = vol.cluster_lba(2);
+        let runs = self.extents.len();
+        let mut start = 0;
+        let mut run = 0;
+        for (i, x) in self.extents.iter().enumerate() {
+            let s = (((x.lba - first_lba) >> shift) + 2) as u32;
+            let n = (x.sectors.div_ceil(1 << shift)) as u32;
+            if i + 1 < runs {
+                map.push(vol, s, n);
+            } else {
+                start = s;
+                run = n;
+            }
+        }
+        let mut cache = SectorBuf::new();
+        for _ in old_n..new_n {
+            let Next::Cluster(n) = vol.next_cluster(dev, &mut cache, c).await? else {
+                return Err(Error::Corrupt);
+            };
+            if n == c + 1 {
+                run += 1;
+            } else {
+                map.push(vol, start, run);
+                start = n;
+                run = 1;
+            }
+            c = n;
+        }
+        map.push(vol, start, run);
+        if map.fragments as usize > N {
+            return Err(Error::TooFragmented {
+                fragments: map.fragments,
+            });
+        }
+        *self = map.file;
+        r
+    }
+
     /// Number of extents (CFG-081 fragment count).
     pub fn fragments(&self) -> usize {
         self.extents.len()

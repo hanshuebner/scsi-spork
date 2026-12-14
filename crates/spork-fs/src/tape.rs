@@ -43,6 +43,29 @@ impl<D: BlockDevice, const N: usize> TapeFileStore<D, N> {
         &self.entry
     }
 
+    /// Grows the file to `size` without writing: the clusters added hold
+    /// what the card had there until they are written.
+    pub async fn reserve(&mut self, size: u64) -> Result<(), Error<D::Error>> {
+        if size <= self.entry.size {
+            return Ok(());
+        }
+        self.file
+            .grow(&self.vol, &mut self.dev, &mut self.entry, size)
+            .await
+    }
+
+    /// Ends a file written in place: the clusters behind `len` are freed
+    /// and the directory entry records `len`, also when the card held
+    /// another size meanwhile ([`Volume::record_size`]).
+    pub async fn finish(&mut self, len: u64) -> Result<(), Error<D::Error>> {
+        if len < self.entry.size {
+            self.resize(len).await?;
+        }
+        self.vol
+            .record_size(&mut self.dev, &self.entry, self.entry.size)
+            .await
+    }
+
     /// Sets the file's size and maps it again.
     async fn resize(&mut self, size: u64) -> Result<(), Error<D::Error>> {
         let r = self
@@ -85,7 +108,10 @@ impl<D: BlockDevice, const N: usize> ImageStore for TapeFileStore<D, N> {
             if self.read_only() {
                 return Err(StoreError::Write);
             }
-            self.resize(end).await.map_err(|_| StoreError::Write)?;
+            self.file
+                .grow(&self.vol, &mut self.dev, &mut self.entry, end)
+                .await
+                .map_err(|_| StoreError::Write)?;
             let mut at = old;
             let zeros = [0u8; 512];
             while at < offset {

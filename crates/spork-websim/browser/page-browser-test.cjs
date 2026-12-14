@@ -151,6 +151,49 @@ test("tst_8_web_16_web_62_every_tab_rp2040", {args: ["--chip", "rp2040", "--scen
   return problems;
 });
 
+// ---- Initiator mode (WEB-176 to WEB-179) ----
+
+// Manual imaging: the scan's devices, a copy started under a name of the
+// user's, its progress, Stop, and no configuration tabs while it runs.
+test("web_176_web_177_web_178_manual_imaging_rp2040", {args: ["--chip", "rp2040", "--scenario", "disks", "--initiator", "manual"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "");
+  await connected(page);
+  await waitFor(page, () => !document.getElementById("imaging").hidden && document.getElementById("devsGrp").hidden);
+  await waitFor(page, () => !!document.querySelector('[data-ini-image="4"]'));
+  assert.match(await text(page, "#imaging"), /QUANTUM FIREBALL1080S/);
+  await page.click('[data-ini-image="4"]');
+  await waitFor(page, () => !!document.getElementById("iniName"));
+  assert.strictEqual(await page.inputValue("#iniName"), "HD40_imaged.hda");
+  // A name the card can't take keeps Start off.
+  await page.fill("#iniName", "bad:name.hda");
+  assert.ok(await page.isDisabled("#iniStart"));
+  await page.fill("#iniName", "My disk.hda");
+  assert.ok(!(await page.isDisabled("#iniStart")));
+  await page.click("#iniStart");
+  await waitFor(page, () => /Copying SCSI ID 4 to My disk\.hda/.test(document.getElementById("imaging").textContent));
+  await waitFor(page, () => document.querySelector("#imaging progress") && document.querySelector("#imaging progress").value > 0);
+  // WEB-178: no configuration while the copy runs.
+  assert.ok(await page.locator('nav.tabs a[data-tab="board"]').isHidden());
+  assert.ok(await page.locator('nav.tabs a[data-tab="card"]').isHidden());
+  assert.strictEqual(await page.locator("[data-ini-image]").count(), 0);
+  await page.click("#iniStop");
+  await page.click('#ask button.primary');
+  await waitFor(page, () => /Stopped the copy of SCSI ID 4/.test(document.getElementById("imaging").textContent));
+  assert.ok(await page.locator('nav.tabs a[data-tab="board"]').isVisible());
+  assert.ok(!!(await page.$('[data-ini-image="3"]')));
+  return problems;
+});
+
+// Automatic imaging: the copy runs on its own, with no start buttons.
+test("web_176_automatic_imaging_rp2350", {args: ["--chip", "rp2350", "--scenario", "disks", "--initiator", "auto"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "");
+  await connected(page);
+  await waitFor(page, () => /Copying SCSI ID 4 to HD40_imaged\.hda/.test(document.getElementById("imaging").textContent));
+  assert.strictEqual(await page.locator("[data-ini-image], #iniScan").count(), 0);
+  assert.match(await text(page, "#imaging"), /every device it finds/);
+  return problems;
+});
+
 // ---- Uploads (WEB-170, WEB-167) ----
 
 async function uploadThroughPage(page, name, size) {

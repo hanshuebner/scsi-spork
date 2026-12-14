@@ -28,6 +28,9 @@ usage: spork-websim [options]
                          default)
   --all-devices          serves CD-ROM images too
   --seed N               seed of the simulated randomness
+  --initiator auto|manual
+                         initiator mode with a disk at ID 4 and a tape at
+                         ID 3, imaged automatically or from the page
   --update-check on|off|ask
                          answers the update question at start (default
                          ask: the stored configuration decides)
@@ -89,6 +92,13 @@ fn main() -> ExitCode {
                         .map_err(|_| "--workers takes a number".to_string())?
                 }
                 "--all-devices" => opts.all_devices = true,
+                "--initiator" => {
+                    opts.initiator = match value("--initiator")?.as_str() {
+                        "auto" => Some(true),
+                        "manual" => Some(false),
+                        _ => return Err("--initiator takes auto or manual".into()),
+                    }
+                }
                 "--seed" => {
                     opts.seed = value("--seed")?
                         .parse()

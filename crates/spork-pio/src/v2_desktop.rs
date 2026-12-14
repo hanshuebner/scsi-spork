@@ -259,3 +259,103 @@ pub mod target {
         }
     }
 }
+
+/// Initiator-mode programs, for the board jumpered with J10 on C/D and
+/// J11 closed (INI-101).
+pub mod initiator {
+    use super::*;
+    use crate::{Shift, SmProgram};
+
+    /// Index of the instruction [`receive`] and [`parity`] loop on after a
+    /// phase change.
+    pub const STOP: u8 = 3;
+
+    /// DATA IN with the hardware handshake (INI-016): a TX FIFO word gives
+    /// the byte count minus one, then for each byte the state machine
+    /// waits for REQ, checks that C/D (the jump pin) still reads released,
+    /// samples DB0–DB7 four cycles later, asserts ACK (side-set) until REQ
+    /// is released, and releases it. Four bytes go into one RX FIFO word,
+    /// the first in bits 0–7 (autopush at 32 bits, shifting right), as
+    /// they lie in memory.
+    ///
+    /// When C/D reads asserted with REQ, the target left DATA IN: the
+    /// state machine stops at [`STOP`] without an ACK, and the CPU takes
+    /// over. It stalls on the empty TX FIFO after the last byte with ACK
+    /// released. [`parity`] runs beside it in step.
+    pub fn receive() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".side_set 1 opt",
+                ".wrap_target",
+                "    out x, 32       side 1",
+                "byte:",
+                "    wait 0 gpio 19",
+                "    jmp pin data           [3]",
+                "stop:",
+                "    jmp stop",
+                "data:",
+                "    in pins, 8",
+                "    wait 1 gpio 19  side 0",
+                "    jmp x-- byte    side 1",
+                ".wrap",
+            )
+            .program,
+            out_pins: None,
+            in_base: DATA_BASE,
+            side_set_base: Some(OACK_IACK),
+            jmp_pin: Some(OCD_ISEL),
+            shift_in: Shift {
+                threshold: 32,
+                right: true,
+                auto: true,
+            },
+            shift_out: Shift {
+                threshold: 32,
+                right: true,
+                auto: true,
+            },
+            join_tx: false,
+            set_pins: None,
+        }
+    }
+
+    /// The parity bits of [`receive`]'s bytes: the same steps without ACK,
+    /// sampling DBP alone, 32 bytes' bits per RX FIFO word, the first in
+    /// bit 0. It follows the REQ pulses [`receive`] acknowledges, with the
+    /// same count.
+    pub fn parity() -> SmProgram {
+        SmProgram {
+            program: pio::pio_asm!(
+                ".wrap_target",
+                "    out x, 32",
+                "byte:",
+                "    wait 0 gpio 19",
+                "    jmp pin data   [3]",
+                "stop:",
+                "    jmp stop",
+                "data:",
+                "    in pins, 1",
+                "    wait 1 gpio 19",
+                "    jmp x-- byte",
+                ".wrap",
+            )
+            .program,
+            out_pins: None,
+            in_base: DATA_BASE + 8,
+            side_set_base: None,
+            jmp_pin: Some(OCD_ISEL),
+            shift_in: Shift {
+                threshold: 32,
+                right: true,
+                auto: true,
+            },
+            shift_out: Shift {
+                threshold: 32,
+                right: true,
+                auto: true,
+            },
+            join_tx: false,
+            set_pins: None,
+        }
+    }
+}

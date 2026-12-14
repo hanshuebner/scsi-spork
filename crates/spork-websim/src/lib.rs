@@ -14,6 +14,7 @@
 pub mod card;
 pub mod files;
 pub mod http;
+pub mod initiator;
 pub mod jobs;
 pub mod json;
 pub mod rom;
@@ -125,6 +126,8 @@ pub struct Options {
     pub device_ip: String,
     /// Seed of the simulator's random numbers; 0 takes the clock.
     pub seed: u64,
+    /// Initiator mode (WEB-176): `Some(auto)` runs it instead of targets.
+    pub initiator: Option<bool>,
     /// The answer to the update question (WEB-172i) the board starts
     /// with; `None` leaves it to the stored configuration.
     pub update_check: Option<bool>,
@@ -146,6 +149,7 @@ impl Default for Options {
             device_ip: String::new(),
             seed: 0,
             update_check: None,
+            initiator: None,
         }
     }
 }

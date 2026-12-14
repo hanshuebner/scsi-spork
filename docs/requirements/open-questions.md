@@ -1009,3 +1009,15 @@ before implementing the affected requirement.
 - Question: When the output file cannot be created, the target is retried on every pass without limit. Should it be skipped after repeated failures?
 - Options: a) retry forever, logging each failure; b) retry forever but log only the first failure per target; c) skip the target (panel skip reason) after a fixed number of consecutive failures.
 - Decision (adopted recommendation): b), because the cause (write-protected or full card) can be fixed by the user without a reboot.
+
+### OQ-PLT-27: Size of an initiator image on FAT32 while it is written
+- Document: initiator.md (INI-044, INI-050)
+- Question: On FAT32 the image is not preallocated, so an interrupted copy can't pass for a complete image. Grown per batch, every batch updates the cluster chain, both FATs, the free count and the directory entry: on the RP2040 rig these single-sector writes held the copy at about 820 kB/s. How is the file kept short without these writes?
+- Options: a) grown per batch, the size always at the data; b) grown in steps of 1 MiB, cut to the data when closed; c) the whole cluster chain allocated at the start, the directory entry showing size 0 until the file is closed, then cut to the data with its size recorded.
+- Decision (user, 2026-12-14): c). An interrupted file shows size 0 and is never taken for an image; deleting it frees its whole chain, which is followed from the first cluster. A tape image, whose length is not known ahead, grows in steps of 1 MiB.
+
+### OQ-PLT-28: The initiator's hardware receive path
+- Document: initiator.md (INI-016, INI-103)
+- Question: The observed accelerator runs on state machine 0 alone, needs Wi-Fi off, and confirms a phase change for about 10 ms before it aborts. What should ours do, with Wi-Fi on and the target state machines idle?
+- Options: a) as observed; b) two state machines in step beside Wi-Fi's: one moves the bytes (four per word, as they lie in memory), the other the parity bits (32 per word), both at the full system clock, each stopping on the REQ that comes with C/D asserted, without an ACK, for the CPU path to take over.
+- Decision (adopted recommendation): b). The phase lines are stable before REQ (SCSI-2 5.1.2), so the REQ that comes with C/D asserted is a phase change and no confirmation is needed; the CPU path acknowledges or rejects that byte with the phase it reads. On the RP2040 rig the 64 MiB copy took 38.1 s (about 1,760 kB/s, image identical) against 60.9 s on the CPU path and 58.3 s for the reference firmware.

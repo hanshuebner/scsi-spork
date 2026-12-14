@@ -26,6 +26,24 @@ requirements do not depend on them.
   In initiator mode, no target devices are configured and the RAW fallback
   is suppressed. On v2 boards, `DisableI2C` and automatic eject-button
   assignment are skipped.
+- **INI-005** Automatic and manual imaging: with the board key
+  `[initiator] auto-image` on (default, BCF-21), the imaging loop of §3
+  runs as specified. With it off, the firmware scans IDs 0 to N−1 once
+  when initiator mode starts (INI-031 steps up to READ CAPACITY, no
+  copy), keeps the list of devices found, and images only what the web
+  interface starts (WEB-177): one device at a time, into the file name
+  given there, with the copy loop, error handling and completion of
+  INI-050 to INI-055. A finished or stopped job leaves the device in the
+  list; it can be imaged again. A new scan runs on request (WEB-177).
+- **INI-006** A running imaging job, automatic or manual, can be stopped
+  from the web interface: the copy loop ends after the batch in progress,
+  the file is flushed and closed with the sectors copied so far, and the
+  log says `Imaging of SCSI ID <n> stopped after <done> of <total>
+  sectors`. In automatic mode the stopped ID is marked imaged.
+- **INI-007** Between commands of a job and between probes, the firmware
+  serves the web interface's requests and the console's line commands,
+  so the page and the console stay usable during imaging; file requests
+  that would touch the image being written answer "busy".
 - **INI-003** The SD card is needed for imaging. Without one, the firmware
   shall log `No SD card detected, imaging to SD card not possible` and keep
   retrying the mount every 5 s. Imaging starts once a card is present.
@@ -108,13 +126,15 @@ requirements do not depend on them.
   error shall fail the transfer, which then returns zero bytes.
   `InitiatorParity = No` shall turn this check off and log `Initiator Mode
   Skipping Parity Check.`.
-- **INI-016** Reads with an even length into an even address should use a
-  hardware-accelerated receive path. It shall be functionally the same as
-  INI-014.
-  - It aborts if no byte arrives for 10 s, if a reset is requested, or if
-    the phase changes.
-  - It confirms a phase change with up to 100 samples 100 µs apart (about
-    10 ms) before aborting.
+- **INI-016** DATA IN of 64 bytes or more into a word-aligned buffer
+  should use a hardware-accelerated receive path. It shall be
+  functionally the same as INI-014.
+  - It aborts if no byte arrives for 10 s, if the target releases BSY, or
+    if the phase changes. A phase change is seen on the REQ that comes
+    with C/D asserted; that REQ is not acknowledged, and the CPU path
+    continues from it (OQ-PLT-28).
+  - The last bytes of a transfer that make no whole 32-byte step go
+    through the CPU path.
   - Byte-by-byte reads shall give up waiting for REQ after 10 s.
 - **INI-017** Command execution:
   1. Select.
@@ -355,7 +375,9 @@ requirements do not depend on them.
 - **INI-044** The output file shall be created, or truncated if it
   exists. On exFAT it shall be preallocated to full size; on FAT32 it
   shall not be, so an interrupted copy can't leave a full-size file of
-  stale data. If the file can't be created, the firmware shall log `Failed
+  stale data: its clusters are allocated at the start, its directory
+  entry shows size 0 until it is closed, and deleting an unfinished file
+  frees all its clusters (OQ-PLT-27). If the file can't be created, the firmware shall log `Failed
   to open file for writing: <name>` and try again on the next pass (open
   question OQ-PLT-7).
 - **INI-045** Imaging start shall be logged as `Starting to copy drive data
@@ -728,10 +750,11 @@ Both are candidate features (see the introduction).
   - Each switch costs an I2C transaction of about 100 µs or more. If one
     fails, the firmware logs `------ ERROR: Failed To Enable Initiator
     Signals` (or `Disable`) and abandons the selection.
-- **INI-103** The initiator read accelerator needs PIO 0 state machine 0.
-  - The Wi-Fi driver must not claim it. On W modules, Wi-Fi shall be shut
-    down when no network device is configured, before initiator mode
-    starts.
+- **INI-103** The initiator read accelerator needs PIO 0 state machines 0
+  and 1, DMA channels 0 and 1 and the instruction slots of the target
+  programs, all of which initiator mode leaves idle.
+  - The Wi-Fi driver must not claim them; it keeps state machine 3 and
+    stays on in initiator mode (OQ-PLT-28).
   - On RP2040 S/PDIF builds, the S/PDIF output shall be released when
     initiator mode starts (PLT-144).
 - **INI-104** Pre-09a v2 boards cannot run initiator mode. Their REQ input

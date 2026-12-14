@@ -160,13 +160,14 @@ keys! {
     TimeZone: "time" "timezone" Kind::Tz, false;
     TimeFromBrowser: "time" "from-browser" Kind::Bool, false;
     TimeNtpServers: "time" "ntp-servers" Kind::Servers, false;
+    InitiatorAutoImage: "initiator" "auto-image" Kind::Bool, false;
     LogTimeOfDay: "log" "time-of-day" Kind::Bool, false;
     LogFileSize: "log" "file-size" Kind::Size { min: 64 << 10, max: 1 << 30 }, false;
     LogKeep: "log" "keep" Kind::Count { min: 1, max: 20 }, false;
 }
 
 impl Key {
-    pub const COUNT: usize = 39;
+    pub const COUNT: usize = 40;
 
     pub fn def(self) -> &'static KeyDef {
         &KEYS[self as usize]
@@ -203,7 +204,7 @@ impl Key {
 }
 
 /// The tables of BCF-11.
-pub static TABLES: [&str; 8] = [
+pub static TABLES: [&str; 9] = [
     "ramdisk",
     "passthrough",
     "web",
@@ -212,6 +213,7 @@ pub static TABLES: [&str; 8] = [
     "system",
     "time",
     "log",
+    "initiator",
 ];
 
 /// A key's value.
@@ -278,9 +280,8 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         RamdiskBlockSize => Val::Int(512),
         PassthroughEnabled | PassthroughReadOnly => Val::Bool(false),
         PassthroughId => Val::Int(1),
-        WebEnabled | WebUsb | ExportOnChange | EnableUsbMassStorage | TimeFromBrowser => {
-            Val::Bool(true)
-        }
+        WebEnabled | WebUsb | ExportOnChange | EnableUsbMassStorage | TimeFromBrowser
+        | InitiatorAutoImage => Val::Bool(true),
         TimeZone => Val::Str(b"UTC0"),
         TimeNtpServers => Val::Str(b""),
         LogTimeOfDay => Val::Bool(false),
@@ -649,6 +650,11 @@ impl BoardConfig {
     /// `[time] from-browser` (PLT-191a).
     pub fn time_from_browser(&self, hw: Hw) -> bool {
         self.bool(Key::TimeFromBrowser, hw)
+    }
+
+    /// `[initiator] auto-image` (INI-005).
+    pub fn initiator_auto_image(&self, hw: Hw) -> bool {
+        self.bool(Key::InitiatorAutoImage, hw)
     }
 
     /// `[log] time-of-day` (PLT-071).
@@ -1662,7 +1668,8 @@ mod tests {
              debug = true\nspeed-grade = \"Turbo\"\ndisable-i2c = true\nenable-front-panel = true\n\
              enable-usb-mass-storage = false\n\
              [time]\ntimezone = \"CET-1CEST,M3.5.0,M10.5.0/3\"\nfrom-browser = false\nntp-servers = [\"ntp.lan\"]\n\
-             [log]\ntime-of-day = true\nfile-size = \"4M\"\nkeep = 7\n",
+             [log]\ntime-of-day = true\nfile-size = \"4M\"\nkeep = 7\n\
+             [initiator]\nauto-image = false\n",
         );
         assert_eq!(d, std::vec::Vec::<String>::new());
         assert_eq!(c.count(), Key::COUNT);

@@ -253,14 +253,20 @@ pub fn serve_convert(
     let mut q = [0u8; 512];
     let qn = qlen.min(q.len());
     q[..qn].copy_from_slice(&mb[..qn]);
-    let mut dev = SdHandle(shared);
-    if block_on(Volume::mount(&mut dev)).is_err() {
+    if !has_file_system(shared) {
         return (
             fail(mb, format_args!("the SD card has no file system")),
             false,
         );
     }
     convert(shared, api, &q[..qn], mb)
+}
+
+/// The card mounts: a frame of its own, off the conversion's path
+/// (PLT-154).
+#[inline(never)]
+fn has_file_system(shared: &'static SharedCard) -> bool {
+    block_on(Volume::mount(&mut SdHandle(shared))).is_ok()
 }
 
 /// Why file operations wait (WEB-146, WEB-167).

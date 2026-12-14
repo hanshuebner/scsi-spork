@@ -669,6 +669,17 @@ mod board {
     }
 
     #[test]
+    fn ini_005_initiator_table_is_the_cards_but_for_auto_image() {
+        let b = board("[initiator]\nauto-image = false\n");
+        let (s, d) = with("[initiator]\nmode = true\nauto-image = true\n", b);
+        assert_eq!(
+            d,
+            ["line 3: initiator.auto-image: board setting, ignored on the card"]
+        );
+        assert!(s.system.initiator.mode);
+    }
+
+    #[test]
     fn bcf_32_card_wifi_until_the_board_has_a_network() {
         let card = "[wifi]\nssid = \"card\"\npassword = \"cardpw\"\n";
         let (s, d) = with(card, board(""));

@@ -35,6 +35,18 @@ impl Volume {
         entry: &mut DirEntry,
         size: u64,
     ) -> Result<(), Error<D::Error>> {
+        self.set_size_from(dev, entry, size, None).await
+    }
+
+    /// [`Volume::set_size`] with the file's last cluster known: a growing
+    /// FAT chain is extended there without following it from its start.
+    pub(crate) async fn set_size_from<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        entry: &mut DirEntry,
+        size: u64,
+        last: Option<u32>,
+    ) -> Result<(), Error<D::Error>> {
         if entry.attributes.is_dir() {
             return Err(Error::IsADirectory);
         }
@@ -62,7 +74,7 @@ impl Volume {
         let fully_valid = entry.valid_size == entry.size;
         if size > entry.size {
             if new_n > old_n {
-                self.grow(dev, &mut alloc, entry, old_n, new_n - old_n)
+                self.grow(dev, &mut alloc, entry, old_n, new_n - old_n, last)
                     .await?;
             }
             entry.size = size;
@@ -98,6 +110,7 @@ impl Volume {
         entry: &mut DirEntry,
         n: u32,
         k: u32,
+        last_known: Option<u32>,
     ) -> Result<(), Error<D::Error>> {
         let exfat = self.fs_type() == FsType::ExFat;
         if n == 0 {
@@ -115,6 +128,8 @@ impl Volume {
         }
         let last = if entry.contiguous {
             first + (n - 1)
+        } else if let Some(c) = last_known.filter(|&c| self.valid_cluster(c)) {
+            c
         } else {
             let mut c = first;
             for _ in 1..n {
@@ -264,6 +279,30 @@ impl Volume {
             ..stamp
         };
         Ok(())
+    }
+
+    /// Writes `size` into the directory entry of `entry` and leaves its
+    /// clusters as they are: a file being written can show size 0 on the
+    /// card while it holds its whole cluster chain (OQ-PLT-27). Removing
+    /// such a file frees the chain, which it follows from the first
+    /// cluster. [`Error::Unsupported`] for an exFAT NoFatChain file
+    /// recorded shorter than its clusters: its size is the only record of
+    /// how many it has.
+    pub async fn record_size<D: BlockDevice>(
+        &self,
+        dev: &mut D,
+        entry: &DirEntry,
+        size: u64,
+    ) -> Result<(), Error<D::Error>> {
+        if entry.contiguous
+            && size.div_ceil(self.cluster_bytes()) < entry.size.div_ceil(self.cluster_bytes())
+        {
+            return Err(Error::Unsupported);
+        }
+        let mut e = *entry;
+        e.size = size;
+        e.valid_size = e.valid_size.min(size);
+        self.write_size(dev, &e).await
     }
 
     pub(crate) async fn write_size<D: BlockDevice>(

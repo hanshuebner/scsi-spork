@@ -267,6 +267,8 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 .crumbs { font-size: 15px; } .crumbs a { text-decoration: none; }
 table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; }
 .xfers { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13.5px; }
+#imaging progress { width: 100%; height: 1.1em; }
+#imaging .acts { margin: 6px 0; } #imaging input[type=text] { width: 22em; max-width: 100%; }
 .xfers li { padding: 2px 0; font-variant-numeric: tabular-nums; } .xfers progress { width: 8em; vertical-align: middle; }
 .xfers .xf { display: inline-grid; justify-items: end; margin-left: 1em; white-space: nowrap; vertical-align: middle; }
 .xfers .xf > span { grid-area: 1 / 1; } .xfers .xg { visibility: hidden; }
@@ -315,7 +317,8 @@ table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px
     <div class="grp"><h2>SD card</h2><div id="sd"></div></div>
   </div>
   <div id="noimg"></div>
-  <div class="grp">
+  <div class="grp" id="imaging" hidden></div>
+  <div class="grp" id="devsGrp">
     <h2>Devices on the SCSI bus</h2>
     <table class="rows"><thead><tr><th>ID</th><th>Device</th><th>Reports as</th><th>Medium</th><th>Capacity</th><th>Transfer</th><th>Activity</th></tr></thead>
     <tbody id="devs"></tbody></table>
@@ -1097,7 +1100,7 @@ function systemGroups(fs, one, led, quirks, sca) {
 // The board's sub-tabs (WEB-103, WEB-150 to WEB-154).
 const BOARD_SUBS = [["passthrough", "Passthrough"], ["web", "Web interface"], ["wifi", "WiFi"],
   ["settings", "Board settings"], ["firmware", "Firmware"], ["backup", "Import, export, reset"]];
-const boardSubOf = (t) => t === "board" || t === "system" || t === "ramdisk" || t === "time" || t === "log" ? "settings" : t;
+const boardSubOf = (t) => t === "board" || t === "system" || t === "ramdisk" || t === "time" || t === "log" || t === "initiator" ? "settings" : t;
 const boardFields = (schema) => schema.fields.filter((f) => f.s === "b" || f.s === "bd")
   .map((f) => f.s === "bd" ? Object.assign({}, f, {t: "system"}) : f);
 // Messages per key and those without a field (WEB-127).
@@ -1180,6 +1183,7 @@ function renderBoardForm(schema, b, status, sub) {
     const sys = of("system"), led = ledHtml("system", model["system.invert-status-led"], model["system.disable-status-led"], base);
     html.push(`<div id="b-settings">${group("Board", of("board").map(one()).join(""))}` +
       group("Time and log", of("time").concat(of("log")).map((f) => one()(f) + (f.k === "timezone" ? zoneHintHtml(b.zone, model["time.timezone"]) : "")).join("")) +
+      group("Initiator mode", of("initiator").map(one()).join("")) +
       '<p class="note" style="margin:0 0 16px">The settings below are defaults for the System settings of the card configuration; a setting the card configuration makes overrides them.</p>' +
       systemGroups(sys, one(), led, null, !!(status && status.board && status.board.sca)) + "</div>");
   }
@@ -1834,6 +1838,8 @@ async function loadStatus() {
   deviceIp = linkIp(s) || deviceIp;
   if (s.gen != null) gen = s.gen;
   renderStatus(s);
+  if (s.initiator && !(before && before.initiator)) loadImaging();
+  if (!s.initiator && ini) { ini = null; iniForm = null; renderImaging(); }
   cardChanged(before, s);
   fwStatus(s);
   if (tab === "card" && !hasCard()) renderCard();
@@ -1948,6 +1954,146 @@ function timers() {
   }, 5000);
 }
 
+// ---- Initiator mode (WEB-176 to WEB-179) ----
+// `ini` is the last answer of /api/initiator; `iniForm` the copy being
+// set up ({id, name, vhd, names: the card's root names, msg}).
+let ini = null, iniForm = null, iniTimer = null;
+const iniBusy = (v) => !!(v && v.active && (v.scanning || (v.job && v.job.end === "running")));
+const DEV_STATE = {none: "no answer", "not-ready": "not ready; no medium?", "no-device": "no device on LUN 0",
+  unsupported: "a device type that is not imaged", failed: "did not answer the probe", unprobed: "not probed yet"};
+const KIND = {disk: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM", mo: "Magneto-optical", tape: "Tape"};
+const iniName = (d, vhd) => d.kind === "disk" && vhd ? d.name.replace(/\.hda$/, ".vhd") : d.name;
+// The default name of INI-040, numbered as INI-042 does when it exists.
+function iniFreeName(base, names) {
+  const have = new Set((names || []).map((n) => n.toLowerCase()));
+  if (!have.has(base.toLowerCase())) return base;
+  const dot = base.lastIndexOf(".");
+  for (let k = 2; k < 1000; k++) {
+    const n = base.slice(0, dot) + "-" + String(k).padStart(3, "0") + base.slice(dot);
+    if (!have.has(n.toLowerCase())) return n;
+  }
+  return base;
+}
+// WEB-177: why `name` can't take a copy of `d`, or "".
+function iniNameProblem(name, d, names, free) {
+  if (!name) return "Give the file a name.";
+  if (new TextEncoder().encode(name).length > 64) return "The name is limited to 64 bytes.";
+  if (/["*/:<>?\\|\x00-\x1f]/.test(name) || /[. ]$/.test(name) || name === "." || name === "..") return "A file name can't hold \" * / : < > ? \\ | or end in a period or space.";
+  if ((names || []).some((n) => n.toLowerCase() === name.toLowerCase())) return "A file of that name is on the card; choose another name.";
+  if (d.sectors && free != null && d.sectors * d.sector_size > free) return `The device holds ${bytes(d.sectors * d.sector_size)}; the card has ${bytes(free)} free.`;
+  return "";
+}
+function iniJobHtml(v) {
+  const j = v.job;
+  if (!j) return "";
+  const end = j.end === "running" ? v.now_ms : j.ended_ms;
+  const ms = Math.max(1, end - j.started_ms), bytesDone = j.done * j.unit;
+  const rate = bytesDone / ms * 1000;
+  const parts = [];
+  if (j.total) parts.push(`${bytes(bytesDone)} of ${bytes(j.total * j.unit)} (${Math.floor(j.done * 100 / j.total)} %)`);
+  else parts.push(`${bytes(bytesDone)} read`);
+  parts.push(`${bytes(rate)}/s`, dur(ms) + " elapsed");
+  if (j.end === "running" && j.total && rate > 0) parts.push("about " + dur((j.total - j.done) * j.unit / rate * 1000) + " left");
+  const head = j.end === "running" ? `Copying SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span>`
+    : j.end === "done" ? `Copied SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span>` + (j.bad ? `, ${plural(j.bad, "sector")} unreadable` : "")
+    : j.end === "stopped" ? `Stopped the copy of SCSI ID ${j.id}; <span class="mono">${esc(j.name)}</span> holds what was copied`
+    : `The copy of SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span> failed`;
+  return `<p>${head}</p>` + (j.total && j.end === "running" ? `<progress max="${j.total}" value="${j.done}"></progress>` : "") +
+    `<p class="dim">${parts.join(" · ")}</p>` +
+    (j.end === "running" ? `<p class="acts"><button id="iniStop">Stop</button></p>` : "");
+}
+function iniDevRow(v, d, manual) {
+  const me = d.id === v.initiator_id;
+  const what = me ? "this board, the initiator" : d.state === "found"
+    ? `${esc(d.vendor)} ${esc(d.product)}` : esc(DEV_STATE[d.state] || d.state);
+  const kind = d.state === "found" ? KIND[d.kind] || d.kind : "";
+  const cap = d.state === "found" ? (d.kind === "tape" ? "–" : bytes(d.sectors * d.sector_size)) : "";
+  const act = manual && d.state === "found" && !me && !iniBusy(v) ? `<button data-ini-image="${d.id}">Image…</button>` : "";
+  return `<tr><td data-l="ID">${d.id}</td><td data-l="Device">${what}</td><td data-l="Type">${esc(kind)}</td>` +
+    `<td data-l="Capacity">${cap}</td><td>${act}</td></tr>`;
+}
+function iniFormHtml(v, f) {
+  const d = v.devs[f.id];
+  const problem = iniNameProblem(f.name, d, f.names, v.free);
+  return `<div class="grp"><h3>Copy SCSI ID ${d.id}: ${esc(d.vendor)} ${esc(d.product)}</h3>` +
+    `<p><label>File name on the SD card <input type="text" id="iniName" value="${esc(f.name)}" spellcheck="false"></label></p>` +
+    (d.kind === "disk" ? `<p><label><input type="checkbox" id="iniVhd"${f.vhd ? " checked" : ""}> As a VHD image</label></p>` : "") +
+    (problem ? `<p class="bad">${esc(problem)}</p>` : "") + (f.msg ? `<p class="bad">${esc(f.msg)}</p>` : "") +
+    `<p class="acts"><button id="iniCancel">Cancel</button> <button class="primary" id="iniStart"${problem ? " disabled" : ""}>Start copy</button></p></div>`;
+}
+function imagingHtml(v, f) {
+  if (!v || !v.active) return "";
+  const manual = !v.auto;
+  const free = v.free == null ? "No SD card: nothing can be copied." : `${bytes(v.free)} free on the SD card.`;
+  const how = manual ? "This board copies the device you start here." : "This board copies every device it finds on the bus (Image automatically is on).";
+  const scan = v.scanning ? "<p>Scanning the bus…</p>"
+    : manual && !iniBusy(v) ? `<p class="acts"><button id="iniScan">Scan bus</button></p>` : "";
+  return `<h2>Imaging</h2><p>Initiator mode. ${how} ${free}</p>` + iniJobHtml(v) +
+    (f && !iniBusy(v) ? iniFormHtml(v, f) : "") +
+    `<table class="rows"><thead><tr><th>ID</th><th>Device</th><th>Type</th><th>Capacity</th><th></th></tr></thead><tbody>` +
+    v.devs.map((d) => iniDevRow(v, d, manual)).join("") + `</tbody></table>` + scan;
+}
+function renderImaging() {
+  const on = !!(ini && ini.active);
+  $("imaging").hidden = !on;
+  $("devsGrp").hidden = on;
+  if (on) $("imaging").innerHTML = imagingHtml(ini, iniForm);
+  // WEB-178: no configuration while a copy or scan runs.
+  const busy = iniBusy(ini);
+  document.querySelectorAll('nav.tabs a[data-tab="board"], nav.tabs a[data-tab="card"]').forEach((a) => { a.hidden = busy; });
+  if (busy && (tab === "board" || tab === "card")) location.hash = "#status";
+}
+async function loadImaging() {
+  clearTimeout(iniTimer);
+  const v = await api("/api/initiator");
+  if (!v.error) { ini = v; renderImaging(); }
+  if (status && status.initiator) iniTimer = setTimeout(loadImaging, document.visibilityState === "visible" ? 1000 : 5000);
+}
+async function iniPost(path) {
+  const r = await api(path, {method: "POST"});
+  if (r.error) note(r.error);
+  loadImaging();
+  return r;
+}
+function imagingEvents() {
+  const el = $("imaging");
+  el.addEventListener("click", async (e) => {
+    const t = e.target;
+    if (t.id === "iniStop") { if (await ask("Stop the copy? The file keeps what was copied so far.", "Stop")) iniPost("/api/initiator/stop"); }
+    else if (t.id === "iniScan") iniPost("/api/initiator/scan");
+    else if (t.dataset.iniImage != null) {
+      const id = +t.dataset.iniImage, d = ini.devs[id];
+      const list = await api("/api/files?path=%2F");
+      const names = (list.entries || []).map((x) => x.n);
+      iniForm = {id, vhd: false, names, msg: "", name: iniFreeName(iniName(d, false), names)};
+      renderImaging();
+      const i = $("iniName"); if (i) i.focus();
+    } else if (t.id === "iniCancel") { iniForm = null; renderImaging(); }
+    else if (t.id === "iniStart" && iniForm) {
+      const f = iniForm;
+      const r = await iniPost(`/api/initiator/image?id=${f.id}&name=${encodeURIComponent(f.name)}&vhd=${f.vhd ? 1 : 0}`);
+      if (r.error) { f.msg = r.error; renderImaging(); } else iniForm = null;
+    }
+  });
+  el.addEventListener("input", (e) => {
+    if (!iniForm) return;
+    if (e.target.id === "iniName") {
+      iniForm.name = e.target.value;
+      const p = el.querySelector("p.bad"), d = ini.devs[iniForm.id];
+      const problem = iniNameProblem(iniForm.name, d, iniForm.names, ini.free);
+      $("iniStart").disabled = !!problem;
+      if (p) p.textContent = problem; else if (problem) { e.target.closest("p").insertAdjacentHTML("afterend", `<p class="bad">${esc(problem)}</p>`); }
+    }
+  });
+  el.addEventListener("change", (e) => {
+    if (!iniForm || e.target.id !== "iniVhd") return;
+    const d = ini.devs[iniForm.id], was = iniFreeName(iniName(d, iniForm.vhd), iniForm.names);
+    iniForm.vhd = e.target.checked;
+    if (iniForm.name === was) iniForm.name = iniFreeName(iniName(d, iniForm.vhd), iniForm.names);
+    renderImaging();
+  });
+}
+
 // Tabs (WEB-60, WEB-61) and sub-tabs (WEB-64).
 const SECTION = {status: "status", board: "board-tab", card: "card-tab", log: "log"};
 // A field to scroll to once the SD card tab shows it (`#card/<sub>/<key>`,
@@ -1993,7 +2139,7 @@ const FILE_ONLY = /^(system\.(speed-grade|enable-usb-mass-storage|usb-mass-stora
 async function loadSchema() {
   if (schema) return;
   const j = await viewApi("/api/config/schema");
-  if (!j.error) schema = Object.assign(j, {fields: j.fields.filter((f) => !FILE_ONLY.test(f.t + "." + f.k) && !(f.s === "c" && f.t === "wifi"))});
+  if (!j.error) schema = Object.assign(j, {fields: j.fields.filter((f) => !(f.s !== "b" && FILE_ONLY.test(f.t + "." + f.k)) && !(f.s === "c" && f.t === "wifi"))});
 }
 
 // ---- Board tab (WEB-150 to WEB-153) ----
@@ -4153,6 +4299,7 @@ function start() {
   filesEvents();
   boardEvents();
   fwEvents();
+  imagingEvents();
   window.addEventListener("beforeunload", (e) => { if (cardDirty() || boardDirty() || fwSteps()) e.preventDefault(); });
   show(location.hash.slice(1));
   events();
@@ -4180,7 +4327,7 @@ if (typeof module === "object" && module.exports) {
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
     tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp, installQuestion,
-    browserZone, zonePosix, zoneHintHtml};
+    browserZone, zonePosix, zoneHintHtml, imagingHtml, iniNameProblem, iniFreeName};
 } else {
   paletteChoice();
   start();

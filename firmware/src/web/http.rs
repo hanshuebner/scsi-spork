@@ -381,6 +381,15 @@ async fn respond_text(sock: &mut TcpSocket<'_>, prefix: &str, text: &[u8]) -> Re
 /// Runs `job` on core 0 and waits for its answer. The caller holds the
 /// mailbox lock.
 async fn run_job(job: Job) -> Done {
+    // WEB-178: core 0 copies; its jobs wait for the copy's end.
+    if crate::initiator::busy() {
+        return Done {
+            error: "imaging runs; stop it first",
+            len: 0,
+            a: 0,
+            b: 0,
+        };
+    }
     JOBS.send(job).await;
     DONE.wait().await
 }
@@ -770,6 +779,76 @@ fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
     })
 }
 
+/// The imaging's routes (WEB-176, WEB-177): its state, a copy or scan to
+/// start, a copy to stop. Kept out of [`route`]'s frame and code.
+#[inline(never)]
+async fn initiator_route(sock: &mut TcpSocket<'_>, req: &Request<'_>) -> Result<()> {
+    match (req.method, req.path) {
+        ("GET", "/api/initiator") => {
+            let _lock = MAILBOX_LOCK.lock().await;
+            // SAFETY: the lock is held and no job is in flight.
+            let mb = unsafe { mailbox() };
+            let mut w = SliceWriter { buf: mb, len: 0 };
+            crate::initiator::json(&mut w);
+            let n = w.len;
+            respond(sock, "200 OK", "application/json", &mb[..n]).await?;
+        }
+        ("POST", "/api/initiator/image" | "/api/initiator/scan") => {
+            use crate::initiator::{Refused, Req};
+            let q = req.query.as_bytes();
+            let r = if req.path.ends_with("scan") {
+                Req::Scan
+            } else {
+                let mut out = [0u8; 256];
+                let name = spork_web::query::text(q, b"name", &mut out)
+                    .and_then(|n| core::str::from_utf8(n).ok())
+                    .unwrap_or("");
+                let mut n = heapless::String::new();
+                let _ = n.push_str(name);
+                Req::Image {
+                    id: spork_web::query::number(q, b"id").map_or(255, |v| v.min(255) as u8),
+                    name: if n.len() == name.len() {
+                        n
+                    } else {
+                        heapless::String::new()
+                    },
+                    vhd: spork_web::query::number(q, b"vhd") == Some(1),
+                }
+            };
+            match crate::initiator::ask(r) {
+                Ok(()) => respond(sock, "200 OK", "application/json", b"{\"ok\":true}").await?,
+                Err(Refused::NotInitiator) => {
+                    json_error(sock, "409 Conflict", "the board is not in initiator mode").await?
+                }
+                Err(Refused::Busy) => {
+                    json_error(sock, "409 Conflict", "a copy or scan runs").await?
+                }
+                Err(Refused::BadId) => {
+                    json_error(sock, "400 Bad Request", "no device to image at that ID").await?
+                }
+                Err(Refused::BadName) => {
+                    json_error(
+                        sock,
+                        "400 Bad Request",
+                        "not a valid file name (up to 64 bytes)",
+                    )
+                    .await?
+                }
+            }
+        }
+        ("POST", "/api/initiator/stop") => {
+            let body: &[u8] = if crate::initiator::stop() {
+                b"{\"ok\":true}"
+            } else {
+                b"{\"error\":\"no copy runs\"}"
+            };
+            respond(sock, "200 OK", "application/json", body).await?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
 /// Runs a request of [`api_of`]: the query goes into the mailbox, the
 /// body behind it; a download sends the file in mailbox-sized pieces,
 /// with ranges (WEB-171).
@@ -917,7 +996,7 @@ fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
     let leased = core::net::Ipv4Addr::from(DHCP_LEASED.load(Ordering::Relaxed));
     let _ = write!(
         w,
-        "{{{}\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
+        "{{{}\"via\":\"{}\",\"initiator\":{},\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
          \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
@@ -926,6 +1005,7 @@ fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
          \"next\":\"{}\",\"usb_off\":",
         crate::clock::StatusJson,
         via,
+        crate::initiator::active(),
         env!("SPORK_VERSION"),
         env!("SPORK_COMMIT"),
         BOOT_ID.load(Ordering::Relaxed),
@@ -1070,6 +1150,17 @@ async fn serve(
     // The firmware update's image is an upload of spork-update.bin in the
     // SD root (WEB-172f). One call of the upload route for both, so the
     // task holds one upload's state.
+    // WEB-178: while a copy or scan runs, the card is the imaging's; what
+    // changes the configuration or needs the card waits until it ends.
+    if crate::initiator::busy()
+        && ((req.method == "POST"
+            && !req.path.starts_with("/api/initiator/")
+            && req.path != "/api/time")
+            || api_of(req.method, req.path).is_some())
+    {
+        json_error(sock, "409 Conflict", "imaging runs; stop it first").await?;
+        return Ok((what, false));
+    }
     let firmware = (req.method, req.path) == ("POST", "/api/firmware/upload");
     if firmware || (req.method, req.path) == ("POST", "/api/files/upload") {
         let mut q = String::<{ upload::QUERY_MAX }>::new();
@@ -1175,6 +1266,10 @@ async fn serve(
             respond(sock, "200 OK", "application/json", &mb[..n]).await?;
         }
         // PLT-191a: the browser's clock, `?ms=<UTC milliseconds>`.
+        ("GET", "/api/initiator")
+        | ("POST", "/api/initiator/image" | "/api/initiator/scan" | "/api/initiator/stop") => {
+            initiator_route(sock, &req).await?;
+        }
         ("POST", "/api/time") => {
             let taken = query_value(req.query, "ms")
                 .and_then(|v| v.parse::<i64>().ok())

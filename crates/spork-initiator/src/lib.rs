@@ -33,5 +33,5 @@ pub mod vhd;
 
 pub use bus::{InitiatorBus, Next};
 pub use command::{Config, Data, Failure, Outcome};
-pub use log::Log;
+pub use log::{JobEnd, Log, Seen};
 pub use sense::Sense;

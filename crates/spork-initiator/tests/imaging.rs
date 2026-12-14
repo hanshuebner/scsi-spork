@@ -229,6 +229,129 @@ fn ini_050_ini_070_disk_image_equals_the_drive() {
     assert!(lines.has("SCSI ID 0 marked as imaged, it will not be asked again"));
 }
 
+/// WEB-176: the pass reports what each probe found and the job with its
+/// end.
+#[test]
+fn web_176_probes_and_jobs_are_reported() {
+    let data = pattern(200 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        0,
+        disk(0, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut card = Card::new();
+    let (lines, _, _) = image_pass(wire, t, settings(), &mut card, |_| {});
+    assert_eq!(lines.seen[0], (0, "found Disk 200".to_string()));
+    assert!(lines.seen[1..].iter().all(|(_, s)| s == "NoResponse"));
+    assert_eq!(lines.seen.len(), 7);
+    assert_eq!(lines.jobs, [(0, "HD00_imaged.hda".to_string(), 200, 512)]);
+    assert_eq!(lines.ends, [(0, spork_initiator::JobEnd::Done { bad: 0 })]);
+}
+
+/// INI-005: a scan probes every ID and images nothing.
+#[test]
+fn ini_005_scan_images_nothing() {
+    let data = pattern(100 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        3,
+        disk(3, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut bus = Bus::new(wire);
+    let mut lines = Lines::default();
+    let mut buf = vec![0u8; 64 * 1024];
+    run(t, async {
+        imaging::scan(&mut bus, &mut lines, &settings(), &mut buf).await
+    });
+    assert_eq!(lines.seen.len(), 7);
+    assert_eq!(lines.seen[3], (3, "found Disk 100".to_string()));
+    assert!(lines.jobs.is_empty());
+}
+
+/// INI-005, WEB-177: a device imaged on request goes into the name
+/// given, replacing a file of that name.
+#[test]
+fn ini_005_web_177_image_one_into_a_given_name() {
+    let data = pattern(300 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        2,
+        disk(2, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut card = Card::new();
+    card.put("my disk.img", &[1, 2, 3]);
+    let mut bus = Bus::new(wire);
+    let mut lines = Lines::default();
+    let mut state = State::default();
+    let mut buf = vec![0u8; 64 * 1024];
+    let ok = run(t, async {
+        imaging::image_one(
+            &mut bus,
+            &mut card,
+            &mut lines,
+            &settings(),
+            &mut state,
+            &mut buf,
+            2,
+            "my disk.img",
+            false,
+        )
+        .await
+    });
+    assert!(ok);
+    assert_eq!(card.file("my disk.img"), data);
+    assert!(lines.has("Starting to copy drive data to my disk.img"));
+    assert_eq!(lines.ends, [(2, spork_initiator::JobEnd::Done { bad: 0 })]);
+}
+
+/// INI-006: a stop ends the copy after the batch in progress; the file
+/// holds the sectors copied, and the loop does not image the ID again.
+#[test]
+fn ini_006_a_stopped_job_keeps_what_it_copied() {
+    let data = pattern(2000 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        0,
+        disk(0, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    // FAT32: the file grows with the copy (INI-044).
+    let mut card = Card {
+        exfat: false,
+        ..Card::new()
+    };
+    let mut bus = Bus::new(wire);
+    let mut lines = Lines {
+        stop_after: Some(2),
+        ..Lines::default()
+    };
+    let mut state = State::default();
+    let mut buf = vec![0u8; 64 * 1024];
+    run(t, async {
+        imaging::pass(
+            &mut bus,
+            &mut card,
+            &mut lines,
+            &settings(),
+            &mut state,
+            &mut buf,
+        )
+        .await
+    });
+    let file = card.file("HD00_imaged.hda");
+    assert!(!file.is_empty() && file.len() < data.len());
+    assert_eq!(file[..], data[..file.len()]);
+    assert!(lines.has(&format!(
+        "Imaging of SCSI ID 0 stopped after {} of 2000 sectors",
+        file.len() / 512
+    )));
+    assert_eq!(lines.ends, [(0, spork_initiator::JobEnd::Stopped)]);
+    assert!(state.is_imaged(0));
+}
+
 #[test]
 fn ini_037_ini_050_odd_sector_size_images_exactly() {
     // 520-byte sectors: batches of 64 sectors keep the writes whole

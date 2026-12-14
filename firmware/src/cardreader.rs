@@ -159,7 +159,8 @@ fn wanted() -> Wanted {
     critical_section::with(|cs| WANTED.borrow(cs).get())
 }
 
-/// Initiator mode came first (PLT-103): this start serves normally.
+/// Initiator mode came first (PLT-103): the start-up then restarts
+/// normally.
 pub fn cancel() {
     if ACTIVE.load(Relaxed) {
         ACTIVE.store(false, Relaxed);

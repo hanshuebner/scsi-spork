@@ -982,6 +982,12 @@ impl Volume {
 }
 
 /// The name as UTF-16 units, checked for a valid long file name.
+/// `name` can be a file's name: what [`Volume::create_file`] takes,
+/// without a path.
+pub fn valid_name(name: &[u8]) -> bool {
+    utf16_name(name, &mut [0; 255]).is_some()
+}
+
 fn utf16_name(name: &[u8], out: &mut [u16; 255]) -> Option<usize> {
     let s = core::str::from_utf8(name).ok()?;
     if s.is_empty() || s == "." || s == ".." || s.ends_with(['.', ' ']) {

@@ -1368,6 +1368,74 @@ test("web_172_update_keys_on_the_firmware_sub_tab", () => {
   assert.match(page.renderBoardForm(schema, b, null, "firmware"), /update-feed/);
 });
 
+// The imaging answer of a board at ID 7 that found a disk at 4 and a tape
+// at 3 (WEB-176).
+const iniView = (over) => Object.assign({active: true, auto: false, scanning: false, initiator_id: 7, free: 1 << 30, now_ms: 20000,
+  devs: [...Array(8).keys()].map((id) => ({id, state: "none"})), job: null}, over);
+const disk = {id: 4, state: "found", type: 0, vendor: "QUANTUM", product: "FIREBALL", kind: "disk", sectors: 131072, sector_size: 512, name: "HD40_imaged.hda", ext: ".hda"};
+const tape = {id: 3, state: "found", type: 1, vendor: "ARCHIVE", product: "VIPER", kind: "tape", sectors: 0, sector_size: 512, name: "TP30_imaged.tap", ext: ".tap"};
+const withDevs = (v) => { v.devs[3] = tape; v.devs[4] = disk; return v; };
+
+test("web_176_imaging_shows_found_devices_free_space_and_progress", () => {
+  const v = withDevs(iniView({auto: true, job: {id: 4, name: "HD40_imaged.hda", total: 131072, unit: 512, done: 65536, bad: 0, started_ms: 4000, ended_ms: 0, end: "running"}}));
+  const h = page.imagingHtml(v, null);
+  assert.match(h, /QUANTUM FIREBALL/);
+  assert.match(h, /ARCHIVE VIPER/);
+  assert.match(h, /1 GiB free on the SD card/);
+  assert.match(h, /Copying SCSI ID 4 to <span class="mono">HD40_imaged.hda<\/span>/);
+  assert.match(h, /<progress max="131072" value="65536">/);
+  assert.match(h, /32 MiB of 64 MiB \(50 %\)/);
+  assert.match(h, /2 MiB\/s/);
+  assert.match(h, /id="iniStop"/);
+  // Automatic imaging: no start buttons.
+  assert.doesNotMatch(h, /data-ini-image|iniScan/);
+  assert.match(h, /this board, the initiator/);
+});
+
+test("web_177_manual_start_offers_found_devices_and_a_scan", () => {
+  const h = page.imagingHtml(withDevs(iniView()), null);
+  assert.match(h, /data-ini-image="4"/);
+  assert.match(h, /data-ini-image="3"/);
+  assert.doesNotMatch(h, /data-ini-image="0"/);
+  assert.match(h, /id="iniScan"/);
+  const f = {id: 4, name: "HD40_imaged-002.hda", vhd: false, names: ["HD40_imaged.hda"], msg: ""};
+  const form = page.imagingHtml(withDevs(iniView()), f);
+  assert.match(form, /value="HD40_imaged-002.hda"/);
+  assert.match(form, /As a VHD image/);
+  assert.doesNotMatch(form, /id="iniStart" disabled/);
+  // A running copy hides the start of another.
+  const busy = withDevs(iniView({job: {id: 3, name: "t.tap", total: 0, unit: 1, done: 1000, bad: 0, started_ms: 0, ended_ms: 0, end: "running"}}));
+  assert.doesNotMatch(page.imagingHtml(busy, f), /data-ini-image|iniScan|iniStart/);
+  assert.match(page.imagingHtml(busy, null), /1000 bytes read/);
+});
+
+test("web_177_file_names_are_checked_and_numbered", () => {
+  assert.strictEqual(page.iniFreeName("HD40_imaged.hda", ["hd40_imaged.hda", "HD40_imaged-002.hda"]), "HD40_imaged-003.hda");
+  assert.strictEqual(page.iniFreeName("TP30_imaged.tap", []), "TP30_imaged.tap");
+  assert.strictEqual(page.iniNameProblem("ok.hda", disk, [], 1 << 30), "");
+  assert.match(page.iniNameProblem("", disk, [], 1 << 30), /Give the file a name/);
+  assert.match(page.iniNameProblem("a:b.hda", disk, [], 1 << 30), /can't hold/);
+  assert.match(page.iniNameProblem("x".repeat(65), disk, [], 1 << 30), /64 bytes/);
+  assert.match(page.iniNameProblem("OK.HDA", disk, ["ok.hda"], 1 << 30), /on the card/);
+  assert.match(page.iniNameProblem("ok.hda", disk, [], 1 << 20), /holds 64 MiB; the card has 1 MiB free/);
+  // A tape's length is not known: no fit check.
+  assert.strictEqual(page.iniNameProblem("t.tap", tape, [], 1), "");
+});
+
+test("web_179_auto_image_is_on_the_board_settings_sub_tab", () => {
+  const schema = data("schema.json"), b = data("board.json");
+  assert.match(page.renderBoardForm(schema, b, null, "settings"), /initiator\.auto-image/);
+});
+
+test("web_176_ended_copies_say_how_they_ended", () => {
+  const job = (end, bad) => withDevs(iniView({job: {id: 4, name: "HD40_imaged.hda", total: 131072, unit: 512, done: 1000, bad: bad || 0, started_ms: 0, ended_ms: 1000, end}}));
+  assert.match(page.imagingHtml(job("done", 2), null), /Copied SCSI ID 4 .*2 sectors unreadable/);
+  assert.match(page.imagingHtml(job("stopped"), null), /Stopped the copy of SCSI ID 4/);
+  assert.match(page.imagingHtml(job("failed"), null), /failed/);
+  assert.doesNotMatch(page.imagingHtml(job("done"), null), /iniStop|<progress/);
+  assert.strictEqual(page.imagingHtml(iniView({active: false}), null), "");
+});
+
 let failed = 0;
 for (const [name, f] of tests) {
   try {

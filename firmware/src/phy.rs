@@ -188,6 +188,8 @@ pub struct V2TargetPhy<'d> {
     /// Address of `sync_req` and its unpatched instructions.
     sync_req_origin: u8,
     sync_req_code: [u16; 2],
+    /// PIO 0 instruction slots of the target programs, one bit each.
+    slots: u32,
     /// PIO clock divider of the asynchronous programs, and the clock it
     /// gives.
     base_divider: u16,
@@ -328,15 +330,21 @@ impl<'d> V2TargetPhy<'d> {
         let bypass = u32::from(bus::WORD_MASK);
         common.set_input_sync_bypass(bypass, bypass);
 
-        let (send_cfg, _) = configure(common, &pins::target::send(), &data_refs, &req, divider);
-        let (recv_cfg, _) = configure(common, &pins::target::receive(), &data_refs, &req, divider);
-        let (sel_cfg, _) = configure(common, &pins::target::select(), &data_refs, &req, divider);
+        // The instruction slots of the target programs, which initiator
+        // mode reuses (INI-016).
+        let mut slots = 0u32;
+        let mut take = |p: &SmProgram| {
+            let (cfg, origin) = configure(common, p, &data_refs, &req, divider);
+            slots |= ((1u32 << p.program.code.len()) - 1) << origin;
+            (cfg, origin)
+        };
+        let (send_cfg, _) = take(&pins::target::send());
+        let (recv_cfg, _) = take(&pins::target::receive());
+        let (sel_cfg, _) = take(&pins::target::select());
         let sync_req = pins::target::sync_req();
         let sync_req_code = [sync_req.program.code[0], sync_req.program.code[1]];
-        let (sync_req_cfg, sync_req_origin) =
-            configure(common, &sync_req, &data_refs, &req, divider);
-        let (sync_ack_cfg, _) =
-            configure(common, &pins::target::sync_ack(), &data_refs, &req, divider);
+        let (sync_req_cfg, sync_req_origin) = take(&sync_req);
+        let (sync_ack_cfg, _) = take(&pins::target::sync_ack());
 
         send.set_config(&send_cfg);
         recv.set_config(&recv_cfg);
@@ -355,6 +363,7 @@ impl<'d> V2TargetPhy<'d> {
             sync_ack_cfg,
             sync_req_origin,
             sync_req_code,
+            slots,
             base_divider,
             pio_hz: sys_hz / u32::from(base_divider),
             sync: None,
@@ -392,6 +401,12 @@ impl<'d> V2TargetPhy<'d> {
             moved: (0, 0, true),
             agreement: (0, 0),
         }
+    }
+
+    /// The PIO 0 instruction slots of the target programs, one bit per
+    /// instruction, for initiator mode, which never runs them (INI-016).
+    pub fn initiator_pio(&self) -> u32 {
+        self.slots
     }
 
     /// Logs a data phase that failed: a synchronous timeout is a protocol

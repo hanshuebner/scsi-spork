@@ -9,8 +9,9 @@ use crate::log::Log;
 use crate::probe::{self, Kind, Target};
 use crate::sense::{SenseKey, key_name};
 
-/// Longest output file name: `RM00_imaged(999)-999.img`.
-pub const NAME_MAX: usize = 32;
+/// Longest output file name: the names of INI-040 (`RM00_imaged(999)-999.img`)
+/// and the names given in the web interface (WEB-177).
+pub const NAME_MAX: usize = 64;
 
 /// A file name built in place.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,18 @@ impl Name {
             buf: [0; NAME_MAX],
             len: 0,
         }
+    }
+
+    /// A given name, cut at [`NAME_MAX`] bytes on a character boundary.
+    pub fn given(s: &str) -> Name {
+        let mut end = s.len().min(NAME_MAX);
+        while !s.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut n = Name::new();
+        n.buf[..end].copy_from_slice(&s.as_bytes()[..end]);
+        n.len = end;
+        n
     }
 }
 
@@ -181,6 +194,8 @@ pub enum CopyEnd {
     MediumChanged,
     /// The target stopped answering, or the card failed.
     Aborted,
+    /// Stopped on request after `done` sectors (INI-006).
+    Stopped { done: u64, bad: u64 },
 }
 
 /// Options of the copy loop.
@@ -359,6 +374,10 @@ pub async fn copy<B: InitiatorBus, F: ImageFile, L: Log>(
                 done * 100 / total.max(1)
             ));
             log.progress(done, total);
+            // INI-006: the batch just written is the last one.
+            if log.stop_requested() {
+                return CopyEnd::Stopped { done, bad };
+            }
         }
         let Some(r) = r else { break };
         match r {

@@ -3,7 +3,7 @@
 use crate::bus::InitiatorBus;
 use crate::command::Config;
 use crate::image::{self, CopyEnd, CopyOptions, Existing, Files, ImageFile};
-use crate::log::Log;
+use crate::log::{JobEnd, Log, Seen};
 use crate::probe::{self, Kind, Options, Probe, Target};
 use crate::sense::SenseKey;
 use crate::tape::{self, TapeOptions};
@@ -71,22 +71,12 @@ pub async fn pass<B: InitiatorBus, F: Files, L: Log>(
         if id == s.cmd.initiator_id || state.is_imaged(id) {
             continue;
         }
-        bus.delay_ms(1000).await;
+        bus.idle_ms(1000).await;
         log.info(format_args!("Scanning SCSI ID {id}"));
-        let opts = Options {
-            use_read10: s.use_read10,
-            buffer: buf.len() / 2,
-        };
-        match probe::probe(bus, log, &s.cmd, &opts, id, buf).await {
+        match probe_id(bus, log, s, buf, id).await {
             Probe::NoResponse | Probe::NotReady | Probe::Failed(_) => {}
-            Probe::NoDevice => state.mark(id),
-            Probe::Unsupported(t) => {
-                log.info(format_args!(
-                    "SCSI Peripheral device type id {t} unsupported. Skipping this device"
-                ));
-                state.mark(id);
-            }
-            Probe::Ready(t) => image_target(bus, files, log, s, state, buf, &t).await,
+            Probe::NoDevice | Probe::Unsupported(_) => state.mark(id),
+            Probe::Ready(t) => image_target(bus, files, log, s, state, buf, &t, None).await,
         }
     }
     let done = state.complete(s);
@@ -99,6 +89,77 @@ pub async fn pass<B: InitiatorBus, F: Files, L: Log>(
     done
 }
 
+/// Probes `id` (INI-031) and reports what it found (WEB-176).
+async fn probe_id<B: InitiatorBus, L: Log>(
+    bus: &mut B,
+    log: &mut L,
+    s: &Settings,
+    buf: &mut [u8],
+    id: u8,
+) -> Probe {
+    let opts = Options {
+        use_read10: s.use_read10,
+        buffer: buf.len() / 2,
+    };
+    let p = probe::probe(bus, log, &s.cmd, &opts, id, buf).await;
+    let seen = match &p {
+        Probe::NoResponse => Seen::NoResponse,
+        Probe::NotReady => Seen::NotReady,
+        Probe::NoDevice => Seen::NoDevice,
+        Probe::Failed(_) => Seen::Failed,
+        Probe::Unsupported(t) => {
+            log.info(format_args!(
+                "SCSI Peripheral device type id {t} unsupported. Skipping this device"
+            ));
+            Seen::Unsupported(*t)
+        }
+        Probe::Ready(t) => Seen::Found(t),
+    };
+    log.seen(id, seen);
+    p
+}
+
+/// Probes every ID once without imaging (INI-005); the results go to
+/// [`Log::seen`].
+pub async fn scan<B: InitiatorBus, L: Log>(bus: &mut B, log: &mut L, s: &Settings, buf: &mut [u8]) {
+    for id in 0..s.ids {
+        if id == s.cmd.initiator_id {
+            continue;
+        }
+        log.info(format_args!("Scanning SCSI ID {id}"));
+        probe_id(bus, log, s, buf, id).await;
+    }
+}
+
+/// Images `id` into `name` on request (INI-005, WEB-177): probes it again
+/// and copies it as the loop would, replacing an existing file of that
+/// name; `vhd` asks for VHD output (INI-075). `false` when the device is
+/// not ready to be imaged.
+#[allow(clippy::too_many_arguments)]
+pub async fn image_one<B: InitiatorBus, F: Files, L: Log>(
+    bus: &mut B,
+    files: &mut F,
+    log: &mut L,
+    s: &Settings,
+    state: &mut State,
+    buf: &mut [u8],
+    id: u8,
+    name: &str,
+    vhd: bool,
+) -> bool {
+    match probe_id(bus, log, s, buf, id).await {
+        Probe::Ready(t) => {
+            let s = Settings { vhd, ..*s };
+            image_target(bus, files, log, &s, state, buf, &t, Some(name)).await;
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Images `t` (INI-040 to INI-055); into `explicit` when given, else
+/// into the name of INI-040 and INI-042.
+#[allow(clippy::too_many_arguments)]
 async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     bus: &mut B,
     files: &mut F,
@@ -107,8 +168,10 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     state: &mut State,
     buf: &mut [u8],
     t: &Target,
+    explicit: Option<&str>,
 ) {
     let id = t.id;
+    let manual = explicit.is_some();
     let handling = match s.handling {
         Ok(h) => h,
         Err(v) => {
@@ -123,9 +186,11 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     };
 
     if t.kind == Kind::Tape {
-        let Some(name) =
-            image::choose_name(files, log, Kind::Tape, false, id, None, handling).await
-        else {
+        let name = match explicit {
+            Some(n) => Some(image::Name::given(n)),
+            None => image::choose_name(files, log, Kind::Tape, false, id, None, handling).await,
+        };
+        let Some(name) = name else {
             state.mark(id);
             return;
         };
@@ -144,8 +209,19 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
             density: s.density,
             max_retry: s.max_retry,
         };
+        log.job(id, name.as_str(), 0, 1);
         let end = tape::image(bus, log, &s.cmd, t, &mut file, buf, &opts).await;
         let _ = files.close(file).await;
+        log.job_done(
+            id,
+            if end.stopped {
+                JobEnd::Stopped
+            } else if end.complete {
+                JobEnd::Done { bad: 0 }
+            } else {
+                JobEnd::Failed
+            },
+        );
         log.info(format_args!(
             "Tape on SCSI ID {id}: {} records, {} filemarks, {} bytes{}",
             end.records,
@@ -191,8 +267,11 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     }
     let removable = t.kind == Kind::Removable;
     let medium = removable.then(|| state.media[id as usize] + 1);
-    let Some(name) = image::choose_name(files, log, t.kind, vhd_out, id, medium, handling).await
-    else {
+    let name = match explicit {
+        Some(n) => Some(image::Name::given(n)),
+        None => image::choose_name(files, log, t.kind, vhd_out, id, medium, handling).await,
+    };
+    let Some(name) = name else {
         state.mark(id);
         return;
     };
@@ -220,9 +299,24 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
         max_retry: s.max_retry,
         start,
     };
+    log.job(id, name.as_str(), t.sectors - start, t.sector_size);
     let end = image::copy(bus, log, &s.cmd, t, &mut file, buf, &opts).await;
     let bad = match end {
         CopyEnd::Done { bad } => bad,
+        CopyEnd::Stopped { done, .. } => {
+            let _ = file.flush().await;
+            let _ = files.close(file).await;
+            log.info(format_args!(
+                "Imaging of SCSI ID {id} stopped after {done} of {} sectors",
+                t.sectors - start
+            ));
+            // INI-006: the loop does not image it again.
+            if !manual {
+                state.mark(id);
+            }
+            log.job_done(id, JobEnd::Stopped);
+            return;
+        }
         CopyEnd::MediumChanged | CopyEnd::Aborted => {
             let _ = files.close(file).await;
             if end == CopyEnd::Aborted {
@@ -230,6 +324,7 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
                     "Imaging of SCSI ID {id} stopped; the image is incomplete"
                 ));
             }
+            log.job_done(id, JobEnd::Failed);
             return;
         }
     };
@@ -271,4 +366,5 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     }
     let _ = file.flush().await;
     let _ = files.close(file).await;
+    log.job_done(id, JobEnd::Done { bad });
 }

@@ -231,7 +231,15 @@ async fn main(_spawner: Spawner) {
     if let Some((s, parity)) = initiator::requested() {
         // SAFETY: no target runs and the PHY is stopped from here on.
         let buf = unsafe { storage::SharedBuffer::scratch() };
-        OutOfLine::new(initiator::run(s, parity, running.card.shared(), buf)).await
+        OutOfLine::new(initiator::run(
+            s,
+            parity,
+            &mut running.card,
+            &mut running.targets,
+            buf,
+            running.phy.initiator_pio(),
+        ))
+        .await
     }
     OutOfLine::new(serve_bus(running)).await
 }
@@ -460,7 +468,10 @@ async fn startup() -> &'static mut Running {
     region::decided();
     // PLT-103: initiator mode is decided first.
     if cardreader::active() && initiator::requested().is_some() {
+        // The request kept the region from WiFi and the USB network; a
+        // normal start gives it back (the request is used up).
         cardreader::cancel();
+        bcf::restart(bcf::Restart::Normal);
     }
     if cardreader::active() {
         // SAFETY: no target runs and the PHY serves no bus in card-reader

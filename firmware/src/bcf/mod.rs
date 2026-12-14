@@ -620,6 +620,12 @@ pub fn request_restart(r: Restart) {
     RESTART.signal(r);
 }
 
+/// A restart asked for with [`request_restart`], if one waits; for a
+/// loop that polls (initiator mode, INI-007).
+pub fn restart_asked() -> Option<Restart> {
+    RESTART.try_take()
+}
+
 /// A restart asked for with [`request_restart`].
 pub async fn wait_restart() -> Restart {
     RESTART.wait().await

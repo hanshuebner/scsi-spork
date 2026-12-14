@@ -697,6 +697,9 @@ impl<'a> Settings<'a> {
                 && let Some(&t) = crate::board::TABLES.iter().find(|t| t.as_bytes() == table)
                 && t != "system"
                 && (t != "wifi" || board_wifi)
+                // `[initiator]` is the card's but for its board key
+                // (INI-005).
+                && (t != "initiator" || crate::board::Key::find(table, segs[1]).is_some())
             {
                 let d = Diagnostic::BoardSetting {
                     line: cx.line(),

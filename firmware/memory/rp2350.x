@@ -203,6 +203,15 @@ SECTIONS {
         *(.text._R*5spork5stack8on_stack*6cdroms*)
         *(.text._R*5spork5stack8on_stack*5media*)
         *(.text._R*8spork_fs4file*6Volume9open_file*)
+        /* Initiator mode (INI-), which runs instead of the targets: its
+         * code from the flash leaves the RAM to the main stack. Growing a
+         * file is the initiator's and the tape writes' (INI-050). */
+        *(.text._R*5spork9initiator*)
+        *(.text._R*9OutOfLine*9initiator*)
+        *(.text._R*15spork_initiator*)
+        *(.text._R*8spork_fs4file*4grow*)
+        *(.text._R*5spork3web4http15initiator_route*)
+        *(.text._R*5spork3web7service13serve_imaging*)
         *(.text.spork_log)
         *(.text._R*9spork_log*)
         *(.text._R*8spork_fs4file*Kj8_E*)

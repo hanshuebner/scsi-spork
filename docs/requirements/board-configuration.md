@@ -127,6 +127,7 @@ devices and the host system.
   | `[log]` | `keep` | 1 to 20 | `3` | Older logs kept: `lastlog.txt`, `lastlog2.txt`, … (PLT-072) |
   | `[board]` | `reset-sensing` | mode name | board default | Bus reset sensing mode on the BlueSCSI v2 Desktop board (BRD-1a) |
   | `[board]` | `export-on-change` | bool | `true` | Write `spork-board.toml` after each change (BCF-61) |
+  | `[initiator]` | `auto-image` | bool | `true` | In initiator mode, image every device found without being asked (INI-005); `false` waits for a start from the web interface (WEB-177) |
 
 - BCF-22: Board defaults for card keys, in `[system]` with their
   `spork.toml` names: `invert-status-led`, `disable-status-led`,

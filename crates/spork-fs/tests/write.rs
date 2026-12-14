@@ -7,7 +7,8 @@ mod common;
 use common::check::{Geo, check};
 use common::{Card, block_on, pattern};
 use spork_fs::{
-    Created, DirEntry, Error, File, FsType, NAME_BUF_LEN, RemoveTree, TreeStep, Volume,
+    Created, DirEntry, Error, File, FsType, NAME_BUF_LEN, RemoveTree, TapeFileStore, TreeStep,
+    Volume,
 };
 
 const FIXTURES: [&str; 5] = [
@@ -534,6 +535,108 @@ fn tap_35_growth_past_a_used_cluster_chains_the_file() {
         assert_eq!(check(&mut card).free, before.free - 1, "{name}");
         let file: File<1> = block_on(vol.open_file(&mut card, b"/tape.001")).unwrap();
         assert_eq!(read_all(&mut card, &file), data[..1]);
+    }
+}
+
+/// INI-050: a file grown in steps through its mapping (`File::grow`) is
+/// mapped and filled exactly as when it is opened afresh, also when other
+/// growing files take the clusters behind it, and with sizes that end
+/// inside a cluster; the card ends as with growth through
+/// `Volume::set_size`.
+#[test]
+fn ini_050_files_grow_from_their_mapping() {
+    for name in FIXTURES {
+        let mut stats = Vec::new();
+        for through_mapping in [true, false] {
+            let mut card = Card::fixture(name);
+            let cb = cluster_bytes(&mut card) as usize;
+            let vol = mount(&mut card);
+            let mut e = create(&mut card, "/", "image.hda", 0).unwrap().entry;
+            let mut f: File<64> = block_on(File::open(&vol, &mut card, &e)).unwrap();
+            let data = pattern(9 * cb + 700, 5);
+            let mut at = 0;
+            for (i, piece) in [cb + 100, 300, 2 * cb, cb - 400, 2 * cb + 50, 650, 3 * cb]
+                .iter()
+                .enumerate()
+            {
+                let piece = (*piece).min(data.len() - at);
+                if piece == 0 {
+                    break;
+                }
+                let size = (at + piece) as u64;
+                if through_mapping {
+                    block_on(f.grow(&vol, &mut card, &mut e, size)).unwrap();
+                    let fresh: File<64> = block_on(File::open(&vol, &mut card, &e)).unwrap();
+                    assert_eq!(f.extents(), fresh.extents(), "{name} step {i}");
+                } else {
+                    block_on(vol.set_size(&mut card, &mut e, size)).unwrap();
+                    f = block_on(File::open(&vol, &mut card, &e)).unwrap();
+                }
+                block_on(f.write(&mut card, at as u64, &data[at..at + piece])).unwrap();
+                at += piece;
+                assert_eq!(e.size, at as u64, "{name}");
+                // Every other step a second file takes the cluster behind.
+                if i % 2 == 0 {
+                    let n = format!("other{i}.bin");
+                    create(&mut card, "/", &n, 0).unwrap();
+                    append(&mut card, &format!("/{n}"), &data[..1]);
+                }
+            }
+            let file: File<64> = block_on(vol.open_file(&mut card, b"/image.hda")).unwrap();
+            assert!(file.fragments() > 1, "{name}");
+            assert_eq!(read_all(&mut card, &file), data[..at], "{name}");
+            stats.push(check(&mut card).free);
+        }
+        assert_eq!(stats[0], stats[1], "{name}");
+    }
+}
+
+/// OQ-PLT-27: an image written in place shows size 0 on the card until
+/// it is finished; removed unfinished, it gives back its whole chain;
+/// finished, it keeps the clusters of its data and records its size.
+#[test]
+fn oq_plt_27_unfinished_images_show_size_0_and_are_reclaimed() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let before = check(&mut card);
+        let cb = cluster_bytes(&mut card);
+        let vol = mount(&mut card);
+        let exfat = vol.fs_type() == FsType::ExFat;
+        let c = create(&mut card, "/", "image.hda", 8 * cb).unwrap();
+        if exfat {
+            // A NoFatChain file without its size would lose its clusters.
+            assert!(matches!(
+                block_on(vol.record_size(&mut card, &c.entry, 0)),
+                Err(Error::Unsupported)
+            ));
+        } else {
+            block_on(vol.record_size(&mut card, &c.entry, 0)).unwrap();
+            let seen = lookup(&mut card, "/image.hda").unwrap().unwrap();
+            assert_eq!(seen.size, 0, "{name}");
+        }
+        // Removed as it is: the eight clusters come back.
+        block_on(vol.remove(&mut card, b"/image.hda")).unwrap();
+        assert_eq!(check(&mut card).free, before.free, "{name}");
+
+        // Written and finished at 3.5 clusters.
+        let mut c = create(&mut card, "/", "image.hda", 8 * cb).unwrap();
+        if exfat {
+            // As the initiator does: preallocated with its size (INI-044).
+            block_on(vol.set_valid_size(&mut card, &mut c.entry, 8 * cb)).unwrap();
+        } else {
+            block_on(vol.record_size(&mut card, &c.entry, 0)).unwrap();
+        }
+        let mut store: TapeFileStore<&mut Card, 64> =
+            block_on(TapeFileStore::open(&vol, &mut card, c.entry)).unwrap();
+        let data = pattern((7 * cb / 2) as usize, 4);
+        block_on(spork_disk::ImageStore::write(&mut store, 0, &data)).unwrap();
+        block_on(store.finish(data.len() as u64)).unwrap();
+        drop(store);
+        let seen = lookup(&mut card, "/image.hda").unwrap().unwrap();
+        assert_eq!(seen.size, data.len() as u64, "{name}");
+        let file: File<64> = block_on(vol.open_file(&mut card, b"/image.hda")).unwrap();
+        assert_eq!(read_all(&mut card, &file), data, "{name}");
+        assert_eq!(check(&mut card).free, before.free - 4, "{name}");
     }
 }
 

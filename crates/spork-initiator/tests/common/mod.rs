@@ -393,6 +393,12 @@ impl Card {
             .clone()
     }
 
+    pub fn put(&mut self, name: &str, data: &[u8]) {
+        self.files
+            .borrow_mut()
+            .insert(name.to_string(), data.to_vec());
+    }
+
     pub fn names(&self) -> Vec<String> {
         let mut n: Vec<String> = self.files.borrow().keys().cloned().collect();
         n.sort();
@@ -474,11 +480,17 @@ impl Files for Card {
     }
 }
 
-/// Keeps every log line.
+/// Keeps every log line, what the probes saw and the jobs; asks for a
+/// stop once `stop_after` progress reports have come.
 #[derive(Default)]
 pub struct Lines {
     pub info: Vec<String>,
     pub debug: Vec<String>,
+    pub seen: Vec<(u8, String)>,
+    pub jobs: Vec<(u8, String, u64, u32)>,
+    pub ends: Vec<(u8, spork_initiator::JobEnd)>,
+    pub progress: u32,
+    pub stop_after: Option<u32>,
 }
 
 impl Lines {
@@ -494,6 +506,30 @@ impl Log for Lines {
 
     fn debug(&mut self, line: std::fmt::Arguments<'_>) {
         self.debug.push(line.to_string());
+    }
+
+    fn progress(&mut self, _done: u64, _total: u64) {
+        self.progress += 1;
+    }
+
+    fn seen(&mut self, id: u8, seen: spork_initiator::Seen<'_>) {
+        let s = match seen {
+            spork_initiator::Seen::Found(t) => format!("found {:?} {}", t.kind, t.sectors),
+            other => format!("{other:?}"),
+        };
+        self.seen.push((id, s));
+    }
+
+    fn job(&mut self, id: u8, name: &str, total: u64, unit: u32) {
+        self.jobs.push((id, name.to_string(), total, unit));
+    }
+
+    fn job_done(&mut self, id: u8, end: spork_initiator::JobEnd) {
+        self.ends.push((id, end));
+    }
+
+    fn stop_requested(&mut self) -> bool {
+        self.stop_after.is_some_and(|n| self.progress >= n)
     }
 }
 

@@ -426,6 +426,40 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
             ),
         },
         ("GET", "/api/status") => Reply::ok(shared.lock().status_json()),
+        ("GET", "/api/initiator") => Reply::ok(match shared.lock().initiator.as_mut() {
+            Some(i) => i.json(),
+            None => "{\"active\":false}".to_string(),
+        }),
+        ("POST", "/api/initiator/image" | "/api/initiator/scan" | "/api/initiator/stop") => {
+            let mut s = shared.lock();
+            let Some(i) = s.initiator.as_mut() else {
+                return Some(Reply::error(
+                    "409 Conflict",
+                    "the board is not in initiator mode",
+                ));
+            };
+            let r = if req.path.ends_with("stop") {
+                if i.stop() {
+                    Ok(())
+                } else {
+                    Err("no copy runs")
+                }
+            } else if req.path.ends_with("scan") {
+                i.scan()
+            } else {
+                let mut out = [0u8; 256];
+                let name = spork_web::query::text(q.as_bytes(), b"name", &mut out)
+                    .and_then(|n| std::str::from_utf8(n).ok())
+                    .unwrap_or("")
+                    .to_string();
+                i.image(num::<u8>(q, "id").unwrap_or(255), &name)
+            };
+            match r {
+                Ok(()) => Reply::ok("{\"ok\":true}".to_string()),
+                Err(e) if req.path.ends_with("stop") => Reply::ok(format!("{{\"error\":\"{e}\"}}")),
+                Err(e) => Reply::error("409 Conflict", e),
+            }
+        }
         ("GET", "/api/events") => return events(shared, stream, Known::parse(q)),
         ("POST", "/api/restart") => {
             shared.job(|s| s.restart(false));

@@ -3,10 +3,11 @@
 //! (INI-010 to INI-019), and the imaging loop of `spork-initiator` writing
 //! image files to the card.
 //!
-//! The handshakes run on the CPU, byte by byte, which is fast enough for
-//! the asynchronous transfers of initiator mode (INI-106); the PIO read
-//! accelerator of INI-016 is not used, so WiFi keeps its state machine
-//! (INI-103 does not apply).
+//! Commands, messages and status run on the CPU, byte by byte; DATA IN
+//! runs on PIO 0 state machines 0 and 1 with DMA (INI-016), in the place
+//! of the target programs, while WiFi keeps state machine 3 (INI-103).
+
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use embassy_rp::interrupt::InterruptExt as _;
 use embassy_rp::pac;
@@ -15,6 +16,8 @@ use spork_fs::{FreeCounter, FsType, TapeFileStore, Volume};
 use spork_initiator::bus::{BusError, InitiatorBus, Next, Phase};
 use spork_initiator::image::{Existing, FileError, Files, ImageFile};
 use spork_initiator::imaging::{self, Settings, State};
+use spork_initiator::probe::Kind;
+use spork_initiator::{JobEnd, Seen};
 
 use crate::storage::SdHandle;
 use crate::textlog::{log_debug, log_info};
@@ -97,6 +100,45 @@ fn data(levels: u32) -> (u8, bool) {
     ((bits & 0xFF) as u8, bits.count_ones() % 2 == 1)
 }
 
+/// Spins at most this often on a handshake line before the clock is
+/// read: about a millisecond at 200 MHz.
+const SPINS: u32 = 1 << 16;
+
+/// The levels once REQ is asserted while BSY stays; `None` when it does
+/// not come within [`SPINS`] polls or BSY drops (the caller then polls
+/// with `req_in`, which tells these apart).
+#[inline(always)]
+fn req_fast() -> Option<u32> {
+    for _ in 0..SPINS {
+        let l = levels();
+        if asserted(l, REQ) {
+            return Some(l);
+        }
+        if !asserted(l, BSY_IN) {
+            return None;
+        }
+    }
+    None
+}
+
+/// Waits for the target to release REQ after ACK (INI-014); `false`
+/// after 10 s.
+#[inline(always)]
+fn req_released() -> bool {
+    for _ in 0..SPINS {
+        if !asserted(levels(), REQ) {
+            return true;
+        }
+    }
+    let start = Instant::now();
+    while asserted(levels(), REQ) {
+        if start.elapsed() > Duration::from_secs(10) {
+            return false;
+        }
+    }
+    true
+}
+
 /// The phase the control lines show; `None` for MSG without C/D.
 fn phase(l: u32) -> Option<Phase> {
     let (msg, cd, io) = (asserted(l, MSG), asserted(l, CD), asserted(l, IO));
@@ -139,13 +181,31 @@ pub struct V2Bus {
     parity: bool,
     /// Phase misreads, for the debug log (INI-012).
     misreads: u32,
+    /// The card and the (empty) targets, for the web interface's jobs
+    /// served while the imaging waits (INI-007).
+    card: &'static mut crate::boot::Card,
+    targets: &'static mut crate::boot::Targets,
+    /// The hardware receive path (INI-016).
+    accel: Option<Accel>,
 }
+
+/// An image file is open: requests wait until it is closed (INI-007).
+static IMAGE_OPEN: AtomicBool = AtomicBool::new(false);
+/// A request was served since the image files last read the card: they
+/// mount it again before the next file is created.
+static CARD_TOUCHED: AtomicBool = AtomicBool::new(false);
 
 impl V2Bus {
     /// Takes the SCSI pins from the target PHY's state machines and turns
     /// them around (INI-002, INI-101): SEL, ACK and BSY become outputs,
     /// C/D, REQ, BSY, I/O and MSG inputs.
-    pub fn enter(parity: bool) -> V2Bus {
+    pub fn enter(
+        parity: bool,
+        card: &'static mut crate::boot::Card,
+        targets: &'static mut crate::boot::Targets,
+        slots: u32,
+        parity_area: &'static mut [u8],
+    ) -> V2Bus {
         // The target PHY's state machines 0 to 2 stop through the atomic
         // clear alias: core 1's WiFi driver uses state machine 3.
         let ctrl = pac::PIO0.ctrl().as_ptr() as usize;
@@ -171,9 +231,16 @@ impl V2Bus {
         let oe = pac::SIO.gpio_oe(0);
         oe.value_clr().write_value(DB_MASK | INPUTS);
         oe.value_set().write_value(OUTPUTS);
+        let accel = Accel::new(slots, parity_area);
+        if accel.is_none() {
+            log_info!("Initiator: no PIO instructions free; DATA IN runs on the CPU");
+        }
         V2Bus {
             parity,
             misreads: 0,
+            card,
+            targets,
+            accel,
         }
     }
 
@@ -329,14 +396,48 @@ impl InitiatorBus for V2Bus {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<usize, BusError> {
         let mut n = 0;
         let mut parity_error = false;
+        if let Some(accel) = &mut self.accel
+            && phase == Phase::DataIn
+            && buf.len() >= ACCEL_MIN
+            && buf.as_ptr() as usize % 4 == 0
+        {
+            let (got, odd) = accel.receive(buf).await?;
+            n = got;
+            parity_error = !(odd || !self.parity);
+        }
         while n < buf.len() {
-            if self.req_in(phase).await?.is_none() {
+            // Up to 512 bytes in a tight loop: REQ is polled without the
+            // clock, which is read only when the target is slow; then the
+            // card write of the previous batch goes on (INI-050) while the
+            // target waits for the next ACK.
+            let end = (n + 512 - n % 512).min(buf.len());
+            while n < end {
+                let Some(l) = req_fast() else {
+                    // Slow target: the polling of `req_in` with its
+                    // timeout and yields.
+                    if self.req_in(phase).await?.is_none() {
+                        break;
+                    }
+                    continue;
+                };
+                if self::phase(l) != Some(phase) {
+                    break;
+                }
+                let (b, ok) = data(l);
+                assert(ACK_OUT, true);
+                if !req_released() {
+                    assert(ACK_OUT, false);
+                    return Err(BusError::Timeout);
+                }
+                assert(ACK_OUT, false);
+                parity_error |= !(ok || !self.parity);
+                buf[n] = b;
+                n += 1;
+            }
+            if n < end {
                 break;
             }
-            let (b, ok) = self.ack_in()?;
-            parity_error |= !ok;
-            buf[n] = b;
-            n += 1;
+            embassy_futures::yield_now().await;
         }
         if parity_error {
             return Err(BusError::Parity);
@@ -427,6 +528,26 @@ impl InitiatorBus for V2Bus {
         Timer::after_millis(u64::from(ms)).await;
     }
 
+    /// Waits `ms` between probes and serves the web interface and the
+    /// console meanwhile (INI-007).
+    async fn idle_ms(&mut self, ms: u32) {
+        let end = Instant::now() + Duration::from_millis(u64::from(ms));
+        loop {
+            if !IMAGE_OPEN.load(Ordering::Relaxed) {
+                serve_requests(self.card, self.targets);
+            }
+            let now = Instant::now();
+            if now >= end {
+                break;
+            }
+            let _ = embassy_time::with_timeout(
+                (end - now).min(Duration::from_millis(20)),
+                crate::web::service::wait(),
+            )
+            .await;
+        }
+    }
+
     fn now_ms(&self) -> u64 {
         Instant::now().as_millis()
     }
@@ -439,27 +560,49 @@ pub struct CardFiles {
     free: u64,
 }
 
-/// An image being written: grows with each write (INI-044).
-pub struct Output(TapeFileStore<SdHandle, { crate::storage::EXTENTS }>);
+/// An image being written (INI-044, OQ-PLT-27): a disk image holds its
+/// whole cluster chain from the start, a tape image grows in steps of
+/// [`GROWTH`] ahead of the data; closing frees the clusters behind the
+/// data and records the size.
+pub struct Output {
+    store: TapeFileStore<SdHandle, { crate::storage::EXTENTS }>,
+    /// End of the data written.
+    end: u64,
+}
+
+/// The step a growing tape image is extended by: one cluster chain
+/// update, directory entry and free count per step instead of per record
+/// (INI-050, OQ-PLT-27).
+const GROWTH: u64 = 1 << 20;
 
 impl ImageFile for Output {
     async fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), FileError> {
         use spork_disk::ImageStore as _;
-        self.0.write(offset, data).await.map_err(|_| FileError)
+        let end = offset + data.len() as u64;
+        if end > self.store.size() {
+            self.store
+                .reserve(end.next_multiple_of(GROWTH))
+                .await
+                .map_err(|_| FileError)?;
+        }
+        let r = self.store.write(offset, data).await.map_err(|_| FileError);
+        self.end = self.end.max(end);
+        r
     }
 
     async fn flush(&mut self) -> Result<(), FileError> {
         use spork_disk::ImageStore as _;
-        self.0.flush().await.map_err(|_| FileError)
+        self.store.flush().await.map_err(|_| FileError)
     }
 
     async fn set_len(&mut self, len: u64) -> Result<(), FileError> {
         use spork_tape::TapeImage as _;
-        self.0.truncate(len).await.map_err(|_| FileError)
+        self.end = self.end.min(len);
+        self.store.truncate(len).await.map_err(|_| FileError)
     }
 }
 
-fn path(name: &str) -> heapless::Vec<u8, 40> {
+fn path(name: &str) -> heapless::Vec<u8, { 1 + spork_initiator::image::NAME_MAX }> {
     let mut p = heapless::Vec::new();
     let _ = p.push(b'/');
     let _ = p.extend_from_slice(name.as_bytes());
@@ -514,31 +657,54 @@ impl Files for CardFiles {
         size: u64,
         preallocate: bool,
     ) -> Result<Output, FileError> {
+        // A request changed the card meanwhile: its volume and free space
+        // are read again.
+        // One writer of `false` (this task); the RP2040 has no atomic swap.
+        if CARD_TOUCHED.load(Ordering::Relaxed) {
+            CARD_TOUCHED.store(false, Ordering::Relaxed);
+            if let Ok(vol) = Volume::mount(&mut self.card).await {
+                *self = CardFiles::new(vol, self.card).await;
+            }
+        }
         let vol = self.vol;
         if self.exists(name).await {
             self.delete(name).await?;
         }
-        let at = if preallocate { size } else { 0 };
+        // The whole image is allocated (OQ-PLT-27); on exFAT it is
+        // preallocated with its size, on FAT32 the directory shows size 0
+        // until the file is closed, so an interrupted copy is not taken
+        // for an image (INI-044).
         let mut c = vol
-            .create_file(&mut self.card, b"/", name.as_bytes(), at)
+            .create_file(&mut self.card, b"/", name.as_bytes(), size)
             .await
             .map_err(|_| FileError)?;
         if preallocate {
-            vol.set_valid_size(&mut self.card, &mut c.entry, at)
+            vol.set_valid_size(&mut self.card, &mut c.entry, size)
+                .await
+                .map_err(|_| FileError)?;
+        } else if size > 0 {
+            vol.record_size(&mut self.card, &c.entry, 0)
                 .await
                 .map_err(|_| FileError)?;
         }
-        self.free = self.free.saturating_sub(at);
-        TapeFileStore::open(&vol, self.card, c.entry)
+        self.free = self.free.saturating_sub(size);
+        let out = TapeFileStore::open(&vol, self.card, c.entry)
             .await
-            .map(Output)
-            .map_err(|_| FileError)
+            .map(|store| Output { store, end: 0 })
+            .map_err(|_| FileError)?;
+        IMAGE_OPEN.store(true, Ordering::Relaxed);
+        Ok(out)
     }
 
     async fn close(&mut self, file: Output) -> Result<(), FileError> {
         use spork_disk::ImageStore as _;
         let mut f = file;
-        f.0.flush().await.map_err(|_| FileError)
+        // The clusters behind the data go and the size is recorded
+        // (OQ-PLT-27).
+        let cut = f.store.finish(f.end).await.map_err(|_| FileError);
+        let r = f.store.flush().await.map_err(|_| FileError).and(cut);
+        IMAGE_OPEN.store(false, Ordering::Relaxed);
+        r
     }
 
     fn free(&self) -> u64 {
@@ -568,11 +734,282 @@ impl spork_initiator::Log for TextLog {
         // each batch, which comes several times a second.
         let on = (done * 256 / total.max(1)).clamp(50, 206);
         crate::led::active(Instant::now().as_millis() % 256 < on);
+        critical_section::with(|cs| {
+            if let Some(j) = VIEW.borrow_ref_mut(cs).job.as_mut() {
+                j.done = done;
+            }
+        });
     }
 
     fn probing(&mut self, on: bool) {
         crate::led::active(on);
     }
+
+    fn seen(&mut self, id: u8, seen: Seen<'_>) {
+        let slot = usize::from(id);
+        if slot >= 8 {
+            return;
+        }
+        let mut d = NO_DEV;
+        d.state = match seen {
+            Seen::NoResponse => DevState::NoResponse,
+            Seen::NotReady => DevState::NotReady,
+            Seen::NoDevice => DevState::NoDevice,
+            Seen::Unsupported(t) => {
+                d.device_type = t;
+                DevState::Unsupported
+            }
+            Seen::Failed => DevState::Failed,
+            Seen::Found(t) => {
+                d.device_type = t.identity.device_type;
+                d.kind = Some(t.kind);
+                d.vendor = t.identity.vendor;
+                d.product = t.identity.product;
+                d.sectors = t.sectors;
+                d.sector_size = t.sector_size;
+                DevState::Found
+            }
+        };
+        critical_section::with(|cs| VIEW.borrow_ref_mut(cs).devs[slot] = d);
+    }
+
+    fn job(&mut self, id: u8, name: &str, total: u64, unit: u32) {
+        let mut n = heapless::String::new();
+        let _ = n.push_str(name);
+        let now = Instant::now().as_millis();
+        critical_section::with(|cs| {
+            STOP.borrow(cs).set(false);
+            VIEW.borrow_ref_mut(cs).job = Some(Job {
+                id,
+                name: n,
+                total,
+                unit,
+                done: 0,
+                bad: 0,
+                started_ms: now,
+                ended_ms: 0,
+                end: End::Running,
+            });
+        });
+    }
+
+    fn job_done(&mut self, _id: u8, end: JobEnd) {
+        let now = Instant::now().as_millis();
+        critical_section::with(|cs| {
+            if let Some(j) = VIEW.borrow_ref_mut(cs).job.as_mut() {
+                j.ended_ms = now;
+                j.end = match end {
+                    JobEnd::Done { bad } => {
+                        j.bad = bad;
+                        End::Done
+                    }
+                    JobEnd::Stopped => End::Stopped,
+                    JobEnd::Failed => End::Failed,
+                };
+            }
+        });
+    }
+
+    fn stop_requested(&mut self) -> bool {
+        critical_section::with(|cs| STOP.borrow(cs).replace(false))
+    }
+}
+
+// ---- The imaging as the web page shows it (WEB-176 to WEB-178) ----
+
+/// A probed ID's state (WEB-176).
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DevState {
+    Unprobed,
+    NoResponse,
+    NotReady,
+    NoDevice,
+    Unsupported,
+    Failed,
+    Found,
+}
+
+impl DevState {
+    pub fn key(self) -> &'static str {
+        match self {
+            DevState::Unprobed => "unprobed",
+            DevState::NoResponse => "none",
+            DevState::NotReady => "not-ready",
+            DevState::NoDevice => "no-device",
+            DevState::Unsupported => "unsupported",
+            DevState::Failed => "failed",
+            DevState::Found => "found",
+        }
+    }
+}
+
+/// What a probe saw at an ID.
+#[derive(Clone, Copy)]
+pub struct Dev {
+    pub state: DevState,
+    pub device_type: u8,
+    pub kind: Option<Kind>,
+    pub vendor: [u8; 8],
+    pub product: [u8; 16],
+    pub sectors: u64,
+    pub sector_size: u32,
+}
+
+const NO_DEV: Dev = Dev {
+    state: DevState::Unprobed,
+    device_type: 0,
+    kind: None,
+    vendor: [0; 8],
+    product: [0; 16],
+    sectors: 0,
+    sector_size: 0,
+};
+
+/// How a job ended; `Running` while it runs.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Running,
+    Done,
+    Stopped,
+    Failed,
+}
+
+/// The running or last imaging job (WEB-176).
+pub struct Job {
+    pub id: u8,
+    pub name: heapless::String<{ spork_initiator::image::NAME_MAX }>,
+    /// Sectors, or 0 for a tape, whose length is not known.
+    pub total: u64,
+    /// Bytes per unit of `total` and `done`.
+    pub unit: u32,
+    pub done: u64,
+    pub bad: u64,
+    pub started_ms: u64,
+    pub ended_ms: u64,
+    pub end: End,
+}
+
+/// The imaging's state for the web page; core 0 writes it, core 1 reads.
+pub struct View {
+    /// Initiator mode runs.
+    pub active: bool,
+    /// `[initiator] auto-image` (INI-005).
+    pub auto: bool,
+    /// A scan of the bus is running.
+    pub scanning: bool,
+    pub devs: [Dev; 8],
+    pub job: Option<Job>,
+    /// Free bytes on the card, `None` without a card.
+    pub free: Option<u64>,
+    pub initiator_id: u8,
+}
+
+pub static VIEW: critical_section::Mutex<core::cell::RefCell<View>> =
+    critical_section::Mutex::new(core::cell::RefCell::new(View {
+        active: false,
+        auto: true,
+        scanning: false,
+        devs: [NO_DEV; 8],
+        job: None,
+        free: None,
+        initiator_id: 7,
+    }));
+
+/// A copy or scan the web page asked for (WEB-177).
+pub enum Req {
+    Image {
+        id: u8,
+        name: heapless::String<{ spork_initiator::image::NAME_MAX }>,
+        vhd: bool,
+    },
+    Scan,
+}
+
+static ASKED: critical_section::Mutex<core::cell::RefCell<Option<Req>>> =
+    critical_section::Mutex::new(core::cell::RefCell::new(None));
+
+static STOP: critical_section::Mutex<core::cell::Cell<bool>> =
+    critical_section::Mutex::new(core::cell::Cell::new(false));
+
+/// Why a request from the web page was refused.
+pub enum Refused {
+    NotInitiator,
+    Busy,
+    BadId,
+    BadName,
+}
+
+/// Takes a request from the web page (WEB-177): refused outside
+/// initiator mode, while a job or scan runs, or with one pending.
+pub fn ask(r: Req) -> Result<(), Refused> {
+    if let Req::Image { id, ref name, .. } = r {
+        if id > 7 {
+            return Err(Refused::BadId);
+        }
+        if !spork_fs::valid_name(name.as_bytes()) {
+            return Err(Refused::BadName);
+        }
+    }
+    critical_section::with(|cs| {
+        let v = VIEW.borrow_ref(cs);
+        if !v.active {
+            return Err(Refused::NotInitiator);
+        }
+        if let Req::Image { id, .. } = r {
+            if id == v.initiator_id || v.devs[usize::from(id)].state != DevState::Found {
+                return Err(Refused::BadId);
+            }
+        }
+        let busy = v.scanning || v.job.as_ref().is_some_and(|j| j.end == End::Running);
+        let mut q = ASKED.borrow_ref_mut(cs);
+        if busy || q.is_some() {
+            return Err(Refused::Busy);
+        }
+        *q = Some(r);
+        Ok(())
+    })
+}
+
+/// Asks the running job to stop after its batch (INI-006); `false` when
+/// none runs.
+pub fn stop() -> bool {
+    critical_section::with(|cs| {
+        let running = VIEW
+            .borrow_ref(cs)
+            .job
+            .as_ref()
+            .is_some_and(|j| j.end == End::Running);
+        if running {
+            STOP.borrow(cs).set(true);
+        }
+        running
+    })
+}
+
+/// Initiator mode runs (WEB-176).
+pub fn active() -> bool {
+    critical_section::with(|cs| VIEW.borrow_ref(cs).active)
+}
+
+/// A job or scan runs: the web page offers no configuration (WEB-178).
+pub fn busy() -> bool {
+    critical_section::with(|cs| {
+        let v = VIEW.borrow_ref(cs);
+        v.active && (v.scanning || v.job.as_ref().is_some_and(|j| j.end == End::Running))
+    })
+}
+
+fn take_request() -> Option<Req> {
+    critical_section::with(|cs| ASKED.borrow_ref_mut(cs).take())
+}
+
+fn set_free(free: Option<u64>) {
+    critical_section::with(|cs| VIEW.borrow_ref_mut(cs).free = free);
+}
+
+fn set_scanning(on: bool) {
+    critical_section::with(|cs| VIEW.borrow_ref_mut(cs).scanning = on);
 }
 
 /// The imaging asked for by the card's settings, with `InitiatorParity`.
@@ -598,15 +1035,60 @@ pub fn requested() -> Option<(Settings, bool)> {
     critical_section::with(|cs| REQUESTED.borrow(cs).get())
 }
 
+/// Serves the web interface's jobs and the console's line commands that
+/// wait (WEB-3, BCF-80); called between passes, while no image file is
+/// open, so file jobs see the card as the imaging left it. A changed
+/// configuration loads in the start-up (PLT-057b).
+fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targets) {
+    loop {
+        if crate::web::service::pending() {
+            CARD_TOUCHED.store(true, Ordering::Relaxed);
+            if crate::web::serve_imaging(card, targets) {
+                crate::web::service::restarting(targets);
+                crate::boot::restart_to_load("the changed configuration");
+            }
+            continue;
+        }
+        match crate::bcf::cmd::serve_line(false) {
+            Some(true) => crate::boot::restart_to_load("the changed configuration"),
+            Some(false) => {
+                CARD_TOUCHED.store(true, Ordering::Relaxed);
+                crate::web::publish(card, targets)
+            }
+            None => break,
+        }
+    }
+    // A save with apply, the console's restart or a firmware installation
+    // (INI-007): no image file is open here. The web answer that asked
+    // for it leaves on core 1 first, as in the bus loop.
+    let restart = if crate::boot::restart_pending() {
+        Some(crate::bcf::Restart::Normal)
+    } else {
+        crate::bcf::restart_asked()
+    };
+    if let Some(r) = restart {
+        cortex_m::asm::delay(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+        crate::bcf::restart(r);
+    }
+}
+
 /// The imaging loop, forever (INI-030, INI-053), on `buf`, the idle
-/// transfer RAM the targets would use.
+/// transfer RAM the targets would use. Between passes, and once every ID
+/// is imaged, it serves the web interface and the console's line commands
+/// (`serve_requests`).
 pub async fn run(
     s: Settings,
     parity: bool,
-    shared: &'static crate::storage::SharedCard,
+    card: &'static mut crate::boot::Card,
+    targets: &'static mut crate::boot::Targets,
     buf: &'static mut [u8],
+    pio: u32,
 ) -> ! {
-    let mut bus = V2Bus::enter(parity);
+    let shared = card.shared();
+    // The end of the copy buffer takes the parity bits of the hardware
+    // receive path (INI-016).
+    let (buf, parity_area) = buf.split_at_mut(buf.len() - PARITY_BYTES);
+    let mut bus = V2Bus::enter(parity, card, targets, pio, parity_area);
     log_info!("SCSI Initiator Mode");
     log_info!("InitiatorID set to ID {}", s.cmd.initiator_id);
     if !parity {
@@ -614,8 +1096,20 @@ pub async fn run(
     }
     bus.reset().await;
     crate::led::show(spork_led::Pattern::code(1));
+    // INI-005: every device found, or what the web page starts.
+    let auto = crate::bcf::board().initiator_auto_image(crate::HW);
+    critical_section::with(|cs| {
+        let mut v = VIEW.borrow_ref_mut(cs);
+        v.active = true;
+        v.auto = auto;
+        v.initiator_id = s.cmd.initiator_id;
+    });
+    if !auto {
+        log_info!("Imaging waits for the web page (auto-image is off)");
+    }
     let mut state = State::default();
     let mut no_card_logged = false;
+    let mut scanned = false;
     loop {
         // INI-003: imaging needs the card.
         let mut handle = SdHandle(shared);
@@ -626,19 +1120,66 @@ pub async fn run(
                     log_info!("No SD card detected, imaging to SD card not possible");
                     no_card_logged = true;
                 }
+                set_free(None);
                 Timer::after_secs(5).await;
                 continue;
             }
         };
         no_card_logged = false;
         let mut files = CardFiles::new(vol, handle).await;
+        set_free(Some(files.free));
         let mut log = TextLog;
-        let done = imaging::pass(&mut bus, &mut files, &mut log, &s, &mut state, buf).await;
+        let mut done = false;
+        if auto {
+            done = imaging::pass(&mut bus, &mut files, &mut log, &s, &mut state, buf).await;
+        } else {
+            // INI-005: one scan, then what the web page asks for.
+            match take_request() {
+                Some(Req::Image { id, name, vhd }) => {
+                    let started = imaging::image_one(
+                        &mut bus, &mut files, &mut log, &s, &mut state, buf, id, &name, vhd,
+                    )
+                    .await;
+                    if !started {
+                        log_info!("SCSI ID {} is not ready, nothing imaged", id);
+                    }
+                }
+                Some(Req::Scan) => scanned = false,
+                None => {}
+            }
+            if !scanned {
+                set_scanning(true);
+                imaging::scan(&mut bus, &mut log, &s, buf).await;
+                set_scanning(false);
+                scanned = true;
+            }
+            set_free(Some(files.free));
+        }
+        drop(files);
         crate::textlog::flush();
+        serve_requests(bus.card, bus.targets);
+        if !auto {
+            // Until the web page asks for something.
+            while critical_section::with(|cs| ASKED.borrow_ref(cs).is_none()) {
+                let _ = embassy_time::with_timeout(
+                    Duration::from_millis(100),
+                    crate::web::service::wait(),
+                )
+                .await;
+                serve_requests(bus.card, bus.targets);
+            }
+            continue;
+        }
         if done {
-            // Every ID imaged: the rest of the board keeps running.
+            // Every ID imaged: the rest of the board keeps running and
+            // serves its requests.
             loop {
-                Timer::after_secs(3600).await;
+                let _ = embassy_time::with_timeout(
+                    Duration::from_millis(100),
+                    crate::web::service::wait(),
+                )
+                .await;
+                serve_requests(bus.card, bus.targets);
             }
         }
     }
@@ -669,5 +1210,455 @@ pub fn settings(s: &spork_config::Settings<'_>) -> Settings {
         use_read10: i.use_read10,
         density: i.density,
         start_sector,
+    }
+}
+
+/// The imaging for `GET /api/initiator` (WEB-176): `{"active","auto",
+/// "scanning","initiator_id","free","now_ms","devs":[{"id","state",…}],
+/// "job":{…}|null}`.
+pub fn json(w: &mut impl core::fmt::Write) {
+    critical_section::with(|cs| {
+        let v = VIEW.borrow_ref(cs);
+        let _ = write!(
+            w,
+            "{{\"active\":{},\"auto\":{},\"scanning\":{},\"initiator_id\":{},\"free\":",
+            v.active, v.auto, v.scanning, v.initiator_id
+        );
+        spork_web::json::opt(w, v.free);
+        let _ = write!(w, ",\"now_ms\":{},\"devs\":[", Instant::now().as_millis());
+        for (id, d) in v.devs.iter().enumerate() {
+            let _ = write!(
+                w,
+                "{}{{\"id\":{id},\"state\":\"{}\"",
+                if id == 0 { "" } else { "," },
+                d.state.key()
+            );
+            if matches!(d.state, DevState::Found | DevState::Unsupported) {
+                let _ = write!(w, ",\"type\":{}", d.device_type);
+            }
+            if let (DevState::Found, Some(kind)) = (d.state, d.kind) {
+                let _ = w.write_str(",\"vendor\":");
+                spork_web::json::string(w, spork_web::json::trimmed(&d.vendor));
+                let _ = w.write_str(",\"product\":");
+                spork_web::json::string(w, spork_web::json::trimmed(&d.product));
+                let (_, ext) = spork_initiator::image::prefix_ext(kind, false);
+                let name = spork_initiator::image::name(kind, false, id as u8, None, 1);
+                let _ = write!(
+                    w,
+                    ",\"kind\":\"{}\",\"sectors\":{},\"sector_size\":{},\"name\":",
+                    kind_key(kind),
+                    d.sectors,
+                    d.sector_size
+                );
+                spork_web::json::string(w, name.as_str().as_bytes());
+                let _ = write!(w, ",\"ext\":\"{ext}\"");
+            }
+            let _ = w.write_char('}');
+        }
+        let _ = w.write_str("],\"job\":");
+        match &v.job {
+            None => {
+                let _ = w.write_str("null");
+            }
+            Some(j) => {
+                let _ = write!(w, "{{\"id\":{},\"name\":", j.id);
+                spork_web::json::string(w, j.name.as_bytes());
+                let _ = write!(
+                    w,
+                    ",\"total\":{},\"unit\":{},\"done\":{},\"bad\":{},\"started_ms\":{},\
+                     \"ended_ms\":{},\"end\":\"{}\"}}",
+                    j.total,
+                    j.unit,
+                    j.done,
+                    j.bad,
+                    j.started_ms,
+                    j.ended_ms,
+                    match j.end {
+                        End::Running => "running",
+                        End::Done => "done",
+                        End::Stopped => "stopped",
+                        End::Failed => "failed",
+                    }
+                );
+            }
+        }
+        let _ = w.write_char('}');
+    });
+}
+
+fn kind_key(k: Kind) -> &'static str {
+    match k {
+        Kind::Disk => "disk",
+        Kind::Removable => "removable",
+        Kind::Optical => "cdrom",
+        Kind::Mo => "mo",
+        Kind::Tape => "tape",
+    }
+}
+
+/// The hardware receive path of INI-016 on PIO 0 state machines 0 and 1
+/// and DMA channels 0 and 1, which the target PHY leaves idle in initiator
+/// mode; the programs take the instruction slots of the target programs.
+/// WiFi keeps state machine 3 and its own slots (INI-103).
+///
+/// State machine 0 moves the bytes, state machine 1 beside it the parity
+/// bits; the input inverter of DB0–DB7 and DBP turns the active-low levels
+/// into data while a transfer runs, so the bytes land in place.
+struct Accel {
+    origin: [u8; 2],
+    /// The parity bits of up to `8 × len` bytes, one bit per byte.
+    parity: &'static mut [u32],
+}
+
+/// Below this many bytes, and for the last bytes of a transfer that make
+/// no whole parity word, the CPU takes over.
+const ACCEL_MIN: usize = 64;
+
+/// The bytes of copy buffer [`run`] keeps for [`Accel`]'s parity bits.
+pub const PARITY_BYTES: usize = 3072;
+
+/// How a hardware transfer ended.
+enum Ended {
+    /// All bytes.
+    Done,
+    /// The target left DATA IN after this many bytes.
+    PhaseChange(usize),
+}
+
+impl Accel {
+    /// Loads both programs into the target programs' slots (`slots`, one
+    /// bit per instruction) and configures state machines 0 and 1, which
+    /// stay disabled until a transfer.
+    fn new(slots: u32, parity: &'static mut [u8]) -> Option<Accel> {
+        use spork_pio::v2_desktop::initiator;
+        let mut free = slots;
+        let mut origin = [0u8; 2];
+        for (sm, p) in [initiator::receive(), initiator::parity()]
+            .iter()
+            .enumerate()
+        {
+            let code = &p.program.code;
+            let len = code.len() as u32;
+            let need = (1u32 << len) - 1;
+            let o = (0..=32 - len).find(|&o| free >> o & need == need)?;
+            free &= !(need << o);
+            let o = o as u8;
+            origin[sm] = o;
+            let pio = pac::PIO0;
+            for (i, &instr) in code.iter().enumerate() {
+                // JMP addresses are relative to the program start.
+                let instr = if instr >> 13 == 0 {
+                    (instr & !0x1F) | ((instr & 0x1F) + u16::from(o))
+                } else {
+                    instr
+                };
+                pio.instr_mem(usize::from(o) + i)
+                    .write(|w| w.set_instr_mem(instr));
+            }
+            let regs = pio.sm(sm);
+            // The full system clock: the handshake has no minimum time on
+            // this side (the target sets the data before REQ, and ACK stays
+            // until REQ is released), and each byte takes six cycles less.
+            regs.clkdiv().write(|w| {
+                w.set_int(1);
+                w.set_frac(0);
+            });
+            regs.execctrl().write(|w| {
+                w.set_wrap_bottom(o + p.program.wrap.target);
+                w.set_wrap_top(o + p.program.wrap.source);
+                w.set_jmp_pin(CD as u8);
+                w.set_side_en(p.side_set_base.is_some());
+            });
+            regs.shiftctrl().write(|w| {
+                w.set_autopush(true);
+                w.set_autopull(true);
+                w.set_in_shiftdir(true);
+                w.set_out_shiftdir(true);
+                w.set_push_thresh(0);
+                w.set_pull_thresh(0);
+            });
+            regs.pinctrl().write(|w| {
+                w.set_in_base(p.in_base);
+                if p.side_set_base.is_some() {
+                    w.set_sideset_base(ACK_OUT as u8);
+                    w.set_sideset_count(2);
+                    w.set_set_base(ACK_OUT as u8);
+                    w.set_set_count(1);
+                }
+            });
+        }
+        // SAFETY: the parity area is word aligned (the copy buffer is a
+        // word array) and its own; whole words only.
+        let parity = unsafe {
+            core::slice::from_raw_parts_mut(parity.as_mut_ptr().cast::<u32>(), parity.len() / 4)
+        };
+        Some(Accel { origin, parity })
+    }
+
+    fn exec(sm: usize, instr: u16) {
+        pac::PIO0.sm(sm).instr().write(|w| w.set_instr(instr));
+    }
+
+    /// Enables (`true`) or disables state machines 0 and 1 together, with
+    /// their clock dividers restarted, so they run in step.
+    fn set_enabled(on: bool) {
+        let ctrl = pac::PIO0.ctrl().as_ptr() as usize;
+        // The set and clear aliases, 0x2000 and 0x3000 above the register,
+        // leave the other state machines (WiFi's) alone.
+        let (alias, bits) = if on {
+            (0x2000, 0b11 | 0b11 << 8)
+        } else {
+            (0x3000, 0b11)
+        };
+        // SAFETY: an atomic alias of PIO0 CTRL.
+        unsafe { core::ptr::write_volatile((ctrl + alias) as *mut u32, bits) };
+    }
+
+    fn invert_data(on: bool) {
+        let over = if on {
+            pac::io::vals::Inover::INVERT
+        } else {
+            pac::io::vals::Inover::NORMAL
+        };
+        for pin in 0..=DBP as usize {
+            pac::IO_BANK0
+                .gpio(pin)
+                .ctrl()
+                .modify(|w| w.set_inover(over));
+        }
+    }
+
+    /// The state machines take ACK from the CPU, released, and the data
+    /// pins read inverted.
+    fn start(&self) {
+        Self::set_enabled(false);
+        // set pins, 1; set pindirs, 1: ACK released and driven.
+        Self::exec(0, 0xE001);
+        Self::exec(0, 0xE081);
+        pac::IO_BANK0
+            .gpio(ACK_OUT as usize)
+            .ctrl()
+            .modify(|w| w.set_funcsel(pac::io::vals::Gpio0ctrlFuncsel::PIO0_0 as u8));
+        Self::invert_data(true);
+        for sm in 0..2 {
+            Self::drain(sm);
+            Self::exec(sm, u16::from(self.origin[sm]));
+        }
+        Self::set_enabled(true);
+    }
+
+    /// The CPU takes ACK back, released, and the data pins read levels.
+    fn stop(&self) {
+        Self::set_enabled(false);
+        assert(ACK_OUT, false);
+        pac::IO_BANK0
+            .gpio(ACK_OUT as usize)
+            .ctrl()
+            .modify(|w| w.set_funcsel(SIO_FUNC));
+        Self::invert_data(false);
+        for sm in 0..2 {
+            Self::exec(sm, u16::from(self.origin[sm]));
+            Self::drain(sm);
+        }
+    }
+
+    fn rx_empty(sm: usize) -> bool {
+        pac::PIO0.fstat().read().rxempty() & (1 << sm) != 0
+    }
+
+    fn drain(sm: usize) {
+        while !Self::rx_empty(sm) {
+            let _ = pac::PIO0.rxf(sm).read();
+        }
+    }
+
+    fn dma_left(ch: usize) -> u32 {
+        #[cfg(feature = "rp2040")]
+        return pac::DMA.ch(ch).trans_count().read();
+        #[cfg(feature = "rp2350")]
+        return pac::DMA.ch(ch).trans_count().read().count();
+    }
+
+    fn dma_start(ch: usize, to: *mut u32, words: usize) {
+        let c = pac::DMA.ch(ch);
+        c.read_addr().write_value(pac::PIO0.rxf(ch).as_ptr() as u32);
+        c.write_addr().write_value(to as u32);
+        #[cfg(feature = "rp2040")]
+        c.trans_count().write_value(words as u32);
+        #[cfg(feature = "rp2350")]
+        c.trans_count().write(|w| {
+            w.set_mode(0.into());
+            w.set_count(words as u32);
+        });
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+        c.ctrl_trig().write(|w| {
+            w.set_treq_sel(if ch == 0 {
+                pac::dma::vals::TreqSel::PIO0_RX0
+            } else {
+                pac::dma::vals::TreqSel::PIO0_RX1
+            });
+            w.set_data_size(pac::dma::vals::DataSize::SIZE_WORD);
+            w.set_incr_read(false);
+            w.set_incr_write(true);
+            w.set_chain_to(ch as u8);
+            w.set_irq_quiet(true);
+            w.set_en(true);
+        });
+    }
+
+    /// The words channel `ch` wrote from `to` on; after the state
+    /// machine stopped, once it took what is left in the FIFO (or ran out
+    /// of words), and before the abort, which on the RP2040 resets the
+    /// transfer count.
+    fn written(ch: usize, to: *mut u32) -> usize {
+        while !Self::rx_empty(ch) && pac::DMA.ch(ch).ctrl_trig().read().busy() {}
+        (pac::DMA.ch(ch).write_addr().read() - to as u32) as usize / 4
+    }
+
+    /// Moves the words left in the FIFO of state machine `ch` after the
+    /// `full` ones at `to`, then flushes its partial word and X into the
+    /// FIFO; returns the complete words, the partial word and X.
+    fn finish(ch: usize, to: *mut u32, mut full: usize, words: usize) -> (usize, u32, u32) {
+        while !Self::rx_empty(ch) && full < words {
+            // SAFETY: within the transfer's words.
+            unsafe { to.add(full).write_volatile(pac::PIO0.rxf(ch).read()) };
+            full += 1;
+        }
+        // push noblock; mov isr, x; push noblock.
+        Self::exec(ch, 0x8000);
+        Self::exec(ch, 0xA0C1);
+        Self::exec(ch, 0x8000);
+        let partial = pac::PIO0.rxf(ch).read();
+        let x = pac::PIO0.rxf(ch).read();
+        (full, partial, x)
+    }
+
+    /// Receives `m` bytes (a multiple of 32) into `data`, their parity
+    /// bits into the parity area, stopping at a phase change.
+    async fn chunk(&mut self, data: *mut u8, m: usize) -> Result<Ended, BusError> {
+        let (words, pwords) = (m / 4, m / 32);
+        let par = self.parity.as_mut_ptr();
+        Self::dma_start(0, data.cast(), words);
+        Self::dma_start(1, par, pwords);
+        // The follower first, so it waits for the first REQ in step.
+        pac::PIO0.txf(1).write_value(m as u32 - 1);
+        pac::PIO0.txf(0).write_value(m as u32 - 1);
+        let stop_pc = self.origin[0] + spork_pio::v2_desktop::initiator::STOP;
+        let mut left = words as u32;
+        let mut moved_at = Instant::now();
+        let ended = loop {
+            let busy = |ch: usize| pac::DMA.ch(ch).ctrl_trig().read().busy();
+            if !busy(0) && !busy(1) {
+                break None;
+            }
+            if pac::PIO0.sm(0).addr().read().addr() == stop_pc {
+                break Some(Ok(()));
+            }
+            let now_left = Self::dma_left(0);
+            if now_left != left {
+                left = now_left;
+                moved_at = Instant::now();
+            } else if !asserted(levels(), BSY_IN) || moved_at.elapsed() > Duration::from_secs(10) {
+                break Some(Err(BusError::Timeout));
+            }
+            embassy_futures::yield_now().await;
+        };
+        core::sync::atomic::compiler_fence(Ordering::SeqCst);
+        let Some(end) = ended else {
+            return Ok(Ended::Done);
+        };
+        // The state machines stopped (or the transfer failed); the words
+        // the channels took and any still in the FIFOs are complete, the
+        // ISRs hold the rest.
+        Self::set_enabled(false);
+        let (full, pfull) = (Self::written(0, data.cast()), Self::written(1, par));
+        pac::DMA.chan_abort().write(|w| w.set_chan_abort(0b11));
+        while pac::DMA.chan_abort().read().chan_abort() & 0b11 != 0 {}
+        end?;
+        let (full, partial, x) = Self::finish(0, data.cast(), full, words);
+        let (pfull, ppartial, _) = Self::finish(1, par, pfull, pwords);
+        let acked = (m - 1).checked_sub(x as usize).ok_or(BusError::Timeout)?;
+        let rest = acked - 4 * full.min(acked / 4);
+        if full != acked / 4 || pfull != acked / 32 {
+            return Err(BusError::Timeout);
+        }
+        // The partial words' bytes and bits sit at their top.
+        for i in 0..rest {
+            // SAFETY: acked < m, within `data`.
+            unsafe {
+                data.add(4 * full + i)
+                    .write((partial >> (8 * (4 - rest + i))) as u8)
+            };
+        }
+        let prest = acked % 32;
+        if prest > 0 {
+            // SAFETY: within the parity words of the transfer.
+            unsafe { par.add(pfull).write(ppartial >> (32 - prest)) };
+        }
+        Ok(Ended::PhaseChange(acked))
+    }
+
+    /// `true` when each of the `count` bytes at `data` has odd parity with
+    /// its DBP bit in the parity area (INI-015).
+    fn parity_ok(&self, data: *const u8, count: usize) -> bool {
+        let mut bad = 0u32;
+        let words = count / 4;
+        for k in 0..words {
+            // SAFETY: whole words of the received bytes; word aligned.
+            let w = unsafe { data.cast::<u32>().add(k).read() };
+            let mut p = w ^ (w >> 4);
+            p ^= p >> 2;
+            p ^= p >> 1;
+            // The four bytes' parities as bits 24–27.
+            let nibble = ((p & 0x0101_0101).wrapping_mul(0x0102_0408) >> 24) & 0xF;
+            let dbp = (self.parity[k / 8] >> (4 * (k % 8))) & 0xF;
+            bad |= nibble ^ dbp ^ 0xF;
+        }
+        for i in 4 * words..count {
+            // SAFETY: the received bytes.
+            let b = unsafe { data.add(i).read() };
+            let dbp = self.parity[i / 32] >> (i % 32) & 1;
+            bad |= (b.count_ones() + dbp + 1) % 2;
+        }
+        bad == 0
+    }
+
+    /// DATA IN into `buf` by hardware, in chunks of what the parity area
+    /// covers; returns the bytes received and whether their parity was
+    /// odd. Leaves the last bytes that make no whole parity word to the
+    /// CPU.
+    async fn receive(&mut self, buf: &mut [u8]) -> Result<(usize, bool), BusError> {
+        let base = buf.as_mut_ptr();
+        let len = buf.len();
+        let most = self.parity.len() * 32;
+        let mut pos = 0;
+        let mut odd = true;
+        self.start();
+        let r = loop {
+            let m = ((len - pos) / 32 * 32).min(most);
+            if m < ACCEL_MIN {
+                break Ok(());
+            }
+            // SAFETY: pos + m ≤ len; pos stays a multiple of 32.
+            let at = unsafe { base.add(pos) };
+            let r = match self.chunk(at, m).await {
+                Ok(Ended::Done) => {
+                    odd &= self.parity_ok(at, m);
+                    pos += m;
+                    None
+                }
+                Ok(Ended::PhaseChange(n)) => {
+                    odd &= self.parity_ok(at, n);
+                    pos += n;
+                    Some(Ok(()))
+                }
+                Err(e) => Some(Err(e)),
+            };
+            if let Some(r) = r {
+                break r;
+            }
+        };
+        self.stop();
+        r.map(|()| (pos, odd))
     }
 }

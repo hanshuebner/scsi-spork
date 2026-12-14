@@ -58,7 +58,8 @@ use heapless::String;
 use portable_atomic::AtomicU32;
 
 pub use service::{
-    bus_reset, keep_images, note_image, note_load, note_no_room, note_off, publish, serve, wait,
+    bus_reset, keep_images, note_image, note_load, note_no_room, note_off, publish, serve,
+    serve_imaging, wait,
 };
 
 /// A value both cores use, each access inside a critical section, which

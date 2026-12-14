@@ -66,6 +66,13 @@ pub trait InitiatorBus {
     /// Waits `ms` milliseconds, keeping the board's other duties served.
     async fn delay_ms(&mut self, ms: u32);
 
+    /// Waits `ms` milliseconds between two probes, where nothing of the
+    /// imaging is in progress: the board may serve its web interface
+    /// meanwhile (INI-007).
+    async fn idle_ms(&mut self, ms: u32) {
+        self.delay_ms(ms).await;
+    }
+
     /// Milliseconds since some fixed point, for rates and time-outs.
     fn now_ms(&self) -> u64;
 }

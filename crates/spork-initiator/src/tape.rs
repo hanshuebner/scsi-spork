@@ -79,6 +79,8 @@ pub struct TapeEnd {
     /// The image reached the end of data or of the medium; `false` when
     /// imaging stopped on an error.
     pub complete: bool,
+    /// Stopped on request (INI-006).
+    pub stopped: bool,
 }
 
 /// Options of a tape image.
@@ -117,6 +119,7 @@ pub async fn image<B: InitiatorBus, F: ImageFile, L: Log>(
     let mut bytes = 0u64;
     let mut bad_in_row = 0u32;
     let mut complete = false;
+    let mut stopped = false;
     let (len, blocks) = match fixed {
         Some(n) => {
             let blocks = (cap / n as usize).max(1) as u32;
@@ -132,6 +135,15 @@ pub async fn image<B: InitiatorBus, F: ImageFile, L: Log>(
         }
     };
     let failed = loop {
+        log.progress(bytes, 0);
+        // INI-006: stopped between reads; the image is incomplete.
+        if log.stop_requested() {
+            log.info(format_args!(
+                "Imaging of SCSI ID {id} stopped after {bytes} bytes"
+            ));
+            stopped = true;
+            break false;
+        }
         let count = if fixed.is_some() { blocks } else { len as u32 };
         let c = count.to_be_bytes();
         let cdb = [
@@ -251,6 +263,7 @@ pub async fn image<B: InitiatorBus, F: ImageFile, L: Log>(
         filemarks: w.filemarks,
         bytes,
         complete,
+        stopped,
     };
     let cdb = [REWIND, 1, 0, 0, 0, 0];
     let _ = command::run(bus, log, cfg, id, &cdb, Data::None, true).await;

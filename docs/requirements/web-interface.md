@@ -1569,7 +1569,37 @@ Hence:
   "Installing firmware <version>; the board restarts" and send no
   requests that change the card or the configuration.
 
-## 21. Later
+## 21. Initiator mode
+
+- WEB-176: In initiator mode the page shows an Imaging view in place of
+  the device configuration:
+  - the devices found, one line per ID: device type, vendor, product and
+    revision, capacity (sectors × sector size, MiB), removable or not,
+    and the state: not answering, found, imaging, imaged (with the file
+    name and the count of bad sectors), skipped (with the reason);
+  - the running job: the source ID and device, the destination file name
+    on the card, sectors done of total, speed, elapsed and remaining time,
+    bad sectors so far, and a progress bar;
+  - the card's free space, and whether the image of a found device fits;
+  - the last lines of the log that concern imaging.
+  It updates at least once per second while a job runs.
+- WEB-177: With no job running, each found device has an "Image" action:
+  a file name field, prefilled with the INI-040 name (and the next free
+  name of INI-042 when that one exists), the output format (raw or VHD,
+  INI-075), and a start button. The page refuses a name that is invalid
+  on the card's file system, and asks before replacing an existing file.
+  It warns when the image does not fit the free space (INI-043). A "Scan
+  bus" action runs the scan of INI-005 again.
+- WEB-178: While a job runs, the page offers "Stop" (INI-006) and no
+  configuration: the device, settings and board forms, image creation,
+  conversion and firmware update are absent until the job ends. Downloads
+  of files other than the image being written stay available.
+- WEB-179: The board form has the setting `[initiator] auto-image`
+  (BCF-21), shown when initiator mode is set; with it on, the Imaging view
+  shows the automatic loop's state and the "Image" actions are absent
+  while the loop images.
+
+## 22. Later
 
 These are planned after the configuration UI and are not part of it:
 
@@ -1589,5 +1619,5 @@ These are planned after the configuration UI and are not part of it:
   card's part took about 19 ms of core 0 after each 8 KiB download
   piece, and the next piece waited for it; without it a download of a
   tape image went from 350 to over 500 KB/s over WiFi.
-- WEB-173 (later): Trace control and download (TRC-), initiator job
-  control (INI-).
+- WEB-173 (later): Trace control and download (TRC-); initiator jobs
+  other than imaging (copying, verifying, MIX-6).

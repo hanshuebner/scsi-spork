@@ -455,6 +455,8 @@ pub struct Sim {
     /// Configuration problems of the last load (SCF-10).
     load_messages: u32,
     pub no_images: bool,
+    /// Initiator mode (WEB-176).
+    pub initiator: Option<crate::initiator::Initiator>,
     /// The card is presented whole or by range: `log.txt` is not
     /// written.
     raw: bool,
@@ -631,6 +633,7 @@ impl Sim {
             hw,
             ctl: Control::default(),
             scenario,
+            initiator: opts.initiator.map(crate::initiator::Initiator::new),
             boot_id: 0,
             booted: now,
             ring: Ring::new(),
@@ -2152,7 +2155,7 @@ impl Sim {
         self.time_json(&mut w);
         let _ = write!(
             w,
-            "\"via\":\"{}\",\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
+            "\"via\":\"{}\",\"initiator\":{},\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
              \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
              \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"E6614103E7A2B3C4\",\
              \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"10.83.0.2\",\"leased\":\"10.83.0.2\",\
@@ -2164,6 +2167,7 @@ impl Sim {
             } else {
                 "usb"
             },
+            self.initiator.is_some(),
             self.fw.version,
             self.boot_id,
             chip.name(),

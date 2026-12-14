@@ -725,6 +725,19 @@ pub async fn wait() {
 /// card (`Card::reload`) and calls [`reloaded`].
 #[inline(never)]
 pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
+    serve_with(card, targets, true)
+}
+
+/// [`serve`] in initiator mode (INI-007): a conversion, whose path is
+/// deeper than the imaging's frames leave of the main stack, is refused;
+/// it plans and runs after a restart anyway (PLT-057b).
+#[inline(never)]
+pub fn serve_imaging(card: &mut Card, targets: &mut Targets) -> bool {
+    serve_with(card, targets, false)
+}
+
+#[inline(always)]
+fn serve_with(card: &mut Card, targets: &mut Targets, convert: bool) -> bool {
     while let Ok(line) = NOTES.try_receive() {
         log_info!("{}", line.as_str());
     }
@@ -746,7 +759,15 @@ pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
                 | super::files::Api::ConvertRetry),
             qlen,
         } => {
-            serve_convert(card, targets, api, qlen);
+            if convert {
+                serve_convert(card, targets, api, qlen);
+            } else {
+                let _ = (api, qlen);
+                DONE.signal(super::Done {
+                    error: "the card is converted outside initiator mode",
+                    ..super::Done::default()
+                });
+            }
             false
         }
         job => serve_job(card, targets, job),
