@@ -7,7 +7,7 @@ a section for its version. Notes are plain text, without Markdown. The
 section `Unreleased` collects changes until the release renames it to
 `<version> (<date>)`.
 
-## Unreleased
+## 0.1.6 (2026-12-14)
 
 - In initiator mode the web interface shows an Imaging view: the devices found on the bus, the running copy with its file, speed and progress, and the free space on the card. A device can be imaged by hand under a name of your choice, and a running copy can be stopped.
 - With [initiator] auto-image = false in the board settings, initiator mode waits for the web interface instead of imaging every device it finds.
