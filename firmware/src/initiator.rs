@@ -1165,7 +1165,6 @@ pub async fn run(
             }
             set_free(Some(files.free));
         }
-        drop(files);
         crate::textlog::flush();
         serve_requests(bus.card, bus.targets);
         if !auto {
@@ -1458,9 +1457,9 @@ impl Accel {
             .ctrl()
             .modify(|w| w.set_funcsel(pac::io::vals::Gpio0ctrlFuncsel::PIO0_0 as u8));
         Self::invert_data(true);
-        for sm in 0..2 {
+        for (sm, &origin) in self.origin.iter().enumerate() {
             Self::drain(sm);
-            Self::exec(sm, u16::from(self.origin[sm]));
+            Self::exec(sm, u16::from(origin));
         }
         Self::set_enabled(true);
     }
@@ -1474,8 +1473,8 @@ impl Accel {
             .ctrl()
             .modify(|w| w.set_funcsel(SIO_FUNC));
         Self::invert_data(false);
-        for sm in 0..2 {
-            Self::exec(sm, u16::from(self.origin[sm]));
+        for (sm, &origin) in self.origin.iter().enumerate() {
+            Self::exec(sm, u16::from(origin));
             Self::drain(sm);
         }
     }
