@@ -533,6 +533,13 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         self.image.as_mut()
     }
 
+    /// The image, for work that leaves the blocks it holds as they are,
+    /// such as the room of an overlay file (DSK-100): unlike
+    /// [`Disk::image_mut`] it keeps the read-ahead (DSK-99).
+    pub fn image_same_blocks(&mut self) -> Option<&mut S> {
+        self.image.as_mut()
+    }
+
     /// Mounts another image, e.g. the next one of the image set after an
     /// eject (DSK-80), and returns the previous one.
     pub fn replace_image(&mut self, image: Option<S>) -> Option<S> {

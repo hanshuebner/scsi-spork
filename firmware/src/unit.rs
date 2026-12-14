@@ -137,7 +137,9 @@ impl Unit {
                 if events != spork_disk::Events::default() {
                     crate::media::disk_events(d, id, lun, events);
                 }
-                if let Some(img) = d.image_mut() {
+                // The overlay file's room changes no block: the read-ahead
+                // stays (DSK-99).
+                if let Some(img) = d.image_same_blocks() {
                     crate::overlays::keep_room(img);
                 }
             }

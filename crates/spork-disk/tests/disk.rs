@@ -1318,6 +1318,22 @@ fn dsk_99_single_block_reads_use_the_rest_of_the_read_ahead() {
 }
 
 #[test]
+fn dsk_99_dsk_100_work_on_the_image_between_commands_keeps_the_read_ahead() {
+    // The firmware looks after an overlay's room after every command; the
+    // single-block reads that follow still come from the read-ahead.
+    let mut t = fixed();
+    select(&mut t, cmd(&read10(0, 1)));
+    read_ahead(&mut t);
+    reads(&t);
+    for lba in 1..9 {
+        assert!(t.unit_mut().image_same_blocks().is_some());
+        let ini = select(&mut t, cmd(&read10(lba, 1)));
+        assert_eq!(ini.data_in(), expected(lba as usize * 512, 512));
+    }
+    assert_eq!(reads(&t), []);
+}
+
+#[test]
 fn dsk_99_read_elsewhere_reads_the_image() {
     let mut t = fixed();
     select(&mut t, cmd(&read10(0, 4)));

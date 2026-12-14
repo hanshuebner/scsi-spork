@@ -7,6 +7,10 @@ a section for its version. Notes are plain text, without Markdown. The
 section `Unreleased` collects changes until the release renames it to
 `<version> (<date>)`.
 
+## Unreleased
+
+- Small sequential reads are fast again: 0.1.6 threw away the read-ahead after every command, so 512-byte reads ran at about two thirds of their speed in 0.1.5.
+
 ## 0.1.6 (2026-12-14)
 
 - In initiator mode the web interface shows an Imaging view: the devices found on the bus, the running copy with its file, speed and progress, and the free space on the card. A device can be imaged by hand under a name of your choice, and a running copy can be stopped.
