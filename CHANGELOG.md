@@ -9,6 +9,13 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- In initiator mode the web interface shows an Imaging view: the devices found on the bus, the running copy with its file, speed and progress, and the free space on the card. A device can be imaged by hand under a name of your choice, and a running copy can be stopped.
+- With [initiator] auto-image = false in the board settings, initiator mode waits for the web interface instead of imaging every device it finds.
+- While initiator mode images a device, the web interface and the console stay usable; changes to the configuration wait until the copy ends.
+- Initiator mode reads the data from the bus in hardware and keeps WiFi on: a 64 MiB disk images in about 38 s instead of about 61 s.
+- On a FAT32 card an image file shows size 0 until its copy is complete, so an interrupted copy is never taken for a finished image.
+- Initiator mode logs its progress at most once per percent instead of after every read.
+- Waits on the bus last as long as set: the selection delay for SCSI-1 computers took 3 ms instead of 1 ms on every command, and a restart waited 0.9 s instead of 0.3 s.
 - Kiosk restore (`.ori` files) runs at the first start after power-up only, no longer after the board restarts to apply a setting, a conversion or a card change.
 - USB card-reader mode: the board presents its SD card (or, with `USBMassStoragePresentImages`, its disk images) as a USB drive. It starts after the console's `m` and `y`, or at power-up when `EnableUSBMassStorage` is on (it is off by default) and a computer enumerates the board within `USBMassStorageWaitPeriod`. Ejecting the drive restarts the board, which then serves the SCSI bus.
 - Copy-on-write overlays: with `overlay = true` an ID's disk keeps its writes in `<image>.ovl` next to the image and never changes the image itself. A Pico serves one overlay, a Pico 2 two.
