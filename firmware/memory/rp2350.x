@@ -108,6 +108,7 @@ SECTIONS {
          * card start, and the PHY's reports of a failed transfer. */
         *(.text._R*5spork3phy9configure*)
         *(.text._R*5spork4sdio9configure*)
+        *(.text._R*5spork4sdio*9set_clock*)
         *(.text._R*10embassy_rp3pio*12load_program*)
         *(.text._R*8spork_sd3reg11csd_sectors*)
         *(.text._R*5spork3phy12dump_engines*)

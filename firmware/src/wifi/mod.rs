@@ -142,7 +142,7 @@ mod radio {
     use core::net::Ipv4Addr;
 
     use cyw43::SpiBusCyw43;
-    use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
+    use cyw43_pio::PioSpi;
     use embassy_executor::Spawner;
     use embassy_rp::Peri;
     use embassy_rp::dma;
@@ -277,7 +277,7 @@ mod radio {
         let spi = Spi::new(PioSpi::new(
             common,
             parts.sm,
-            DEFAULT_CLOCK_DIVIDER,
+            crate::wifi::spi_divider(),
             parts.irq,
             cs,
             parts.dio,
@@ -307,4 +307,13 @@ mod radio {
             spawner.spawn(super::link::start_task(spawner, p, id).unwrap());
         }
     }
+}
+
+/// The divider of the CYW43439's PIO SPI: the PIO at most 100 MHz, as
+/// with cyw43-pio's default divider 2 at the RP2040's 200 MHz, so a
+/// faster system clock (`SPORK_SYS_MHZ`) keeps the chip's bus within its
+/// limit.
+pub fn spi_divider() -> fixed::FixedU32<fixed::types::extra::U8> {
+    let sys = embassy_rp::clocks::clk_sys_freq();
+    fixed::FixedU32::from_num(sys.div_ceil(100_000_000).max(2))
 }

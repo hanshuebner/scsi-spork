@@ -859,8 +859,12 @@ const HS_RX_DELAY: u32 = env_u32(option_env!("SPORK_SD_RX_DELAY"), 1);
 /// `SPORK_SD_CLK_BYPASS`: CLK past the input synchronizer in high speed.
 const HS_TX_DELAY: u32 = env_u32(option_env!("SPORK_SD_TX_DELAY"), 0);
 const HS_CLK_BYPASS: bool = option_env!("SPORK_SD_CLK_BYPASS").is_some();
+/// `SPORK_SD_TX_FALLING`: the waits before a line changes wait for CLK
+/// low, which moves the changes by half a period.
+const HS_TX_FALLING: bool = option_env!("SPORK_SD_TX_FALLING").is_some();
 const HS_EXPERIMENT: bool = option_env!("SPORK_SD_HS_CYCLES").is_some()
     || HS_CLK_BYPASS
+    || HS_TX_FALLING
     || option_env!("SPORK_SD_HS_HIGH").is_some()
     || option_env!("SPORK_SD_RX_DELAY").is_some();
 
@@ -903,10 +907,12 @@ impl SdBus for Sdio<'_> {
                 .write(|w| w.set_instr_mem(sd::with_delay(*code, delay)));
         }
         let delay = if fast { HS_TX_DELAY } else { 0 } as u8;
+        let rising = !(fast && HS_TX_FALLING);
         for (at, code) in self.change_waits.iter().flatten() {
+            let code = sd::with_polarity(sd::with_delay(*code, delay), rising);
             pio()
                 .instr_mem(usize::from(*at))
-                .write(|w| w.set_instr_mem(sd::with_delay(*code, delay)));
+                .write(|w| w.set_instr_mem(code));
         }
         let clk = 1u32 << sd::CLK;
         pio().input_sync_bypass().modify(|w| {

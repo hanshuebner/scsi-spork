@@ -196,12 +196,42 @@ const _: () = {
     assert!(p.post_div2 >= 1 && p.post_div2 <= p.post_div1);
 };
 
+/// The RP2350's system clock in MHz: 150, or `SPORK_SYS_MHZ` for
+/// measurements (OQ-PLT-25).
+#[cfg(feature = "rp2350")]
+const SYS_MHZ: u32 = match option_env!("SPORK_SYS_MHZ") {
+    Some(v) => {
+        let b = v.as_bytes();
+        let mut n = 0;
+        let mut i = 0;
+        while i < b.len() {
+            n = n * 10 + (b[i] - b'0') as u32;
+            i += 1;
+        }
+        n
+    }
+    None => 150,
+};
+
 /// The system clock: 150 MHz on the RP2350, where the Fast-20 period 18
 /// (72 ns) is exactly 11 PIO cycles (OQ-PLT-12); 200 MHz on the RP2040
 /// ([`RP2040_PLL`], core at 1.15 V), the PIO at half of it.
 fn clock_config() -> embassy_rp::config::Config {
     #[cfg(feature = "rp2350")]
-    let config = embassy_rp::config::Config::default();
+    let config = if SYS_MHZ == 150 {
+        embassy_rp::config::Config::default()
+    } else {
+        // OQ-PLT-25 experiment, never released: the SD clock above
+        // 30 MHz needs a faster system clock; at 250 MHz the SCSI PIO runs
+        // at 125 MHz, where the Fast-20 period 18 is 9 cycles.
+        use embassy_rp::clocks::{ClockConfig, CoreVoltage};
+        let mut clocks = match ClockConfig::system_freq(SYS_MHZ * 1_000_000) {
+            Ok(c) => c,
+            Err(_) => panic!("no PLL setting for SPORK_SYS_MHZ"),
+        };
+        clocks.core_voltage = CoreVoltage::V1_20;
+        embassy_rp::config::Config::new(clocks)
+    };
     #[cfg(feature = "rp2040")]
     let config = {
         use embassy_rp::clocks::{ClockConfig, CoreVoltage};

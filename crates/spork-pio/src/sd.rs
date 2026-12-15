@@ -179,6 +179,11 @@ pub const fn with_delay(code: u16, delay: u8) -> u16 {
     code & !0x1F00 | (delay as u16 & 0x1F) << 8
 }
 
+/// `wait` instruction `code` waiting for level `high` (its polarity bit).
+pub const fn with_polarity(code: u16, high: bool) -> u16 {
+    if high { code | 0x80 } else { code & !0x80 }
+}
+
 /// Entry of [`data_rx`] for the CRC status token after a written block:
 /// waits for IRQ 0 from [`data_tx`] first. Wrap to it in that mode.
 pub const RX_STATUS_ENTRY: u8 = 0;

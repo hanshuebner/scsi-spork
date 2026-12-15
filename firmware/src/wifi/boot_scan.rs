@@ -13,7 +13,7 @@ use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 use cyw43::{A4, Aligned, ScanOptions, ScanType};
-use cyw43_pio::{DEFAULT_CLOCK_DIVIDER, PioSpi};
+use cyw43_pio::PioSpi;
 use embassy_futures::select::{Either, select};
 use embassy_rp::gpio::{Level, Output};
 use embassy_rp::peripherals::PIO0;
@@ -77,7 +77,7 @@ pub fn prepare(
     let spi = Spi::new(PioSpi::new(
         common,
         parts.sm,
-        DEFAULT_CLOCK_DIVIDER,
+        crate::wifi::spi_divider(),
         parts.irq,
         cs,
         parts.dio,

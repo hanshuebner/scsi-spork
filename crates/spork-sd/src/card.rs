@@ -201,12 +201,6 @@ impl<B: SdBus> Card<B> {
         let multi = buf.len() > SECTOR;
         let index = if multi { 18 } else { 17 };
         let stop = frame(12, 0);
-        // OQ-PLT-25 experiment, never released: the block count first
-        // (CMD23), so the card ends the read without CMD12.
-        let counted = multi && option_env!("SPORK_SD_CMD23").is_some();
-        if counted {
-            r1(&mut self.bus, 23, (buf.len() / SECTOR) as u32).await?;
-        }
         let r = self
             .bus
             .read(
@@ -214,11 +208,11 @@ impl<B: SdBus> Card<B> {
                 &mut out,
                 buf,
                 SECTOR,
-                (multi && !counted).then_some((&stop, &mut stop_out)),
+                multi.then_some((&stop, &mut stop_out)),
             )
             .await;
         finish(index, &out, r)?;
-        if multi && !counted {
+        if multi {
             // PLT-060a: a read up to the last sector may find the card
             // already past its end when CMD12 arrives.
             let at_end = lba + (buf.len() / SECTOR) as u64 == self.info.sectors;

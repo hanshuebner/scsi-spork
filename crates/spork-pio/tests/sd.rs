@@ -34,6 +34,8 @@ struct HighSpeed {
     tx_delay: u8,
     /// CLK bypasses the input synchronizer.
     clk_bypass: bool,
+    /// The waits before a line changes wait for CLK low.
+    tx_falling: bool,
     /// Cycles from CLK's edge at the pin to the state machines' input
     /// (the pad's round trip), with or without the synchronizer.
     lag: u64,
@@ -45,17 +47,24 @@ const HIGH_SPEED: HighSpeed = HighSpeed {
     rx_delay: 1,
     tx_delay: 0,
     clk_bypass: false,
+    tx_falling: false,
     lag: 0,
 };
 
-/// `p` with its sample waits at `rx` and the waits before a change at `tx`.
-fn delayed(mut p: spork_pio::SmProgram, rx: u8, tx: u8) -> spork_pio::SmProgram {
+/// `p` with its sample waits at `rx`, the waits before a change at `tx`
+/// and, with `falling`, those waiting for CLK low.
+fn timed_program(
+    mut p: spork_pio::SmProgram,
+    rx: u8,
+    tx: u8,
+    falling: bool,
+) -> spork_pio::SmProgram {
     let changes = sd::clk_waits(&p, 0);
     for (i, c) in sd::sample_waits(&p).into_iter().flatten() {
         p.program.code[usize::from(i)] = sd::with_delay(c, rx);
     }
     for (i, c) in changes.into_iter().flatten() {
-        p.program.code[usize::from(i)] = sd::with_delay(c, tx);
+        p.program.code[usize::from(i)] = sd::with_polarity(sd::with_delay(c, tx), !falling);
     }
     p
 }
@@ -95,15 +104,15 @@ impl Rig {
         let mut pio = Pio::new();
         let mut cfgs: Vec<SmConfig> = Vec::new();
         let mut rx_origin = 0;
-        let (rx, tx) = if divider == 1 {
-            (hs.rx_delay, hs.tx_delay)
+        let (rx, tx, falling) = if divider == 1 {
+            (hs.rx_delay, hs.tx_delay, hs.tx_falling)
         } else {
-            (1, 0)
+            (1, 0, false)
         };
         let programs = [
-            delayed(sd::cmd(), rx, tx),
-            delayed(sd::data_rx(), rx, tx),
-            delayed(sd::data_tx(), rx, tx),
+            timed_program(sd::cmd(), rx, tx, falling),
+            timed_program(sd::data_rx(), rx, tx, falling),
+            timed_program(sd::data_tx(), rx, tx, falling),
         ];
         for (i, p) in programs.iter().enumerate() {
             let (l, mut c) = common::load(&mut pio, p);
@@ -561,6 +570,7 @@ fn plt_050_oq_plt_25_clk_without_synchronizer() {
             rx_delay: 3,
             tx_delay: 0,
             clk_bypass: true,
+            tx_falling: false,
             lag,
         };
         let mut phases = Vec::new();
@@ -606,4 +616,46 @@ fn plt_050_oq_plt_25_a_command_starts_in_step() {
         let phases: Vec<u64> = rig.change_phases.iter().copied().collect();
         assert_eq!(phases, [4], "start {start}");
     }
+}
+
+#[test]
+fn plt_050_oq_plt_25_four_cycles_per_clock() {
+    // CLK past the synchronizer at 4 cycles per period (37.5 MHz at
+    // 150 MHz): the loops keep step with the clock whatever the pad's
+    // round trip. The host's lines change 2 cycles plus the round trip
+    // after the rising edge, or after the falling edge with `tx_falling`;
+    // one of the two keeps a cycle of setup and hold for each round trip.
+    let mut best = Vec::new();
+    for lag in 0..=2 {
+        let mut by_edge = Vec::new();
+        for falling in [false, true] {
+            let hs = HighSpeed {
+                period: 4,
+                high: 2,
+                rx_delay: 1,
+                tx_delay: 0,
+                clk_bypass: true,
+                tx_falling: falling,
+                lag,
+            };
+            let mut phases = Vec::new();
+            for delay in 1..4 {
+                receive_block_timed(1, Launch::AfterRising(delay), hs);
+                phases.extend(command_and_response_timed(
+                    1,
+                    Launch::AfterRising(delay),
+                    hs,
+                    &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+                ));
+                phases.extend(send_block_timed(1, Launch::AfterRising(delay), hs));
+            }
+            by_edge.push(margins(4, &phases));
+        }
+        println!(
+            "lag {lag}: rising {:?}, falling {:?} (setup, hold)",
+            by_edge[0], by_edge[1]
+        );
+        best.push(by_edge.iter().any(|&(s, h)| s >= 1 && h >= 1));
+    }
+    assert!(best.iter().all(|&b| b), "{best:?}");
 }
