@@ -85,40 +85,35 @@ def build(pr):
 
 # ---------------------------------------------------------------------------
 def data(pr):
-    s = pr.sheet('scsi_data', 'SCSI connectors and data bus', 'A3')
+    s = pr.sheet('scsi_data', 'SCSI connector and data bus', 'A3')
     d = Drawing(s)
 
-    # HW-80: two connectors wired straight through. Contacts per SCSI-2 table 2; RESERVED contacts grounded (5.4.4).
-    d.block('Connectors, wired straight through (HW-80)', 7, 8, 84, 43)
+    # HW-80: contacts per SCSI-2 table 2; RESERVED contacts grounded (5.4.4).
+    d.block('SCSI connector (HW-80)', 7, 8, 84, 43)
     lines = {2 + 2 * k: n for k, n in enumerate(['DB0', 'DB1', 'DB2', 'DB3', 'DB4', 'DB5', 'DB6', 'DB7', 'DBP'])}
     lines.update({32: 'ATN', 36: 'BSY', 38: 'ACK', 40: 'RST', 42: 'MSG', 44: 'SEL', 46: 'CD', 48: 'REQ', 50: 'IO'})
     pins = {i: 'GND' for i in range(1, 51)}
     pins.update({p: 'SCSI_' + n for p, n in lines.items()})
     pins.update({26: 'TERMPWR', 25: 'SCSI_PIN25'})
-    for name, x, mirror in (('J1', 24, False), ('J2', 52, True)):
-        j = d.add(Part(name, 'Connector_Generic:Conn_02x25_Odd_Even', 'SCSI 50-pin', dict(pins),
-                       'scsi-spork:IDC-Header_2x25_P2.54mm_Edge' if name == 'J1' else
-                       'Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical', 'C55118377', 'LAIL-SI-2.54-2X25P-ZC',
-                       note='SCSI-2 single-ended, A cable'))
-        d.put(j, x, 27, mirror=mirror, fields=(1.0 if mirror else -1.0, -13.9))
-        side = 1 if mirror else -1
-        trunk = x + side * 4
-        for p in range(1, 50, 2):
-            if p != 25:
-                d.wire(f'{name}.{p}', (trunk, None))
-        d.wire((trunk, 15), (trunk, 40))
-        d.gnd((trunk, 40))
-        inner = x - side * 5
-        for group in ((20, 22, 24), (28, 30), (34,)):
-            for p in group:
-                d.wire(f'{name}.{p}', (inner, None))
-            ys = [14 + p // 2 for p in group]
-            d.wire((inner, ys[0]), (inner, ys[-1]))
-            d.power('GND', (inner, ys[len(ys) // 2]), 'L' if mirror else 'R')
+    d.add(Part('J1', 'Connector_Generic:Conn_02x25_Odd_Even', 'SCSI 50-pin', pins,
+               'scsi-spork:IDC-Header_2x25_P2.54mm_Edge', 'C55118377', 'LAIL-SI-2.54-2X25P-ZC',
+               note='SCSI-2 single-ended, A cable'))
+    d.put('J1', 24, 27, fields=(-1.0, -13.9))
+    for p in range(1, 50, 2):
+        if p != 25:
+            d.wire(f'J1.{p}', (20, None))
+    d.wire((20, 15), (20, 40))
+    d.gnd((20, 40))
+    for group in ((20, 22, 24), (28, 30), (34,)):
+        for p in group:
+            d.wire(f'J1.{p}', (29, None))
+        ys = [14 + p // 2 for p in group]
+        d.wire((29, ys[0]), (29, ys[-1]))
+        d.power('GND', (29, ys[len(ys) // 2]), 'R')
     for p, n in lines.items():
-        d.wire(f'J1.{p}', f'J2.{p}')
-        d.label('SCSI_' + n, (35.5, 14 + p // 2), local=True)
-    d.wire('J1.26', 'J2.26')
+        d.wire(f'J1.{p}', (34, None))
+        d.label('SCSI_' + n, (34, 14 + p // 2), local=n.startswith('DB'))
+    d.wire('J1.26', (38, None))
     d.power('TERMPWR', (38, 27))
     # HW-43: pin 25 is open in SCSI cabling; the ACSI adapter grounds it.
     d.wire('J1.25', (18, None))
@@ -127,7 +122,7 @@ def data(pr):
     d.put(pu, 66, 25.5)
     d.power('+3V3', (66, 24))
     d.put(ser, 70.5, 27, 90, fields='inline')
-    d.wire('J2.25', ser.ref + '.1')
+    d.wire((59, 27), ser.ref + '.1')
     d.label('SCSI_PIN25', (59, 27))
     d.label('ACSI_ID_N', ser.ref + '.2', 'R', 'output')
     d.text('Pin 25 is open in SCSI cabling.', 62, 31)

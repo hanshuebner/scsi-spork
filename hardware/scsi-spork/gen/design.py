@@ -232,7 +232,7 @@ def write_project(outdir):
     if os.path.exists(pro):
         with open(pro) as f:
             project = json.load(f)
-    # The data sheet names the wires between J1 and J2 with plain labels that join the global nets.
+    # The data sheet names the wires at J1 with plain labels that join the global nets.
     project.setdefault('erc', {}).setdefault('rule_severities', {})['same_local_global_label'] = 'ignore'
     with open(pro, 'w') as f:
         json.dump(project, f, indent=2)

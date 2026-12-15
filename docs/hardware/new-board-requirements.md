@@ -103,11 +103,11 @@ in `mixed-initiator-target.md`.
   machine; the module's power enable (`WL_ON`) on an expander output
   (HW-62). Assembly-optional.
 - HW-42: I²S stereo DAC on the board for CD audio (CDR-41) and drive
-  sounds (SND-1), with a line-level output header. The DAC derives its
+  sounds (SND-1), with a line-level output jack at the front. The DAC derives its
   clock from BCLK (PCM5102A class), so I²S takes three GPIOs and no
   master clock.
-- HW-42a: Speaker amplifier (class D) on the DAC output with a speaker
-  connector; its shutdown input on an expander output (HW-62, SND-24).
+- HW-42a: Speaker amplifier (class D) on the DAC output with an upright
+  connector inside the board area for an internal speaker; its shutdown input on an expander output (HW-62, SND-24).
 - HW-43: Atari ACSI through an adapter on the SCSI header: ACSI D0–D7 on the
   data transceiver, A1, CS, R/W, ACK and RST on control receivers, IRQ and DRQ
   on open-drain drivers, all at TTL levels with termination and TERMPWR off.
@@ -211,8 +211,10 @@ in `mixed-initiator-target.md`.
 
 - HW-60: Status LED and activity LED on expander outputs (HW-62);
   termination-on and TERMPWR LEDs driven by hardware.
-- HW-61: Two buttons: user/eject on an expander input (HW-62) and BOOTSEL;
-  a reset button.
+- HW-61: Two buttons, reset at the front and BOOTSEL on the board. Media are
+  ejected from the web page, the console, the host or a front panel on the
+  expansion header (HW-65); an external eject button connects to one of its
+  spare pins.
 - HW-62: Every signal that changes slower than about once per millisecond
   and need not follow the MCU's reset by itself is on I²C I/O expanders,
   so the GPIOs carry only the bus, the SD card, the memory, the serial
@@ -231,13 +233,12 @@ in `mixed-initiator-target.md`.
 | Amplifier shutdown | out | HW-42a |
 | Drive power enables, 5 V and 12 V | out | HW-81 |
 | SD card detect | in | HW-31 |
-| User/eject button | in | HW-61 |
 | Drive power present, USB VBUS present | in | HW-57 |
 | Input current limit select | out | HW-53a |
 | Direct mode jumper | in | HW-68 |
 | Board revision strap (3) | in | HW-72 |
 
-  That is 23 signals: two 16-bit expanders with interrupt outputs and a
+  That is 22 signals: two 16-bit expanders with interrupt outputs and a
   reset input (for example two TCA6416A or PCAL6416A). Expander outputs
   are inputs while the expanders are in reset, so every output has a
   pull resistor to its safe state: termination off, TERMPWR off, drive
@@ -279,12 +280,12 @@ in `mixed-initiator-target.md`.
 What the SCSI exerciser (EXR-10) needs beyond target, initiator and trace
 operation.
 
-- HW-80: Two SCSI connectors wired straight through, so the board sits at
-  the end of the bus with termination on, or in the middle of a bus with
-  termination off to monitor a host and a device (EXR-121). The stub
-  limit of HW-18 holds for both connectors.
+- HW-80: One 50-pin SCSI connector. The board sits at the end of the bus
+  with termination on, or in the middle with termination off. To monitor a
+  host and a device (EXR-121), a ribbon cable with three connectors joins
+  them and the board.
 - HW-81: Switched drive power for the device under test: a 4-pin drive
-  power output (5 V and 12 V) next to the pass-through SCSI connector, fed
+  power output (5 V and 12 V) behind the drive power connector, fed
   from the board's drive power connector (HW-50), through
   firmware-controlled high-side switches with current limiting, rated for
   the spin-up current of a 3.5" drive (12 V 2.5 A, 5 V 1.5 A). Switch
@@ -350,13 +351,13 @@ pin table.
 - Form factor (decided 2026-12-15): the size of a 3.5" drive, 101.6 mm wide
   and 146 mm from the SCSI connector face to the front edge. The 50-pin
   SCSI connector and the drive power connector sit at the rear where a
-  drive has them, the pass-through connectors (HW-80, HW-81) upright
-  behind them, all other connectors, the buttons and the LEDs at the
-  front. The bottom and side screw holes are those of SFF-8301, with a
+  drive has them, the switched drive power output (HW-81) upright
+  behind them; line out, the reset button, the SD card, USB, the network
+  and the LEDs at the front. The bottom and side screw holes are those of SFF-8301, with a
   printed frame under the board. Parts are on the top side only.
 - Connectors (decided 2026-12-15): 50-pin IDC only in the first batch.
 - Two builds of one board (decided 2026-12-15): full, and lite without the
-  hold-up (HW-53), the pass-through drive power (HW-81), audio (HW-42,
+  hold-up (HW-53), the switched drive power (HW-81), audio (HW-42,
   HW-42a) and the RTC (HW-63).
 - Running from TERMPWR is an option (decided 2026-12-09, HW-58): the
   core (MCU, PSRAM, SD card, bus) runs within a 400 mA input limit, the

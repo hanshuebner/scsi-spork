@@ -20,6 +20,11 @@ for key, net in want.items():
             errors.append(f'{key}: should be unconnected, is on {name}')
     elif name.split('/')[-1] != net:
         errors.append(f'{key}: should be on {net}, is on {name}')
+names = {}
+for key, net in want.items():
+    if net is not None:
+        names.setdefault(net, set()).add(got.get(key, ''))
+errors += [f'{net}: split into {", ".join(sorted(n))}' for net, n in names.items() if len(n) > 1]
 for e in errors:
     print(e)
 print(f'{len(want)} pins compared, {len(errors)} differences')

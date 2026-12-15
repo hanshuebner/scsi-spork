@@ -46,8 +46,8 @@ Terms used in this document:
   (HW-15), ATN and ACK drivers independent of BSY (HW-13), an RST driver,
   always-on receivers for every line in one PIO window (HW-11),
   TERMPWR supply and measurement (HW-21, HW-22), firmware-controlled
-  termination (HW-20), PSRAM for traces (HW-2), two pass-through
-  connectors (HW-80) and switched DUT power (HW-81).
+  termination (HW-20), PSRAM for traces (HW-2) and switched
+  DUT power (HW-81).
 - EXR-11: On a v2 board from revision 2023_09a on, the exerciser runs in
   initiator mode as a SCSI-1 initiator without messages: one initiator on
   the bus, selection without arbitration and without ATN, LUN in the CDB,

@@ -2473,6 +2473,12 @@
 		(uuid "e7be66f9-d8ba-523e-bb7d-46e53499ce31")
 	)
 	(junction
+		(at 86.36 121.92)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "0453e28e-8d62-55f4-aed3-aa8417f9eade")
+	)
+	(junction
 		(at 279.4 48.26)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -2525,12 +2531,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "4c21bcac-b712-52f1-bb67-0c33d76a2985")
-	)
-	(junction
-		(at 88.9 124.46)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "517c9cf5-a282-5d58-9411-652cc2505816")
 	)
 	(junction
 		(at 355.6 119.38)
@@ -2605,8 +2605,8 @@
 		(uuid "ff9478f9-b5a7-54c6-ab00-e3ad607b67d0")
 	)
 	(no_connect
-		(at 139.7 132.08)
-		(uuid "50555cd8-8b94-5818-92ac-fdbb6fa5c8cc")
+		(at 139.7 137.16)
+		(uuid "d3221619-ab2b-59d2-ae9a-8991a792a303")
 	)
 	(wire
 		(pts
@@ -2630,6 +2630,16 @@
 	)
 	(wire
 		(pts
+			(xy 83.82 121.92) (xy 86.36 121.92)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "05fe9dfc-bdd1-58ea-b4b4-4704535db21e")
+	)
+	(wire
+		(pts
 			(xy 264.16 40.64) (xy 279.4 40.64)
 		)
 		(stroke
@@ -2637,6 +2647,16 @@
 			(type default)
 		)
 		(uuid "06343550-42aa-5755-8aed-bfd1bbf2c877")
+	)
+	(wire
+		(pts
+			(xy 139.7 134.62) (xy 147.32 134.62)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "07ec9376-8446-50a2-b44d-4e4cb2359ecc")
 	)
 	(wire
 		(pts
@@ -2660,36 +2680,6 @@
 	)
 	(wire
 		(pts
-			(xy 139.7 137.16) (xy 154.94 137.16)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "2e9e2ad4-30e6-5e2c-96d3-309e8be1e943")
-	)
-	(wire
-		(pts
-			(xy 104.14 121.92) (xy 114.3 121.92)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "37f67e69-6858-5aeb-8fdf-1335223ae80d")
-	)
-	(wire
-		(pts
-			(xy 176.53 129.54) (xy 180.34 129.54)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "38b56a1c-d226-5484-8900-c40c3b63475c")
-	)
-	(wire
-		(pts
 			(xy 241.3 134.62) (xy 256.54 134.62)
 		)
 		(stroke
@@ -2697,16 +2687,6 @@
 			(type default)
 		)
 		(uuid "39dd49f3-cef8-56f6-b365-07361c6a3ffa")
-	)
-	(wire
-		(pts
-			(xy 83.82 124.46) (xy 88.9 124.46)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "3a924a6e-59c3-5d33-945c-b67cb0e1ef5c")
 	)
 	(wire
 		(pts
@@ -2760,16 +2740,6 @@
 	)
 	(wire
 		(pts
-			(xy 88.9 124.46) (xy 114.3 124.46)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "4af2c7a1-5db7-51ca-9164-46ad2a8e597f")
-	)
-	(wire
-		(pts
 			(xy 83.82 45.72) (xy 96.52 45.72)
 		)
 		(stroke
@@ -2820,6 +2790,16 @@
 	)
 	(wire
 		(pts
+			(xy 147.32 134.62) (xy 168.91 134.62)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "5c7ddb34-d8a9-5455-b119-fc0068043deb")
+	)
+	(wire
+		(pts
 			(xy 213.36 40.64) (xy 243.84 40.64)
 		)
 		(stroke
@@ -2850,6 +2830,16 @@
 	)
 	(wire
 		(pts
+			(xy 45.72 134.62) (xy 52.07 134.62)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "620cd6d7-941e-58c3-9373-c900e7482a2d")
+	)
+	(wire
+		(pts
 			(xy 63.5 45.72) (xy 63.5 48.26)
 		)
 		(stroke
@@ -2857,6 +2847,16 @@
 			(type default)
 		)
 		(uuid "67ac289d-7a30-57b1-af90-2e9b21bf7cbd")
+	)
+	(wire
+		(pts
+			(xy 139.7 132.08) (xy 157.48 132.08)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6bf2d01b-21ed-51fe-881c-219f014dd41d")
 	)
 	(wire
 		(pts
@@ -2887,6 +2887,16 @@
 			(type default)
 		)
 		(uuid "736a07a8-14e3-5378-be18-8390956ed448")
+	)
+	(wire
+		(pts
+			(xy 176.53 134.62) (xy 180.34 134.62)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "757a6533-6caa-5003-ac03-2e167e0373a5")
 	)
 	(wire
 		(pts
@@ -2927,16 +2937,6 @@
 			(type default)
 		)
 		(uuid "7e58464c-46ec-5185-8b6f-26663c16cde8")
-	)
-	(wire
-		(pts
-			(xy 139.7 129.54) (xy 147.32 129.54)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "85176211-948d-5006-b943-fbb5f37915bb")
 	)
 	(wire
 		(pts
@@ -2987,6 +2987,16 @@
 			(type default)
 		)
 		(uuid "98b3dfb7-dbcc-557a-82c4-de1d65236c8d")
+	)
+	(wire
+		(pts
+			(xy 86.36 121.92) (xy 114.3 121.92)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "9b17ac10-4a9b-5aa6-a845-11f4cecfae85")
 	)
 	(wire
 		(pts
@@ -3120,6 +3130,26 @@
 	)
 	(wire
 		(pts
+			(xy 157.48 132.08) (xy 157.48 137.16)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ca488a33-36e8-565b-bb91-b39f6c7905d9")
+	)
+	(wire
+		(pts
+			(xy 104.14 124.46) (xy 114.3 124.46)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cc1629c5-ee8d-5a62-a10a-741a889180c7")
+	)
+	(wire
+		(pts
 			(xy 109.22 187.96) (xy 114.3 187.96)
 		)
 		(stroke
@@ -3230,6 +3260,16 @@
 	)
 	(wire
 		(pts
+			(xy 59.69 134.62) (xy 63.5 134.62)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f0b5077c-fe8c-566c-b7ec-d95ae39472c4")
+	)
+	(wire
+		(pts
 			(xy 325.12 119.38) (xy 330.2 119.38)
 		)
 		(stroke
@@ -3268,15 +3308,45 @@
 		)
 		(uuid "fc62483c-6b2e-5b6b-aced-bd0a37ebdf0b")
 	)
-	(wire
-		(pts
-			(xy 147.32 129.54) (xy 168.91 129.54)
+	(label "SD_D1_C"
+		(at 355.6 127 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
 		)
-		(stroke
-			(width 0)
-			(type default)
+		(uuid "142b3910-2c4d-5a90-b497-435ff2d9e7d0")
+	)
+	(label "SD_CLK_C"
+		(at 180.34 134.62 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
 		)
-		(uuid "fca96717-2fdf-5e42-8bb0-44022b0b29a0")
+		(uuid "258187d6-6095-56c8-aa3c-c9105e9f349f")
+	)
+	(label "SD_CLK_R"
+		(at 114.3 134.62 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "39bbb58d-a810-5adf-8ee2-d91ff36b4d45")
+	)
+	(label "SD_NC_B"
+		(at 157.48 132.08 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "3d33dbe5-ad64-5081-ba48-0c6e728a9a2d")
 	)
 	(label "SD_D0_C"
 		(at 256.54 137.16 180)
@@ -3286,77 +3356,17 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "03b24cf7-b8b4-5b2d-913c-df9345fd087b")
+		(uuid "3dbd055b-529e-5423-a993-2f36017d6a8e")
 	)
-	(label "SD_D2_C"
-		(at 368.3 127 270)
+	(label "SD_VDD"
+		(at 256.54 129.54 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify right bottom)
 		)
-		(uuid "0e0e7b68-3513-519d-a8df-bb3695f729c9")
-	)
-	(label "SD_D3_C"
-		(at 381 127 270)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "204c0b28-8f3e-5a94-8c9e-54565634e99f")
-	)
-	(label "SD_D3_C"
-		(at 139.7 208.28 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "29dddaf7-25ae-53ce-a07a-37fe70b6c57a")
-	)
-	(label "SD_D3_C"
-		(at 256.54 124.46 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "2cae3b39-4e1d-51b0-8c30-c0130cce6520")
-	)
-	(label "SD_VIO"
-		(at 284.48 193.04 90)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "367a2c6f-d6d7-56ef-97a2-e8c23bc1414b")
-	)
-	(label "SD_NC_A"
-		(at 93.98 132.08 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "4539dd45-255b-5082-84fa-cc272cf8536e")
-	)
-	(label "SD_D1_C"
-		(at 256.54 139.7 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "4a13228f-6fdf-57d1-ae51-049bbd105aa3")
+		(uuid "468565c7-33d7-54a8-a705-e7fd1c539bcf")
 	)
 	(label "SD_VIO"
 		(at 363.22 40.64 0)
@@ -3367,6 +3377,16 @@
 			(justify left bottom)
 		)
 		(uuid "4d4c71f0-e9ec-589b-9680-4e323b7bac86")
+	)
+	(label "SD_CLK_C"
+		(at 256.54 132.08 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "4d87021e-9297-5a36-9f69-bd21ea2b8b4f")
 	)
 	(label "SD_VIO"
 		(at 137.16 111.76 0)
@@ -3379,14 +3399,14 @@
 		(uuid "58a8b65e-44ea-5dc2-ac39-c13c7c1f8a0d")
 	)
 	(label "SD_D1_C"
-		(at 139.7 203.2 0)
+		(at 139.7 205.74 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "5bf724ea-ee3b-560b-a8f4-0598b1839959")
+		(uuid "5e39c0ce-62ad-5178-8e19-c285c73df58a")
 	)
 	(label "SD_PWR_G"
 		(at 104.14 45.72 0)
@@ -3398,6 +3418,36 @@
 		)
 		(uuid "600c8db2-0f2b-58b1-bf8a-cda70cdb12b2")
 	)
+	(label "SD_D3_C"
+		(at 381 127 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "632d0239-64f7-507f-a0d4-991db1a0ef62")
+	)
+	(label "SD_VIO"
+		(at 284.48 193.04 90)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "632fa9a9-5a46-5f2d-88c3-9d63f6c6f84a")
+	)
+	(label "SD_CMD_C"
+		(at 256.54 127 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "69ba10e4-d624-590d-b4a9-c22df940e3f4")
+	)
 	(label "SD_VIO"
 		(at 325.12 119.38 180)
 		(effects
@@ -3406,27 +3456,27 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "78843fab-4568-5bc6-be18-b5399c68ed3a")
+		(uuid "6a0deaae-a409-5d99-8153-d8dc392d9134")
 	)
-	(label "SD_D0_C"
-		(at 139.7 200.66 0)
+	(label "SD_CLK_R"
+		(at 63.5 134.62 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "7c538bec-7f86-5629-ab43-cd59e4a832b6")
+		(uuid "787ea707-d188-5fb5-a7dc-c8d5e1a5817b")
 	)
-	(label "SD_CMD_C"
-		(at 139.7 134.62 0)
+	(label "SD_CLK_B"
+		(at 147.32 134.62 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "892fb99f-e2c0-577c-a69f-b71e36442ddd")
+		(uuid "7d16b878-e32f-56f6-a34f-75ff304b2877")
 	)
 	(label "SD_VIO_FB"
 		(at 281.94 48.26 0)
@@ -3438,25 +3488,25 @@
 		)
 		(uuid "98f7328c-cf78-5e38-a685-33be4c4f5937")
 	)
-	(label "SD_VIO"
-		(at 137.16 182.88 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "a92d541c-160e-56aa-b307-3038935a3fb8")
-	)
-	(label "SD_CLK_C"
-		(at 256.54 132.08 180)
+	(label "SD_D2_C"
+		(at 256.54 121.92 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify right bottom)
 		)
-		(uuid "ac857f88-3951-5754-8e37-aad246b97957")
+		(uuid "a15c19a7-766d-56ad-b6e6-a5ad9f6d8ab6")
+	)
+	(label "SD_D2_C"
+		(at 139.7 203.2 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "ad5d79d0-a8e4-5033-8f97-3a43c767aea4")
 	)
 	(label "SD_VDD"
 		(at 175.26 58.42 0)
@@ -3468,35 +3518,15 @@
 		)
 		(uuid "af2967fd-0a62-50ea-af37-b72723270d41")
 	)
-	(label "SD_CLK_C"
-		(at 180.34 129.54 0)
+	(label "SD_D0_C"
+		(at 139.7 208.28 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "b61b68e7-2553-575e-8833-6034248618f7")
-	)
-	(label "SD_NC_B"
-		(at 154.94 137.16 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "bbc58982-5380-5196-9c96-dc2cb01eca09")
-	)
-	(label "SD_VDD"
-		(at 256.54 129.54 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "bd3e0e0a-160d-5ed6-b49d-c0770e3ae4dd")
+		(uuid "bb7f5876-40cb-5f14-a644-b7fc6fbf45db")
 	)
 	(label "SD_PWR_D"
 		(at 63.5 48.26 180)
@@ -3508,6 +3538,26 @@
 		)
 		(uuid "bdf9ff8a-8940-5902-af6d-db4d6cc5034f")
 	)
+	(label "SD_D2_C"
+		(at 368.3 127 270)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "c1dea489-6619-5934-81cc-2eeb6ceae8ca")
+	)
+	(label "SD_CMD_C"
+		(at 139.7 129.54 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "c85d7133-8587-53ca-b324-2fb6bdf0a469")
+	)
 	(label "SD_CMD_C"
 		(at 330.2 127 270)
 		(effects
@@ -3516,37 +3566,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "c0c11632-12e3-5cd8-bb24-9023a48b7550")
-	)
-	(label "SD_CLK_B"
-		(at 147.32 129.54 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "c5d68d5b-ea30-5e88-98b6-000a18985926")
-	)
-	(label "SD_CMD_C"
-		(at 256.54 127 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "c7a27f1a-ab00-5b4a-b6d1-d6e05ca6331c")
-	)
-	(label "SD_D1_C"
-		(at 355.6 127 270)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "d01c95de-abe6-53eb-a339-5580d3845864")
+		(uuid "d3c384f8-f89f-5704-9103-5daceab2f989")
 	)
 	(label "SD_D0_C"
 		(at 342.9 127 270)
@@ -3556,7 +3576,27 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "e3e79d11-a144-532d-9e06-fe4a13b92e33")
+		(uuid "d6b5c91f-dd2c-57a8-a154-f1dcd8d7a502")
+	)
+	(label "SD_D3_C"
+		(at 139.7 200.66 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "d8d05be1-dabf-57e4-8d56-8f54601cf358")
+	)
+	(label "SD_D1_C"
+		(at 256.54 139.7 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "db68f94c-594a-560f-8cfd-52e0701a649e")
 	)
 	(label "SD_VSEL_D"
 		(at 297.18 57.15 180)
@@ -3568,29 +3608,39 @@
 		)
 		(uuid "e7297e3a-add3-5a11-a1a3-faf355c2f321")
 	)
-	(label "SD_D2_C"
-		(at 256.54 121.92 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "f4ae1214-088f-5f7c-855d-6739940c39ec")
-	)
-	(label "SD_D2_C"
-		(at 139.7 205.74 0)
+	(label "SD_NC_A"
+		(at 93.98 132.08 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "fde6c0e5-ab08-5a45-8872-88c082bfba0d")
+		(uuid "fd600bec-ac43-5455-a9d9-b31d15711c61")
 	)
-	(global_label "SD_CMD"
-		(shape bidirectional)
-		(at 114.3 134.62 180)
+	(label "SD_D3_C"
+		(at 256.54 124.46 180)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right bottom)
+		)
+		(uuid "fd78840e-db61-54d4-ba3a-ccd00625cccd")
+	)
+	(label "SD_VIO"
+		(at 137.16 182.88 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "fdb3541a-950d-506d-9a21-e6ea6efccd87")
+	)
+	(global_label "SD_CD_N"
+		(shape output)
+		(at 218.44 144.78 180)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -3598,9 +3648,81 @@
 			)
 			(justify right)
 		)
-		(uuid "5c3c1bd9-da43-57d8-8cff-e84f024b9122")
+		(uuid "002f9762-4b27-5cb0-a8f9-2c83c36be3f3")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 114.3 134.62 180)
+			(at 218.44 144.78 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "SD_D2"
+		(shape bidirectional)
+		(at 114.3 203.2 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "01067933-2e61-5e61-bc87-810e70f2a26a")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 114.3 203.2 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "SD_CLK"
+		(shape input)
+		(at 45.72 134.62 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "05a61775-c404-5a41-ab98-234ba2d4c526")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 45.72 134.62 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "SD_CMD"
+		(shape bidirectional)
+		(at 114.3 129.54 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "32e9bdfb-ac9e-5cc4-96b6-469018dd6ea2")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 114.3 129.54 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3636,9 +3758,9 @@
 			)
 		)
 	)
-	(global_label "SD_CLK"
+	(global_label "SD_DAT_DIR"
 		(shape input)
-		(at 114.3 129.54 180)
+		(at 83.82 195.58 180)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -3646,9 +3768,9 @@
 			)
 			(justify right)
 		)
-		(uuid "682d12b1-b498-55fa-93f5-f5bd8df80acb")
+		(uuid "6fba25d9-4f95-5eb0-bc2b-3143cb061297")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 114.3 129.54 180)
+			(at 83.82 195.58 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3662,7 +3784,7 @@
 	)
 	(global_label "SD_CMD_DIR"
 		(shape input)
-		(at 83.82 124.46 180)
+		(at 83.82 121.92 180)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -3672,31 +3794,7 @@
 		)
 		(uuid "84e95cca-e495-5802-9f83-67217917e0ca")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 83.82 124.46 180)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-	)
-	(global_label "SD_D2"
-		(shape bidirectional)
-		(at 114.3 205.74 180)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "8eb1cf82-4f61-55a4-a36d-74b4f3242cf5")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 114.3 205.74 180)
+			(at 83.82 121.92 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3710,7 +3808,7 @@
 	)
 	(global_label "SD_D3"
 		(shape bidirectional)
-		(at 114.3 208.28 180)
+		(at 114.3 200.66 180)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -3718,9 +3816,33 @@
 			)
 			(justify right)
 		)
-		(uuid "99bed139-5a66-5358-a49f-1519b3a4551b")
+		(uuid "9c192fc5-ca37-5885-ac07-e8062785d169")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 114.3 208.28 180)
+			(at 114.3 200.66 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "SD_D1"
+		(shape bidirectional)
+		(at 114.3 205.74 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "a89c5bb4-0964-5642-9b0e-9578a2ffac44")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 114.3 205.74 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3756,9 +3878,9 @@
 			)
 		)
 	)
-	(global_label "SD_CD_N"
-		(shape output)
-		(at 218.44 144.78 180)
+	(global_label "SD_D0"
+		(shape bidirectional)
+		(at 114.3 208.28 180)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -3766,33 +3888,9 @@
 			)
 			(justify right)
 		)
-		(uuid "bf81cc87-bcc3-5890-b26d-7a318c6c341a")
+		(uuid "ba229ba0-e296-5cc8-ba46-9c9c11a5ef77")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 218.44 144.78 180)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-	)
-	(global_label "SD_DAT_DIR"
-		(shape input)
-		(at 83.82 195.58 180)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "c981753d-bfae-5bbe-85f7-82ade901d9ce")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 83.82 195.58 180)
+			(at 114.3 208.28 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3817,54 +3915,6 @@
 		(uuid "eeb4009c-1470-5d01-ab9d-948dd5f192f4")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
 			(at 243.84 45.72 180)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-	)
-	(global_label "SD_D1"
-		(shape bidirectional)
-		(at 114.3 203.2 180)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "f1ec3465-d343-5852-89e6-61793b2884a2")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 114.3 203.2 180)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-	)
-	(global_label "SD_D0"
-		(shape bidirectional)
-		(at 114.3 200.66 180)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "f3bd34a9-7495-5fab-87c6-469ccceb91ab")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 114.3 200.66 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4001,7 +4051,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "059f4cc7-5f23-5fa9-984b-e27ad954f8ef")
-		(property "Reference" "#PWR0243"
+		(property "Reference" "#PWR0239"
 			(at 88.9 203.2 0)
 			(hide yes)
 			(show_name no)
@@ -4061,7 +4111,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0243")
+					(reference "#PWR0239")
 					(unit 1)
 				)
 			)
@@ -4183,7 +4233,7 @@
 	)
 	(symbol
 		(lib_id "scsi-spork:PWR__3V3")
-		(at 104.14 121.92 90)
+		(at 104.14 124.46 90)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -4192,8 +4242,8 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "0f70f8a4-cb8f-55c8-a6ad-65c9b7d4db63")
-		(property "Reference" "#PWR0236"
-			(at 104.14 121.92 0)
+		(property "Reference" "#PWR0232"
+			(at 104.14 124.46 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4204,7 +4254,7 @@
 			)
 		)
 		(property "Value" "+3V3"
-			(at 100.84 121.92 90)
+			(at 100.84 124.46 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -4215,7 +4265,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 104.14 121.92 0)
+			(at 104.14 124.46 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4226,7 +4276,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 104.14 121.92 0)
+			(at 104.14 124.46 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4237,7 +4287,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 104.14 121.92 0)
+			(at 104.14 124.46 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4253,7 +4303,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0236")
+					(reference "#PWR0232")
 					(unit 1)
 				)
 			)
@@ -4625,7 +4675,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "1afd6144-be8a-5ad6-b83c-95d040a16cf9")
-		(property "Reference" "#PWR0221"
+		(property "Reference" "#PWR0217"
 			(at 83.82 38.1 0)
 			(hide yes)
 			(show_name no)
@@ -4685,7 +4735,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0221")
+					(reference "#PWR0217")
 					(unit 1)
 				)
 			)
@@ -4816,7 +4866,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "22cbc118-c12f-54f2-9393-cc9a9edd87e4")
-		(property "Reference" "#PWR0232"
+		(property "Reference" "#PWR0228"
 			(at 347.98 48.26 0)
 			(hide yes)
 			(show_name no)
@@ -4876,7 +4926,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0232")
+					(reference "#PWR0228")
 					(unit 1)
 				)
 			)
@@ -5007,7 +5057,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "24cb7f16-6436-5642-bb3c-6150b08de147")
-		(property "Reference" "#PWR0228"
+		(property "Reference" "#PWR0224"
 			(at 279.4 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -5067,7 +5117,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0228")
+					(reference "#PWR0224")
 					(unit 1)
 				)
 			)
@@ -5312,7 +5362,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "280f7ed6-ba3a-5cb8-a119-9e55988426a1")
-		(property "Reference" "#PWR0233"
+		(property "Reference" "#PWR0229"
 			(at 116.84 111.76 0)
 			(hide yes)
 			(show_name no)
@@ -5372,7 +5422,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0233")
+					(reference "#PWR0229")
 					(unit 1)
 				)
 			)
@@ -5380,7 +5430,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 154.94 140.97 0)
+		(at 157.48 140.97 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -5390,7 +5440,7 @@
 		(dnp no)
 		(uuid "2c8c26bf-3c4c-5489-9fa8-3469806abccc")
 		(property "Reference" "R116"
-			(at 157.226 139.954 0)
+			(at 159.766 139.954 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -5401,7 +5451,7 @@
 			)
 		)
 		(property "Value" "10k"
-			(at 157.226 141.986 0)
+			(at 159.766 141.986 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -5412,7 +5462,7 @@
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
-			(at 154.94 140.97 0)
+			(at 157.48 140.97 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5423,7 +5473,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 154.94 140.97 0)
+			(at 157.48 140.97 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5434,7 +5484,7 @@
 			)
 		)
 		(property "Description" "Holds the unused channel inputs"
-			(at 154.94 140.97 0)
+			(at 157.48 140.97 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5445,7 +5495,7 @@
 			)
 		)
 		(property "LCSC" "C25744"
-			(at 154.94 140.97 0)
+			(at 157.48 140.97 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5456,7 +5506,7 @@
 			)
 		)
 		(property "MPN" "0402WGF1002TCE"
-			(at 154.94 140.97 0)
+			(at 157.48 140.97 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5467,7 +5517,7 @@
 			)
 		)
 		(property "Builds" "full, lite"
-			(at 154.94 140.97 0)
+			(at 157.48 140.97 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5755,7 +5805,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "36452689-7557-5c78-b027-68079205ee90")
-		(property "Reference" "#PWR0220"
+		(property "Reference" "#PWR0216"
 			(at 63.5 60.96 0)
 			(hide yes)
 			(show_name no)
@@ -5815,7 +5865,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0220")
+					(reference "#PWR0216")
 					(unit 1)
 				)
 			)
@@ -5832,7 +5882,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "3a1a627f-6621-579d-96e3-e21442bccc65")
-		(property "Reference" "#PWR0222"
+		(property "Reference" "#PWR0218"
 			(at 129.54 66.04 0)
 			(hide yes)
 			(show_name no)
@@ -5892,7 +5942,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0222")
+					(reference "#PWR0218")
 					(unit 1)
 				)
 			)
@@ -5900,7 +5950,7 @@
 	)
 	(symbol
 		(lib_id "scsi-spork:PWR_GND")
-		(at 154.94 144.78 0)
+		(at 157.48 144.78 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -5909,8 +5959,8 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "3d6503e2-b412-53df-95c2-4d167d583e7a")
-		(property "Reference" "#PWR0239"
-			(at 154.94 144.78 0)
+		(property "Reference" "#PWR0235"
+			(at 157.48 144.78 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5921,7 +5971,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 154.94 149.1 0)
+			(at 157.48 149.1 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -5931,7 +5981,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 154.94 144.78 0)
+			(at 157.48 144.78 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5942,7 +5992,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 154.94 144.78 0)
+			(at 157.48 144.78 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5953,7 +6003,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 154.94 144.78 0)
+			(at 157.48 144.78 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5969,7 +6019,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0239")
+					(reference "#PWR0235")
 					(unit 1)
 				)
 			)
@@ -5986,7 +6036,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "40795778-e603-5834-9508-30a1dbef4156")
-		(property "Reference" "#PWR0244"
+		(property "Reference" "#PWR0240"
 			(at 241.3 134.62 0)
 			(hide yes)
 			(show_name no)
@@ -6047,7 +6097,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0244")
+					(reference "#PWR0240")
 					(unit 1)
 				)
 			)
@@ -6064,7 +6114,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "414a40f3-6866-54d6-ae8f-8c49b9addcf2")
-		(property "Reference" "#PWR0230"
+		(property "Reference" "#PWR0226"
 			(at 314.96 55.88 0)
 			(hide yes)
 			(show_name no)
@@ -6124,7 +6174,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0230")
+					(reference "#PWR0226")
 					(unit 1)
 				)
 			)
@@ -6255,7 +6305,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "4a1eab93-2ed4-5c35-b14c-d554809a7a5a")
-		(property "Reference" "#PWR0251"
+		(property "Reference" "#PWR0247"
 			(at 297.18 200.66 0)
 			(hide yes)
 			(show_name no)
@@ -6315,7 +6365,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0251")
+					(reference "#PWR0247")
 					(unit 1)
 				)
 			)
@@ -6560,7 +6610,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "5201b386-496d-5480-8727-9d67fd1d55fd")
-		(property "Reference" "#PWR0240"
+		(property "Reference" "#PWR0236"
 			(at 116.84 182.88 0)
 			(hide yes)
 			(show_name no)
@@ -6620,7 +6670,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0240")
+					(reference "#PWR0236")
 					(unit 1)
 				)
 			)
@@ -6637,7 +6687,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "5290e50b-88ab-520d-a50f-495613d46ffa")
-		(property "Reference" "#PWR0249"
+		(property "Reference" "#PWR0245"
 			(at 233.68 193.04 0)
 			(hide yes)
 			(show_name no)
@@ -6697,7 +6747,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0249")
+					(reference "#PWR0245")
 					(unit 1)
 				)
 			)
@@ -6714,7 +6764,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "556af42e-dc4c-5c29-bbd1-2d4b0e7d682a")
-		(property "Reference" "#PWR0225"
+		(property "Reference" "#PWR0221"
 			(at 213.36 48.26 0)
 			(hide yes)
 			(show_name no)
@@ -6774,7 +6824,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0225")
+					(reference "#PWR0221")
 					(unit 1)
 				)
 			)
@@ -6791,7 +6841,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "5b578869-55b7-5401-8e38-fc96b3d7ca00")
-		(property "Reference" "#PWR0247"
+		(property "Reference" "#PWR0243"
 			(at 233.68 200.66 0)
 			(hide yes)
 			(show_name no)
@@ -6851,7 +6901,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0247")
+					(reference "#PWR0243")
 					(unit 1)
 				)
 			)
@@ -6868,7 +6918,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "5d6a91db-d633-5768-90f3-1ab4634f7ca9")
-		(property "Reference" "#PWR0223"
+		(property "Reference" "#PWR0219"
 			(at 142.24 66.04 0)
 			(hide yes)
 			(show_name no)
@@ -6928,7 +6978,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0223")
+					(reference "#PWR0219")
 					(unit 1)
 				)
 			)
@@ -6945,7 +6995,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "5f18b9b8-3137-5715-9d8d-0a54c8102f5b")
-		(property "Reference" "#PWR0229"
+		(property "Reference" "#PWR0225"
 			(at 297.18 68.58 0)
 			(hide yes)
 			(show_name no)
@@ -7005,7 +7055,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0229")
+					(reference "#PWR0225")
 					(unit 1)
 				)
 			)
@@ -7022,7 +7072,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "5febac6d-b8fb-537b-9914-812c3f0b4ea1")
-		(property "Reference" "#PWR0231"
+		(property "Reference" "#PWR0227"
 			(at 332.74 48.26 0)
 			(hide yes)
 			(show_name no)
@@ -7082,7 +7132,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0231")
+					(reference "#PWR0227")
 					(unit 1)
 				)
 			)
@@ -7099,7 +7149,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "653388d9-0bb2-5045-a86e-db9d8f0ac2a9")
-		(property "Reference" "#PWR0242"
+		(property "Reference" "#PWR0238"
 			(at 109.22 187.96 0)
 			(hide yes)
 			(show_name no)
@@ -7160,7 +7210,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0242")
+					(reference "#PWR0238")
 					(unit 1)
 				)
 			)
@@ -7177,7 +7227,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "6b4b5f35-0e6a-5aad-93de-4f30d6300dac")
-		(property "Reference" "#PWR0224"
+		(property "Reference" "#PWR0220"
 			(at 154.94 66.04 0)
 			(hide yes)
 			(show_name no)
@@ -7237,7 +7287,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0224")
+					(reference "#PWR0220")
 					(unit 1)
 				)
 			)
@@ -7254,7 +7304,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "723abfec-230f-55a9-9f73-d7617d7a8c95")
-		(property "Reference" "#PWR0248"
+		(property "Reference" "#PWR0244"
 			(at 246.38 200.66 0)
 			(hide yes)
 			(show_name no)
@@ -7314,7 +7364,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0248")
+					(reference "#PWR0244")
 					(unit 1)
 				)
 			)
@@ -7322,7 +7372,7 @@
 	)
 	(symbol
 		(lib_id "scsi-spork:PWR_GND")
-		(at 88.9 132.08 0)
+		(at 86.36 129.54 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -7331,8 +7381,8 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "7313dd38-1276-5d01-a412-f933b2264387")
-		(property "Reference" "#PWR0237"
-			(at 88.9 132.08 0)
+		(property "Reference" "#PWR0233"
+			(at 86.36 129.54 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7343,7 +7393,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 88.9 136.4 0)
+			(at 86.36 133.86 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -7353,7 +7403,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 88.9 132.08 0)
+			(at 86.36 129.54 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7364,7 +7414,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 88.9 132.08 0)
+			(at 86.36 129.54 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7375,7 +7425,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 88.9 132.08 0)
+			(at 86.36 129.54 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7391,7 +7441,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0237")
+					(reference "#PWR0233")
 					(unit 1)
 				)
 			)
@@ -7408,7 +7458,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "7505df26-c46e-5808-955d-870c7f04b9fe")
-		(property "Reference" "#PWR0241"
+		(property "Reference" "#PWR0237"
 			(at 127 213.36 0)
 			(hide yes)
 			(show_name no)
@@ -7468,7 +7518,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0241")
+					(reference "#PWR0237")
 					(unit 1)
 				)
 			)
@@ -7755,7 +7805,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "780b3d52-0371-539a-9c20-db4acc54cccb")
-		(property "Reference" "#PWR0246"
+		(property "Reference" "#PWR0242"
 			(at 299.72 144.78 0)
 			(hide yes)
 			(show_name no)
@@ -7815,7 +7865,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0246")
+					(reference "#PWR0242")
 					(unit 1)
 				)
 			)
@@ -8060,7 +8110,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "7d350f67-18dc-50c6-bc9f-78c6f4f93615")
-		(property "Reference" "#PWR0238"
+		(property "Reference" "#PWR0234"
 			(at 93.98 144.78 0)
 			(hide yes)
 			(show_name no)
@@ -8120,7 +8170,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0238")
+					(reference "#PWR0234")
 					(unit 1)
 				)
 			)
@@ -8251,7 +8301,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "9670db06-adde-5617-b00c-3fe5b17f5e9e")
-		(property "Reference" "#PWR0219"
+		(property "Reference" "#PWR0215"
 			(at 48.26 63.5 0)
 			(hide yes)
 			(show_name no)
@@ -8311,7 +8361,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0219")
+					(reference "#PWR0215")
 					(unit 1)
 				)
 			)
@@ -8547,7 +8597,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 172.72 129.54 90)
+		(at 172.72 134.62 90)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -8557,7 +8607,7 @@
 		(dnp no)
 		(uuid "9d48ad23-afef-5f42-93a9-b0496f51e266")
 		(property "Reference" "R114"
-			(at 172.32 127.64 90)
+			(at 172.32 132.72 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -8568,7 +8618,7 @@
 			)
 		)
 		(property "Value" "33"
-			(at 173.12 127.64 90)
+			(at 173.12 132.72 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -8579,7 +8629,7 @@
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
-			(at 172.72 129.54 0)
+			(at 172.72 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8590,7 +8640,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 172.72 129.54 0)
+			(at 172.72 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8601,7 +8651,7 @@
 			)
 		)
 		(property "Description" "Series termination of the card clock"
-			(at 172.72 129.54 0)
+			(at 172.72 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8612,7 +8662,7 @@
 			)
 		)
 		(property "LCSC" "C25105"
-			(at 172.72 129.54 0)
+			(at 172.72 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8623,7 +8673,7 @@
 			)
 		)
 		(property "MPN" "0402WGF330JTCE"
-			(at 172.72 129.54 0)
+			(at 172.72 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8634,7 +8684,7 @@
 			)
 		)
 		(property "Builds" "full, lite"
-			(at 172.72 129.54 0)
+			(at 172.72 134.62 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -8784,7 +8834,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "a0afd2f4-668a-5da4-a194-308bc0a05a98")
-		(property "Reference" "#PWR0234"
+		(property "Reference" "#PWR0230"
 			(at 127 142.24 0)
 			(hide yes)
 			(show_name no)
@@ -8844,7 +8894,121 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0234")
+					(reference "#PWR0230")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:R")
+		(at 55.88 134.62 90)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "a0d74db9-c2eb-537e-b62c-25853f4e247b")
+		(property "Reference" "R168"
+			(at 55.48 132.72 90)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "33"
+			(at 56.28 132.72 90)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
+			(at 55.88 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 55.88 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Series termination of the clock from the processor"
+			(at 55.88 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C25105"
+			(at 55.88 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "0402WGF330JTCE"
+			(at 55.88 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Builds" "full, lite"
+			(at 55.88 134.62 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "b39f41ca-73c8-532e-8afc-77766333978f")
+		)
+		(pin "2"
+			(uuid "76505970-d990-50b9-b5e9-f4a7ed93d9d9")
+		)
+		(instances
+			(project "scsi-spork"
+				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
+					(reference "R168")
 					(unit 1)
 				)
 			)
@@ -8861,7 +9025,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "a41ae609-35f0-592b-adf8-0033d863178b")
-		(property "Reference" "#PWR0235"
+		(property "Reference" "#PWR0231"
 			(at 109.22 116.84 0)
 			(hide yes)
 			(show_name no)
@@ -8922,7 +9086,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0235")
+					(reference "#PWR0231")
 					(unit 1)
 				)
 			)
@@ -9044,7 +9208,7 @@
 	)
 	(symbol
 		(lib_id "Device:R")
-		(at 88.9 128.27 0)
+		(at 86.36 125.73 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -9054,7 +9218,7 @@
 		(dnp no)
 		(uuid "b396606f-3c8c-56ca-aec2-862d81b11fc7")
 		(property "Reference" "R113"
-			(at 91.186 127.254 0)
+			(at 88.646 124.714 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -9065,7 +9229,7 @@
 			)
 		)
 		(property "Value" "4.7k"
-			(at 91.186 129.286 0)
+			(at 88.646 126.746 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -9076,7 +9240,7 @@
 			)
 		)
 		(property "Footprint" "Resistor_SMD:R_0402_1005Metric"
-			(at 88.9 128.27 0)
+			(at 86.36 125.73 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9087,7 +9251,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 88.9 128.27 0)
+			(at 86.36 125.73 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9098,7 +9262,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 88.9 128.27 0)
+			(at 86.36 125.73 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9109,7 +9273,7 @@
 			)
 		)
 		(property "LCSC" "C25900"
-			(at 88.9 128.27 0)
+			(at 86.36 125.73 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9120,7 +9284,7 @@
 			)
 		)
 		(property "MPN" "0402WGF4701TCE"
-			(at 88.9 128.27 0)
+			(at 86.36 125.73 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9131,7 +9295,7 @@
 			)
 		)
 		(property "Builds" "full, lite"
-			(at 88.9 128.27 0)
+			(at 86.36 125.73 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -9167,7 +9331,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "b450a070-51fc-5b85-84c1-a0c386f7e2df")
-		(property "Reference" "#PWR0250"
+		(property "Reference" "#PWR0246"
 			(at 284.48 200.66 0)
 			(hide yes)
 			(show_name no)
@@ -9227,7 +9391,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0250")
+					(reference "#PWR0246")
 					(unit 1)
 				)
 			)
@@ -9897,7 +10061,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "e17e943e-d306-5432-83ec-57eb6b0ac0aa")
-		(property "Reference" "#PWR0245"
+		(property "Reference" "#PWR0241"
 			(at 223.52 137.16 0)
 			(hide yes)
 			(show_name no)
@@ -9957,7 +10121,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0245")
+					(reference "#PWR0241")
 					(unit 1)
 				)
 			)
@@ -9974,7 +10138,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "e1909441-1160-5c4a-b94b-facd2422bc88")
-		(property "Reference" "#PWR0227"
+		(property "Reference" "#PWR0223"
 			(at 254 50.8 0)
 			(hide yes)
 			(show_name no)
@@ -10034,7 +10198,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0227")
+					(reference "#PWR0223")
 					(unit 1)
 				)
 			)
@@ -10165,7 +10329,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "ec84aa7f-3477-5b4a-93b1-0f1034f010e1")
-		(property "Reference" "#PWR0226"
+		(property "Reference" "#PWR0222"
 			(at 213.36 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -10225,7 +10389,7 @@
 		(instances
 			(project "scsi-spork"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/1a02f821-1f95-5a94-8743-2c5e47f2c901"
-					(reference "#PWR0226")
+					(reference "#PWR0222")
 					(unit 1)
 				)
 			)

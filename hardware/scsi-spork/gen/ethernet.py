@@ -163,9 +163,9 @@ def build(pr):
 
     d.block('ESD protection (HW-45)', 86, 60, 124, 76)
     e = add(Part(ref('U'), 'Power_Protection:SRV05-4', 'SRV05-4A',
-                 {'IO1': 'ETH_TXP', 'IO2': 'ETH_TXN', 'IO3': 'ETH_RXP', 'IO4': 'ETH_RXN', 'VN': 'GND', 'VP': None},
+                 {'IO1': 'ETH_RXP', 'IO2': 'ETH_TXN', 'IO3': 'ETH_TXP', 'IO4': 'ETH_RXN', 'VN': 'GND', 'VP': None},
                  'Package_TO_SOT_SMD:SOT-23-6', 'C20615829', 'SRV05-4A', note='Between the jack and the controller'))
     d.put(e, 105, 68.5, fields=(3.6, 3.0))
-    for pin, net in (('IO1', 'ETH_TXP'), ('IO2', 'ETH_TXN'), ('IO3', 'ETH_RXP'), ('IO4', 'ETH_RXN')):
+    for pin, net in (('IO1', 'ETH_RXP'), ('IO2', 'ETH_TXN'), ('IO3', 'ETH_TXP'), ('IO4', 'ETH_RXN')):
         d.label(net, f'{e.ref}.{pin}', 'L' if pin in ('IO1', 'IO2') else 'R')
     d.gnd(e.ref + '.VN')

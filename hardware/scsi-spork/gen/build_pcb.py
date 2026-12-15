@@ -70,7 +70,6 @@ for p in data['parts'].values():
         if n not in nets:
             nets[n] = pcbnew.NETINFO_ITEM(board, n)
             board.Add(nets[n])
-labelled = data['labelled']
 for ref, p in data['parts'].items():
     lib, name = p['footprint'].split(':')
     fp = pcbnew.FootprintLoad(os.path.join(ROOT, 'scsi-spork.pretty') if lib == 'scsi-spork'
@@ -88,8 +87,7 @@ for ref, p in data['parts'].items():
         n = p['nets'].get(pad.GetNumber())
         if n:
             pad.SetNet(nets[n])
-    big = ref[0] in 'JMUB' and ref[0] != 'B' or ref.startswith(('SW', 'BT'))
-    fp.Reference().SetVisible(big and ref not in ('J1', 'J10', *labelled))
+    fp.Reference().SetVisible(False)  # the silkscreen has the labels for the user, the fabrication layer the designators
     fp.Value().SetVisible(False)
 frame = pcbnew.FOOTPRINT(board)
 frame.SetReference('FRAME')
@@ -121,6 +119,6 @@ for k, (name, box) in enumerate(boxes):
         b = p['box']
         if x0 - ox < b[2] and x1 - ox > b[0] and y0 - oy < b[3] and y1 - oy > b[1]:
             print('label', name, 'reaches into the outline of', ref)
-text('scsi-spork rev A, placement sketch', 50, 60, pcbnew.B_SilkS, 1.2)
+text('scsi-spork rev A', 50, 60, pcbnew.B_SilkS, 1.2)
 pcbnew.SaveBoard(out, board)
 print(len(data['parts']), 'footprints,', len(nets), 'nets')

@@ -77,7 +77,7 @@ def ref(prefix):
     return _next(prefix)
 
 
-def R(value, a, b, size='0402', note=''):
+def R(value, a, b, size='0402', note='', name=None):
     if size == '0603':
         lcsc, mpn = {'100': ('C22775', '0603WAF1000T5E'), '27': ('C25190', '0603WAF270JT5E')}[value]
         fp = FP_R0603
@@ -87,7 +87,7 @@ def R(value, a, b, size='0402', note=''):
     else:
         lcsc, mpn = R0402[value]
         fp = FP_R0402
-    return Part(_next('R'), 'Device:R', value if size != '1206' else '20m', {1: a, 2: b}, fp, lcsc, mpn,
+    return Part(name or _next('R'), 'Device:R', value if size != '1206' else '20m', {1: a, 2: b}, fp, lcsc, mpn,
                 angle=90, note=note)
 
 

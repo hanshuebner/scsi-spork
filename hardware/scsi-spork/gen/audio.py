@@ -128,8 +128,8 @@ def build(pr):
     hang(C('100n', 'VSYS'), 87, 50)
     d.gnd(a.ref + '.GND')
     spk = d.add(Part('J43', 'Connector_Generic:Conn_01x02', 'Speaker', {1: 'SPK_OUT_P', 2: 'SPK_OUT_N'},
-                     'Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal', 'C173752',
-                     'S2B-PH-K-S(LF)(SN)'))
+                     'Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical', 'C131337',
+                     'B2B-PH-K-S(LF)(SN)'))
     d.put(spk, 112, 60, fields=(1.2, -0.4))
     for pin, net, out, y, jp in (('OUT+', 'SPK_P', 'SPK_OUT_P', 57, '1'), ('OUT-', 'SPK_N', 'SPK_OUT_N', 64, '2')):
         fb = d.add(bead(net, out))

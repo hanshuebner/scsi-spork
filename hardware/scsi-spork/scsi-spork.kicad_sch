@@ -107,7 +107,7 @@
 			(color 0 0 0 0)
 		)
 		(uuid "0477e844-e6bb-5e66-9351-8c210df5a6ea")
-		(property "Sheetname" "SCSI connectors and data bus"
+		(property "Sheetname" "SCSI connector and data bus"
 			(at 152.4 37.3884 0)
 			(show_name no)
 			(do_not_autoplace no)

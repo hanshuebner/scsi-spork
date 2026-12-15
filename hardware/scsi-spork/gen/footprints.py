@@ -2,7 +2,7 @@
 import os
 
 from sch import Q, uid
-from sexp import dump, parse
+from sexp import Q, child, dump, parse
 
 
 def _fp(name, descr, pads, body, court, through=False):
@@ -74,11 +74,14 @@ def te350211_vertical():
 
 def te350211_edge():
     """TE 350211-1 lying at the board edge (y = 0), contacts in 1.9 x 4.6 mm slots, soldered on both sides.
+    The copper keeps 0.25 mm from the slots, JLCPCB asks for 0.2 mm at routed edges.
 
     Seen from outside the board: pin 1 right, chamfers up, as on a 3.5 inch drive.
     """
     name = 'TE_350211-1_1x04_P5.08mm_Edge'
-    pads = [edge_pad(name, str(k + 1), 5.08 * k, 3.4, 4.8, side) for k in range(4) for side in 'FB']
+    pads = [['pad', Q(str(k + 1)), 'smd', 'rect', ['at', round(5.08 * k + x, 3), y], ['size', w, h], ['layers', Q(side + '.Cu'), Q(side + '.Mask')],
+             ['uuid', uid(name, k, side, x)]]
+            for k in range(4) for side in 'FB' for x, y, w, h in ((-1.625, 2.7, 0.85, 4.9), (1.625, 2.7, 0.85, 4.9), (0, 5.0, 2.6, 0.3))]
     return name, _fp(name, 'TE 350211-1 at the board edge; the board outline has a slot per contact', pads,
                      (-4.0, -9.53, 19.24, 0), (-5.4, -9.8, 20.6, 5.4))
 
@@ -161,6 +164,20 @@ def with_model(node, model):
                     ['rotate', xyz[2]]]]
 
 
+def shared_rj45(node):
+    """The RM2 footprint overlaps the jack. The pads next to its pads are smaller, those below the module have no
+    opening in the top solder mask."""
+    for p in node:
+        if isinstance(p, list) and p[0] == 'pad':
+            x = float(child(p, 'at')[1])
+            size = {'7': 1.35, '11': 1.42, '12': 1.42, '9': 1.42, '10': 1.42}.get(p[1], 2.2 if p[1] == 'SH' else None)
+            if size:
+                child(p, 'size')[1:] = [size, size]
+            if p[1] in ('7', '11', '12') or p[1] == 'SH' and x > 0:
+                child(p, 'layers')[1:] = [Q('*.Cu'), Q('B.Mask')]
+    return node
+
+
 def write(pretty):
     for old in os.listdir(pretty):
         os.remove(os.path.join(pretty, old))
@@ -173,6 +190,7 @@ def write(pretty):
         lib, name = lib_id.split(':')
         nodes[name] = parse(open(os.path.join(KICAD, lib + '.pretty', name + '.kicad_mod')).read())
         nodes[name][1] = Q(name)
+    shared_rj45(nodes['RJ45_Hanrun_HR911105A_Horizontal'])
     models = {**{k.split(':')[1]: v for k, v in MODELLED.items()}, **OWN_MODELS}
     for name, node in nodes.items():
         if name in models:

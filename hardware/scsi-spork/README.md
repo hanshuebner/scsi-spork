@@ -25,12 +25,12 @@ Sources:
 | `scsi_ctrl.kicad_sch` | Drivers and receivers of the nine control lines |
 | `scsi_term.kicad_sch` | Switched terminators and termination control |
 | `sd.kicad_sch` | microSD with card power switch and 1.8/3.3 V level shifting |
-| `io.kicad_sch` | I/O expanders, revision straps, direct mode jumper, user button, RTC, RM2, expansion and Qwiic headers |
+| `io.kicad_sch` | I/O expanders, revision straps, direct mode jumper, RTC, RM2, expansion and Qwiic headers |
 | `audio.kicad_sch` | I²S DAC with line output, speaker amplifier |
 | `ethernet.kicad_sch` | W5500 controller and RJ45 jack |
 | `dut_power.kicad_sch` | Switched drive power for the device under test, power monitor |
 | `scsi-spork.kicad_sym`, `scsi-spork.pretty/`, `3dmodels/` | Project symbols, footprints and 3D models |
-| `scsi-spork.kicad_pcb` | Placement sketch, unrouted; written by `gen/board.sh`, which overwrites it |
+| `scsi-spork.kicad_pcb` | Routed board; `gen/board.sh` writes the placement, `gen/route.sh` routes it |
 | `gen/` | Generator: `gen/regen.sh` writes all of the above from `gen/design.py` |
 
 The schematic is written by `gen/design.py`, which holds the whole netlist
@@ -42,7 +42,7 @@ by pin and runs ERC. The sheets are drawn block by block with wires
 Edits
 made in KiCad are overwritten by the next `gen/regen.sh`. The project turns
 off ERC's warning about local and global labels of the same name: the wires
-between J1 and J2 carry plain labels that join the global nets.
+at J1 carry plain labels that join the global nets.
 
 ## GPIO map (RP2350B)
 
@@ -84,7 +84,7 @@ All 48 GPIOs are used, as in the pin budget of the requirements.
 | Address | Device | Function |
 |---|---|---|
 | 0x74 | PCA9539 (U38) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
-| 0x75 | PCA9539 (U39) | Port 0: SD_CD_N, USER_BTN_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIRECT_N. Port 1: REV0–2, spares SP1–3. P0.7, P1.0 and P1.1 are unconnected; the firmware drives them low |
+| 0x75 | PCA9539 (U39) | Port 0: SD_CD_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIRECT_N. Port 1: REV0–2, spares SP1–3. P0.1, P0.7, P1.0 and P1.1 are unconnected; the firmware drives them low |
 | 0x48 | ADS1015 | AIN0 TERMPWR / 3, AIN1 terminator supply × 2/3, AIN2 hold-up bank voltage |
 | 0x40 | INA3221 | Channel 1 DUT 12 V, channel 2 DUT 5 V, channel 3 board VSYS (20 mΩ shunts) |
 | 0x51 | PCF8563 | RTC (assembly-optional) |
@@ -103,7 +103,7 @@ marks in the schematic are those of the full build.
 | Build | Left out |
 |---|---|
 | full | Ethernet (or the RM2, for the Ethernet version) |
-| lite | also hold-up converter, cell and reserve comparator; pass-through drive power and power monitor; audio; RTC |
+| lite | also hold-up converter, cell and reserve comparator; switched drive power and power monitor; audio; RTC |
 
 The lite build fits a 0 Ω link (R93) from the input limiter to the 3.3 V
 converter. Never fit the link together with the hold-up converter U32. The
@@ -162,7 +162,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   GPIOs, and a board carries one of them. The default build has WiFi: the
   RM2 (M1) is fitted and every part of the Ethernet sheet is DNP. For the
   Ethernet version, fit the parts whose `Populate` field says
-  `Ethernet option` and leave out M1. A
+  `Ethernet option` and leave out M1. The two footprints overlap: the left
+  pads of the RM2 lie between the pins of the jack, whose pads below the module
+  have solder mask on the top side. A
   BAT54C makes the W5500's interrupt output open-drain for the shared line.
 - **TERMPWR (HW-21/22):** a TPS2553 switch (1.20–1.38 A limit), an SS34 and a
   2 A polyfuse supply the bus. TERMPWR also powers the board through an
@@ -193,7 +195,7 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   ACSI_ID_N. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
   R/W to IO, ACK to ACK and RST to RST (receivers), and IRQ to BSY and DRQ
   to SEL (open-drain drivers).
-- **Exerciser (HW-80/81):** J1 and J2 are wired straight through. Two
+- **Exerciser (HW-81):** Two
   TPS259474L eFuses switch the drive power from J10 to J51 with latch-off
   current limits of 3.3 A at 12 V and 2.2 A at 5 V. They are enabled from
   the expander and off by default, and their power-good outputs go to the
@@ -239,23 +241,33 @@ connector (J42) is plugged from the top. Exceptions:
   frame. The frame holds the board at drive height.
 - Placement: `gen/placement.py` holds the positions of the connectors and chips and puts
   each part in its `RULES` list next to the pin it serves; the remaining small
-  parts go near the parts they connect to. No layout engineer has reviewed it. A trial autoroute on
-  two signal layers left 2 of 1215 connections open and one clearance error. The SCSI lines measure at
-  most 46 mm from J2 to the farthest chip (HW-18: 50 mm).
+  parts go near the parts they connect to. No layout engineer has reviewed it.
+- Routing: four layers, signals on the outer ones, ground and +3V3 inside. `gen/route.py` lays the
+  supplies, the SD bus, the Ethernet pairs and the ways out of crowded pins; the autorouter
+  freerouting 2.6.0 adds the rest and `gen/gaps.cpp` closes what it leaves open. `gen/routing/`
+  holds the result, so `gen/route.sh` rebuilds the board without them. All connections are made
+  and the nets match the schematic. KiCad's rule check reports the intended overlaps of J10, J1 and
+  J11 and of J60 and M1. The SCSI lines measure at most 50 mm from J1 to the farthest chip
+  (HW-18: 50 mm). Tracks, spacing, vias and copper to edge (0.1, 0.13, 0.5/0.3 and 0.25 mm at the
+  least) are within JLCPCB's limits for four layers.
+- The Ethernet pairs are 0.2 mm wide and apart over the ground plane, calculated for about 100 ohm;
+  order the stackup the calculation assumes (0.21 mm between the outer layer and ground).
+- RM2 and RJ45 share their place: check with a real jack that its shell clears the module's pads.
+- USB (69 and 80 mm) is not laid as a pair; at 12 Mbit/s that is enough.
 - JP1's TERMPWR and fuse F3 are on the right, its protection diode D3 and U3 on the left:
-  route TPWR_IN wide enough for 2 A.
+  TPWR_IN crosses the board 1.4 to 1.5 mm wide for 2 A.
 - Battery holder BT1: the drawing does not mark the polarity. The footprint takes the
   side contact as plus; check with a sample.
 - J1 and J10 sit on the board edge, soldered on both sides by hand, so they
   match the connector position, height and orientation of a 3.5" drive.
 - Check the circuit numbering of a real 350211-1 and 171826-4 against the
   footprints before layout: reversing one swaps 5 V and 12 V.
-- J51 (pass-through drive power) is a male Mate-N-Lok header like the drive's own, so
+- J51 (switched drive power) is a male Mate-N-Lok header like the drive's own, so
   the cable to the drive needs female housings at both ends.
 - Bus capacitance per line (HW-17, at most 25 pF), typical datasheet values
   before connectors and traces: data lines 23 pF (transceiver 9, ID driver
   6.5, terminator 6.5, ESD 1), control lines 18 pF. Data lines leave 2 pF
-  for two connectors and traces; measure them on the first boards.
+  for the connector and the traces; measure them on the first boards.
 - Hold-up: measure the transitions between input, limiter and bank on the
   first boards, including a start with an empty cell and from TERMPWR.
 - The TPS61094 takes its settings from resistors with 1 % tolerance at

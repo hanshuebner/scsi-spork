@@ -19,34 +19,35 @@ GAP = 0.25
 PRETTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scsi-spork.pretty')
 
 # ---------------------------------------------------------------------------------------------------
-# Front edge, left to right: audio, buttons, SD card, USB, network; in the order in which the RP2350B
+# Front edge, left to right: line out, reset, SD card, USB, network; in the order in which the RP2350B
 # brings the signals out, so the buses do not cross. Equal gaps between the groups.
 # ref: (x, y, rotation) of the footprint origin
 FIXED = {
-    'J1': (32.72, REAR, 0), 'J10': (6.81, REAR, 0), 'J11': (14.4, 25.7, 180), 'J2': (32.72, 19.6, 90),
+    'J1': (32.72, REAR, 0), 'J10': (6.81, REAR, 0), 'J11': (14.4, 25.7, 180),
     **{f'H{k + 1}': (3.175 if k % 2 == 0 else 98.425, (41.28, 85.73, 117.48)[k // 2], 0) for k in range(6)},
-    'J40': (5.2, FRONT - 5.5, 90), 'J43': (13.1, FRONT - 6.3, 0), 'SW3': (21.4, FRONT - 1.9, 0),
-    'SW2': (27.4, FRONT - 1.9, 0), 'J30': (40.1, FRONT - 2.6, 0), 'J22': (55.2, FRONT - 3.2, 0),
+    'J40': (22.0, FRONT - 5.5, 90), 'J43': (9.6, 133.0, 0),
+    'SW2': (33.8, FRONT - 1.9, 0), 'J30': (48.4, FRONT - 2.6, 0), 'J22': (64.2, FRONT - 3.2, 0),
     # jumpers and headers in one block, each with room for its labels
     'JP1': (80.2, 57.6, 0), 'J3': (91.2, 57.6, 0), 'JP2': (80.2, 68.3, 0), 'J20': (91.2, 68.3, 0),
     'J21': (93.2, 79.0, 0), 'J41': (83.0, 79.0, 0),
-    'J60': (66.0, FRONT - 16.8, 0), 'M1': (88.0, FRONT - 8.25, 180),
+    # jack and wireless module share their place, a board carries one of them: the module's left pads lie between the jack's pins
+    'J60': (74.58, FRONT - 17.0, 0), 'M1': (88.0, FRONT - 8.25, 180),
 }
 # Body outlines that replace the courtyard: RM2 (its courtyard includes the antenna keep-out) and the socket
 # (its courtyard includes the card).
 BODY = {'M1': (-8, -8.3, 8, 9), 'J30': (-8.6, -12.3, 8.6, 2.6), 'J1': (-5.4, 0, 66.4, 4.1), 'J10': (-2.2, 0, 17.5, 5.2)}
 # One row of LEDs. The pitch leaves 2 mm of front panel between 3 mm light pipes.
 LEDS = ['LED_PWR_A', 'LED_TPWR_A', 'LED_TERM_A', 'LED_STATUS_A', 'LED_ACT_A']
-LED_X, LED_Y, LED_PITCH = 13.9, FRONT - 16.4, 5.08
+LED_X, LED_Y, LED_PITCH = 17.4, FRONT - 16.4, 5.08
 # Chips and large parts by the centre of their outline: ref: (x, y, rotation or None to let the nets decide)
 CENTRE = {
     'J51': (19.0, 28.6, 0),
     # SCSI bus: ESD at the connector, then terminators, then drivers and receivers, in the order of the lines
-    'U12': (36.5, 25.6, None), 'U13': (46.7, 25.6, None), 'U14': (74.5, 25.6, None), 'U15': (84.6, 25.6, None),
-    'U16': (93.2, 25.6, None), 'U26': (36.5, 35.0, None), 'U27': (46.7, 35.0, None), 'U28': (74.5, 35.0, None),
-    'U29': (84.6, 35.0, None), 'U30': (92.2, 34.6, None), 'U19': (55.0, 35.0, None), 'U20': (62.6, 35.0, None),
-    'U17': (43.5, 46.6, None), 'U18': (56.8, 46.6, None), 'U25': (66.0, 46.6, None), 'U22': (73.2, 46.6, None),
-    'U23': (80.4, 46.6, None), 'U24': (87.6, 46.6, None), 'U21': (94.2, 48.6, None),
+    'U12': (36.5, 17.4, None), 'U13': (46.7, 17.4, None), 'U14': (74.5, 17.4, None), 'U15': (84.6, 17.4, None),
+    'U16': (93.2, 17.4, None), 'U26': (36.5, 27.0, None), 'U27': (46.7, 27.0, None), 'U28': (74.5, 27.0, None),
+    'U29': (84.6, 27.0, None), 'U30': (92.2, 27.0, None), 'U19': (55.0, 27.0, None), 'U20': (62.6, 27.0, None),
+    'U17': (43.5, 39.2, None), 'U18': (56.8, 39.2, None), 'U25': (64.4, 39.2, None), 'U22': (71.2, 39.2, None),
+    'U23': (78.0, 39.2, None), 'U24': (84.8, 39.2, None), 'U21': (91.8, 39.2, None),
     # drive power for the pass-through: input below, output up to J51
     'U41': (26.0, 43.5, None), 'U42': (12.0, 43.5, None), 'U43': (19.0, 38.6, None), 'R142': (26.0, 37.6, 90),
     'R148': (12.0, 37.6, 90), 'D13': (26.0, 50.2, 0), 'D15': (11.4, 50.2, 0),
@@ -57,21 +58,24 @@ CENTRE = {
     'U31': (17.4, 78.4, None), 'Q4': (24.6, 83.6, None), 'U32': (18.0, 89.0, None), 'L2': (12.4, 92.0, None), 'U34': (9.4, 81.0, None),
     'U33': (25.0, 70.2, None), 'U5': (30.4, 88.6, None), 'L1': (36.4, 88.6, None), 'U7': (25.4, 78.4, None),
     # processor: SCSI side to the rear, SD to the left, memory and USB to the right, network to the front
-    'U1': (56.0, 69.0, 270), 'U9': (70.4, 65.6, None), 'U11': (70.2, 74.4, None), 'Y1': (44.6, 69.4, None),
+    'U1': (56.0, 69.0, 270), 'U9': (70.4, 65.6, None), 'U11': (70.2, 74.4, None), 'Y1': (45.2, 69.2, None), 'R31': (48.4, 70.2, 180), 'C20': (48.2, 67.9, 90), 'R168': (47.4, 85.7, 270), 'C34': (52.05, 75.6, 270),
     'U10': (46.4, 77.4, None), 'D7': (40.6, 57.0, None), 'Q2': (40.6, 61.6, None), 'Q1': (40.4, 65.8, None), 'SW1': (90.4, 114.9, 0),
     # SD card: translators directly behind the socket
-    'U37': (44.6, 121.0, None), 'U36': (35.4, 121.0, None), 'U35': (44.9, 114.8, None), 'Q7': (44.9, 94.6, None), 'Q5': (39.2, 113.4, None), 'Q6': (48.4, 127.6, None),
+    'U37': (53.1, 121.0, None), 'U36': (43.9, 121.0, None), 'U35': (58.6, 116.6, None), 'Q7': (58.6, 111.2, None), 'Q5': (38.6, 95.6, None), 'Q6': (56.9, 127.6, None),
     # user area on the right: battery, Qwiic and BOOTSEL; expanders and RTC to its left
     'BT1': (90.2, 102.0, 90), 'J42': (81.4, 114.9, 0),
     'U40': (71.4, 87.6, None), 'Y2': (71.4, 82.2, None), 'U38': (57.4, 96.4, None), 'U39': (68.4, 96.4, None),
     # USB
-    'U8': (55.2, 133.4, None), 'F2': (50.4, 123.6, 0), 'D2': (57.3, 123.6, 0),
+    'U8': (64.2, 133.4, None), 'F2': (59.4, 123.6, 0), 'D2': (66.0, 123.6, 0),
     # network
-    'U44': (62.6, 110.8, None), 'Y3': (71.6, 111.4, None), 'U45': (69.0, 121.2, None), 'D17': (53.4, 104.6, None),
+    'U44': (67.8, 110.8, None), 'Y3': (67.4, 102.8, None), 'U45': (73.6, 124.0, 0), 'D17': (58.4, 105.0, None),
+    # the Ethernet pairs run from the controller through these to the jack
+    'R156': (66.3, 118.0, 270), 'R157': (63.6, 117.2, 0), 'R158': (68.9, 118.9, 0), 'R159': (66.3, 120.0, 90),
+    'C101': (76.5, 119.3, 0), 'C102': (76.5, 120.45, 0),
     # audio
-    'U46': (22.4, 119.4, None), 'U47': (30.6, 113.6, None), 'U48': (11.4, 122.6, None),
+    'U46': (23.4, 119.4, None), 'U47': (30.6, 113.6, None), 'U48': (11.4, 122.6, None),
 }
-CELL = (24.6, 104.6, 90)
+CELL = (24.6, 104.6, 270)
 # Parts with a layout rule: (part, net, pin it must be next to), most critical first.
 RULES = """
 C113 AUD_CAPP U46.2|C115 AUD_VNEG U46.5|C114 AUD_LDO U46.18|C120 AUD_3V3 U46.1|C121 AUD_3V3 U46.8|C122 AUD_3V3 U46.20
@@ -81,23 +85,21 @@ C60 VSYS U31.1|R90 LIM_SET U31.5|R91 LIM_SET U31.5|R11 TPWR_LIM U4.5|C7 TPWR_SW 
 C1 DRV_5V U2.7|C2 USB_5V U2.2|R7 PMUX_ILIM U2.10|C3 PMUX_SS U2.11|R4 PMUX_OV1 U2.5|R2 PMUX_PR1 U2.6|R6 PMUX_OV2 U2.4|C5 VSYS R10.2|C6 VSYS R10.2
 C4 TPWR_IN U3.1|C15 VSYS U6.3|C16 +2V85 U6.2|C17 +2V85 U6.2|C18 +2V85 U6.2|C8 TERMPWR F4.2
 C87 DRV_12V_IN U41.5|C91 DRV_5V_IN U42.5|R146 DUT12_EN_ILM U41.9|R151 DUT5_EN_ILM U42.9|C89 DUT12_EN_DVDT U41.7|C93 DUT5_EN_DVDT U42.7|C90 DUT12_EN_ITMR U41.10|C94 DUT5_EN_ITMR U42.10|R144 DUT12_PGTH U41.4|R150 DUT5_PGTH U42.4|C88 DUT_12V_SW U41.6|C92 DUT_5V_SW U42.6|C95 +3V3 U43.4
-C20 XIN Y1.1|C21 XTAL_O Y1.3|R31 XTAL_O Y1.3|C24 +1V1 U1.10|C25 +1V1 U1.32|C26 +1V1 U1.51|C28 VREG_AVDD U1.61|C27 +3V3 U1.64
-C30 +3V3 U1.5|C31 +3V3 U1.15|C32 +3V3 U1.24|C33 +3V3 U1.29|C34 +3V3 U1.41|C35 +3V3 U1.50|C36 +3V3 U1.60|C37 +3V3 U1.69|C38 +3V3 U1.76|C39 +3V3 U1.59|C40 +3V3 U9.8|C41 +3V3 U11.8|C23 +1V1 U10.5|C22 +3V3 U10.1|R33 CORE_FB U10.4|R32 CORE_FB U10.4|R34 CORE_FB U10.4
+C21 XTAL_O Y1.3|C24 +1V1 U1.10|C25 +1V1 U1.32|C26 +1V1 U1.51|C28 VREG_AVDD U1.61|C27 +3V3 U1.64
+C30 +3V3 U1.5|C31 +3V3 U1.15|C32 +3V3 U1.24|C33 +3V3 U1.29|C35 +3V3 U1.50|C36 +3V3 U1.60|C37 +3V3 U1.69|C38 +3V3 U1.76|C39 +3V3 U1.59|C40 +3V3 U9.8|C41 +3V3 U11.8|C23 +1V1 U10.5|C22 +3V3 U10.1|R33 CORE_FB U10.4|R32 CORE_FB U10.4|R34 CORE_FB U10.4
 R29 USB_DM U1.66|R30 USB_DP U1.67|R39 QSPI_SS U9.1|R40 QSPI_SS U9.1|R36 PSRAM_CS U11.1|R27 USB_CC1 J22.A5|R28 USB_CC2 J22.B5|C42 RUN U1.35
 C43 +3V3 U17.7|C44 +3V3 U17.18|C45 +3V3 U17.31|C46 +3V3 U17.42|C47 +3V3 U18.16|C48 +3V3 U19.14|C49 +3V3 U20.14
 C50 +3V3 U21.14|C51 +3V3 U22.14|C52 +3V3 U23.14|C53 +3V3 U24.14|C54 +3V3 U25.14|C55 +2V85 U26.14|C56 +2V85 U27.14|C57 +2V85 U28.14|C58 +2V85 U29.14|C59 +2V85 U30.14
-C75 VBK U35.1|C76 SD_VIO U35.5|R109 SD_VIO_FB U35.4|R108 SD_VIO_FB U35.4|C77 +3V3 U36.1|C79 SD_VIO U36.16|C78 +3V3 U37.1|C80 SD_VIO U37.16|R114 SD_CLK_B U36.13|C74 SD_VDD J30.4|C73 SD_VDD J30.4
+C75 VBK U35.1|C76 SD_VIO U35.5|R109 SD_VIO_FB U35.4|R108 SD_VIO_FB U35.4|C77 +3V3 U36.1|C79 SD_VIO U36.16|C78 +3V3 U37.1|C80 SD_VIO U37.16|R114 SD_CLK_B U36.11|C74 SD_VDD J30.4|C73 SD_VDD J30.4
 C96 ETH_XI Y3.1|C97 ETH_XO Y3.3|R153 ETH_XI Y3.1|R154 ETH_EXRES U44.10|C98 ETH_TOCAP U44.20|C99 ETH_1V2 U44.22|C107 +3V3A U44.4|C108 +3V3A U44.8|C109 +3V3A U44.11|C110 +3V3A U44.15|C111 +3V3A U44.17|C112 +3V3A U44.21|C105 +3V3 U44.28
-R156 ETH_TXP U44.2|R157 ETH_TXN U44.1|R158 ETH_RXP U44.6|R159 ETH_RXN U44.5|C101 ETH_RDP J60.3|C102 ETH_RDN J60.6|C100 ETH_TCT J60.4|C103 ETH_RCT J60.5
+C100 ETH_TCT J60.4|C103 ETH_RCT J60.5
 C127 VSYS U48.6|C126 VSYS U48.6|C118 VSYS U47.3|C119 AUD_3V3 U47.2|C123 AUD_3V3 U46.8|FB2 SPK_P U48.5|FB3 SPK_N U48.8
-C81 +3V3 U38.24|C82 +3V3 U39.24|C83 RTC_OSCI Y2.1|C84 RTC_VDD U40.8|C85 +3V3 M1.16|C86 +3V3 M1.14|C19 +3V3 U7.8|C9 ADC_TERMPWR U7.4|C10 ADC_TERMV U7.5|C71 ADC_HOLDUP U7.6
+C81 +3V3 U38.24|C82 +3V3 U39.24|C83 RTC_OSCI Y2.1|C84 RTC_VDD U40.8|C85 +3V3 M1.14|C86 +3V3 M1.14|C19 +3V3 U7.8|C9 ADC_TERMPWR U7.4|C10 ADC_TERMV U7.5|C71 ADC_HOLDUP U7.6
 C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
-# Parts whose label on the silkscreen replaces the designator.
-LABELLED = ['JP1', 'JP2', 'J3', 'J20', 'J21', 'J40', 'J41', 'J42', 'J43', 'BT1', 'SW1', 'SW2', 'SW3']
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
 LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('LINE OUT', 6.2, 133.4, 'L'), ('SPEAKER', 14.1, 136.9, 'C'), ('USER', 21.4, 141.1, 'C'), ('RESET', 27.4, 141.1, 'C'),
+          ('LINE OUT', 22.0, 133.4, 'C'), ('SPEAKER', 10.6, 137.3, 'C'), ('RESET', 33.8, 141.1, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
           ('TERMPWR', 78.6, 55.0, 'L'), ('ON', 82.4, 58.87, 'L'), ('OFF', 82.4, 61.41, 'L'),
           ('TERMINATOR', 89.6, 55.0, 'L'), ('ON', 93.4, 58.87, 'L'), ('OFF', 93.4, 61.41, 'L'), ('open: AUTO', 93.4, 63.8, 'L'),
@@ -108,8 +110,17 @@ LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate((
           ('EXPANSION', 84.27, 76.4, 'C'),
           *[(t, 81.0, 79.0 + 2.54 * k, 'R') for k, t in enumerate(('3V3', 'SDA', 'IRQ', 'SP0', 'SP2', 'GND'))],
           *[(t, 87.5, 79.0 + 2.54 * k, 'L') for k, t in enumerate(('VSYS', 'SCL', 'TX', 'SP1', 'SP3', 'GND'))]]
-KEEPOUT = [(11.6, 127.3, 36.4, 128.75, 'F'), (6.0, 132.6, 13.2, 134.3, 'F'), (10.7, 136.1, 17.6, 137.7, 'F'),
-           (18.6, 140.3, 30.3, 141.9, 'F'), (77.8, 53.9, 101.0, 74.9, 'F'), (77.4, 74.9, 101.0, 93.6, 'F'), (74.5, 93.6, 101.0, 118.4, 'F'), (70.25, FRONT - 5, WIDTH, FRONT, 'FB')]  # RM2 antenna: no copper
+# Exits of the high-current copper: above and below the eFuses, around the input selector and the main shunt.
+KEEPOUT = [(x + a, y0, x + b, y1, 'F') for x in (12.0, 26.0) for a, y0, b, y1 in ((-1.1, 39.9, 1.1, 42.0), (-0.7, 45.0, 2.9, 49.0), (1.3, 42.0, 2.15, 45.0))]
+KEEPOUT += [(16.2, 56.9, 19.3, 60.4, 'F'), (18.5, 60.4, 19.3, 63.0, 'F'), (15.0, 63.6, 16.7, 67.0, 'F'), (22.2, 58.6, 24.2, 60.7, 'F'), (25.0, 63.0, 28.0, 65.3, 'F')]
+# The crystal's lines to the processor, and the SD card lines leaving it.
+KEEPOUT += [(48.9, 68.1, 50.6, 84.0, 'F'), (47.0, 82.0, 49.0, 84.6, 'F'), (49.0, 66.6, 50.3, 68.1, 'F')]
+# The Ethernet pairs, and the ways out of the processor's lower pins.
+KEEPOUT += [(64.6, 115.7, 67.9, 122.5, 'F'), (67.4, 119.6, 75.9, 122.3, 'F'), (73.1, 122.0, 74.1, 130.3, 'F'), (76.9, 119.0, 81.3, 120.9, 'F'), (80.5, 120.0, 81.3, 126.0, 'F'),
+            (50.4, 76.7, 55.2, 77.7, 'F')]
+# Corridor of the SD card bus between processor and level translators.
+KEEPOUT += [(45.6, 84.0, 52.4, 106.0, 'F'), (40.9, 101.0, 54.2, 116.9, 'F'), (15.1, 127.3, 39.9, 128.75, 'F'), (18.4, 132.6, 25.6, 134.3, 'F'), (6.9, 136.4, 14.3, 138.2, 'F'),
+           (31.2, 140.3, 36.4, 141.9, 'F'), (77.8, 53.9, 101.0, 74.9, 'F'), (77.4, 74.9, 101.0, 93.6, 'F'), (74.5, 93.6, 101.0, 118.4, 'F'), (70.25, FRONT - 5, WIDTH, FRONT, 'FB')]  # RM2 antenna: no copper
 KEEPOUT += [(x0, y - NOTCH[1] / 2 - 0.3, x0 + NOTCH[0] + 0.3, y + NOTCH[1] / 2 + 0.3, 'FB')
             for y in SIDE_HOLES for x0 in (0, WIDTH - NOTCH[0] - 0.3)]
 
@@ -338,7 +349,7 @@ def main():
     print('rules:', len(report), ' median', sorted(r[4] for r in report)[len(report) // 2], 'mm; farthest:', far[:22])
     info = {r: dict(b.out[r], footprint=p.footprint, value=p.value, dnp=p.dnp, sheet=s,
                     nets={k: v for k, v in p.nets.items() if v}) for r, (p, s) in parts.items()}
-    json.dump(dict(width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, labelled=LABELLED, parts=info, rules=report),
+    json.dump(dict(width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, parts=info, rules=report),
               open(os.path.join(os.environ.get('TMPDIR', '/tmp'), 'placement.json'), 'w'), indent=1)
 
 

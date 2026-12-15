@@ -133,41 +133,50 @@ def microsd(pr):
 
     # CLK and CMD use one half each of the same part, so clock, command and data have matched delays.
     cc = d.add(Part(ref('U'), 'Logic_LevelTranslator:SN74AVC4T245PW', 'SN74AVC4T245',
-                    {'VCCA': '+3V3', 'VCCB': 'SD_VIO', '1DIR': '+3V3', '2DIR': 'SD_CMD_DIR', '1~{OE}': 'GND',
-                     '2~{OE}': 'GND', '1A1': 'SD_CLK', '1A2': 'SD_NC_A', '2A1': 'SD_CMD', '2A2': 'SD_NC_A',
-                     '1B1': 'SD_CLK_B', '1B2': None, '2B1': 'SD_CMD_C', '2B2': 'SD_NC_B', 'GND': 'GND'},
+                    {'VCCA': '+3V3', 'VCCB': 'SD_VIO', '1DIR': 'SD_CMD_DIR', '2DIR': '+3V3', '1~{OE}': 'GND',
+                     '2~{OE}': 'GND', '1A1': 'SD_CMD', '1A2': 'SD_NC_A', '2A1': 'SD_CLK_R', '2A2': 'SD_NC_A',
+                     '1B1': 'SD_CMD_C', '1B2': 'SD_NC_B', '2B1': 'SD_CLK_B', '2B2': None, 'GND': 'GND'},
                     'Package_SO:TSSOP-16_4.4x5mm_P0.65mm', 'C81461', 'SN74AVC4T245PWR',
                     note='CLK host to card; CMD, DIR high: host to card'))
     d.put(cc, 50, 50, fields=(4.4, -4.2))
     supply_pins(cc)
-    d.wire(cc.ref + '.1DIR', (41, None))
-    d.power('+3V3', (41, 48), 'L')
-    d.wire(cc.ref + '.2DIR', (33, None))
-    d.label('SD_CMD_DIR', (33, 49), 'L', 'input')
-    hang(d, R('4.7k', 'SD_CMD_DIR', 'GND'), 35, 49)
-    d.label('SD_CLK', cc.ref + '.1A1', 'L', 'input')
+    d.wire(cc.ref + '.2DIR', (41, None))
+    d.power('+3V3', (41, 49), 'L')
+    d.wire(cc.ref + '.1DIR', (33, None))
+    d.label('SD_CMD_DIR', (33, 48), 'L', 'input')
+    hang(d, R('4.7k', 'SD_CMD_DIR', 'GND'), 34, 48)
+    d.label('SD_CLK_R', cc.ref + '.2A1', 'L')
+    rs = d.add(R('33', 'SD_CLK', 'SD_CLK_R', note='Series termination of the clock from the processor', name='R168'))
+    d.put(rs, 22, 53, 90, fields='inline')
+    d.wire(rs.ref + '.1', (18, None))
+    d.label('SD_CLK', (18, 53), 'L', 'input')
+    d.wire(rs.ref + '.2', (25, None))
+    d.label('SD_CLK_R', (25, 53))
     d.wire(cc.ref + '.1A2', (37, None), (None, 54))
-    d.label('SD_CMD', cc.ref + '.2A1', 'L', 'bidirectional')
-    d.label('SD_CMD_C', cc.ref + '.2B1')
+    d.label('SD_CMD', cc.ref + '.1A1', 'L', 'bidirectional')
+    d.label('SD_CMD_C', cc.ref + '.1B1')
     rc = d.add(R('33', 'SD_CLK_B', 'SD_CLK_C', note='Series termination of the card clock'))
-    d.put(rc, 68, 51, 90, fields='inline')
-    d.wire(cc.ref + '.1B1', rc.ref + '.1')
-    d.label('SD_CLK_B', (58, 51))
+    d.put(rc, 68, 53, 90, fields='inline')
+    d.wire(cc.ref + '.2B1', rc.ref + '.1')
+    d.label('SD_CLK_B', (58, 53))
     d.wire(rc.ref + '.2', (71, None))
-    d.label('SD_CLK_C', (71, 51))
-    for net, pin, x in (('SD_NC_A', '2A2', 37), ('SD_NC_B', '2B2', 61)):
+    d.label('SD_CLK_C', (71, 53))
+    for net, pin, x in (('SD_NC_A', '2A2', 37), ('SD_NC_B', '1B2', 62)):
+        y = d.pin(f'{cc.ref}.{pin}')[1]
         d.wire(f'{cc.ref}.{pin}', (x, None))
         hang(d, R('10k', net, 'GND', note='Holds the unused channel inputs'), x, 54)
-        d.label(net, (x, 52 if x < 50 else 54))
+        if x > 50:
+            d.wire((x, y), (x, 54))
+        d.label(net, (x, 52))
     dat = d.add(Part(ref('U'), 'Logic_LevelTranslator:SN74AVC4T245PW', 'SN74AVC4T245',
                      {'VCCA': '+3V3', 'VCCB': 'SD_VIO', '1DIR': 'SD_DAT_DIR', '2DIR': 'SD_DAT_DIR', '1~{OE}': 'GND',
-                      '2~{OE}': 'GND', '1A1': 'SD_D0', '1A2': 'SD_D1', '2A1': 'SD_D2', '2A2': 'SD_D3',
-                      '1B1': 'SD_D0_C', '1B2': 'SD_D1_C', '2B1': 'SD_D2_C', '2B2': 'SD_D3_C', 'GND': 'GND'},
+                      '2~{OE}': 'GND', '1A1': 'SD_D3', '1A2': 'SD_D2', '2A1': 'SD_D1', '2A2': 'SD_D0',
+                      '1B1': 'SD_D3_C', '1B2': 'SD_D2_C', '2B1': 'SD_D1_C', '2B2': 'SD_D0_C', 'GND': 'GND'},
                      'Package_SO:TSSOP-16_4.4x5mm_P0.65mm', 'C81461', 'SN74AVC4T245PWR',
                      note='DAT0-3, DIR high: host to card'))
     d.put(dat, 50, 78, fields=(4.4, -4.2))
     supply_pins(dat)
-    for k, pin in enumerate(('1A1', '1A2', '2A1', '2A2')):
+    for k, pin in enumerate(('2A2', '2A1', '1A2', '1A1')):
         d.label(f'SD_D{k}', f'{dat.ref}.{pin}', 'L', 'bidirectional')
         d.label(f'SD_D{k}_C', f'{dat.ref}.{pin.replace("A", "B")}')
     d.wire(dat.ref + '.1DIR', (42, None), (None, 77))
@@ -213,7 +222,7 @@ def microsd(pr):
 # ---------------------------------------------------------------------------
 def inout(pr):
     s = pr.sheet('io', 'I/O, RTC, wireless', 'A3')
-    pr.boxed |= {'USER_BTN_N', 'WL_ON', 'DIRECT_N'}
+    pr.boxed |= {'WL_ON', 'DIRECT_N'}
     pr.boxed |= {f'{n}{k}' for n, c in (('SP', 4), ('REV', 3)) for k in range(c)}
     d = Drawing(s)
     optional = {'Populate': 'optional'}
@@ -225,7 +234,7 @@ def inout(pr):
     ports = (
         (['TERM_EN_N', 'TPWR_EN', 'ARB_A0', 'ARB_A1', 'ARB_A2', 'SD_PWR_EN', 'SD_VSEL_3V3', 'LED_STATUS_N'],
          ['LED_ACT_N', 'WL_ON', 'ETH_RST_N', 'AMP_SD_N', 'ILIM_FULL', 'DUT12_EN', 'DUT5_EN', 'SP0']),
-        (['SD_CD_N', 'USER_BTN_N', 'DRV_PRESENT', 'USB_PRESENT', 'ACSI_ID_N', 'DUT_PG', 'DIRECT_N', None],
+        (['SD_CD_N', None, 'DRV_PRESENT', 'USB_PRESENT', 'ACSI_ID_N', 'DUT_PG', 'DIRECT_N', None],
          [None, None, 'REV0', 'REV1', 'REV2', 'SP1', 'SP2', 'SP3']))
     outputs = set(ports[0][0] + ports[0][1])
     for k, (p0, p1) in enumerate(ports):
@@ -357,18 +366,9 @@ def inout(pr):
     hang(d, C('10u', '+3V3'), 102, 52)
     hang(d, C('100n', '+3V3'), 108, 52)
 
-    # HW-61, HW-72
-    d.block('User button and board revision (HW-61, HW-72)', 114, 45, 158, 70)
-    pu = d.add(R('10k', '+3V3', 'USER_BTN_N'))
-    sw = d.add(Part(ref('SW'), 'Switch:SW_Push', 'USER', {1: 'USER_BTN_N', 2: 'GND'},
-                    'scsi-spork:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010', 'C110293', 'SKRTLAE010'))
-    d.put(pu, 126, 51.5)
-    d.power('+3V3', (126, 50))
-    d.put(sw, 138, 53)
-    d.wire((124, 53), sw.ref + '.1')
-    d.label('USER_BTN_N', (124, 53), 'L')
-    d.wire(sw.ref + '.2', (143, None))
-    d.gnd((143, 53))
+    # HW-72
+    d.block('Board revision (HW-72)', 114, 55, 158, 70)
+    ref('R')  # R133 is unused
     for k in range(3):
         x = 122 + 11 * k
         pu = d.add(R('10k', '+3V3', f'REV{k}'))
