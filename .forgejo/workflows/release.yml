@@ -226,5 +226,7 @@ jobs:
           # outpost's host key, pinned.
           echo '[outpost.netzhansa.com]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE41kYCtseXJI/f+xfcHL92R95mcShg258KcqLMsXlVK' > "$dir/known_hosts"
           ssh="ssh -p 2222 -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
-          rsync -rlt --delete -e "$ssh" docs/manual/book/ scsi-spork-site@outpost.netzhansa.com:/
+          # -O: the site's root belongs to outpost, so its time stays as
+          # it is (setting it fails, exit 23, as in the release of 0.1.8).
+          rsync -rltO --delete -e "$ssh" docs/manual/book/ scsi-spork-site@outpost.netzhansa.com:/
           curl -sf https://scsi-spork.netzhansa.com/ | grep -q "<title>" && echo "manual published"
