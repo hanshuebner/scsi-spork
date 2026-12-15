@@ -59,7 +59,7 @@ finish() {
 }
 trap finish EXIT
 
-python3 "$HIL_DIR/modes.py" | tee -a "$summary"
+MODES_LOG=$(cd "$out" && pwd)/board-log.txt python3 "$HIL_DIR/modes.py" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
 case $rc in
     0) verdict=PASS ;;

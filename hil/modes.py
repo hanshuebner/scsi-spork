@@ -35,6 +35,9 @@ TEST_SECTORS = 2048
 ASIDE = 'hilmodes-'
 PATTERN = 65536
 data = {}
+# The test disk's contents as uploaded, to tell a lost write from other
+# damage when ID 5 reads back different.
+uploaded = b''
 
 
 def q(s):
@@ -111,8 +114,31 @@ def same(i, size):
     assert n == size, f'ID {i}: {n} sectors, expected {size}'
     got = cdrom.dd_id(i, f'bs={PATTERN}', 'count=1', 'iflag=direct')
     priv('--id', str(i), 'delete')
-    assert got == data[i], f'ID {i}: the data written before reads back different'
+    assert got == data[i], f'ID {i}: the data written before reads back different ({difference(i, got)})'
     return f'ID {i} {n} sectors, data unchanged'
+
+
+def difference(i, got):
+    """Which of the pattern's sectors differ and what they hold instead:
+    the uploaded test disk (the write is lost), zeros or other data. The
+    board's log goes to $MODES_LOG for the diagnosis."""
+    n = PATTERN // 512
+    bad = [k for k in range(n) if got[k * 512:(k + 1) * 512] != data[i][k * 512:(k + 1) * 512]]
+    old = sum(1 for k in bad if i == 5 and got[k * 512:(k + 1) * 512] == uploaded[k * 512:(k + 1) * 512])
+    zero = sum(1 for k in bad if got[k * 512:(k + 1) * 512] == bytes(512))
+    where = os.environ.get('MODES_LOG')
+    if where:
+        try:
+            st, j = web('/api/log')
+            with open(where, 'a') as f:
+                f.write(f'---- ID {i} differs ----\n')
+                for line in (j or {}).get('text', '').splitlines():
+                    if not any(w in line.lower() for w in ('ssid', 'pass', 'psk', 'network "')):
+                        f.write(line + '\n')
+        except OSError:
+            pass
+    return (f'{len(bad)} of {n} sectors from {bad[0] if bad else "-"}: '
+            f'{old} as uploaded, {zero} zeros, {len(bad) - old - zero} other')
 
 
 # ---- The card configuration ----
@@ -278,8 +304,10 @@ def main():
     id4 = start_targets[4]
     size4 = None
     try:
+        global uploaded
+        uploaded = os.urandom(TEST_SECTORS * 512)
         with tempfile.NamedTemporaryFile() as f:
-            f.write(os.urandom(TEST_SECTORS * 512))
+            f.write(uploaded)
             f.flush()
             upload(f.name, '/' + TEST)
         call('/api/reload')

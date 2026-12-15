@@ -267,12 +267,15 @@ def open_id(i, write=False, kind='sd', timeout=20):
 
 def dd_id(i, *args, data_in=None, kind='sd', timeout=300):
     """dd on ID i's device of this board (open_id): writes data_in when
-    given (oflag=direct applies to the device), else returns what it reads
-    (iflag=direct)."""
+    given (oflag=direct applies to the device, in whole blocks), else
+    returns what it reads (iflag=direct)."""
     fd = open_id(i, write=data_in is not None, kind=kind)
     try:
         if data_in is not None:
-            r = subprocess.run(['dd', *args, 'status=none'], input=data_in, stdout=fd,
+            # fullblock: a read from the pipe may return less than bs
+            # while the writer is still filling it, and dd would write the
+            # short block and stop after `count` reads.
+            r = subprocess.run(['dd', *args, 'iflag=fullblock', 'status=none'], input=data_in, stdout=fd,
                                stderr=subprocess.PIPE, timeout=timeout)
             out = b''
         else:
