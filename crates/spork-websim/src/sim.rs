@@ -633,7 +633,9 @@ impl Sim {
             hw,
             ctl: Control::default(),
             scenario,
-            initiator: opts.initiator.map(crate::initiator::Initiator::new),
+            initiator: opts
+                .initiator
+                .map(|auto| crate::initiator::Initiator::new(auto, opts.initiator_at)),
             boot_id: 0,
             booted: now,
             ring: Ring::new(),
@@ -698,7 +700,7 @@ impl Sim {
             uploads: Default::default(),
             upload_stats: UploadStats::default(),
             rom: Default::default(),
-            fw: Default::default(),
+            fw: crate::update::FwSim::running(opts.version.clone()),
             opts,
         };
         if let Some(t) = board_text {

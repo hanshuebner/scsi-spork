@@ -1784,13 +1784,13 @@ mod tests {
     fn web_100_schema_and_docs_name_the_same_keys() {
         let doc = std::fs::read_to_string(concat!(
             env!("CARGO_MANIFEST_DIR"),
-            "/../../docs/configuration.md"
+            "/../../docs/manual/src/configuration.md"
         ))
         .unwrap();
         for f in FIELDS.iter().filter(|f| f.table != "timing") {
             assert!(
                 doc.contains(&format!("`{}`", f.key)),
-                "docs/configuration.md does not name {}.{}",
+                "docs/manual/src/configuration.md does not name {}.{}",
                 f.table,
                 f.key
             );

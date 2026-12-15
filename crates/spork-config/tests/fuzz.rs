@@ -84,7 +84,7 @@ const TOKENS: &[&[u8]] = &[
     b";",
 ];
 
-/// `spork.toml` keys (docs/configuration.md).
+/// `spork.toml` keys (docs/manual/src/configuration.md).
 const TOML_KEYS: &[&str] = &[
     "block-size",
     "bus-free-delay",

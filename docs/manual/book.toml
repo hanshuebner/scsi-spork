@@ -1,0 +1,23 @@
+# The user manual, readable as Markdown in the repository and rendered as
+# the web site scsi-spork.netzhansa.com with `mdbook build docs/manual`.
+# The screenshots in src/images come from the web simulator; CI takes them
+# afresh on every push (crates/spork-websim/browser/screenshots.cjs).
+[book]
+title = "scsi-spork"
+description = "User manual of scsi-spork, SCSI device emulator firmware for RP2040 and RP2350 boards"
+authors = ["Hans Hübner"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/hanshuebner/scsi-spork"
+edit-url-template = "https://github.com/hanshuebner/scsi-spork/edit/main/docs/manual/{path}"
+site-url = "/"
+no-section-label = false
+
+[output.html.search]
+enable = true

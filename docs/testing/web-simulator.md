@@ -43,6 +43,20 @@ windows side by side.
 Without `--state` everything stays in memory for the run: saves of the
 Board tab, `spork.toml`, blank images and the log.
 
+Options for particular pictures and tests (`--help` lists all):
+
+- `--initiator auto|manual`: initiator mode with a disk at ID 4 and a tape
+  at ID 3, imaged automatically or from the page;
+- `--initiator-at MS`: initiator mode's clock stands still at MS, for a
+  picture of a copy that runs;
+- `--version V`: the firmware version the board reports, instead of a
+  development build;
+- `--update-check on|off|ask`: the answer to the update question.
+
+`crates/spork-websim/browser/screenshots.cjs` takes the manual's
+screenshots with these; CI runs it on every push to main and commits the
+pictures that changed (`.forgejo/workflows/ci.yml`).
+
 ## Scenarios
 
 | Name | The card |

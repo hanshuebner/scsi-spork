@@ -326,9 +326,9 @@ fn scf_30_timings_go_to_the_timing_table() {
 fn scf_30_the_mapping_table_lists_every_key() {
     let doc = std::fs::read_to_string(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/../../docs/configuration.md"
+        "/../../docs/manual/src/configuration.md"
     ))
-    .expect("docs/configuration.md");
+    .expect("docs/manual/src/configuration.md");
     for key in KEYS {
         let grouped = matches!(key.kind, Kind::Dirs | Kind::Images);
         if grouped && !matches!(key.ini, "Dir" | "IMG0") {
@@ -339,7 +339,7 @@ fn scf_30_the_mapping_table_lists_every_key() {
         assert!(
             doc.lines()
                 .any(|l| l.starts_with(&ini) && l.contains(&toml)),
-            "{} -> {} is missing from docs/configuration.md",
+            "{} -> {} is missing from docs/manual/src/configuration.md",
             key.ini,
             key.toml
         );

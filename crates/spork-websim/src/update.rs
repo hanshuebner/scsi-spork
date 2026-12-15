@@ -40,8 +40,15 @@ pub struct FwSim {
 
 impl Default for FwSim {
     fn default() -> Self {
+        FwSim::running(None)
+    }
+}
+
+impl FwSim {
+    /// Runs `version`, or a development build without one.
+    pub fn running(version: Option<String>) -> Self {
         FwSim {
-            version: crate::sim::VERSION.to_string(),
+            version: version.unwrap_or_else(|| crate::sim::VERSION.to_string()),
             session: None,
             installing: None,
         }

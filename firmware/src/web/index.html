@@ -561,9 +561,10 @@ const badge = (src) => src === "card" ? ' <span class="dim">· set by the card c
 function boardRows(s) {
   const rows = [];
   const answered = (s.targets || []).map((t) => t.id).sort((a, b) => a - b);
-  rows.push(["Role", "target, emulates SCSI devices"]);
+  // WEB-80: in initiator mode the board is the host and serves no ID.
+  rows.push(["Role", s.initiator ? "initiator, copies the devices on the bus to the SD card" : "target, emulates SCSI devices"]);
   const off = unserved(s).map((u) => u.id);
-  rows.push(["SCSI IDs", (answered.length ? answered.join(", ") : "none") +
+  if (!s.initiator) rows.push(["SCSI IDs", (answered.length ? answered.join(", ") : "none") +
     (off.length ? ` <span class="warn">· ${off.join(", ")} not served: not enough system RAM</span>` : "") +
     (offBus(s).length ? ` <span class="dim">· ${offBus(s).map((u) => u.id).join(", ")} off the bus</span>` : "")]);
   const h = ids(s.bus ? s.bus.hosts : 0);

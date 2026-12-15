@@ -131,6 +131,12 @@ pub struct Options {
     /// The answer to the update question (WEB-172i) the board starts
     /// with; `None` leaves it to the stored configuration.
     pub update_check: Option<bool>,
+    /// The firmware version the board reports; `None` is a development
+    /// build. For pictures that show a release.
+    pub version: Option<String>,
+    /// Initiator mode's clock stands still at this many milliseconds, for
+    /// a picture of a copy that runs.
+    pub initiator_at: Option<u64>,
 }
 
 impl Default for Options {
@@ -149,6 +155,8 @@ impl Default for Options {
             device_ip: String::new(),
             seed: 0,
             update_check: None,
+            version: None,
+            initiator_at: None,
             initiator: None,
         }
     }

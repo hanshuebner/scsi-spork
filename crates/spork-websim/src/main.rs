@@ -31,6 +31,9 @@ usage: spork-websim [options]
   --initiator auto|manual
                          initiator mode with a disk at ID 4 and a tape at
                          ID 3, imaged automatically or from the page
+  --version V            the firmware version the board reports (default a
+                         development build)
+  --initiator-at MS      initiator mode's clock stands still at MS
   --update-check on|off|ask
                          answers the update question at start (default
                          ask: the stored configuration decides)
@@ -98,6 +101,14 @@ fn main() -> ExitCode {
                         "manual" => Some(false),
                         _ => return Err("--initiator takes auto or manual".into()),
                     }
+                }
+                "--version" => opts.version = Some(value("--version")?),
+                "--initiator-at" => {
+                    opts.initiator_at = Some(
+                        value("--initiator-at")?
+                            .parse()
+                            .map_err(|_| "--initiator-at takes milliseconds".to_string())?,
+                    )
                 }
                 "--seed" => {
                     opts.seed = value("--seed")?

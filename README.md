@@ -8,7 +8,11 @@ or Pico 2 W; existing BlueSCSI SD cards work as they are.
 
 Firmware: MIT license. Hardware designs: CERN-OHL-S v2.
 
-![Status view](docs/images/web-status.png)
+**[User manual](https://scsi-spork.netzhansa.com/)**: getting started,
+the web interface, the devices, initiator mode, the USB device and every
+configuration key (also in the repository: [docs/manual](docs/manual/src/SUMMARY.md)).
+
+![Status view](docs/manual/src/images/web-status.png)
 
 ## Features
 
@@ -33,8 +37,9 @@ Firmware: MIT license. Hardware designs: CERN-OHL-S v2.
   layouts.
 - **RAM disk**, **SD card passthrough** (the whole card as one disk) and a
   **ROM drive** in the board's flash.
-- **Synchronous transfers** at up to 10 MB/s (Fast-10), checked on every
-  push with data-integrity runs on the test rig. The transfer settings
+- **Synchronous transfers** at up to 20 MB/s (Fast-20), checked on every
+  push with data-integrity runs on the test rig (Fast-20 with the Pico 2,
+  Fast-10 with the Pico). The transfer settings
   negotiated with each host survive a restart and a firmware update of the
   board, so a host that negotiates only once at boot keeps working.
 
@@ -73,10 +78,10 @@ board is `10.83.0.1`), next to a USB serial console.
 
 | | |
 |---|---|
-| ![SD card editor](docs/images/web-card.png) | ![Files on the card](docs/images/web-files.png) |
-| ![WiFi settings](docs/images/web-wifi.png) | ![Log](docs/images/web-log.png) |
+| ![SD card editor](docs/manual/src/images/web-card.png) | ![Files on the card](docs/manual/src/images/web-files.png) |
+| ![WiFi settings](docs/manual/src/images/web-wifi.png) | ![Log](docs/manual/src/images/web-log.png) |
 
-<img src="docs/images/web-phone.png" alt="Status view on a phone" width="300">
+<img src="docs/manual/src/images/web-phone.png" alt="Status view on a phone" width="300">
 
 ### Compared with BlueSCSI
 
@@ -112,8 +117,9 @@ that appears.
 Once a release runs, later ones install from the web interface: Board,
 Firmware lists the new versions with their changes (after you agree to
 the check) and installs one with a click, or takes a downloaded `.uf2`
-or `.bin` file. The RP2350 installs from the web interface in a later
-release; until then it updates over USB as above.
+or `.bin` file. The manual's
+[Getting started](docs/manual/src/getting-started.md) goes through the
+rest: the SD card, the bus, WiFi.
 
 ## Reporting problems
 
@@ -153,7 +159,11 @@ off.
 
 ## Documentation
 
-- Configuration: [docs/configuration.md](docs/configuration.md)
+- User manual: [scsi-spork.netzhansa.com](https://scsi-spork.netzhansa.com/),
+  sources in [docs/manual](docs/manual/src/SUMMARY.md) (`mdbook build
+  docs/manual` renders it; `python3 tools/check-manual-links.py` checks
+  its links)
+- Configuration: [docs/manual/src/configuration.md](docs/manual/src/configuration.md)
 - Specification: [docs/requirements](docs/requirements/README.md)
 - Roadmap: [docs/roadmap.md](docs/roadmap.md)
 - Hardware notes: [docs/hardware](docs/hardware/)
@@ -175,7 +185,8 @@ file. See [docs/architecture.md](docs/architecture.md).
 The screenshots come from the web simulator:
 `node crates/spork-websim/browser/screenshots.cjs` (after
 `cargo build -p spork-websim` and
-`npm ci --prefix crates/spork-websim/browser`).
+`npm ci --prefix crates/spork-websim/browser`). CI takes them afresh on
+every push to main and commits the ones that changed.
 
 ## Releases
 

@@ -128,3 +128,52 @@ jobs:
 
       - name: Browser tests
         run: node crates/spork-websim/browser/page-browser-test.cjs
+
+      # The user manual (docs/manual): its links, the screenshots of the web
+      # page taken afresh from the simulator, and the web site built from
+      # it, kept as the run's artifact. On main, the screenshots that
+      # changed are committed with [skip ci] over the MANUAL_PUSH_KEY
+      # deploy key; the release publishes the site (release.yml).
+      - name: Manual links
+        run: python3 tools/check-manual-links.py
+
+      - name: Screenshots
+        run: node crates/spork-websim/browser/screenshots.cjs
+
+      - name: Manual site
+        run: |
+          set -eu
+          command -v mdbook >/dev/null 2>&1 || cargo install mdbook --locked --version 0.4.52
+          mdbook build docs/manual
+
+      - uses: actions/upload-artifact@v3
+        with:
+          name: manual
+          path: docs/manual/book
+
+      - name: Commit changed screenshots
+        if: forgejo.event_name == 'push' && forgejo.ref == 'refs/heads/main'
+        env:
+          PUSH_KEY: ${{ secrets.MANUAL_PUSH_KEY }}
+        run: |
+          set -eu
+          if git diff --quiet -- docs/manual/src/images; then echo "screenshots unchanged"; exit 0; fi
+          git status --short -- docs/manual/src/images
+          if [ -z "$PUSH_KEY" ]; then echo "::warning::screenshots changed, but there is no MANUAL_PUSH_KEY to commit them"; exit 0; fi
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$PUSH_KEY" > "$dir/key"
+          chmod 600 "$dir/key"
+          # code.netzhansa.com's SSH host key, pinned.
+          echo 'code.netzhansa.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQDEHhbpBMwEBancF4jsA6flNUotrkhqtKivzN2Y07OrHEmXyCf/ybEyGCMBIByfc//QJk9mRR39OWceJ0uKjtJAa5jQaZk2OExZZ+UxLA3Bsenk8VWaSKjZZdz+y4ORQJQEl5YJT8LeOfLpuvoy+TUnQfLn6cEQbMlpvIq8vKDuQjEyUSKsRjtwSuDC4o1C/AaYSUTwUxbaznIMb8JqnRkYXjGrInS6D0hXWFngz16Jt81KKA5dM76uQ+Pg6VLShwqhdyaeZZ9N7msZbr0uEuMAoo7JWaOexC988LiYPpCfCjcUdmdU9sxO/vC814gbf5mmaLdRKw3N9sLPgYddF5iMeyRbt6MK5TBpx+uN3L4PXI2OvqiwiXzd7HbDuOltc+7Z/GTqIycj/0GAGb9a+PQWHwCRoqgEItjUP0QUfbdnWQR2xazmDDDFAv5PWuf6GLefZEPm6dv6TqTd9WLkUXOvTASexPEP0e6DCaGjK9h8/wi5quipZnyaH891DJ9WsoaFke5fojAIlYx5hJYbUhooYJgw3RI93hWY6IOyR2xCPmgtiVMj6UCWZwD4z5mVFwbYaXvQcyGl0kCuxmq4bbFE3NjaG/QuD0s/5b+lRbQHTr9n8gzai2FrxLOEsDGx2MM+5CrRKj8/quDOhyK6Uqc40MVPme+VqC/J6Q21tVWj0Q==' > "$dir/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+          git config user.name "scsi-spork CI"
+          git config user.email "ci@scsi-spork.netzhansa.com"
+          git add docs/manual/src/images
+          git commit -q -m "Manual: screenshots of ${GITHUB_SHA::10} [skip ci]"
+          remote=git@code.netzhansa.com:hanshuebner/scsi-spork.git
+          # main may have moved on meanwhile: the pictures go on top of it,
+          # and the next run takes them afresh if that fails.
+          git fetch -q "$remote" main
+          git rebase -q FETCH_HEAD || { git rebase --abort; echo "::warning::main moved; the next run commits the screenshots"; exit 0; }
+          git push -q "$remote" HEAD:main || echo "::warning::push refused; the next run commits the screenshots"

@@ -204,3 +204,25 @@ jobs:
           rsync -t -e "$ssh" dist/updates/*.bin scsi-spork@outpost.netzhansa.com:/
           rsync -t -e "$ssh" dist/updates/releases.json scsi-spork@outpost.netzhansa.com:/
           curl -sf "$FEED" | python3 -c 'import json,sys,os; v=os.environ["VERSION"]; r=json.load(sys.stdin)["releases"]; assert any(x["version"] == v for x in r), "not in the feed"; print(f"feed: {len(r)} releases, {v} published")'
+
+      # The user manual as the web site scsi-spork.netzhansa.com, built from
+      # the release's checkout (docs/manual, with the screenshots CI keeps
+      # current). Skipped without the MANUAL_SITE_KEY deploy key.
+      - name: Manual site
+        env:
+          SITE_KEY: ${{ secrets.MANUAL_SITE_KEY }}
+        run: |
+          set -eu
+          if [ -z "$SITE_KEY" ]; then echo "::warning::no MANUAL_SITE_KEY; the manual site is not published"; exit 0; fi
+          command -v mdbook >/dev/null 2>&1 || cargo install mdbook --locked --version 0.4.52
+          python3 tools/check-manual-links.py
+          mdbook build docs/manual
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$SITE_KEY" > "$dir/key"
+          chmod 600 "$dir/key"
+          # outpost's host key, pinned.
+          echo '[outpost.netzhansa.com]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE41kYCtseXJI/f+xfcHL92R95mcShg258KcqLMsXlVK' > "$dir/known_hosts"
+          ssh="ssh -p 2222 -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
+          rsync -rlt --delete -e "$ssh" docs/manual/book/ scsi-spork-site@outpost.netzhansa.com:/
+          curl -sf https://scsi-spork.netzhansa.com/ | grep -q "<title>" && echo "manual published"

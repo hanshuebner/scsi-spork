@@ -151,7 +151,7 @@ Ethernet features.
    (SCF-) and `bluescsi.ini` (CFG-), image discovery and naming (CFG-060 to
    CFG-110, DSK-21 to DSK-47), logging.
    - In place (`crates/spork-config`, host-tested): `spork.toml`
-     (`docs/configuration.md`): a `no_std` TOML reader without an allocator
+     (`docs/manual/src/configuration.md`): a `no_std` TOML reader without an allocator
      (SCF-40) with line and column in its errors, the tables and keys of
      SCF-11 to SCF-13 with unknown names reported with the closest known
      one (SCF-10), quirk sets per scope (SCF-20 to SCF-25), and the

@@ -27,10 +27,12 @@ pub struct Initiator {
     scanned: bool,
     job: Option<Job>,
     pub free: u64,
+    /// The clock stands still here (`--initiator-at`).
+    frozen: Option<u64>,
 }
 
 impl Initiator {
-    pub fn new(auto: bool) -> Initiator {
+    pub fn new(auto: bool, frozen: Option<u64>) -> Initiator {
         let mut i = Initiator {
             auto,
             start: Instant::now(),
@@ -38,6 +40,7 @@ impl Initiator {
             scanned: false,
             job: None,
             free: 3 << 30,
+            frozen,
         };
         if auto {
             i.job = Some(Job {
@@ -51,7 +54,8 @@ impl Initiator {
     }
 
     fn now(&self) -> u64 {
-        self.start.elapsed().as_millis() as u64
+        self.frozen
+            .unwrap_or_else(|| self.start.elapsed().as_millis() as u64)
     }
 
     fn total(id: u8) -> (u64, u32) {

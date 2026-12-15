@@ -161,6 +161,9 @@ test("web_176_web_177_web_178_manual_imaging_rp2040", {args: ["--chip", "rp2040"
   await waitFor(page, () => !document.getElementById("imaging").hidden && document.getElementById("devsGrp").hidden);
   await waitFor(page, () => !!document.querySelector('[data-ini-image="4"]'));
   assert.match(await text(page, "#imaging"), /QUANTUM FIREBALL1080S/);
+  // WEB-80: the board says it is the initiator and serves no ID.
+  assert.match(await page.locator("body").innerText(), /Role\s+initiator, copies the devices on the bus/);
+  assert.doesNotMatch(await page.locator("body").innerText(), /SCSI IDs\s/);
   await page.click('[data-ini-image="4"]');
   await waitFor(page, () => !!document.getElementById("iniName"));
   assert.strictEqual(await page.inputValue("#iniName"), "HD40_imaged.hda");
