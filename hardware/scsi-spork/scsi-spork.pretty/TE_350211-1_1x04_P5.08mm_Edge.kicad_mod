@@ -1,0 +1,168 @@
+(footprint "TE_350211-1_1x04_P5.08mm_Edge"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "TE 350211-1 at the board edge; the board outline has a slot per contact")
+	(property "Reference" "REF**"
+		(at 7.62 -10.8 0)
+		(layer "F.SilkS")
+		(uuid "cfd9457f-6fe8-56ac-81e2-1377888f3084")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "TE_350211-1_1x04_P5.08mm_Edge"
+		(at 7.62 6.4 0)
+		(layer "F.Fab")
+		(uuid "df5dd86d-49ea-5255-a55e-b8b656df115e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(fp_line
+		(start -4 -9.53)
+		(end 19.24 -9.53)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "4d32c5c0-e6f3-52b8-8e6c-2d8d48871bbc")
+	)
+	(fp_line
+		(start 19.24 -9.53)
+		(end 19.24 0)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "fb07e107-ffc3-520d-bfcb-2c2a6fee667f")
+	)
+	(fp_line
+		(start 19.24 0)
+		(end -4 0)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "ece154ef-66b4-58ef-bb46-4e7d76b8e6b1")
+	)
+	(fp_line
+		(start -4 0)
+		(end -4 -9.53)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "96023a13-41b2-5904-ae79-8ff0b226fa08")
+	)
+	(fp_line
+		(start -5.4 -9.8)
+		(end 20.6 -9.8)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "1f385745-9df5-50ab-93c2-3a5644d14b21")
+	)
+	(fp_line
+		(start 20.6 -9.8)
+		(end 20.6 5.4)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "b0e08f75-d9d9-5275-b5a3-ace46a4e55ed")
+	)
+	(fp_line
+		(start 20.6 5.4)
+		(end -5.4 5.4)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "35e48a2c-646d-56c8-a109-f00ecd19cebf")
+	)
+	(fp_line
+		(start -5.4 5.4)
+		(end -5.4 -9.8)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "0963ddea-001a-5f64-8994-5983a4a96336")
+	)
+	(pad "1" smd rect
+		(at 0 2.65)
+		(size 3.4 4.8)
+		(layers "F.Cu" "F.Mask")
+		(uuid "bde4444c-7843-52fa-b854-6c5261ba6b15")
+	)
+	(pad "1" smd rect
+		(at 0 2.65)
+		(size 3.4 4.8)
+		(layers "B.Cu" "B.Mask")
+		(uuid "c3d6ecc3-2b39-5f71-a0d5-8544a2925ff4")
+	)
+	(pad "2" smd rect
+		(at 5.08 2.65)
+		(size 3.4 4.8)
+		(layers "F.Cu" "F.Mask")
+		(uuid "f974f17b-1bd2-5018-88c6-e04617f5a0b3")
+	)
+	(pad "2" smd rect
+		(at 5.08 2.65)
+		(size 3.4 4.8)
+		(layers "B.Cu" "B.Mask")
+		(uuid "319584e9-ad20-5865-91e2-0591c4198fc4")
+	)
+	(pad "3" smd rect
+		(at 10.16 2.65)
+		(size 3.4 4.8)
+		(layers "F.Cu" "F.Mask")
+		(uuid "4f3bd0ab-a757-5e0a-b43b-b3fc33dfb8e3")
+	)
+	(pad "3" smd rect
+		(at 10.16 2.65)
+		(size 3.4 4.8)
+		(layers "B.Cu" "B.Mask")
+		(uuid "5d0e2331-32f0-5112-bc90-cfb0a7e7ca37")
+	)
+	(pad "4" smd rect
+		(at 15.24 2.65)
+		(size 3.4 4.8)
+		(layers "F.Cu" "F.Mask")
+		(uuid "8fa3e2cf-86ec-5328-9549-3d125e5338ca")
+	)
+	(pad "4" smd rect
+		(at 15.24 2.65)
+		(size 3.4 4.8)
+		(layers "B.Cu" "B.Mask")
+		(uuid "12844001-9d42-5846-ad13-aac43c66ccb9")
+	)
+	(model "${KIPRJMOD}/3dmodels/TE_350211-1_Edge.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

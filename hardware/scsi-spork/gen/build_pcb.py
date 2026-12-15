@@ -1,0 +1,126 @@
+"""Build scsi-spork.kicad_pcb from placement.json. Run with KiCad's own Python."""
+import json
+import os
+import sys
+
+import pcbnew
+from pcbnew import FromMM, VECTOR2I
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.join(HERE, '..')
+LIB = os.environ.get('KICAD_FOOTPRINTS', '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints')
+OX, OY = 50.0, 40.0  # board origin on the sheet
+data = json.load(open(sys.argv[1]))
+out = os.path.join(ROOT, 'scsi-spork.kicad_pcb')
+if os.path.exists(out):
+    os.remove(out)
+board = pcbnew.NewBoard(out)
+board.SetCopperLayerCount(4)
+
+
+def at(x, y):
+    return VECTOR2I(FromMM(OX + x), FromMM(OY + y))
+
+
+def line(a, b, layer, w=0.1):
+    s = pcbnew.PCB_SHAPE(board)
+    s.SetShape(pcbnew.SHAPE_T_SEGMENT)
+    s.SetStart(at(*a))
+    s.SetEnd(at(*b))
+    s.SetLayer(layer)
+    s.SetWidth(FromMM(w))
+    board.Add(s)
+
+
+def text(t, x, y, layer, size=1.0, align=None):
+    s = pcbnew.PCB_TEXT(board)
+    s.SetText(t)
+    s.SetPosition(at(x, y))
+    s.SetLayer(layer)
+    s.SetTextSize(VECTOR2I(FromMM(size), FromMM(size)))
+    s.SetTextThickness(FromMM(size * 0.15))
+    s.SetMirrored(layer == pcbnew.B_SilkS)
+    if align:
+        s.SetHorizJustify({'L': pcbnew.GR_TEXT_H_ALIGN_LEFT, 'C': pcbnew.GR_TEXT_H_ALIGN_CENTER,
+                           'R': pcbnew.GR_TEXT_H_ALIGN_RIGHT}[align])
+    board.Add(s)
+    return s
+
+
+# Outline, with a slot per contact of the edge-mounted power connector.
+w, rear, front = data['width'], data['rear'], data['front']
+pts = [(0, rear)]
+for k in range(4):
+    x = data['parts']['J10']['x'] + 5.08 * k
+    pts += [(x - 0.95, rear), (x - 0.95, rear + 4.6), (x + 0.95, rear + 4.6), (x + 0.95, rear)]
+depth, half = data['notch'][0], data['notch'][1] / 2
+pts += [(w, rear)]
+for y in data['side_holes']:
+    pts += [(w, y - half), (w - depth, y - half), (w - depth, y + half), (w, y + half)]
+pts += [(w, front), (0, front)]
+for y in reversed(data['side_holes']):
+    pts += [(0, y + half), (depth, y + half), (depth, y - half), (0, y - half)]
+pts += [(0, rear)]
+for a, b in zip(pts, pts[1:]):
+    line(a, b, pcbnew.Edge_Cuts)
+
+nets = {}
+for p in data['parts'].values():
+    for n in p['nets'].values():
+        if n not in nets:
+            nets[n] = pcbnew.NETINFO_ITEM(board, n)
+            board.Add(nets[n])
+labelled = data['labelled']
+for ref, p in data['parts'].items():
+    lib, name = p['footprint'].split(':')
+    fp = pcbnew.FootprintLoad(os.path.join(ROOT, 'scsi-spork.pretty') if lib == 'scsi-spork'
+                              else os.path.join(LIB, lib + '.pretty'), name)
+    fp.SetFPID(pcbnew.LIB_ID(lib, name))
+    fp.SetReference(ref)
+    fp.SetValue(p['value'])
+    fp.SetDNP(p['dnp'])
+    board.Add(fp)
+    fp.SetPosition(at(p['x'], p['y']))
+    if p['side'] == 'B':
+        fp.Flip(fp.GetPosition(), pcbnew.FLIP_DIRECTION_LEFT_RIGHT)
+    fp.SetOrientationDegrees(p['rot'])
+    for pad in fp.Pads():
+        n = p['nets'].get(pad.GetNumber())
+        if n:
+            pad.SetNet(nets[n])
+    big = ref[0] in 'JMUB' and ref[0] != 'B' or ref.startswith(('SW', 'BT'))
+    fp.Reference().SetVisible(big and ref not in ('J1', 'J10', *labelled))
+    fp.Value().SetVisible(False)
+frame = pcbnew.FOOTPRINT(board)
+frame.SetReference('FRAME')
+frame.Reference().SetVisible(False)
+frame.Value().SetVisible(False)
+frame.SetAttributes(pcbnew.FP_BOARD_ONLY | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
+m = pcbnew.FP_3DMODEL()
+m.m_Filename = '${KIPRJMOD}/3dmodels/Frame_sketch.step'
+frame.Models().push_back(m)
+board.Add(frame)
+frame.SetPosition(at(0, 0))
+labels = [text(t, x, y, pcbnew.F_SilkS, 0.9, align) for t, x, y, align in data['labels']]
+boxes = [(s.GetText(), s.GetBoundingBox()) for s in labels]
+for k, (name, box) in enumerate(boxes):
+    clash = [n for n, o in boxes[:k] if box.Intersects(o)]
+    for fp in board.GetFootprints():
+        if any(box.Intersects(p.GetBoundingBox()) for p in fp.Pads()):
+            clash.append('pad of ' + fp.GetReference())
+        if fp.Reference().IsVisible() and box.Intersects(fp.Reference().GetBoundingBox()):
+            clash.append('designator ' + fp.GetReference())
+    if box.GetLeft() < at(0.3, 0).x or box.GetRight() > at(w - 0.3, 0).x:
+        clash.append('board edge')
+    if clash:
+        print('label', name, 'overlaps', clash)
+    # body outlines
+    x0, y0, x1, y1 = (pcbnew.ToMM(v) for v in (box.GetLeft(), box.GetTop(), box.GetRight(), box.GetBottom()))
+    ox, oy = pcbnew.ToMM(at(0, 0).x), pcbnew.ToMM(at(0, 0).y)
+    for ref, p in data['parts'].items():
+        b = p['box']
+        if x0 - ox < b[2] and x1 - ox > b[0] and y0 - oy < b[3] and y1 - oy > b[1]:
+            print('label', name, 'reaches into the outline of', ref)
+text('scsi-spork rev A, placement sketch', 50, 60, pcbnew.B_SilkS, 1.2)
+pcbnew.SaveBoard(out, board)
+print(len(data['parts']), 'footprints,', len(nets), 'nets')

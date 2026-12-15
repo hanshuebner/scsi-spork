@@ -198,4 +198,15 @@
 		(layers "*.Cu" "*.Mask")
 		(uuid "092c1001-0cba-57c6-8427-a6bbcdc038af")
 	)
+	(model "${KIPRJMOD}/3dmodels/TF-PUSH.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
 )

@@ -99,9 +99,27 @@ block devices.
   shall be used when both are non-zero.
 - DSK-39: A VHD's serial number shall be the first 8 bytes of its UUID (offset
   68) as 16 lower-case hex characters, overriding any configured serial.
-- DSK-41: In hardware-configured direct mode (DIP switches), the target shall
-  use `RAW:` with the target's `SectorSDBegin`/`SectorSDEnd`, or the whole card
-  when both are 0.
+- DSK-41: Direct mode, selected by the direct mode jumper (HW-68). With the
+  jumper at ON, the firmware shall present the whole SD card as one fixed
+  disk with 512-byte blocks (`RAW:0:0xFFFFFFFF`, CFG-085), whatever the
+  software settings say:
+  - The configuration files on the card are not read, and image discovery,
+    the ROM drive and the card mode have no part in it. Image files on the
+    card are not served.
+  - `[passthrough] enabled` (BCF-45) and a configured initiator mode have
+    no effect. The stored settings stay as they are and apply again
+    without the jumper.
+  - `[passthrough] id` and `[passthrough] read-only` apply. When the RAM
+    disk has the same ID, the card takes it and the RAM disk is not
+    presented (logged).
+  - The firmware does not write to the card (CFG-111).
+- DSK-41a: The jumper shall be read once at start-up, before the card is
+  mounted; moving it takes effect at the next start. With the jumper at
+  ON, the firmware logs `Direct mode jumper on: the whole card is disk ID
+  <n>, mode settings are ignored`. When the expander that carries the
+  jumper does not answer, the firmware logs it and starts without direct
+  mode, so a fault does not expose a card that holds other data. Boards
+  without the jumper have no direct mode.
 - DSK-42: A file with the FAT read-only attribute shall be mounted read-only
   (DSK-63).
 - DSK-43: Image access shall work for fragmented and contiguous files alike;

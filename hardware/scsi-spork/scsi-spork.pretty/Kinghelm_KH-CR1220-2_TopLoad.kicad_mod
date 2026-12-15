@@ -1,0 +1,146 @@
+(footprint "Kinghelm_KH-CR1220-2_TopLoad"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "Kinghelm KH-CR1220-2 holder, CR1220 drops in from the top, LCSC C5365933")
+	(property "Reference" "REF**"
+		(at 0 -11.5 0)
+		(layer "F.SilkS")
+		(uuid "945b410c-5b3f-5185-a1d0-3b2bb6fce81f")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "Kinghelm_KH-CR1220-2_TopLoad"
+		(at 0 11.5 0)
+		(layer "F.Fab")
+		(uuid "cf854533-9ed3-51f5-b50a-3439d4cd28ef")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(fp_line
+		(start -7.5 -8.1)
+		(end 7.5 -8.1)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "d4477b9e-4eae-53c5-9ccc-15e1164c3e56")
+	)
+	(fp_line
+		(start 7.5 -8.1)
+		(end 7.5 7.3)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "32330420-b998-527a-906b-90d19e086abf")
+	)
+	(fp_line
+		(start 7.5 7.3)
+		(end -7.5 7.3)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "26c40313-170d-5b37-ba33-0489a5ae333f")
+	)
+	(fp_line
+		(start -7.5 7.3)
+		(end -7.5 -8.1)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "9b667606-f1af-5bb7-bdab-e83a81813632")
+	)
+	(fp_line
+		(start -7.8 -10.5)
+		(end 7.8 -10.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "78f0839d-2413-562a-ba9e-8da1e7cad3ef")
+	)
+	(fp_line
+		(start 7.8 -10.5)
+		(end 7.8 10.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "234440b8-d0d1-5230-890e-dd5c7aac7014")
+	)
+	(fp_line
+		(start 7.8 10.5)
+		(end -7.8 10.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "03418921-87a1-5706-a02b-50dbdbbd9255")
+	)
+	(fp_line
+		(start -7.8 10.5)
+		(end -7.8 -10.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "f4909a3a-2dff-5d61-b1b9-12f95e60e40f")
+	)
+	(pad "1" smd rect
+		(at 0 9)
+		(size 2.5 2.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "6c8734a2-6b22-5019-bef1-49a3247f0d66")
+	)
+	(pad "2" smd rect
+		(at 0 -9)
+		(size 2.5 2.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "b50c2e5a-f3cc-58b8-b854-b96bd413f0fa")
+	)
+	(pad "" np_thru_hole circle
+		(at 0 -4)
+		(size 0.9 0.9)
+		(drill 0.9)
+		(layers "*.Cu" "*.Mask")
+		(uuid "5a54f996-c7fc-5496-9b5e-09973af53c04")
+	)
+	(pad "" np_thru_hole circle
+		(at 0 3.5)
+		(size 1.1 1.1)
+		(drill 1.1)
+		(layers "*.Cu" "*.Mask")
+		(uuid "a750dc56-a228-51c1-b339-7a1dc72aaf55")
+	)
+	(model "${KIPRJMOD}/3dmodels/KH-CR1220-2.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

@@ -369,8 +369,9 @@ class Project:
                   effects('left top')],
                  ['instances', ['project', Q(PROJECT), ['path', Q('/' + self.root_uuid), ['page', Q(str(i + 2))]]]]])
         texts = []
+        below = 38.1 + (len(self.sheets) - 1) // 4 * 38.1 + 25.4 + 12.7  # under the last row of sheets
         for k, line in enumerate(self.comments):
-            texts.append(['text', Q(line), ['exclude_from_sim', 'no'], ['at', 25.4, 120 + k * 5.08, 0],
+            texts.append(['text', Q(line), ['exclude_from_sim', 'no'], ['at', 25.4, round(below + k * 5.08, 2), 0],
                           effects('left bottom', size=2.0), ['uuid', uid('roottext', k)]])
         root = ['kicad_sch', ['version', 20250114], ['generator', Q('eeschema')], ['generator_version', Q('9.0')],
                 ['uuid', self.root_uuid], ['paper', Q('A4')], self._title_block('Overview', 1),

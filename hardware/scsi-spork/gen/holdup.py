@@ -61,7 +61,7 @@ def build(pr):
                    {'VIN': 'VLIM', 'EN': 'HOLD_EN', 'MODE': 'HOLD_EN', 'SW': 'HOLD_SW', 'SUP': 'VCAP', '9': 'VBK',
                     '10': 'VBK', 'OSEL': 'HOLD_OSEL', 'VCHG': 'HOLD_VCHG', 'ICHG': 'HOLD_ICHG', 'AGND': 'GND',
                     'PGND': 'GND', 'EP': 'GND'},
-                   'Package_SON:WSON-12-1EP_3x2mm_P0.5mm_EP1x2.65', 'C3034939', 'TPS61094DSSR',
+                   'scsi-spork:WSON-12-1EP_3x2mm_P0.5mm_EP1x2.65', 'C3034939', 'TPS61094DSSR',
                    note='Bypass, charger and boost converter of the supercapacitor'))
     d.put(u, 96, y0 + 6, fields='above')
     d.wire(lim.ref + '.OUT', u.ref + '.VIN')
@@ -75,6 +75,13 @@ def build(pr):
     d.wire(u.ref + '.MODE', (90, None), (None, y0 + 3))
     hang(R('1M', 'HOLD_EN', 'GND'), 84, y0 + 3)
     d.label('HOLD_EN', (80.5, y0 + 3))
+    # Lite build: the link takes the place of the converter. Never fit both.
+    link = d.add(Part(ref('R'), 'Device:R', '0', {1: 'VLIM', 2: 'VBK'}, 'Resistor_SMD:R_1206_3216Metric', 'C17888',
+                      '1206W4F0000T5E', dnp=True, note='Bypass of the hold-up converter, lite build only'))
+    d.put(link, 95, 11.8, 90)
+    d.wire((87, y0), (87, 11.8), link.ref + '.1')
+    d.wire(link.ref + '.2', (102, 11.8), (102, y0))
+    d.text('Lite build: fit this link, leave out the converter.', 104, 12.2)
     ind = d.add(Part(ref('L'), 'Device:L', '2.2u', {1: 'VCAP', 2: 'HOLD_SW'}, 'Inductor_SMD:L_Changjiang_FNR4030S',
                      'C167869', 'FNR4030S2R2MT'))
     yb = y0 + 12
@@ -85,7 +92,7 @@ def build(pr):
     d.wire(u.ref + '.SUP', (62, None))
     d.label('VCAP', (64, yb))
     cell = Part(ref('C'), 'Device:C_Polarized', '10F 2.7V', {1: 'VCAP', 2: 'GND'},
-                'Capacitor_THT:CP_Radial_D10.0mm_P5.00mm', '', 'HV1030-2R7106-R',
+                'scsi-spork:EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal', '', 'HV1030-2R7106-R',
                 extra={'Populate': 'optional', 'Source': 'Not stocked by LCSC; Eaton, from DigiKey'},
                 note='Hold-up cell: EDLC, at most 0.1 ohm ESR')
     hang(cell, 62, yb)

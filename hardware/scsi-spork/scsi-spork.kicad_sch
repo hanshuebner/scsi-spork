@@ -14,7 +14,7 @@
 	(lib_symbols)
 	(text "Bus interface after BlueSCSI v2 Desktop, Tech by Androda"
 		(exclude_from_sim no)
-		(at 25.4 120 0)
+		(at 25.4 152.4 0)
 		(effects
 			(font
 				(size 2 2)
@@ -25,7 +25,7 @@
 	)
 	(text "Requirements: docs/hardware/new-board-requirements.md. Notes: hardware/scsi-spork/README.md."
 		(exclude_from_sim no)
-		(at 25.4 130.16 0)
+		(at 25.4 162.56 0)
 		(effects
 			(font
 				(size 2 2)
@@ -36,7 +36,7 @@
 	)
 	(text "MCU circuit after the Raspberry Pi Pico 2 W and the RP2350 minimal design (Raspberry Pi Ltd)."
 		(exclude_from_sim no)
-		(at 25.4 125.08 0)
+		(at 25.4 157.48 0)
 		(effects
 			(font
 				(size 2 2)

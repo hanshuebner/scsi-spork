@@ -58,9 +58,10 @@ def build(pr):
     hang(C('2.2u', 'AUD_VNEG'), 60, 33)
     d.label('AUD_VNEG', (55.5, 33))
     # line output filter
-    j = d.add(Part('J40', 'Connector_Generic:Conn_01x03', 'Line out', {1: 'AUD_LINE_L', 2: 'GND', 3: 'AUD_LINE_R'},
-                   'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P'))
-    d.put(j, 108, 21, fields=(1.2, -0.4))
+    j = d.add(Part('J40', 'Connector_Audio:AudioJack4', 'Line out', {'T': 'AUD_LINE_L', 'R1': 'AUD_LINE_R', 'R2': 'GND',
+                                                                     'S': 'GND'},
+                   'scsi-spork:Jack_3.5mm_PJ320D_Horizontal', 'C431535', 'PJ-320D', note='3.5 mm stereo jack at the front'))
+    d.put(j, 108, 21, 180, fields=(2.4, -0.4))
     d.wire(u.ref + '.OUTL', (70, None), (None, 17))
     d.wire(u.ref + '.OUTR', (72, None))
     for net, line, x, y in (('AUD_L', 'AUD_LINE_L', 70, 17), ('AUD_R', 'AUD_LINE_R', 72, 25)):
@@ -71,10 +72,11 @@ def build(pr):
         hang(C('2.2n', line), 90, y)
         d.label(line, (92, y))
         d.label(net, (73, y))
-    d.wire((102, 17), (102, 20), 'J40.1')
-    d.wire((102, 25), (102, 22), 'J40.3')
-    d.wire('J40.2', (105, None))
-    d.power('GND', (105, 21), 'L')
+    d.wire((102, 17), (102, 19), 'J40.T')
+    d.wire((102, 25), (102, 20), 'J40.R1')
+    d.wire('J40.R2', (104, None), (None, 22))
+    d.wire('J40.S', (104, None))
+    d.gnd((104, 22))
     d.text('2.1 V rms full scale.', 76, 40)
 
     d.block('3.3 V for the DAC (HW-55: not backed)', 120, 8, 158, 44)
@@ -126,7 +128,8 @@ def build(pr):
     hang(C('100n', 'VSYS'), 87, 50)
     d.gnd(a.ref + '.GND')
     spk = d.add(Part('J43', 'Connector_Generic:Conn_01x02', 'Speaker', {1: 'SPK_OUT_P', 2: 'SPK_OUT_N'},
-                     'Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical', 'C5251182', 'B2B-PH-K-S-GW'))
+                     'Connector_JST:JST_PH_S2B-PH-K_1x02_P2.00mm_Horizontal', 'C173752',
+                     'S2B-PH-K-S(LF)(SN)'))
     d.put(spk, 112, 60, fields=(1.2, -0.4))
     for pin, net, out, y, jp in (('OUT+', 'SPK_P', 'SPK_OUT_P', 57, '1'), ('OUT-', 'SPK_N', 'SPK_OUT_N', 64, '2')):
         fb = d.add(bead(net, out))

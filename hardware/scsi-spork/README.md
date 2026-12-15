@@ -25,11 +25,12 @@ Sources:
 | `scsi_ctrl.kicad_sch` | Drivers and receivers of the nine control lines |
 | `scsi_term.kicad_sch` | Switched terminators and termination control |
 | `sd.kicad_sch` | microSD with card power switch and 1.8/3.3 V level shifting |
-| `io.kicad_sch` | I/O expanders, revision straps, configuration switch, user button, RTC, RM2, expansion and Qwiic headers |
+| `io.kicad_sch` | I/O expanders, revision straps, direct mode jumper, user button, RTC, RM2, expansion and Qwiic headers |
 | `audio.kicad_sch` | I²S DAC with line output, speaker amplifier |
 | `ethernet.kicad_sch` | W5500 controller and RJ45 jack |
 | `dut_power.kicad_sch` | Switched drive power for the device under test, power monitor |
-| `scsi-spork.kicad_sym`, `scsi-spork.pretty/` | Project symbols and footprints |
+| `scsi-spork.kicad_sym`, `scsi-spork.pretty/`, `3dmodels/` | Project symbols, footprints and 3D models |
+| `scsi-spork.kicad_pcb` | Placement sketch, unrouted; written by `gen/board.sh`, which overwrites it |
 | `gen/` | Generator: `gen/regen.sh` writes all of the above from `gen/design.py` |
 
 The schematic is written by `gen/design.py`, which holds the whole netlist
@@ -82,8 +83,8 @@ All 48 GPIOs are used, as in the pin budget of the requirements.
 
 | Address | Device | Function |
 |---|---|---|
-| 0x74 | PCA9539 (U37) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
-| 0x75 | PCA9539 (U38) | Port 0: SD_CD_N, USER_BTN_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIP0–1. Port 1: DIP2–3, REV0–2, spares SP1–3 |
+| 0x74 | PCA9539 (U38) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
+| 0x75 | PCA9539 (U39) | Port 0: SD_CD_N, USER_BTN_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIRECT_N. Port 1: REV0–2, spares SP1–3. P0.7, P1.0 and P1.1 are unconnected; the firmware drives them low |
 | 0x48 | ADS1015 | AIN0 TERMPWR / 3, AIN1 terminator supply × 2/3, AIN2 hold-up bank voltage |
 | 0x40 | INA3221 | Channel 1 DUT 12 V, channel 2 DUT 5 V, channel 3 board VSYS (20 mΩ shunts) |
 | 0x51 | PCF8563 | RTC (assembly-optional) |
@@ -93,6 +94,24 @@ pins are then inputs, and a resistor on every output sets its safe state.
 DUT_PG joins the power-good outputs of both DUT supplies: high when both are
 good. The four spares go to the expansion header.
 
+## Builds
+
+`gen/bom.py` writes `bom/scsi-spork-full.csv` and `bom/scsi-spork-lite.csv`.
+The `Builds` field of each part names the builds it belongs to; the DNP
+marks in the schematic are those of the full build.
+
+| Build | Left out |
+|---|---|
+| full | Ethernet (or the RM2, for the Ethernet version) |
+| lite | also hold-up converter, cell and reserve comparator; pass-through drive power and power monitor; audio; RTC |
+
+The lite build fits a 0 Ω link (R93) from the input limiter to the 3.3 V
+converter. Never fit the link together with the hold-up converter U32. The
+limiter and the power-fail comparator stay, so running from TERMPWR
+(HW-58) and power-failure detection (PLT-180) work in both builds. The
+firmware finds the missing parts by probing I²C (power monitor, RTC) and by
+a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
+
 ## Design notes
 
 - **Supply rails.** VSYS is the OR of the inputs, about 5 V. It feeds the
@@ -100,6 +119,10 @@ good. The four spares go to the expansion header.
   with the input. +3V3 is the backed rail (HW-55): VSYS, limiter, hold-up
   converter (VBK, 3.7–5 V), buck. It feeds the MCU, memories, SD card,
   expanders, ADC, RTC, network and the SCSI drivers and receivers.
+- **Core supply.** A TLV75801 makes 1.14 V for DVDD, inside the 1.05–1.16 V
+  range at every clock; the RP2350's own regulator is disabled (datasheet
+  6.3.7). The firmware leaves the regulator settings alone on this board:
+  PLT-043 is met by the fixed voltage.
 - **Safe bus at power-up.** The pull-up that holds a bus gate off uses the
   rail of that gate, so no bus line is asserted while the supplies start,
   in whichever order they come up.
@@ -110,13 +133,13 @@ good. The four spares go to the expansion header.
   By calculation the cell lasts about 4 s at 2.5 W with 70 % of its rated
   capacitance, and takes about 90 s to charge. PFAIL_N falls when the input
   drops below 3.98 V, RESERVE_N when the cell drops below 1.56 V. The cell
-  (C61) is optional.
+  (C62) is optional.
 - **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
   and either drive power or USB, so it never runs from bus TERMPWR.
 - **Audio (HW-42, HW-42a):** a PCM5102A drives the line output; a PAM8302A
   drives a 4 or 8 Ω speaker with both channels mixed. Both run from the
   unbacked rail. The amplifier is off by default.
-- **Data bus:** 74LVTH16245 (U16), eight channels for DB0–7 and one for DBP,
+- **Data bus:** 74LVTH16245 (U17), eight channels for DB0–7 and one for DBP,
   one direction GPIO, outputs always enabled. 330 Ω series resistors to the
   GPIOs limit the current while the transceiver and a GPIO both drive the
   A side, with an RC delay of about 3 ns.
@@ -148,8 +171,10 @@ good. The four spares go to the expansion header.
   TERMPWR and the terminator supply. TP2 shows when the board runs
   from TERMPWR. SCSI-2 5.4.3 limits what a device draws from TERMPWR to
   1 mA plus its terminator; the board exceeds this with JP1 at 1-2. With
-  JP1 parked, the terminators need drive or USB power. JP1 and J3 take
-  standard 2.54 mm jumpers (LCSC C5305), fitted by hand.
+  JP1 parked, the terminators need drive or USB power. JP1, JP2 and J3
+  take standard 2.54 mm jumpers (LCSC C5305), fitted by hand.
+- **Direct mode (HW-68):** jumper JP2 at 1-2 (ON) makes the firmware serve the
+  whole SD card as one disk. Its default position is 2-3 (OFF), parked.
 - **Power input (HW-50–52):** drive power enters through J10 (Molex, fitted)
   or J11 (3.5" floppy style, DNP); fit one. It has priority over
   USB-C in a TPS2121, which also switches off either input at 5.63 V
@@ -169,7 +194,7 @@ good. The four spares go to the expansion header.
   R/W to IO, ACK to ACK and RST to RST (receivers), and IRQ to BSY and DRQ
   to SEL (open-drain drivers).
 - **Exerciser (HW-80/81):** J1 and J2 are wired straight through. Two
-  TPS259474L eFuses switch the DUT supply from J50 to J51 with latch-off
+  TPS259474L eFuses switch the drive power from J10 to J51 with latch-off
   current limits of 3.3 A at 12 V and 2.2 A at 5 V. They are enabled from
   the expander and off by default, and their power-good outputs go to the
   expander. The outputs ramp up in about 20 ms (12 V) and 8 ms (5 V). TVS
@@ -182,28 +207,23 @@ Every part except RM2 and the hold-up cell has an LCSC number in the `LCSC` fiel
 `MPN`. The numbers were checked against LCSC and JLCPCB stock on 2026-12-14
 and 2026-12-15.
 JLCPCB charges a setup fee for an extended part unless it is marked
-preferred. The default build has 34 part types with a fee. Six of them are
+preferred. The full build has 35 part types with a fee. Five of them are
 through-hole and can be fitted by hand: the Molex power
-connectors, the SCSI headers, two kinds of pin header, the speaker
-connector and the battery holder. Resistors and diodes use basic or preferred parts, and one type
+connectors, the SCSI headers, two kinds of pin header and the speaker
+connector. The battery holder takes the cell from the top. Resistors and diodes use basic or preferred parts, and one type
 does several jobs where it can. The debug headers (SWD, UART) are 2.54 mm
 pin headers in the pin order of the Raspberry Pi debug connector; the Qwiic
-connector (J42) is DNP. Exceptions:
+connector (J42) is plugged from the top. Exceptions:
 
 - **RM2 radio (M1):** not stocked by LCSC or JLCPCB. The MPN is RMC20452T
   (Raspberry Pi SC1169, from DigiKey and Pimoroni). It is
   assembly-optional; with JLCPCB, order it through global sourcing or
   hand-solder it.
-- **RP2350 core inductor (L2):** AOTA-B201610S3R3-101-T (C42411119), the
-  polarity-marked part Raspberry Pi specifies for the core regulator.
-  Stock is nearly gone (58 at JLCPCB, 10 at LCSC on
-  2026-12-15). The `LCSC alternate` field
-  names a stocked TDK part without a polarity mark.
-- **Hold-up cell (C61):** LCSC stocks no 10 F, 2.7 V cell. The MPN is Eaton
+- **Hold-up cell (C62):** LCSC stocks no 10 F, 2.7 V cell. The MPN is Eaton
   HV1030-2R7106-R (DigiKey), fitted by hand. Any radial 10 mm, 5 mm pitch
   EDLC with at most 0.1 Ω ESR fits.
 - **Low stock:** ADS1015 (C193969, about 650), AMS1117-2.85 (C14791, about
-  1000) and the TE 641737-1 power headers (C589534, about 1500).
+  1000) and the TE 350211-1 power headers (C305826, about 900).
 - Assembly-optional parts carry `Populate = optional`: RTC, its crystal,
   diode and battery holder, and RM2. The revision-strap 0 Ω resistors are
   marked DNP.
@@ -211,12 +231,26 @@ connector (J42) is DNP. Exceptions:
 ## Open items
 
 - Footprints: every part has one. `scsi-spork.pretty` holds those drawn from
-  manufacturer drawings (eFuse, TE 641737-1, TF PUSH socket), the RP2350
-  core inductor from Raspberry Pi's minimal design, and the v2 Berg
+  manufacturer drawings (eFuse, TE 350211-1, TF PUSH socket) and the v2 Berg
   connector. The USB-C footprint agrees with the LCSC part's drawing.
-- Check the circuit numbering of a real 641737-1 and 171826-4 against the
+- Board: 101.6 x 137 mm (146 mm from the SCSI connector face), parts on the
+  top side only. Bottom screw holes at 41.28, 85.73 and 117.48 mm; notches
+  for the side screws at 28.5 and 130.1 mm, whose threads are in the printed
+  frame. The frame holds the board at drive height.
+- Placement: `gen/placement.py` holds the positions of the connectors and chips and puts
+  each part in its `RULES` list next to the pin it serves; the remaining small
+  parts go near the parts they connect to. No layout engineer has reviewed it. A trial autoroute on
+  two signal layers left 2 of 1215 connections open and one clearance error. The SCSI lines measure at
+  most 46 mm from J2 to the farthest chip (HW-18: 50 mm).
+- JP1's TERMPWR and fuse F3 are on the right, its protection diode D3 and U3 on the left:
+  route TPWR_IN wide enough for 2 A.
+- Battery holder BT1: the drawing does not mark the polarity. The footprint takes the
+  side contact as plus; check with a sample.
+- J1 and J10 sit on the board edge, soldered on both sides by hand, so they
+  match the connector position, height and orientation of a 3.5" drive.
+- Check the circuit numbering of a real 350211-1 and 171826-4 against the
   footprints before layout: reversing one swaps 5 V and 12 V.
-- J51 (DUT power out) is a male Mate-N-Lok header like the drive's own, so
+- J51 (pass-through drive power) is a male Mate-N-Lok header like the drive's own, so
   the cable to the drive needs female housings at both ends.
 - Bus capacitance per line (HW-17, at most 25 pF), typical datasheet values
   before connectors and traces: data lines 23 pF (transceiver 9, ID driver

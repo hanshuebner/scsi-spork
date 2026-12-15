@@ -1,0 +1,134 @@
+(footprint "EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "Supercapacitor 10 x 30 mm, lying")
+	(property "Reference" "REF**"
+		(at 0 -34.3 0)
+		(layer "F.SilkS")
+		(uuid "d772d35e-3191-5aa1-ab27-84a63f9d82ac")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal"
+		(at 0 2.2 0)
+		(layer "F.Fab")
+		(uuid "7a03332f-3e9d-53d8-a92c-78b0737fa531")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(fp_line
+		(start -5 -33)
+		(end 5 -33)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "cc75c5b2-965f-5fc7-a4cd-b3ba2c4b5f49")
+	)
+	(fp_line
+		(start 5 -33)
+		(end 5 -3)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "76b977f7-0822-5e63-a674-667aacb2a2c7")
+	)
+	(fp_line
+		(start 5 -3)
+		(end -5 -3)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "0c0384d0-16ea-5cb2-bc98-3f8451b8d399")
+	)
+	(fp_line
+		(start -5 -3)
+		(end -5 -33)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "86659d5a-8599-5a7f-89e4-e806de7300f4")
+	)
+	(fp_line
+		(start -5.3 -33.3)
+		(end 5.3 -33.3)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "89fc2fe3-11d0-500f-9ff7-342f6ef19c92")
+	)
+	(fp_line
+		(start 5.3 -33.3)
+		(end 5.3 1.2)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "3619c53a-a0b3-556d-908a-4407091d4f7a")
+	)
+	(fp_line
+		(start 5.3 1.2)
+		(end -5.3 1.2)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "335c8fb2-3b6e-5a6b-ac7a-7981683657db")
+	)
+	(fp_line
+		(start -5.3 1.2)
+		(end -5.3 -33.3)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "09595e4d-cdf3-563f-86ff-a09052bb2694")
+	)
+	(pad "1" thru_hole rect
+		(at -2.5 0)
+		(size 1.8 1.8)
+		(drill 0.8)
+		(layers "*.Cu" "*.Mask")
+		(uuid "995b0cf8-7c12-54da-8782-8a5ece925c7a")
+	)
+	(pad "2" thru_hole circle
+		(at 2.5 0)
+		(size 1.8 1.8)
+		(drill 0.8)
+		(layers "*.Cu" "*.Mask")
+		(uuid "f4e76638-1a98-52ab-aa7d-ad0c12156108")
+	)
+	(model "${KIPRJMOD}/3dmodels/EDLC_D10_L30_Horizontal.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

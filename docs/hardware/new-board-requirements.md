@@ -234,10 +234,10 @@ in `mixed-initiator-target.md`.
 | User/eject button | in | HW-61 |
 | Drive power present, USB VBUS present | in | HW-57 |
 | Input current limit select | out | HW-53a |
-| DIP switch or jumper inputs (4) | in | |
+| Direct mode jumper | in | HW-68 |
 | Board revision strap (3) | in | HW-72 |
 
-  That is 26 signals: two 16-bit expanders with interrupt outputs and a
+  That is 23 signals: two 16-bit expanders with interrupt outputs and a
   reset input (for example two TCA6416A or PCAL6416A). Expander outputs
   are inputs while the expanders are in reset, so every output has a
   pull resistor to its safe state: termination off, TERMPWR off, drive
@@ -262,6 +262,10 @@ in `mixed-initiator-target.md`.
 - HW-67: A 4-channel I²C ADC (ADS1015 class) for TERMPWR, the terminator
   supply, the hold-up capacitor voltage (HW-56), and DIFFSENS on 68-pin
   variants (HW-22, HW-23).
+- HW-68: Direct mode jumper on an expander input (HW-62) with a pull-up;
+  the jumper ties the input to ground. At ON, the board serves the whole
+  SD card as one disk and ignores the mode settings in software (DSK-41).
+  The default position is OFF.
 - HW-64: SWD header and UART console header.
 - HW-65: Expansion header with I²C, the shared interrupt line, the spare
   expander pins (HW-62), the UART TX,
@@ -280,7 +284,8 @@ operation.
   termination off to monitor a host and a device (EXR-121). The stub
   limit of HW-18 holds for both connectors.
 - HW-81: Switched drive power for the device under test: a 4-pin drive
-  power output (5 V and 12 V) fed from a separate power input, through
+  power output (5 V and 12 V) next to the pass-through SCSI connector, fed
+  from the board's drive power connector (HW-50), through
   firmware-controlled high-side switches with current limiting, rated for
   the spin-up current of a 3.5" drive (12 V 2.5 A, 5 V 1.5 A). Switch
   enables on the I/O expander; voltage and current of both rails measured
@@ -342,6 +347,17 @@ pin table.
     decision is revisited.
   - HW-23 (DIFFSENS) stays for a 68-pin connector variant of the narrow
     board.
+- Form factor (decided 2026-12-15): the size of a 3.5" drive, 101.6 mm wide
+  and 146 mm from the SCSI connector face to the front edge. The 50-pin
+  SCSI connector and the drive power connector sit at the rear where a
+  drive has them, the pass-through connectors (HW-80, HW-81) upright
+  behind them, all other connectors, the buttons and the LEDs at the
+  front. The bottom and side screw holes are those of SFF-8301, with a
+  printed frame under the board. Parts are on the top side only.
+- Connectors (decided 2026-12-15): 50-pin IDC only in the first batch.
+- Two builds of one board (decided 2026-12-15): full, and lite without the
+  hold-up (HW-53), the pass-through drive power (HW-81), audio (HW-42,
+  HW-42a) and the RTC (HW-63).
 - Running from TERMPWR is an option (decided 2026-12-09, HW-58): the
   core (MCU, PSRAM, SD card, bus) runs within a 400 mA input limit, the
   supercapacitor bank supplies load peaks above it and rides through
@@ -350,9 +366,5 @@ pin table.
 
 ## Open questions
 
-- Connectors: 50-pin IDC only, or variants with DB-25 (Mac) and 50-pin
-  Centronics, as for BlueSCSI v2.
-- Form factor and mounting: 3.5" drive-bay footprint, or the v2 Desktop
-  outline so existing brackets fit.
 - Choice of terminator implementation (dedicated SE terminator IC, or
   regulator plus resistors as on v2) after checking parts availability.

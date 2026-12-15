@@ -1150,6 +1150,11 @@ Hence:
   be overwritten (with read-only passthrough: that the host can read the
   whole card), and how to change it: put image files on the card, or
   turn passthrough off, with a link to the Board's passthrough setting.
+  In direct mode (DSK-41) the view says that the DIRECT jumper is on, that
+  the card's configuration and image files and the mode settings are
+  ignored, and that the way out is to move the jumper to OFF and restart.
+  The passthrough section (WEB-153) then shows `enabled` read-only with
+  the same reason.
 - WEB-154: WiFi section of the Board tab: the link's live state (off and
   why, waiting for a network, joining, joined with its address and the
   URLs `http://<address>/` and `http://<host>.local/`, or the last

@@ -486,9 +486,9 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 
 ## 10. RAW fallback
 
-- **CFG-110** If discovery configures no image from the card (no
-  configured image, no image file found, no ROM drive) and initiator mode
-  is not requested:
+- **CFG-110** Without direct mode (DSK-41), if discovery configures no
+  image from the card (no configured image, no image file found, no ROM
+  drive) and initiator mode is not requested:
   - With SD card passthrough on in the board configuration (BCF-45), the
     firmware shall present the whole SD card as a fixed disk at
     `[passthrough] id` (default 1; on the SCA model the SCA connector ID)
@@ -508,7 +508,7 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
     It shows blink code 3. The web status says the same (WEB-82, WEB-85).
   - The RAM disk (BCF-40) answers in both cases.
 - **CFG-111** While a RAW mapping is presented (the passthrough of
-  CFG-110 or a `RAW:` image path, CFG-085), the firmware shall not create,
+  CFG-110, direct mode (DSK-41) or a `RAW:` image path, CFG-085), the firmware shall not create,
   write, rename or delete files on the card: no `log.txt` or `err.txt`, no
   saves of the card configuration (the web interface shows it read-only),
   no board configuration export (BCF-61) or import results (BCF-65), no

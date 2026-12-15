@@ -9,7 +9,6 @@ circuit follows the Raspberry Pi Pico 2 W and the RP2350 minimal design.
 """
 import json
 import os
-import shutil
 import sys
 
 import audio
@@ -56,20 +55,20 @@ pr = sch.Project('scsi-spork', 'A', '2026-12-15', 'scsi-spork project, CERN-OHL-
 s = pr.sheet('power', 'Power', 'A3')
 
 # HW-50/51: drive power (Molex or Berg connector, one fitted), USB-C VBUS, bus TERMPWR.
-s.add(Part('J10', 'Connector_Generic:Conn_01x04', 'Drive power (Molex)', {1: None, 2: 'GND', 3: 'GND', 4: 'DRV_5V_IN'},
-           'scsi-spork:TE_641737-1_1x04_P5.08mm_Horizontal', 'C589534', '641737-1',
-           note='Fitted by default, alternative to J11: 5.25" style; pin 1 (+12 V) unused',
+s.add(Part('J10', 'Connector_Generic:Conn_01x04', 'Drive power (Molex)', {1: 'DRV_12V_IN', 2: 'GND', 3: 'GND', 4: 'DRV_5V_IN'},
+           'scsi-spork:TE_350211-1_1x04_P5.08mm_Edge', 'C305826', '350211-1',
+           note='Fitted by default, alternative to J11: 5.25" style; also feeds the pass-through J51',
            extra={'Populate': 'J10 or J11'}))
-s.add(Part('J11', 'Connector_Generic:Conn_01x04', 'Drive power (Berg)', {1: 'DRV_5V_IN', 2: 'GND', 3: 'GND', 4: None},
+s.add(Part('J11', 'Connector_Generic:Conn_01x04', 'Drive power (Berg)', {1: 'DRV_5V_IN', 2: 'GND', 3: 'GND', 4: 'DRV_12V_IN'},
            'scsi-spork:BergFloppy_RightAngle', 'C590635', '171826-4',
-           note='Alternative to J10: 3.5" floppy style; pin 4 (+12 V) unused', dnp=True,
+           note='Alternative to J10: 3.5" floppy style, 2 A per contact', dnp=True,
            extra={'Populate': 'J10 or J11'}))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'DRV_5V_IN', 2: 'DRV_5V'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'DRV_5V_IN', 2: 'DRV_5V'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
            '1812L200/16GR'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'DRV_5V', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(C('10u/25V', 'DRV_5V'), flag('DRV_5V'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'USB_VBUS', 2: 'USB_5V'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'USB_VBUS', 2: 'USB_5V'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
            '1812L200/16GR'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'USB_5V', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
@@ -81,7 +80,7 @@ s.row()
 s.add(Part(ref('U'), TPS2121, 'TPS2121RUXR',
            {'IN1': 'DRV_5V', 'IN2': 'USB_5V', 'PR1': 'PMUX_PR1', 'OV1': 'PMUX_OV1', 'OV2': 'PMUX_OV2', 'CP2': 'GND',
             '1': 'VSYS_IN', '8': 'VSYS_IN', 'ST': 'PWR_SRC', 'ILIM': 'PMUX_ILIM', 'SS': 'PMUX_SS', 'GND': 'GND'},
-           'Package_DFN_QFN:Texas_VQFN-HR-12_2x2.5mm_P0.5mm', 'C485916', 'TPS2121RUXR',
+           'scsi-spork:Texas_VQFN-HR-12_2x2.5mm_P0.5mm', 'C485916', 'TPS2121RUXR',
            note='Drive power over USB; current limit 2-3 A'))
 s.add(R('33k', 'DRV_5V', 'PMUX_PR1'), R('10k', 'PMUX_PR1', 'GND'))
 s.add(R('22k', 'DRV_5V', 'PMUX_OV1'), R('5.1k', 'PMUX_OV1', 'GND'))
@@ -94,7 +93,7 @@ s.row()
 s.add(Part('JP1', 'Connector_Generic:Conn_01x03', 'TERMPWR IN/OFF', {1: 'TERMPWR', 2: 'TPWR_J', 3: None},
            'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
            note='1-2: bus TERMPWR powers the board. 2-3: parking position, no power from the bus'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_J', 2: 'TPWR_IN'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_J', 2: 'TPWR_IN'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
            '1812L200/16GR'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'TPWR_IN', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
@@ -115,7 +114,7 @@ s.add(Part(ref('U'), holdup.TPS2553, 'TPS2553DBVR',
 s.add(R('20k', 'TPWR_LIM', 'GND'), R('100k', 'TPWR_ON', 'GND'), C('1u', 'TPWR_SW'))
 s.add(Part(ref('D'), 'Device:D_Schottky', 'SS34', {'A': 'TPWR_SW', 'K': 'TPWR_D'}, 'Diode_SMD:D_SMA', 'C8678',
            'SS34'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_D', 2: 'TERMPWR'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_D', 2: 'TERMPWR'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
            '1812L200/16GR'))
 s.add(C('10u/25V', 'TERMPWR', note='SCSI-2 5.4.3: at least 2.2 uF'), flag('TERMPWR'))
 # HW-60: TERMPWR LED, lit whenever TERMPWR is present on the bus.
@@ -186,6 +185,34 @@ peripherals.build(pr)
 ethernet.build(pr)
 audio.build(pr)
 
+# ===========================================================================
+# Builds: the full board, and the lite board without hold-up, pass-through power, audio and RTC.
+# The DNP attributes in the schematic are those of the full build; bom.py writes a BOM for each.
+# ===========================================================================
+HOLDUP_ONLY = {'HOLD_EN', 'HOLD_SW', 'HOLD_OSEL', 'HOLD_VCHG', 'HOLD_ICHG', 'RESERVE_REF'}
+
+
+def builds(sheet, p):
+    """Builds a part belongs to."""
+    nets = set(p.nets.values())
+    if p.extra.get('Populate') == 'Ethernet option':
+        return 'Ethernet option'
+    if sheet == 'holdup' and p.value == '0':
+        return 'lite'
+    if p.dnp:
+        return 'none'
+    if sheet in ('dut_power', 'audio') or p.extra.get('Populate') == 'optional' or nets & HOLDUP_ONLY or \
+            nets == {'RESERVE_IN', 'RESERVE_N'}:
+        return 'full'
+    return 'full, lite'
+
+
+for _s in pr.sheets:
+    for _p in _s.parts:
+        if _p.in_bom:
+            _p.extra = {**_p.extra, 'Builds': builds(_s.name, _p)}
+
+
 
 def write_project(outdir):
     """Write the schematic, the project symbol and footprint tables and the project file."""
@@ -199,8 +226,6 @@ def write_project(outdir):
     pretty = os.path.join(outdir, 'scsi-spork.pretty')
     os.makedirs(pretty, exist_ok=True)
     here = os.path.dirname(os.path.abspath(__file__))
-    v2 = os.path.join(here, '..', '..', 'bluescsi-v2-desktop-50', 'Library.pretty', 'BergFloppy_RightAngle.kicad_mod')
-    shutil.copy(v2, pretty)
     footprints.write(pretty)
     pro = os.path.join(outdir, 'scsi-spork.kicad_pro')
     project = {'meta': {'filename': 'scsi-spork.kicad_pro', 'version': 3}, 'sheets': [], 'text_variables': {}}

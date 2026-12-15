@@ -215,4 +215,15 @@
 		(layer "F.SilkS")
 		(uuid "98ea0784-b05c-5d20-b433-c20f9e781099")
 	)
+	(model "${KIPRJMOD}/3dmodels/VQFN-HR-10_2x2mm.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
 )

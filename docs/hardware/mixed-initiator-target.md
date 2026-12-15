@@ -86,7 +86,7 @@ Pin map, Ultra narrow (Ultra Wide uses the same scheme with other numbers):
 | 28 | ATN out / ATN in |
 | 29 | RST out |
 | 10–17 | SD (with direction pins for the SD transceiver) |
-| 18, 19 | I²C (I/O expander, DIP switches) |
+| 18, 19 | I²C (I/O expander) |
 | 30 | LED |
 | 31 | UART |
 | 37–39 | I²S audio |
@@ -173,7 +173,7 @@ stay passive.
 
 ### 5. Firmware-controlled termination
 
-Put termination enable on an expander pin, with the DIP switch as override.
+Put termination enable on an expander pin, with a jumper as override.
 A tracer in the middle of a bus must not terminate.
 
 ### 6. Trace memory

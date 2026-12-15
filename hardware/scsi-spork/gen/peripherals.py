@@ -213,8 +213,8 @@ def microsd(pr):
 # ---------------------------------------------------------------------------
 def inout(pr):
     s = pr.sheet('io', 'I/O, RTC, wireless', 'A3')
-    pr.boxed |= {'USER_BTN_N', 'WL_ON'}
-    pr.boxed |= {f'{n}{k}' for n, c in (('SP', 4), ('DIP', 4), ('REV', 3)) for k in range(c)}
+    pr.boxed |= {'USER_BTN_N', 'WL_ON', 'DIRECT_N'}
+    pr.boxed |= {f'{n}{k}' for n, c in (('SP', 4), ('REV', 3)) for k in range(c)}
     d = Drawing(s)
     optional = {'Populate': 'optional'}
 
@@ -225,8 +225,8 @@ def inout(pr):
     ports = (
         (['TERM_EN_N', 'TPWR_EN', 'ARB_A0', 'ARB_A1', 'ARB_A2', 'SD_PWR_EN', 'SD_VSEL_3V3', 'LED_STATUS_N'],
          ['LED_ACT_N', 'WL_ON', 'ETH_RST_N', 'AMP_SD_N', 'ILIM_FULL', 'DUT12_EN', 'DUT5_EN', 'SP0']),
-        (['SD_CD_N', 'USER_BTN_N', 'DRV_PRESENT', 'USB_PRESENT', 'ACSI_ID_N', 'DUT_PG', 'DIP0', 'DIP1'],
-         ['DIP2', 'DIP3', 'REV0', 'REV1', 'REV2', 'SP1', 'SP2', 'SP3']))
+        (['SD_CD_N', 'USER_BTN_N', 'DRV_PRESENT', 'USB_PRESENT', 'ACSI_ID_N', 'DUT_PG', 'DIRECT_N', None],
+         [None, None, 'REV0', 'REV1', 'REV2', 'SP1', 'SP2', 'SP3']))
     outputs = set(ports[0][0] + ports[0][1])
     for k, (p0, p1) in enumerate(ports):
         pins = dict(common, A0='+3V3' if k else 'GND')
@@ -239,6 +239,8 @@ def inout(pr):
         d.put(u, x, 29, fields=(1.0, 10.4))
         for port, names in enumerate((p0, p1)):
             for i, n in enumerate(names):
+                if n is None:
+                    continue
                 d.label(n, f'{u.ref}.IO{port}_{i}', 'R',
                         'bidirectional' if n.startswith('SP') else 'output' if n in outputs else 'input')
         d.label('I2C_SCL', u.ref + '.SCL', 'L', 'input')
@@ -254,10 +256,10 @@ def inout(pr):
         d.gnd(u.ref + '.V_{SS}')
         d.text(f'0x7{4 + k}', x - 1, 29, size=2)
 
-    d.block('I2C pull-ups and Qwiic (optional)', 100, 8, 158, 43)
+    d.block('I2C pull-ups and Qwiic', 100, 8, 158, 43)
     d.add(Part('J42', 'Connector_Generic:Conn_01x04', 'Qwiic', {1: 'GND', 2: '+3V3', 3: 'I2C_SDA', 4: 'I2C_SCL'},
-               'Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal', 'C160404', 'SM04B-SRSS-TB(LF)(SN)',
-               dnp=True, extra=optional))
+               'Connector_JST:JST_SH_BM04B-SRSS-TB_1x04-1MP_P1.00mm_Vertical', 'C51940129', 'XY-BM04B-SRSS-TB',
+               note='Top entry'))
     d.put('J42', 150, 20, fields=(-1, -3.4))
     for num, net in (('1', 'GND'), ('2', '+3V3')):
         d.wire('J42.' + num, (146, None))
@@ -311,7 +313,7 @@ def inout(pr):
     d.put(dd, 50, 53, 270, fields=(1.4, -0.4))
     d.power('+3V3', dd.ref + '.1')
     bt = d.add(Part(ref('BT'), 'Device:Battery_Cell', 'CR1220', {'+': 'VBAT', '-': 'GND'},
-                    'Battery:BatteryHolder_Keystone_3000_1x12mm', 'C238097', '3000', extra=optional))
+                    'scsi-spork:Kinghelm_KH-CR1220-2_TopLoad', 'C5365933', 'KH-CR1220-2', extra=optional))
     d.put(bt, 50, 60, fields=(1.4, -1.6))
     d.wire(dd.ref + '.2', bt.ref + '.1')
     d.label('VBAT', (50, 57))
@@ -330,7 +332,7 @@ def inout(pr):
                                       '~{IRQ}': 'WL_IRQ', 'WL_ON': 'WL_ON', 'BT_ON': 'WL_ON', 'VIN': '+3V3',
                                       'VDDIO': '+3V3', 'GPIO0': None, 'GPIO1': None, 'GPIO2': None, 'NC': None,
                                       'GND': 'GND'},
-                   'RF_Module:RMC20452T', '', 'RMC20452T',
+                   'scsi-spork:RMC20452T', '', 'RMC20452T',
                    extra={'Populate': 'RM2 or the Ethernet parts (HW-46)', 'Source': 'Not stocked by LCSC; Raspberry Pi SC1169 (DigiKey, Pimoroni)'}))
     d.put(m, 91, 58, fields=(-4, -8.6))
     d.label('NET_SCK', 'M1.SCLK', 'L', 'input')
@@ -359,7 +361,7 @@ def inout(pr):
     d.block('User button and board revision (HW-61, HW-72)', 114, 45, 158, 70)
     pu = d.add(R('10k', '+3V3', 'USER_BTN_N'))
     sw = d.add(Part(ref('SW'), 'Switch:SW_Push', 'USER', {1: 'USER_BTN_N', 2: 'GND'},
-                    'Button_Switch_SMD:SW_Push_1P1T_XKB_TS-1187A', 'C318884', 'TS-1187A-B-A-B'))
+                    'scsi-spork:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010', 'C110293', 'SKRTLAE010'))
     d.put(pu, 126, 51.5)
     d.power('+3V3', (126, 50))
     d.put(sw, 138, 53)
@@ -395,28 +397,27 @@ def inout(pr):
             d.label(net, f'J41.{num}', side, 'bidirectional')
 
     d.block('Mounting holes', 86, 72, 116, 96)
-    for k in range(4):
-        h = d.add(Part(f'H{k + 1}', 'Mechanical:MountingHole_Pad', 'M3', {1: 'GND'},
-                       'MountingHole:MountingHole_3.2mm_M3_Pad', in_bom=False))
-        d.put(h, 91 + 6.5 * k, 83, fields=(-1, -2.6))
+    for k in range(6):
+        h = d.add(Part(f'H{k + 1}', 'Mechanical:MountingHole_Pad', '6-32', {1: 'GND'},
+                       'scsi-spork:MountingHole_6-32_Pad', in_bom=False,
+                       note='Bottom screw position of a 3.5 inch drive'))
+        d.put(h, 90 + 4.8 * k, 83, fields=(-1, -2.6))
         d.gnd(f'H{k + 1}.1')
 
-    d.block('Configuration switch (HW-62)', 118, 72, 158, 96)
-    d.add(Part('SW10', 'Switch:SW_DIP_x04', 'CONFIG', {**{k + 1: f'DIP{k}' for k in range(4)},
-                                                       **{k: 'GND' for k in range(5, 9)}},
-               'Button_Switch_SMD:SW_DIP_SPSTx04_Slide_6.7x11.72mm_W8.61mm_P2.54mm_LowProfile', 'C54950',
-               'DSIC04LSGET'))
-    d.put('SW10', 147, 85, fields=(-2, -4.6))
-    for k in range(4):
-        d.label(f'DIP{k}', f'SW10.{k + 1}', 'L', 'output')
-        d.wire(f'SW10.{8 - k}', (151, None))
-        r = d.add(R('10k', '+3V3', f'DIP{k}'))
-        d.put(r, 122 + 4.5 * k, 80.5)
-        d.label(f'DIP{k}', r.ref + '.2', 'D', 'output')
-    d.wire((122, 79), (135.5, 79))
-    d.power('+3V3', (122, 79))
-    d.wire((151, 83), (151, 87))
-    d.gnd((151, 87))
+
+    d.block('Direct mode jumper (HW-68)', 118, 72, 158, 96)
+    d.add(Part('JP2', 'Connector_Generic:Conn_01x03', 'DIRECT ON/OFF', {1: 'GND', 2: 'DIRECT_N', 3: None},
+               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P'))
+    d.put('JP2', 147, 84, fields=(-1, -3.2))
+    r = d.add(R('10k', '+3V3', 'DIRECT_N'))
+    d.put(r, 135, 80.5)
+    d.power('+3V3', (135, 79))
+    d.wire(r.ref + '.2', (None, 84), 'JP2.2')
+    d.label('DIRECT_N', (126, 84), 'L', 'output')
+    d.wire((126, 84), (135, 84))
+    d.wire('JP2.1', (143, None))
+    d.power('GND', (143, d.pin('JP2.1')[1]), 'L')
+    d.text('1-2: direct mode, whole card as one disk. 2-3: parked.', 120, 92)
 
 
 # ---------------------------------------------------------------------------
@@ -427,23 +428,24 @@ def dut_power(pr):
 
     def connector(name, value, v12, v5, note):
         return d.add(Part(name, 'Connector_Generic:Conn_01x04', value, {1: v12, 2: 'GND', 3: 'GND', 4: v5},
-                          'scsi-spork:TE_641737-1_1x04_P5.08mm_Horizontal', 'C589534', '641737-1', note=note))
+                          'scsi-spork:TE_350211-1_1x04_P5.08mm_Vertical', 'C305826', '350211-1', note=note))
 
-    connector('J50', 'DUT power in', 'DUT_12V_IN', 'DUT_5V_IN', 'From a PC power supply')
-    d.put('J50', 12, 17, mirror=True, fields=(-1, -3.2))
-    connector('J51', 'DUT power out', 'DUT_12V', 'DUT_5V', 'To the drive under test')
+    connector('J51', 'Power out', 'DUT_12V', 'DUT_5V', 'To the drive under test')
     d.put('J51', 99, 17, fields=(-1, -3.2))
-    for name, x, side in (('J50', 15, 'R'), ('J51', 96, 'L')):
+    for name, x, side in (('J51', 96, 'L'),):
         for num in ('2', '3'):
             d.wire(f'{name}.{num}', (x, None))
         d.wire((x, 17), (x, 18))
         d.power('GND', (x, 18), side)
     y5 = 42
-    d.wire('J50.4', (21, None), (None, y5))
+    for y, net in ((16, 'DRV_12V_IN'), (y5, 'DRV_5V_IN')):
+        d.label(net, (18, y), 'L', 'input')
+    d.text('From the drive power', 9, 19)
+    d.text('connector J10.', 9, 20.2)
     d.wire((91, y5), (91, 19), 'J51.4')
 
     def channel(y, x0, x1, volts, en, pg, tvs, rilm, pgth, limit):
-        vin, vsw, vout = f'DUT_{volts}_IN', f'DUT_{volts}_SW', f'DUT_{volts}'
+        vin, vsw, vout = f'DRV_{volts}_IN', f'DUT_{volts}_SW', f'DUT_{volts}'
         u = d.add(Part(ref('U'), TPS25947, 'TPS259474LRPWR',
                        {'IN': vin, 'OUT': vsw, 'EN/UVLO': en, 'OVLO': 'GND', 'PG': 'DUT_PG', 'PGTH': pg + 'TH',
                         'DVDT': en + '_DVDT', 'ILM': en + '_ILM', 'ITIMER': en + '_ITMR', 'GND': 'GND'},
@@ -451,7 +453,6 @@ def dut_power(pr):
         d.put(u, 49, y + 7.5, fields=(-3, -10.3))
         d.wire((x0, y), u.ref + '.IN')
         d.put(d.add(flag(vin)), 23, y)
-        d.label(vin, (23.5, y))
         lcsc, mpn = tvs
         hang(d, Part(ref('D'), 'Diode:' + mpn.split('/')[0], mpn.split('/')[0], {1: vin, 2: 'GND'},
                      'Diode_SMD:D_SMA', lcsc, mpn, note='Clamps the input when the eFuse cuts off'), 32, y, angle=270)
@@ -491,15 +492,15 @@ def dut_power(pr):
             hang(d, part, x, yy)
             d.label(net, (54, yy))
 
-    channel(16, 14, 97, '12V', 'DUT12_EN', 'DUT12_PG', ('C19077535', 'SMAJ15A'), '1k', ('100k', '12k'), '12 V, 3.3 A')
-    channel(y5, 21, 91, '5V', 'DUT5_EN', 'DUT5_PG', ('C19077523', 'SMAJ5.0A'), '1.5k', ('27k', '10k'), '5 V, 2.2 A')
+    channel(16, 18, 97, '12V', 'DUT12_EN', 'DUT12_PG', ('C19077535', 'SMAJ15A'), '1k', ('100k', '12k'), '12 V, 3.3 A')
+    channel(y5, 18, 91, '5V', 'DUT5_EN', 'DUT5_PG', ('C19077523', 'SMAJ5.0A'), '1.5k', ('27k', '10k'), '5 V, 2.2 A')
 
     d.block('Power monitor', 106, 8, 158, 38)
     u = d.add(Part(ref('U'), 'Power_Management:INA3221', 'INA3221',
                    {'IN+1': 'DUT_12V_SW', 'IN-1': 'DUT_12V', 'IN+2': 'DUT_5V_SW', 'IN-2': 'DUT_5V', 'IN+3': 'VSYS_IN',
                     'IN-3': 'VSYS', 'GND': 'GND', 'VS': '+3V3', 'VPU': '+3V3', 'A0': 'GND', 'SCL': 'I2C_SCL',
                     'SDA': 'I2C_SDA', 'WARNING': None, 'CRITICAL': None, 'PV': None, 'TC': None, 'EP': 'GND'},
-                   'Package_DFN_QFN:Texas_RGV0016A_VQFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm', 'C181255', 'INA3221AIRGVR',
+                   'scsi-spork:Texas_RGV0016A_VQFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm', 'C181255', 'INA3221AIRGVR',
                    note='DUT 12 V, DUT 5 V and board VSYS monitor, address 0x40'))
     d.put(u, 130, 24, fields=(2.6, 6.4))
     for pin in ('IN+1', 'IN-1', 'IN+2', 'IN-2', 'IN+3'):

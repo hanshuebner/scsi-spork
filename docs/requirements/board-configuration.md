@@ -226,7 +226,8 @@ devices and the host system.
   whole SD card as a fixed disk when discovery finds no images (CFG-110).
   With the default `false`, a card without images is not presented on the
   SCSI bus. Explicit `RAW:` image paths in the card configuration
-  (CFG-085) work regardless of this setting.
+  (CFG-085) work regardless of this setting. The direct mode jumper
+  (HW-68) presents the whole card regardless of it (DSK-41).
 - BCF-46: The whole-card disk uses `[passthrough] id`, 512-byte blocks and
   the sectors of the whole card (`RAW:0:0xFFFFFFFF` clamped by CFG-085).
   When the RAM disk has the same ID, the RAM disk keeps it and the

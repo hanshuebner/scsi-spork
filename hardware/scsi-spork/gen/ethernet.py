@@ -102,7 +102,7 @@ def build(pr):
                                             'RCT': 'ETH_RCT', 'RD-': 'ETH_RDN', 'GRN+': '+3V3', 'GRN-': 'ETH_LED_GK',
                                             'YEL+': '+3V3', 'YEL-': 'ETH_LED_YK', 'NC': None, 'CHS': 'GND',
                                             'SHIELD': 'GND'},
-                 'Connector_RJ:RJ45_Hanrun_HR911105A_Horizontal', 'C12074', 'HR911105A'))
+                 'scsi-spork:RJ45_Hanrun_HR911105A_Horizontal', 'C12074', 'HR911105A'))
     top = 18
     d.put('J60', 133, top + 11, fields=(-4, -14.1))
     row = {n: d.pin('J60.' + n)[1] for n in ('TCT', 'TD+', 'TD-', 'RD+', 'RCT', 'RD-')}

@@ -5,6 +5,7 @@ Support circuit per the RP2350 minimal design and the Pico 2 W.
 import sch
 from draw import Drawing
 from parts import LED, TP, C, R, ref
+from peripherals import TLV758
 from sch import Part
 
 GPIO = {
@@ -28,8 +29,14 @@ def flag(net):
     return Part(ref('#FLG'), 'power:PWR_FLAG', 'PWR_FLAG', {1: net}, in_bom=False)
 
 
+def front_button(value, net):
+    """Pressed from the front edge of the board."""
+    return Part(ref('SW'), 'Switch:SW_Push', value, {1: net, 2: 'GND'},
+                'scsi-spork:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010', 'C110293', 'SKRTLAE010')
+
+
 def button(value, net):
-    return Part(ref('SW'), 'Switch:SW_Push', value, {1: net, 2: 'GND'}, 'Button_Switch_SMD:SW_Push_1P1T_XKB_TS-1187A',
+    return Part(ref('SW'), 'Switch:SW_Push', value, {1: net, 2: 'GND'}, 'scsi-spork:SW_Push_1P1T_XKB_TS-1187A',
                 'C318884', 'TS-1187A-B-A-B')
 
 
@@ -45,11 +52,11 @@ def build(pr):
         if p['name'].startswith('GPIO'):
             pins[p['number']] = GPIO[int(p['name'][4:].split('/')[0])]
     pins.update({n: '+3V3' for n in ('IOVDD', 'VREG_VIN', 'ADC_AVDD', 'USB_OTP_VDD', 'QSPI_IOVDD')})
-    pins.update({n: n for n in ('VREG_AVDD', 'VREG_LX', 'XIN', 'XOUT', 'SWCLK', 'SWDIO', 'RUN', 'USB_DM', 'USB_DP',
+    pins.update({n: n for n in ('VREG_AVDD', 'XIN', 'XOUT', 'SWCLK', 'SWDIO', 'RUN', 'USB_DM', 'USB_DP',
                                 'QSPI_SCLK', 'QSPI_SD0', 'QSPI_SD1', 'QSPI_SD2', 'QSPI_SD3')})
-    pins.update({'DVDD': '+1V1', 'VREG_FB': '+1V1', 'VREG_PGND': 'GND', 'GND': 'GND', '~{QSPI_SS}': 'QSPI_SS'})
+    pins.update({'DVDD': '+1V1', 'VREG_FB': 'GND', 'VREG_LX': None, 'VREG_PGND': 'GND', 'GND': 'GND', '~{QSPI_SS}': 'QSPI_SS'})
     u = d.add(Part('U1', 'MCU_RaspberryPi:RP2350B', 'RP2350B', pins,
-                   'Package_DFN_QFN:QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm', 'C42415655', 'RP2350B'))
+                   'scsi-spork:QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm', 'C42415655', 'RP2350B'))
     d.put(u, 78, 38, fields=(-9, 23.2))
     for p in u.sym.pins:
         if p['name'].startswith('GPIO'):
@@ -60,10 +67,10 @@ def build(pr):
         d.wire(f'U1.{pin}', (None, 14.5))
     d.wire((73, 14.5), (79, 14.5))
     d.power('+3V3', (76, 14.5))
-    d.wire('U1.VREG_FB', (None, 14.5), (83, 14.5), 'U1.10')
+    d.power('GND', 'U1.VREG_FB', 'U')
+    d.wire('U1.10', (None, 14.5))
     d.power('+1V1', (83, 14.5))
     d.label('VREG_AVDD', 'U1.VREG_AVDD', 'U')
-    d.label('VREG_LX', 'U1.VREG_LX', 'U')
     d.wire('U1.VREG_PGND', 'U1.81')
     d.gnd('U1.81')
     d.label('RUN', 'U1.RUN', 'L', 'input')
@@ -72,7 +79,7 @@ def build(pr):
     j = d.add(Part('J22', 'Connector:USB_C_Receptacle_USB2.0_16P', 'USB-C',
                    {'GND': 'GND', 'VBUS': 'USB_VBUS', 'CC1': 'USB_CC1', 'CC2': 'USB_CC2', 'D+': 'USB_C_DP',
                     'D-': 'USB_C_DM', 'SBU1': None, 'SBU2': None, 'SHIELD': 'GND'},
-                   'Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12', 'C2765186', 'TYPE-C 16PIN 2MD(073)'))
+                   'scsi-spork:USB_C_Receptacle_HRO_TYPE-C-31-M-12', 'C2765186', 'TYPE-C 16PIN 2MD(073)'))
     d.put(j, 14, 28, fields='above')
     d.wire('J22.A4', (48, None))
     d.label('USB_VBUS', (48, 22), 'R', 'output')
@@ -148,36 +155,47 @@ def build(pr):
     d.label('SWCLK', (61, 47))
     d.label('SWDIO', (61, 48))
 
-    # --- core regulator ----------------------------------------------------------------
-    d.block('Core regulator', 102, 8, 158, 28)
-    ind = d.add(Part(ref('L'), 'Device:L', '3.3u', {1: '+1V1', 2: 'VREG_LX'}, 'scsi-spork:Abracon_AOTA-B201610S3R3-101-T',
-                     'C42411119', 'AOTA-B201610S3R3-101-T',
-                     extra={'LCSC alternate': 'C2042572 (TDK VLS201612HBX-3R3M-1)'},
-                     note='Core regulator inductor, polarity dot (pad 1) at +1V1'))
-    d.put(ind, 113, 14, 270)
-    d.wire((110, 14), ind.ref + '.2')
-    d.label('VREG_LX', (110, 14), 'L')
-    d.wire(ind.ref + '.1', (143, 14))
-    for x, v in ((118, '4.7u'), (124, '100n'), (129, '100n'), (134, '100n')):
-        c = d.add(C(v, '+1V1', note='Regulator output, next to L2' if v == '4.7u' else ''))
+    # --- core supply ---------------------------------------------------------------------
+    # External DVDD with the on-chip regulator disabled (RP2350 datasheet 6.3.7, figure 24):
+    # VREG_FB at ground, VREG_LX open, VREG_VIN and VREG_AVDD powered.
+    d.block('Core supply, 1.14 V', 102, 8, 158, 28)
+    reg = d.add(Part(ref('U'), TLV758, 'TLV75801PDBVR', {'IN': '+3V3', 'EN': '+3V3', 'OUT': '+1V1', 'FB': 'CORE_FB',
+                                                           'GND': 'GND'},
+                     'Package_TO_SOT_SMD:SOT-23-5', 'C2877852', 'TLV75801PDBVR', note='Core supply'))
+    d.put(reg, 114, 15, fields='above')
+    d.power('+3V3', (106, 14))
+    d.wire((106, 14), reg.ref + '.IN')
+    d.wire(reg.ref + '.EN', (109, None), (None, 14))
+    ci = d.add(C('1u', '+3V3'))
+    d.put(ci, 106, 15.5)
+    d.gnd((106, 17), reg.ref + '.GND')
+    d.wire(reg.ref + '.OUT', (154, 14))
+    rt, rb, rp = d.add(R('10k', '+1V1', 'CORE_FB'), R('10k', 'CORE_FB', 'GND'), R('150k', 'CORE_FB', 'GND'))
+    d.put(rt, 122, 15.5)
+    d.put(rb, 122, 18.5)
+    d.put(rp, 127, 18.5)
+    d.gnd((122, 20), (127, 20))
+    d.wire(reg.ref + '.FB', (119, None), (None, 17), (127, 17))
+    d.label('CORE_FB', (123, 17))
+    for x, v in ((133, '4.7u'), (138, '100n'), (143, '100n'), (148, '100n')):
+        c = d.add(C(v, '+1V1', note='One 100 nF per DVDD pin' if v == '100n' else 'Bulk'))
         d.put(c, x, 15.5)
         d.gnd((x, 17))
-    d.put(d.add(flag('+1V1')), 139, 14)
-    d.power('+1V1', (143, 14))
+    d.power('+1V1', (154, 14))
     cv = d.add(C('4.7u', '+3V3', note='VREG_VIN, next to pin 64'))
-    d.put(cv, 107, 22.5)
-    d.gnd((107, 24))
-    d.power('+3V3', (107, 21))
+    d.put(cv, 106, 22.5)
+    d.gnd((106, 24))
+    d.power('+3V3', (106, 21))
     rv, ca = d.add(R('33', '+3V3', 'VREG_AVDD'), C('4.7u', 'VREG_AVDD'))
-    d.put(rv, 115, 21, 90)
-    d.wire((107, 21), rv.ref + '.1')
+    d.put(rv, 112, 21.0, 90)
+    d.wire((106, 21), rv.ref + '.1')
     d.wire(rv.ref + '.2', (126, 21))
     d.put(ca, 119, 22.5)
     d.gnd((119, 24))
     d.put(d.add(flag('VREG_AVDD')), 124, 21)
     d.label('VREG_AVDD', (126, 21))
-    d.text('Follow the placement of the RP2350 minimal design.', 132, 23)
-    d.text('L2: polarity dot at +1V1.', 132, 24.2)
+    d.text('0.55 V x (1 + 10k / (10k || 150k)) = 1.14 V; DVDD range 1.05-1.16 V.', 121, 25.5)
+    d.text('The regulator in U1 is off, so it needs no inductor.', 121, 26.7)
 
     # --- decoupling ------------------------------------------------------------------------
     d.block('3.3 V decoupling', 102, 30, 158, 42)
@@ -235,7 +253,7 @@ def build(pr):
     d.label('BOOTSEL_SW', (119.5, 71))
     d.wire(sw.ref + '.2', (133, None))
     d.gnd((133, 71))
-    pu, cr, sw = d.add(R('10k', '+3V3', 'RUN'), C('100n', 'RUN'), button('RESET', 'RUN'))
+    pu, cr, sw = d.add(R('10k', '+3V3', 'RUN'), C('100n', 'RUN'), front_button('RESET', 'RUN'))
     d.label('RUN', (109, 79), 'L', 'output')
     d.put(pu, 111, 77.5)
     d.power('+3V3', (111, 76))

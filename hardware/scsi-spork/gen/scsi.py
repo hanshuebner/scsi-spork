@@ -97,6 +97,7 @@ def data(pr):
     pins.update({26: 'TERMPWR', 25: 'SCSI_PIN25'})
     for name, x, mirror in (('J1', 24, False), ('J2', 52, True)):
         j = d.add(Part(name, 'Connector_Generic:Conn_02x25_Odd_Even', 'SCSI 50-pin', dict(pins),
+                       'scsi-spork:IDC-Header_2x25_P2.54mm_Edge' if name == 'J1' else
                        'Connector_IDC:IDC-Header_2x25_P2.54mm_Vertical', 'C55118377', 'LAIL-SI-2.54-2X25P-ZC',
                        note='SCSI-2 single-ended, A cable'))
         d.put(j, x, 27, mirror=mirror, fields=(1.0 if mirror else -1.0, -13.9))
