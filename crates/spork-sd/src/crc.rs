@@ -43,25 +43,38 @@ pub fn crc16(bytes: &[u8]) -> u16 {
 
 /// Continues the 4-line CRC `crc` over `words`, each the next four bytes of
 /// the stream read big-endian (first byte in bits 31..24). A few shifts per
-/// word: z^64 reduces to z^48 + z^20 + 1.
+/// word: z^64 reduces to z^48 + z^20 + 1. The 64-bit state goes as two
+/// 32-bit halves, which the Cortex-M0+ shifts in one instruction each.
 #[inline]
-pub fn crc16x4_words(mut crc: u64, words: &[u32]) -> u64 {
+pub fn crc16x4_words(crc: u64, words: &[u32]) -> u64 {
+    let (mut hi, mut lo) = ((crc >> 32) as u32, crc as u32);
     for &d in words {
-        let t = ((crc >> 32) as u32 ^ d) as u64;
-        let u = t >> 16;
-        crc = (crc << 32) ^ ((t & 0xFFFF) << 48) ^ (t << 20) ^ t ^ (u << 48) ^ (u << 20) ^ u;
+        (hi, lo) = step(hi, lo, d);
     }
-    crc
+    u64::from(hi) << 32 | u64::from(lo)
+}
+
+/// One word of [`crc16x4_words`]: with `t = hi ^ d` and `u = t >> 16`,
+/// `(crc << 32) ^ (t & 0xFFFF) << 48 ^ t << 20 ^ t ^ u << 48 ^ u << 20 ^ u`
+/// split into its halves.
+#[inline(always)]
+fn step(hi: u32, lo: u32, d: u32) -> (u32, u32) {
+    let t = hi ^ d;
+    let u = t >> 16;
+    (
+        lo ^ (t << 16) ^ (t & 0xFFFF_0000) ^ (t >> 12) ^ (u >> 12),
+        (t << 20) ^ t ^ (u << 20) ^ u,
+    )
 }
 
 /// The 4-line CRC of `bytes`, whose length is a multiple of 4.
 pub fn crc16x4(bytes: &[u8]) -> u64 {
     debug_assert!(bytes.len() % 4 == 0);
-    let mut crc = 0;
+    let (mut hi, mut lo) = (0u32, 0u32);
     for w in bytes.chunks_exact(4) {
-        crc = crc16x4_words(crc, &[u32::from_be_bytes([w[0], w[1], w[2], w[3]])]);
+        (hi, lo) = step(hi, lo, u32::from_be_bytes([w[0], w[1], w[2], w[3]]));
     }
-    crc
+    u64::from(hi) << 32 | u64::from(lo)
 }
 
 /// The CRC16 of line `line` (0 = DAT0) from a 4-line CRC.
@@ -88,6 +101,40 @@ mod tests {
             }
         }
         out
+    }
+
+    /// The 64-bit form the halves of [`step`] come from.
+    fn reference(mut crc: u64, words: &[u32]) -> u64 {
+        for &d in words {
+            let t = ((crc >> 32) as u32 ^ d) as u64;
+            let u = t >> 16;
+            crc = (crc << 32) ^ ((t & 0xFFFF) << 48) ^ (t << 20) ^ t ^ (u << 48) ^ (u << 20) ^ u;
+        }
+        crc
+    }
+
+    #[test]
+    fn plt_050_4_line_crc_in_32_bit_halves_matches_the_64_bit_form() {
+        let mut x = 0x9E37_79B9u32;
+        let mut next = || {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            x
+        };
+        for _ in 0..200 {
+            let seed = u64::from(next()) << 32 | u64::from(next());
+            let mut words = [0u32; 130];
+            for w in words.iter_mut() {
+                *w = next();
+            }
+            assert_eq!(crc16x4_words(seed, &words), reference(seed, &words));
+            let mut bytes = [0u8; 520];
+            for (b, w) in bytes.chunks_exact_mut(4).zip(&words) {
+                b.copy_from_slice(&w.to_be_bytes());
+            }
+            assert_eq!(crc16x4(&bytes), reference(0, &words));
+        }
     }
 
     #[test]
