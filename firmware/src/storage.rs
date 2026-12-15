@@ -316,6 +316,16 @@ impl ImageStore for Image {
         }
     }
 
+    /// DSK-99b: plain files fill the buffer from the card in its order;
+    /// overlays and VHD images patch it afterwards, and the RAM and ROM
+    /// drives have nothing to wait for.
+    fn read_progress(&self) -> Option<&'static core::sync::atomic::AtomicUsize> {
+        match self {
+            Image::File(_) | Image::Raw(..) => Some(&crate::sdio::READ_MARK),
+            _ => None,
+        }
+    }
+
     async fn flush(&mut self) -> Result<(), StoreError> {
         match self {
             Image::Ram(i) => i.flush().await,

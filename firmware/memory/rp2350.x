@@ -109,6 +109,11 @@ SECTIONS {
         *(.text._R*5spork3phy9configure*)
         *(.text._R*5spork4sdio9configure*)
         *(.text._R*5spork4sdio*9set_clock*)
+        /* Commands a host sends rarely, whose time goes to the card or the
+         * bus: VERIFY, READ CAPACITY, the mode pages of MODE SENSE. */
+        *(.text._R*10spork_disk4disk*6verify*)
+        *(.text._R*10spork_disk4disk*13read_capacity*)
+        *(.text._R*11scsi_target4mode*11common_page*)
         *(.text._R*10embassy_rp3pio*12load_program*)
         *(.text._R*8spork_sd3reg11csd_sectors*)
         *(.text._R*5spork3phy12dump_engines*)

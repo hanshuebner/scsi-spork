@@ -573,6 +573,17 @@ fallback for CD-ROM commands not handled in section 9.
   asks for the blocks that follow. Measured on 2026-12-15 on the RP2040
   (2940, Fast-10): a random 512-byte read took 3.19 ms with the read-ahead
   after every read and 2.25 ms without it.
+- DSK-99b: A read that fits in one piece of the transfer buffer goes to
+  the host as its blocks arrive from the card: the DATA IN phase sends
+  each block once it is in the buffer and its CRC checked, while the
+  card delivers the next ones, from one read command on the card. An
+  image whose reads change the buffer after the card's data (an overlay,
+  a VHD image) sends after the read. A card error after some blocks
+  went out ends the command with CHECK CONDITION and the read's sense.
+  Rationale: the access time of a short read is the card's latency, its
+  transfer and the bus transfer; one after the other, the card's and the
+  bus's transfer add up (4 KiB on the RP2040: 3.15 ms against 2.19 ms
+  for 512 bytes, 2026-12-15), in step only the longer of them counts.
 
 ## 9. CD-ROM
 

@@ -4,6 +4,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use scsi_core::message;
 use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select, select_from};
@@ -24,6 +25,9 @@ struct Mem {
     corrupt_writes: bool,
     /// Offset and length of every read.
     reads: Rc<RefCell<Vec<(u64, usize)>>>,
+    /// Reads deliver a block at a time, publish their progress here and
+    /// let the sender run in between (DSK-99b), as the SD card does.
+    progress: Option<&'static AtomicUsize>,
 }
 
 impl Mem {
@@ -34,6 +38,15 @@ impl Mem {
             fail_at: None,
             corrupt_writes: false,
             reads: Rc::default(),
+            progress: None,
+        }
+    }
+
+    /// A store that delivers its reads block by block (DSK-99b).
+    fn streaming(len: usize) -> Self {
+        Mem {
+            progress: Some(Box::leak(Box::new(AtomicUsize::new(0)))),
+            ..Mem::new(len)
         }
     }
 
@@ -62,10 +75,25 @@ impl ImageStore for Mem {
 
     async fn read(&mut self, offset: u64, buf: &mut [u8]) -> Result<(), StoreError> {
         self.reads.borrow_mut().push((offset, buf.len()));
+        if let Some(p) = self.progress {
+            for (i, block) in buf.chunks_mut(512).enumerate() {
+                let at = offset + (i * 512) as u64;
+                self.check(at, block.len())?;
+                let o = at as usize;
+                block.copy_from_slice(&self.data[o..o + block.len()]);
+                p.store(block.as_ptr() as usize + block.len(), Ordering::Release);
+                embassy_futures::yield_now().await;
+            }
+            return Ok(());
+        }
         self.check(offset, buf.len())?;
         let o = offset as usize;
         buf.copy_from_slice(&self.data[o..o + buf.len()]);
         Ok(())
+    }
+
+    fn read_progress(&self) -> Option<&'static AtomicUsize> {
+        self.progress
     }
 
     async fn write(&mut self, offset: u64, data: &[u8]) -> Result<(), StoreError> {
@@ -1349,6 +1377,56 @@ fn dsk_99_read_elsewhere_reads_the_image() {
     let ini = select(&mut t, cmd(&read10(23, 2)));
     assert_eq!(ini.data_in(), expected(23 * 512, 1024));
     assert_eq!(reads(&t), [(23 * 512, 1024)]);
+}
+
+#[test]
+fn dsk_99b_a_short_read_goes_out_as_its_blocks_arrive() {
+    // 4 KiB in one piece: the blocks go to the bus while the read runs,
+    // from one read of the store.
+    let mut t = target_with::<8192>(
+        config(DeviceType::Fixed),
+        Mem::streaming(BLOCKS * 512),
+        false,
+    );
+    let ini = select(&mut t, cmd(&read10(16, 8)));
+    assert_eq!(ini.status(), GOOD, "{:?}", sense_of(&mut t));
+    assert_eq!(ini.data_in(), expected(16 * 512, 4096));
+    assert!(
+        ini.sent(Phase::DataIn).len() > 1,
+        "one transfer: the bus waited for the whole read"
+    );
+    assert_eq!(reads(&t), [(16 * 512, 4096)]);
+    // One block needs no streaming; a read longer than a piece keeps the
+    // pieces of PLT-060.
+    let ini = select(&mut t, cmd(&read10(40, 1)));
+    assert_eq!(ini.data_in(), expected(40 * 512, 512));
+    let ini = select(&mut t, cmd(&read10(30, 20)));
+    assert_eq!(ini.status(), GOOD);
+    assert_eq!(ini.data_in(), expected(30 * 512, 20 * 512));
+}
+
+#[test]
+fn dsk_99b_a_store_without_progress_sends_after_the_read() {
+    let mut t = fixed();
+    let ini = select(&mut t, cmd(&read10(16, 8)));
+    assert_eq!(ini.data_in(), expected(16 * 512, 4096));
+    assert_eq!(ini.sent(Phase::DataIn).len(), 1);
+}
+
+#[test]
+fn dsk_99b_a_read_error_ends_the_stream_with_its_sense() {
+    // The store fails at block 5 of the 8: the blocks before it may have
+    // gone out, nothing after it does, and the command ends with MEDIUM
+    // ERROR.
+    let mut m = Mem::streaming(BLOCKS * 512);
+    m.fail_at = Some((21 * 512, StoreError::Read));
+    let mut t = target_with::<8192>(config(DeviceType::Fixed), m, false);
+    let ini = select(&mut t, cmd(&read10(16, 8)));
+    assert_eq!(ini.status(), CHECK);
+    let got = ini.data_in();
+    assert!(got.len() <= 5 * 512, "{} bytes sent", got.len());
+    assert_eq!(got, expected(16 * 512, got.len()));
+    assert_eq!(sense_of(&mut t).0, 0x03);
 }
 
 #[test]

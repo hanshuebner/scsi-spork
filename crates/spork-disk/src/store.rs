@@ -38,6 +38,18 @@ pub trait ImageStore {
     async fn flush(&mut self) -> Result<(), StoreError> {
         Ok(())
     }
+
+    /// Where a running [`ImageStore::read`] stands, for sending the start
+    /// of the data while the rest still arrives (DSK-99b): the address
+    /// one past the last byte the read has put into a buffer and checked,
+    /// in the order of the buffer. A store whose reads fill the buffer
+    /// with final data from the start on in that order publishes it, and
+    /// nothing in the buffer below the mark changes again during the read;
+    /// one that patches the buffer afterwards (an overlay, a sparse image)
+    /// returns `None`.
+    fn read_progress(&self) -> Option<&'static core::sync::atomic::AtomicUsize> {
+        None
+    }
 }
 
 /// Waiting for the timing rules of DSK-61 and DSK-72.

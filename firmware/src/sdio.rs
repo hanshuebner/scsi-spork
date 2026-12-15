@@ -40,6 +40,11 @@ const COUNT: usize = 4;
 #[unsafe(no_mangle)]
 pub static SPORK_SD_FAIL: portable_atomic::AtomicU32 = portable_atomic::AtomicU32::new(0);
 
+/// The address one past the last byte of the running block read whose
+/// block passed its CRC check, for sending the start of a disk read while
+/// the rest still arrives (DSK-99b, `ImageStore::read_progress`).
+pub static READ_MARK: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
+
 /// Most blocks one call moves.
 pub const MAX_BLOCKS: usize = 256;
 
@@ -653,6 +658,9 @@ impl<'d> Sdio<'d> {
                     let _z = crate::profile::zone(crate::profile::Zone::CardCrc);
                     crc_failed |= !crc_ok(checked, &buf[checked * block..(checked + 1) * block]);
                     checked += 1;
+                    if !crc_failed {
+                        READ_MARK.store(buf.as_ptr() as usize + checked * block, Ordering::Release);
+                    }
                 }
                 if done == blocks {
                     break;

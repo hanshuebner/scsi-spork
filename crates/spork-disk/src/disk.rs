@@ -306,6 +306,14 @@ async fn read_pieces<S: ImageStore, D: DataPhase>(
         Some((from, to)) if to <= half => (from, (to - from).min((end - pos) as usize)),
         _ => {
             let len = piece_len(bs, size, end - pos);
+            // DSK-99b: a read that fits one piece goes to the bus as its
+            // blocks arrive.
+            if let (true, Some(progress)) = (
+                len as u64 == end - pos && len as u64 > bs,
+                image.read_progress(),
+            ) {
+                return stream_piece(image, &mut cur[..len], data, pos, bs, progress).await;
+            }
             image
                 .read(pos, &mut cur[..len])
                 .await
@@ -340,6 +348,72 @@ async fn read_pieces<S: ImageStore, D: DataPhase>(
         pos = at;
         len = next_len;
     }
+}
+
+/// DSK-99b: reads `buf.len()` bytes from `pos` into `buf` and sends them
+/// in the same DATA IN phase as they arrive: while the read runs, the
+/// blocks below the store's progress mark go out, the rest once the read
+/// is done. A read error after some blocks went out ends the command with
+/// its sense all the same; the host takes no data from a command that
+/// ends with CHECK CONDITION.
+async fn stream_piece<S: ImageStore, D: DataPhase>(
+    image: &mut S,
+    buf: &mut [u8],
+    data: &mut D,
+    pos: u64,
+    bs: u64,
+    progress: &'static core::sync::atomic::AtomicUsize,
+) -> Result<(), CommandError> {
+    use core::cell::Cell;
+    use core::sync::atomic::Ordering;
+    let len = buf.len();
+    let start = buf.as_mut_ptr();
+    progress.store(0, Ordering::Relaxed);
+    // None while the read runs, then whether it succeeded.
+    let done: Cell<Option<bool>> = Cell::new(None);
+    let read = async {
+        // SAFETY: the store writes `buf` through this slice; the sender
+        // below reads only the part below the progress mark, which the
+        // store no longer writes (`ImageStore::read_progress`), or all of
+        // it once the read returned.
+        let r = image
+            .read(pos, unsafe { core::slice::from_raw_parts_mut(start, len) })
+            .await;
+        done.set(Some(r.is_ok()));
+        r
+    };
+    let send = async {
+        let mut sent = 0;
+        while sent < len {
+            let finished = done.get();
+            if finished == Some(false) {
+                break;
+            }
+            let mark = progress.load(Ordering::Acquire);
+            let base = start as usize;
+            let ready = if finished.is_some() {
+                len
+            } else if mark > base && mark <= base + len {
+                // Whole blocks only.
+                (mark - base) / bs as usize * bs as usize
+            } else {
+                sent
+            };
+            if ready > sent {
+                // SAFETY: bytes `sent..ready` are in and checked, see above.
+                let part = unsafe { core::slice::from_raw_parts(start.add(sent), ready - sent) };
+                data.data_in(part).await?;
+                sent = ready;
+            } else {
+                embassy_futures::yield_now().await;
+            }
+        }
+        Ok::<(), BusError>(())
+    };
+    let (read, sent) = join(read, send).await;
+    sent?;
+    read.map_err(|e| read_error(e, pos / bs))?;
+    Ok(())
 }
 
 fn sense(key: SenseKey, a: Asc) -> CommandError {

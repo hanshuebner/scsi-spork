@@ -52,9 +52,14 @@ time a host waits for a block it did not ask for before):
 | Access, write 512 bytes | 6.18 ms | failed | 1.61 ms | 2.30 ms |
 | Access, write 4 KiB | 6.86 ms | failed | 2.05 ms | 2.72 ms |
 
-"failed": on the Pico, BlueSCSI's writes of 32 KiB and more ended with
-an error from its SD card in every run (sense "logical unit communication
-failure"), and it answered nothing more until it was restarted. It runs
+"failed": not measured. On the rig's Pico with its one SD card, a
+WRITE during the 32 KiB writes (in one run already during the 4 KiB
+writes) ended with an error from BlueSCSI's SD card ("logical unit
+communication failure") in each of three runs, and BlueSCSI then answered
+with errors until it was restarted; the measurements after that point
+did not run. Its smaller writes and all its reads worked, and on the
+Pico 2 it ran without an error. Whether the card, the board or the
+test's long series of writes causes it is not known yet. BlueSCSI runs
 the SD card at 41 MHz, scsi-spork at 25 MHz, which explains its faster
 large reads on the Pico.
 
