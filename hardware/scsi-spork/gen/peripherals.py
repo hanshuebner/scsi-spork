@@ -93,8 +93,8 @@ def microsd(pr):
     d.label('SD_PWR_EN', u.ref + '.EN', 'L', 'input')
     d.gnd(u.ref + '.GND')
     d.wire(u.ref + '.OUT', (143, 16))
-    rt, rb, r3 = d.add(R('100k', 'SD_VIO', 'SD_VIO_FB'), R('44.2k', 'SD_VIO_FB', 'GND'),
-                       R('36k', 'SD_VIO_FB', 'SD_VSEL_D'))
+    rt, rb, r3 = d.add(R('51k', 'SD_VIO', 'SD_VIO_FB'), R('22k', 'SD_VIO_FB', 'GND'),
+                       R('20k', 'SD_VIO_FB', 'SD_VSEL_D'))
     d.put(rt, 110, 17.5)
     d.put(rb, 110, 20.5)
     d.gnd((110, 22))
@@ -114,19 +114,10 @@ def microsd(pr):
     hang(d, C('1u', 'SD_VIO'), 131, 16)
     hang(d, R('1k', 'SD_VIO', 'GND', note='Pulls the supply down when it switches to 1.8 V'), 137, 16)
     d.label('SD_VIO', (143, 16))
-    d.text('Select high (default): 0.55 V x (1 + 100k / (44.2k || 36k)) = 3.32 V', 82, 30.3)
-    d.text('Select low: 0.55 V x (1 + 100k / 44.2k) = 1.79 V. 1k brings the rail down in 1 ms.', 82, 31.5)
+    d.text('Select high (default): 0.55 V x (1 + 51k / (22k || 20k)) = 3.23 V', 82, 30.3)
+    d.text('Select low: 0.55 V x (1 + 51k / 22k) = 1.83 V. 1k brings the rail down in 1 ms.', 82, 31.5)
 
     d.block('Level translation and card (HW-30, HW-31)', 7, 36, 158, 88)
-
-    def translator(y, a, b, dirnet, note):
-        t = d.add(Part(ref('U'), 'Logic_LevelTranslator:SN74LVC1T45DBV', 'SN74AVC1T45',
-                       {'VCCA': '+3V3', 'VCCB': 'SD_VIO', 'A': a, 'B': b, 'DIR': dirnet, 'GND': 'GND'},
-                       'Package_TO_SOT_SMD:SOT-23-6', 'C131978', 'SN74AVC1T45DBVR', note=note))
-        d.put(t, 50, y, fields=(3.2, -3.6))
-        d.label(a, t.ref + '.A', 'L', 'bidirectional' if dirnet != '+3V3' else 'input')
-        supply_pins(t)
-        return t
 
     def supply_pins(t):
         d.wire(t.ref + '.VCCA', (46, None))
@@ -134,21 +125,40 @@ def microsd(pr):
         d.wire(t.ref + '.VCCB', (54, None))
         d.label('SD_VIO', (54, d.pin(t.ref + '.VCCB')[1]))
         d.gnd(t.ref + '.GND')
+        for pin in ('1~{OE}', '2~{OE}'):
+            d.wire(f'{t.ref}.{pin}', (43, None))
+        y = d.pin(t.ref + '.1~{OE}')[1]
+        d.wire((43, y), (43, y + 1))
+        d.power('GND', (43, y), 'L')
 
-    clk = translator(47, 'SD_CLK', 'SD_CLK_B', '+3V3', 'CLK, host to card')
-    d.wire(clk.ref + '.DIR', (44, None))
-    d.power('+3V3', (44, 49), 'L')
+    # CLK and CMD use one half each of the same part, so clock, command and data have matched delays.
+    cc = d.add(Part(ref('U'), 'Logic_LevelTranslator:SN74AVC4T245PW', 'SN74AVC4T245',
+                    {'VCCA': '+3V3', 'VCCB': 'SD_VIO', '1DIR': '+3V3', '2DIR': 'SD_CMD_DIR', '1~{OE}': 'GND',
+                     '2~{OE}': 'GND', '1A1': 'SD_CLK', '1A2': 'SD_NC_A', '2A1': 'SD_CMD', '2A2': 'SD_NC_A',
+                     '1B1': 'SD_CLK_B', '1B2': None, '2B1': 'SD_CMD_C', '2B2': 'SD_NC_B', 'GND': 'GND'},
+                    'Package_SO:TSSOP-16_4.4x5mm_P0.65mm', 'C81461', 'SN74AVC4T245PWR',
+                    note='CLK host to card; CMD, DIR high: host to card'))
+    d.put(cc, 50, 50, fields=(4.4, -4.2))
+    supply_pins(cc)
+    d.wire(cc.ref + '.1DIR', (41, None))
+    d.power('+3V3', (41, 48), 'L')
+    d.wire(cc.ref + '.2DIR', (33, None))
+    d.label('SD_CMD_DIR', (33, 49), 'L', 'input')
+    hang(d, R('4.7k', 'SD_CMD_DIR', 'GND'), 35, 49)
+    d.label('SD_CLK', cc.ref + '.1A1', 'L', 'input')
+    d.wire(cc.ref + '.1A2', (37, None), (None, 54))
+    d.label('SD_CMD', cc.ref + '.2A1', 'L', 'bidirectional')
+    d.label('SD_CMD_C', cc.ref + '.2B1')
     rc = d.add(R('33', 'SD_CLK_B', 'SD_CLK_C', note='Series termination of the card clock'))
-    d.put(rc, 64, 47, 90, fields='inline')
-    d.wire(clk.ref + '.B', rc.ref + '.1')
-    d.label('SD_CLK_B', (55, 47))
-    d.wire(rc.ref + '.2', (67, None))
-    d.label('SD_CLK_C', (67, 47))
-    cmd = translator(60, 'SD_CMD', 'SD_CMD_C', 'SD_CMD_DIR', 'CMD, DIR high: host to card')
-    d.wire(cmd.ref + '.DIR', (37, None))
-    d.label('SD_CMD_DIR', (37, 62), 'L', 'input')
-    hang(d, R('4.7k', 'SD_CMD_DIR', 'GND'), 39, 62)
-    d.label('SD_CMD_C', cmd.ref + '.B')
+    d.put(rc, 68, 51, 90, fields='inline')
+    d.wire(cc.ref + '.1B1', rc.ref + '.1')
+    d.label('SD_CLK_B', (58, 51))
+    d.wire(rc.ref + '.2', (71, None))
+    d.label('SD_CLK_C', (71, 51))
+    for net, pin, x in (('SD_NC_A', '2A2', 37), ('SD_NC_B', '2B2', 61)):
+        d.wire(f'{cc.ref}.{pin}', (x, None))
+        hang(d, R('10k', net, 'GND', note='Holds the unused channel inputs'), x, 54)
+        d.label(net, (x, 52 if x < 50 else 54))
     dat = d.add(Part(ref('U'), 'Logic_LevelTranslator:SN74AVC4T245PW', 'SN74AVC4T245',
                      {'VCCA': '+3V3', 'VCCB': 'SD_VIO', '1DIR': 'SD_DAT_DIR', '2DIR': 'SD_DAT_DIR', '1~{OE}': 'GND',
                       '2~{OE}': 'GND', '1A1': 'SD_D0', '1A2': 'SD_D1', '2A1': 'SD_D2', '2A2': 'SD_D3',
@@ -160,10 +170,6 @@ def microsd(pr):
     for k, pin in enumerate(('1A1', '1A2', '2A1', '2A2')):
         d.label(f'SD_D{k}', f'{dat.ref}.{pin}', 'L', 'bidirectional')
         d.label(f'SD_D{k}_C', f'{dat.ref}.{pin.replace("A", "B")}')
-    for pin in ('1~{OE}', '2~{OE}'):
-        d.wire(f'{dat.ref}.{pin}', (43, None))
-    d.wire((43, 74), (43, 75))
-    d.power('GND', (43, 74), 'L')
     d.wire(dat.ref + '.1DIR', (42, None), (None, 77))
     d.wire(dat.ref + '.2DIR', (33, None))
     d.label('SD_DAT_DIR', (33, 77), 'L', 'input')
@@ -193,8 +199,8 @@ def microsd(pr):
         d.put(r, x, 48.5)
         d.label(net, r.ref + '.2', 'D')
     for x0, net in ((92, '+3V3'), (112, 'SD_VIO')):
-        d.wire((x0, 76), (x0 + 10, 76))
-        for k in range(3):
+        d.wire((x0, 76), (x0 + 5, 76))
+        for k in range(2):
             hang(d, C('100n', net), x0 + 5 * k, 76)
         if net == '+3V3':
             d.power(net, (x0, 76))
@@ -248,9 +254,10 @@ def inout(pr):
         d.gnd(u.ref + '.V_{SS}')
         d.text(f'0x7{4 + k}', x - 1, 29, size=2)
 
-    d.block('I2C pull-ups and Qwiic', 100, 8, 158, 43)
+    d.block('I2C pull-ups and Qwiic (optional)', 100, 8, 158, 43)
     d.add(Part('J42', 'Connector_Generic:Conn_01x04', 'Qwiic', {1: 'GND', 2: '+3V3', 3: 'I2C_SDA', 4: 'I2C_SCL'},
-               'Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal', 'C160404', 'SM04B-SRSS-TB(LF)(SN)'))
+               'Connector_JST:JST_SH_SM04B-SRSS-TB_1x04-1MP_P1.00mm_Horizontal', 'C160404', 'SM04B-SRSS-TB(LF)(SN)',
+               dnp=True, extra=optional))
     d.put('J42', 150, 20, fields=(-1, -3.4))
     for num, net in (('1', 'GND'), ('2', '+3V3')):
         d.wire('J42.' + num, (146, None))
@@ -300,7 +307,7 @@ def inout(pr):
     d.label('I2C_SCL', u.ref + '.SCL', 'R', 'input')
     d.label('I2C_SDA', u.ref + '.SDA', 'R', 'bidirectional')
     dd = d.add(Part(ref('D'), 'Diode:BAT54C', 'BAT54C', {1: '+3V3', 2: 'VBAT', 3: 'RTC_VDD'},
-                    'Package_TO_SOT_SMD:SOT-23', 'C181200', 'BAT54C', extra=optional))
+                    'Package_TO_SOT_SMD:SOT-23', 'C22466350', 'BAT54C', extra=optional))
     d.put(dd, 50, 53, 270, fields=(1.4, -0.4))
     d.power('+3V3', dd.ref + '.1')
     bt = d.add(Part(ref('BT'), 'Device:Battery_Cell', 'CR1220', {'+': 'VBAT', '-': 'GND'},
@@ -461,15 +468,15 @@ def dut_power(pr):
         d.wire(r.ref + '.2', (x1, None))
         d.label(vsw, (74, y))
         d.label(vout, (84, y))
-        rt, rb = d.add(R(pgth, vsw, pg + 'TH'), R('10k', pg + 'TH', 'GND'))
+        rt, rb = d.add(R(pgth[0], vsw, pg + 'TH'), R(pgth[1], pg + 'TH', 'GND'))
         d.put(rt, 60, y + 1.5)
         d.put(rb, 60, y + 4.5)
         d.gnd((60, y + 6))
         d.wire(u.ref + '.PGTH', (60, None))
         d.label(pg + 'TH', (53.5, y + 3))
         hang(d, C('10u/25V', vsw), 65, y)
-        hang(d, Part(ref('D'), 'Device:D_Schottky', 'SS34', {'K': vsw, 'A': 'GND'}, 'Diode_SMD:D_SMA', 'C2836396',
-                     'SS34-MS', note='Clamps the output when the eFuse cuts off'), 70, y, angle=270)
+        hang(d, Part(ref('D'), 'Device:D_Schottky', 'SS34', {'K': vsw, 'A': 'GND'}, 'Diode_SMD:D_SMA', 'C8678',
+                     'SS34', note='Clamps the output when the eFuse cuts off'), 70, y, angle=270)
         if volts == '12V':
             pu = d.add(R('10k', '+3V3', 'DUT_PG'))
             d.put(pu, 76, y + 6.5)
@@ -484,8 +491,8 @@ def dut_power(pr):
             hang(d, part, x, yy)
             d.label(net, (54, yy))
 
-    channel(16, 14, 97, '12V', 'DUT12_EN', 'DUT12_PG', ('C86819', 'SMAJ15A/TR13'), '1.1k', '82k', '12 V, 3.0 A')
-    channel(y5, 21, 91, '5V', 'DUT5_EN', 'DUT5_PG', ('C19077523', 'SMAJ5.0A'), '1.65k', '27k', '5 V, 2.0 A')
+    channel(16, 14, 97, '12V', 'DUT12_EN', 'DUT12_PG', ('C19077535', 'SMAJ15A'), '1k', ('100k', '12k'), '12 V, 3.3 A')
+    channel(y5, 21, 91, '5V', 'DUT5_EN', 'DUT5_PG', ('C19077523', 'SMAJ5.0A'), '1.5k', ('27k', '10k'), '5 V, 2.2 A')
 
     d.block('Power monitor', 106, 8, 158, 38)
     u = d.add(Part(ref('U'), 'Power_Management:INA3221', 'INA3221',
@@ -510,7 +517,7 @@ def dut_power(pr):
     d.text('Address 0x40. 20 mR shunts, 8 A full scale.', 108, 36.5)
 
     d.text('Outputs stay off until the firmware enables them.', 108, 43)
-    d.text('Circuit breaker: 3.0 A at 12 V, 2.0 A at 5 V, after 8 ms over the limit; latches off.', 108, 44.2)
+    d.text('Circuit breaker: 3.3 A at 12 V, 2.2 A at 5 V, after 8 ms over the limit; latches off.', 108, 44.2)
     d.text('Reset a latched fault with EN low.', 108, 45.4)
     d.text('Ramp-up: 12 V in 20 ms, 5 V in 8 ms (3.3 nF at DVDT).', 108, 46.6)
-    d.text('DUT_PG is high when both outputs are good: above 11.0 V and 4.4 V.', 108, 47.8)
+    d.text('DUT_PG is high when both outputs are good: above 11.2 V and 4.4 V.', 108, 47.8)

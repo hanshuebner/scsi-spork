@@ -86,21 +86,21 @@ def build(pr):
         d.power('GND', r.ref + '.2', 'R')
     d.wire('J22.A7', (22, None), (None, 28), 'J22.B7')
     d.wire('J22.A6', (22, None), (None, 30), 'J22.B6')
-    esd = d.add(Part(ref('U'), 'Power_Protection:USBLC6-2SC6', 'USBLC6-2SC6',
-                     {'I/O1': 'USB_C_DM', 'I/O2': 'USB_C_DP', 'GND': 'GND', 'VBUS': 'USB_VBUS'},
-                     'Package_TO_SOT_SMD:SOT-23-6', 'C2827654', 'USBLC6-2SC6'))
-    d.put(esd, 43, 28, fields=(0.6, -4.2))
-    d.wire((22, 28), esd.ref + '.1')
-    d.wire((22, 29), esd.ref + '.3')
-    d.label('USB_C_DM', (26, 28))
-    d.label('USB_C_DP', (34, 29))
-    d.wire(esd.ref + '.VBUS', (None, 22))
-    d.power('GND', esd.ref + '.GND', 'R')
-    for pin, a, b, x, y in (('6', 'USB_C_DM', 'USB_DM', 54, 28), ('4', 'USB_C_DP', 'USB_DP', 60, 29)):
-        r = d.add(R('27', a, b))
+    esd = d.add(Part(ref('U'), 'Power_Protection:SRV05-4', 'SRV05-4A',
+                     {'IO1': 'USB_C_DM', 'IO2': 'USB_C_DP', 'IO3': 'USB_CC1', 'IO4': 'USB_CC2', 'VN': 'GND',
+                      'VP': 'USB_VBUS'},
+                     'Package_TO_SOT_SMD:SOT-23-6', 'C20615829', 'SRV05-4A', note='Next to the USB connector'))
+    d.put(esd, 25, 55, fields=(3.6, 3.0))
+    for pin, side in (('IO1', 'L'), ('IO2', 'L'), ('IO3', 'R'), ('IO4', 'R')):
+        d.label(esd.nets[next(p['number'] for p in esd.sym.pins if p['name'] == pin)], f'{esd.ref}.{pin}', side)
+    d.wire(esd.ref + '.VP', (21, None))
+    d.label('USB_VBUS', (21, 50), 'L', 'input')
+    d.gnd(esd.ref + '.VN')
+    for a, b, x, y in (('USB_C_DM', 'USB_DM', 50, 28), ('USB_C_DP', 'USB_DP', 58, 29)):
+        r = d.add(R('27', a, b, size='0603'))
         d.put(r, x, y, 90, fields='inline')
-        d.wire(f'{esd.ref}.{pin}', r.ref + '.1')
-        d.label(a, (45.5, y))
+        d.wire((22, y), r.ref + '.1')
+        d.label(a, (30, y))
         d.wire(r.ref + '.2', 'U1.' + b)
         d.label(b, (64, y))
 
@@ -138,9 +138,9 @@ def build(pr):
     d.label('XOUT', (64.5, 44))
     d.label('XTAL_O', (56, 44))
 
-    # --- SWD (HW-64), Raspberry Pi 3-pin debug connector -----------------------------
+    # --- SWD (HW-64), pin order of the Raspberry Pi debug connector -----------------------------
     d.add(Part('J20', 'Connector_Generic:Conn_01x03', 'SWD', {1: 'SWCLK', 2: 'GND', 3: 'SWDIO'},
-               'Connector_JST:JST_SH_SM03B-SRSS-TB_1x03-1MP_P1.00mm_Horizontal', 'C160403', 'SM03B-SRSS-TB(LF)(SN)'))
+               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P'))
     d.put('J20', 48, 54, mirror=True, fields=(-1, -3.0))
     d.wire('U1.SWCLK', (56, None), (None, 53), 'J20.1')
     d.wire('U1.SWDIO', (58, None), (None, 55), 'J20.3')
@@ -211,7 +211,7 @@ def build(pr):
 
     # --- LEDs (HW-60) -------------------------------------------------------------------------
     d.block('LEDs (HW-60)', 131, 44, 158, 62)
-    for net, color, yy in (('LED_STATUS', 'green', 50), ('LED_ACT', 'red', 56)):
+    for net, color, yy in (('LED_STATUS', 'yellow', 50), ('LED_ACT', 'red', 56)):
         r, led = d.add(R('1k', '+3V3', net + '_A'), LED(color, net + '_A', net + '_N'))
         d.power('+3V3', (134, yy))
         d.wire((134, yy), (135, yy))
@@ -247,12 +247,11 @@ def build(pr):
     d.gnd((133, 79))
 
     d.block('Console (HW-64)', 140, 64, 158, 84)
-    d.add(Part('J21', 'Connector_Generic:Conn_01x02', 'UART', {1: 'UART_TX', 2: 'GND'},
-               'Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical', 'C492401', 'PZ254V-11-02P'))
-    d.put('J21', 154, 71, fields=(-1, -2.6))
+    d.add(Part('J21', 'Connector_Generic:Conn_01x03', 'UART', {1: 'UART_TX', 2: 'GND', 3: None},
+               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P'))
+    d.put('J21', 154, 72, fields=(-1, -3.6))
     d.label('UART_TX', 'J21.1', 'L', 'input')
-    d.wire('J21.2', (151, None))
-    d.gnd((151, 72))
+    d.power('GND', 'J21.2', 'L')
 
     # --- expander reset and power-fail inputs ------------------------------------------------------
     d.block('Expander reset and power-fail inputs (HW-62b, HW-54)', 7, 68, 100, 84)

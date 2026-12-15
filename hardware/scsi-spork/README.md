@@ -82,8 +82,8 @@ All 48 GPIOs are used, as in the pin budget of the requirements.
 
 | Address | Device | Function |
 |---|---|---|
-| 0x74 | PCA9539 (U39) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
-| 0x75 | PCA9539 (U40) | Port 0: SD_CD_N, USER_BTN_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIP0–1. Port 1: DIP2–3, REV0–2, spares SP1–3 |
+| 0x74 | PCA9539 (U37) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
+| 0x75 | PCA9539 (U38) | Port 0: SD_CD_N, USER_BTN_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIP0–1. Port 1: DIP2–3, REV0–2, spares SP1–3 |
 | 0x48 | ADS1015 | AIN0 TERMPWR / 3, AIN1 terminator supply × 2/3, AIN2 hold-up bank voltage |
 | 0x40 | INA3221 | Channel 1 DUT 12 V, channel 2 DUT 5 V, channel 3 board VSYS (20 mΩ shunts) |
 | 0x51 | PCF8563 | RTC (assembly-optional) |
@@ -98,7 +98,7 @@ good. The four spares go to the expansion header.
 - **Supply rails.** VSYS is the OR of the inputs, about 5 V. It feeds the
   2.85 V terminator supply, the TERMPWR source and audio, which all fail
   with the input. +3V3 is the backed rail (HW-55): VSYS, limiter, hold-up
-  converter (VBK, 3.6–5 V), buck. It feeds the MCU, memories, SD card,
+  converter (VBK, 3.7–5 V), buck. It feeds the MCU, memories, SD card,
   expanders, ADC, RTC, network and the SCSI drivers and receivers.
 - **Safe bus at power-up.** The pull-up that holds a bus gate off uses the
   rail of that gate, so no bus line is asserted while the supplies start,
@@ -110,13 +110,13 @@ good. The four spares go to the expansion header.
   By calculation the cell lasts about 4 s at 2.5 W with 70 % of its rated
   capacitance, and takes about 90 s to charge. PFAIL_N falls when the input
   drops below 3.98 V, RESERVE_N when the cell drops below 1.56 V. The cell
-  (C62) is optional.
+  (C61) is optional.
 - **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
   and either drive power or USB, so it never runs from bus TERMPWR.
 - **Audio (HW-42, HW-42a):** a PCM5102A drives the line output; a PAM8302A
   drives a 4 or 8 Ω speaker with both channels mixed. Both run from the
   unbacked rail. The amplifier is off by default.
-- **Data bus:** 74LVTH16245 (U17), eight channels for DB0–7 and one for DBP,
+- **Data bus:** 74LVTH16245 (U16), eight channels for DB0–7 and one for DBP,
   one direction GPIO, outputs always enabled. 330 Ω series resistors to the
   GPIOs limit the current while the transceiver and a GPIO both drive the
   A side, with an RC delay of about 3 ns.
@@ -141,17 +141,18 @@ good. The four spares go to the expansion header.
   Ethernet version, fit the parts whose `Populate` field says
   `Ethernet option` and leave out M1. A
   BAT54C makes the W5500's interrupt output open-drain for the shared line.
-- **TERMPWR (HW-21/22):** an SY6280 switch (1.21 A limit), an SS34 and a
-  1.1 A polyfuse supply the bus. TERMPWR also powers the board through an
-  LM66100 ideal diode when jumper JP1 is fitted. JP1 is open by default. The ADC measures
+- **TERMPWR (HW-21/22):** a TPS2553 switch (1.20–1.38 A limit), an SS34 and a
+  2 A polyfuse supply the bus. TERMPWR also powers the board through an
+  LM66100 ideal diode when jumper JP1 is at 1-2. Its default position is 2-3,
+  parked. The ADC measures
   TERMPWR and the terminator supply. TP2 shows when the board runs
   from TERMPWR. SCSI-2 5.4.3 limits what a device draws from TERMPWR to
-  1 mA plus its terminator; the board exceeds this with JP1 fitted. With
-  JP1 open, the terminators need drive or USB power. JP1 and J3 take
+  1 mA plus its terminator; the board exceeds this with JP1 at 1-2. With
+  JP1 parked, the terminators need drive or USB power. JP1 and J3 take
   standard 2.54 mm jumpers (LCSC C5305), fitted by hand.
 - **Power input (HW-50–52):** drive power enters through J10 (Molex, fitted)
   or J11 (3.5" floppy style, DNP); fit one. It has priority over
-  USB-C in a TPS2121, which also switches off either input at 5.62 V
+  USB-C in a TPS2121, which also switches off either input at 5.63 V
   (5.3–5.9 V over tolerance), below the 6 V absolute maximum of the parts
   on VSYS.
   Every input has a polyfuse and an SMAJ5.0A. A TLV62569 buck makes 3.3 V
@@ -160,9 +161,8 @@ good. The four spares go to the expansion header.
   with a 1 ms turn-on to limit the inrush. A TLV75801 makes the card-side
   I/O supply: 3.3 V by default, 1.8 V when SD_VSEL_3V3 is low. 1 kΩ loads
   discharge the card for a power cycle and pull the I/O supply down to
-  1.8 V in about 1 ms. An SN74AVC1T45 each translates CLK and CMD; an
-  SN74AVC4T245 translates DAT0–3, with one direction GPIO each for CMD and
-  DAT.
+  1.8 V in about 1 ms. One SN74AVC4T245 translates CLK and CMD,
+  a second one DAT0–3, with one direction GPIO each for CMD and DAT.
 - **ACSI (HW-43):** the adapter grounds pin 25 of the SCSI header. Pin 25
   is open in SCSI-2 single-ended cabling. The firmware reads it as
   ACSI_ID_N. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
@@ -170,7 +170,7 @@ good. The four spares go to the expansion header.
   to SEL (open-drain drivers).
 - **Exerciser (HW-80/81):** J1 and J2 are wired straight through. Two
   TPS259474L eFuses switch the DUT supply from J50 to J51 with latch-off
-  current limits of 3.0 A at 12 V and 2.0 A at 5 V. They are enabled from
+  current limits of 3.3 A at 12 V and 2.2 A at 5 V. They are enabled from
   the expander and off by default, and their power-good outputs go to the
   expander. The outputs ramp up in about 20 ms (12 V) and 8 ms (5 V). TVS
   diodes at the inputs and Schottky diodes at the outputs clamp the spikes
@@ -181,7 +181,14 @@ good. The four spares go to the expansion header.
 Every part except RM2 and the hold-up cell has an LCSC number in the `LCSC` field; the MPN is in
 `MPN`. The numbers were checked against LCSC and JLCPCB stock on 2026-12-14
 and 2026-12-15.
-Passives are JLCPCB basic parts where the value exists as one. Exceptions:
+JLCPCB charges a setup fee for an extended part unless it is marked
+preferred. The default build has 34 part types with a fee. Six of them are
+through-hole and can be fitted by hand: the Molex power
+connectors, the SCSI headers, two kinds of pin header, the speaker
+connector and the battery holder. Resistors and diodes use basic or preferred parts, and one type
+does several jobs where it can. The debug headers (SWD, UART) are 2.54 mm
+pin headers in the pin order of the Raspberry Pi debug connector; the Qwiic
+connector (J42) is DNP. Exceptions:
 
 - **RM2 radio (M1):** not stocked by LCSC or JLCPCB. The MPN is RMC20452T
   (Raspberry Pi SC1169, from DigiKey and Pimoroni). It is
@@ -192,7 +199,7 @@ Passives are JLCPCB basic parts where the value exists as one. Exceptions:
   Stock is nearly gone (58 at JLCPCB, 10 at LCSC on
   2026-12-15). The `LCSC alternate` field
   names a stocked TDK part without a polarity mark.
-- **Hold-up cell (C62):** LCSC stocks no 10 F, 2.7 V cell. The MPN is Eaton
+- **Hold-up cell (C61):** LCSC stocks no 10 F, 2.7 V cell. The MPN is Eaton
   HV1030-2R7106-R (DigiKey), fitted by hand. Any radial 10 mm, 5 mm pitch
   EDLC with at most 0.1 Ω ESR fits.
 - **Low stock:** ADS1015 (C193969, about 650), AMS1117-2.85 (C14791, about
@@ -217,6 +224,9 @@ Passives are JLCPCB basic parts where the value exists as one. Exceptions:
   for two connectors and traces; measure them on the first boards.
 - Hold-up: measure the transitions between input, limiter and bank on the
   first boards, including a start with an empty cell and from TERMPWR.
+- The TPS61094 takes its settings from resistors with 1 % tolerance at
+  22.1 kΩ and 4.75 kΩ; the board has 22 kΩ and 4.7 kΩ. Check VBK (3.7 V
+  without input) and the charge voltage (2.2 V) on the first boards.
 - Driver low level: SCSI-2 allows 0.5 V at 48 mA; the SN74LVTH125 is
   specified for 0.55 V maximum.
 - Card detect: the TF PUSH drawing does not state whether the switch closes

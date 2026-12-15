@@ -40,8 +40,6 @@ TPS2121 = box_symbol('TPS2121RUX', left=[('7', 'IN1', PI)] + _g * 2 + [('6', 'PR
                      right=[('1', 'OUT', PAS), ('8', 'OUT', PAS)] + _g * 5 + [('9', 'ST', OD), None, ('11', 'SS', PAS)] +
                      _g * 2 + [('10', 'ILIM', PAS)],
                      bottom=[None, None, ('12', 'GND', PI)], description='2-input power mux with priority and overvoltage protection')
-SY6280 = box_symbol('SY6280AAC', left=[('5', 'IN', PI), ('4', 'EN', IN)], right=[('1', 'OUT', PO), ('3', 'ISET', PAS)],
-                    bottom=[None, None, ('2', 'GND', PI)], description='Current-limited power distribution switch')
 
 def flag(net):
     return Part(ref('#FLG'), 'power:PWR_FLAG', 'PWR_FLAG', {1: net}, in_bom=False)
@@ -71,14 +69,14 @@ s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'DRV_5V_IN', 2: 'DRV_5V'}, 'Fu
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'DRV_5V', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(C('10u/25V', 'DRV_5V'), flag('DRV_5V'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '1.1A', {1: 'USB_VBUS', 2: 'USB_5V'}, 'Fuse:Fuse_1206_3216Metric', 'C143975',
-           'SMD1206P110TFT'))
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'USB_VBUS', 2: 'USB_5V'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+           '1812L200/16GR'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'USB_5V', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(C('10u/25V', 'USB_5V'), flag('USB_5V'))
 s.row()
 
-# TPS2121: IN1 (drive power) has priority above 4.56 V; both inputs switch off at 5.62 V (5.3-5.9 V over tolerance),
+# TPS2121: IN1 (drive power) has priority above 4.56 V; both inputs switch off at 5.63 V (5.3-5.9 V over tolerance),
 # below the 6 V absolute maximum of the parts on VSYS.
 s.add(Part(ref('U'), TPS2121, 'TPS2121RUXR',
            {'IN1': 'DRV_5V', 'IN2': 'USB_5V', 'PR1': 'PMUX_PR1', 'OV1': 'PMUX_OV1', 'OV2': 'PMUX_OV2', 'CP2': 'GND',
@@ -86,18 +84,18 @@ s.add(Part(ref('U'), TPS2121, 'TPS2121RUXR',
            'Package_DFN_QFN:Texas_VQFN-HR-12_2x2.5mm_P0.5mm', 'C485916', 'TPS2121RUXR',
            note='Drive power over USB; current limit 2-3 A'))
 s.add(R('33k', 'DRV_5V', 'PMUX_PR1'), R('10k', 'PMUX_PR1', 'GND'))
-s.add(R('43k', 'DRV_5V', 'PMUX_OV1'), R('10k', 'PMUX_OV1', 'GND'))
-s.add(R('43k', 'USB_5V', 'PMUX_OV2'), R('10k', 'PMUX_OV2', 'GND'))
-s.add(R('44.2k', 'PMUX_ILIM', 'GND'), C('10n', 'PMUX_SS'), R('10k', '+3V3', 'PWR_SRC'))
+s.add(R('22k', 'DRV_5V', 'PMUX_OV1'), R('5.1k', 'PMUX_OV1', 'GND'))
+s.add(R('22k', 'USB_5V', 'PMUX_OV2'), R('5.1k', 'PMUX_OV2', 'GND'))
+s.add(R('47k', 'PMUX_ILIM', 'GND'), C('10n', 'PMUX_SS'), R('10k', '+3V3', 'PWR_SRC'))
 s.row()
 
 # Bus TERMPWR as a power input (HW-50), through an ideal diode. JP1 is a header, open by default:
 # SCSI-2 5.4.3 limits what a device draws from TERMPWR.
-s.add(Part('JP1', 'Jumper:Jumper_2_Open', 'TERMPWR in', {'A': 'TERMPWR', 'B': 'TPWR_J'},
-           'Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical', 'C492401', 'PZ254V-11-02P',
-           note='Open by default; fit a 2.54 mm jumper to power the board from bus TERMPWR'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '1.1A', {1: 'TPWR_J', 2: 'TPWR_IN'}, 'Fuse:Fuse_1206_3216Metric', 'C143975',
-           'SMD1206P110TFT'))
+s.add(Part('JP1', 'Connector_Generic:Conn_01x03', 'TERMPWR IN/OFF', {1: 'TERMPWR', 2: 'TPWR_J', 3: None},
+           'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
+           note='1-2: bus TERMPWR powers the board. 2-3: parking position, no power from the bus'))
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_J', 2: 'TPWR_IN'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+           '1812L200/16GR'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'TPWR_IN', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(Part(ref('U'), 'Power_Management:LM66100DCK', 'LM66100DCKR',
@@ -110,14 +108,15 @@ s.add(R('0.02', 'VSYS_IN', 'VSYS', size='1206', note='VSYS current shunt, INA322
 s.add(C('22u', 'VSYS'), C('22u', 'VSYS'), flag('VSYS'))
 s.row()
 
-# HW-21: TERMPWR to the bus: switch (1.21 A limit), Schottky, polyfuse.
-s.add(Part(ref('U'), SY6280, 'SY6280AAC', {'IN': 'VSYS', 'EN': 'TPWR_ON', 'OUT': 'TPWR_SW', 'ISET': 'TPWR_ISET', 'GND': 'GND'},
-           'Package_TO_SOT_SMD:SOT-23-5', 'C55136', 'SY6280AAC', note='TERMPWR source switch'))
-s.add(R('5.6k', 'TPWR_ISET', 'GND', note='I_lim = 6800 / R = 1.21 A'), R('100k', 'TPWR_ON', 'GND'), C('1u', 'TPWR_SW'))
-s.add(Part(ref('D'), 'Device:D_Schottky', 'SS34', {'A': 'TPWR_SW', 'K': 'TPWR_D'}, 'Diode_SMD:D_SMA', 'C2836396',
-           'SS34-MS'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '1.1A', {1: 'TPWR_D', 2: 'TERMPWR'}, 'Fuse:Fuse_1206_3216Metric', 'C143975',
-           'SMD1206P110TFT'))
+# HW-21: TERMPWR to the bus: switch (1.20-1.38 A limit), Schottky, polyfuse.
+s.add(Part(ref('U'), holdup.TPS2553, 'TPS2553DBVR',
+           {'IN': 'VSYS', 'EN': 'TPWR_ON', 'OUT': 'TPWR_SW', 'ILIM': 'TPWR_LIM', '~{FAULT}': None, 'GND': 'GND'},
+           'Package_TO_SOT_SMD:SOT-23-6', 'C55266', 'TPS2553DBVR', note='TERMPWR source switch'))
+s.add(R('20k', 'TPWR_LIM', 'GND'), R('100k', 'TPWR_ON', 'GND'), C('1u', 'TPWR_SW'))
+s.add(Part(ref('D'), 'Device:D_Schottky', 'SS34', {'A': 'TPWR_SW', 'K': 'TPWR_D'}, 'Diode_SMD:D_SMA', 'C8678',
+           'SS34'))
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_D', 2: 'TERMPWR'}, 'Fuse:Fuse_1812_4532Metric', 'C18198340',
+           '1812L200/16GR'))
 s.add(C('10u/25V', 'TERMPWR', note='SCSI-2 5.4.3: at least 2.2 uF'), flag('TERMPWR'))
 # HW-60: TERMPWR LED, lit whenever TERMPWR is present on the bus.
 s.add(R('4.7k', 'TERMPWR', 'LED_TPWR_A'), LED('red', 'LED_TPWR_A'))
@@ -136,7 +135,7 @@ s.add(Part(ref('L'), 'Device:L', '2.2u', {1: 'BUCK_SW', 2: '+3V3'}, 'Inductor_SM
 s.add(R('100k', '+3V3', 'BUCK_FB'), R('22k', 'BUCK_FB', 'GND', note='Vout = 0.6 V x (1 + 100k/22k) = 3.33 V'),
       C('22p', '+3V3', 'BUCK_FB'))
 s.add(C('22u', '+3V3'), C('22u', '+3V3'), flag('+3V3'))
-s.add(R('1k', '+3V3', 'LED_PWR_A'), LED('green', 'LED_PWR_A'))
+s.add(R('1k', '+3V3', 'LED_PWR_A'), LED('yellow', 'LED_PWR_A'))
 s.row()
 
 # 2.85 V for the bus logic and the terminators (HW-20), as on v2.
@@ -150,11 +149,13 @@ s.add(R('10k', 'DRV_5V', 'DRV_PRESENT'), R('20k', 'DRV_PRESENT', 'GND'))
 s.add(R('10k', 'USB_5V', 'USB_PRESENT'), R('20k', 'USB_PRESENT', 'GND'))
 # HW-58: the TERMPWR source works only while drive power or USB is present.
 s.add(Part(ref('D'), 'Diode:BAT54C', 'BAT54C', {1: 'USB_PRESENT', 2: 'DRV_PRESENT', 3: 'MAIN_PRESENT'},
-           'Package_TO_SOT_SMD:SOT-23', 'C181200', 'BAT54C'))
+           'Package_TO_SOT_SMD:SOT-23', 'C22466350', 'BAT54C'))
 s.add(R('100k', 'MAIN_PRESENT', 'GND'))
-s.add(Part(ref('U'), '74xGxx:74LVC1G08', '74LVC1G08', {1: 'TPWR_EN', 2: 'MAIN_PRESENT', 3: 'GND', 4: 'TPWR_ON', 5: '+3V3'},
-           'Package_TO_SOT_SMD:SOT-23-5', 'C19829591', '74LVC1G08GV'))
-s.add(C('100n', '+3V3'))
+s.add(Part(ref('Q'), 'Transistor_FET:2N7002', '2N7002', {'G': 'TPWR_EN', 'S': 'GND', 'D': 'TPWR_G'},
+           'Package_TO_SOT_SMD:SOT-23', 'C8545', '2N7002'))
+s.add(Part(ref('Q'), 'Transistor_FET:AO3401A', 'AO3401A', {'G': 'TPWR_G', 'S': 'MAIN_PRESENT', 'D': 'TPWR_ON'},
+           'Package_TO_SOT_SMD:SOT-23', 'C15127', 'AO3401A'))
+s.add(R('100k', 'MAIN_PRESENT', 'TPWR_G'))
 # HW-67: I2C ADC.
 s.add(Part(ref('U'), 'Analog_ADC:ADS1015IDGS', 'ADS1015IDGSR',
            {'AIN0': 'ADC_TERMPWR', 'AIN1': 'ADC_TERMV', 'AIN2': 'ADC_HOLDUP', 'AIN3': 'GND', 'VDD': '+3V3', 'GND': 'GND',

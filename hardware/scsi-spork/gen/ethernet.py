@@ -45,7 +45,7 @@ def build(pr):
     for pin, shape in (('~{SCS}', 'input'), ('SCLK', 'input'), ('MISO', 'output'), ('MOSI', 'input')):
         d.label(u.nets[next(p['number'] for p in u.sym.pins if p['name'] == pin)], f'{u.ref}.{pin}', 'L', shape)
     dd = add(Part(ref('D'), 'Diode:BAT54C', 'BAT54C', {1: 'IRQ_N', 2: 'IRQ_N', 3: 'ETH_INT_N'},
-                  'Package_TO_SOT_SMD:SOT-23', 'C181200', 'BAT54C', note='Makes the push-pull INT output open-drain'))
+                  'Package_TO_SOT_SMD:SOT-23', 'C22466350', 'BAT54C', note='Makes the push-pull INT output open-drain'))
     d.put(dd, 30, 28, 90, fields=(0.8, -2.6))
     d.wire(u.ref + '.~{INT}', dd.ref + '.3')
     d.label('ETH_INT_N', (33, 28))

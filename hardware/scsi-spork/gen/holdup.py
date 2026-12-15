@@ -68,7 +68,7 @@ def build(pr):
     d.label('VLIM', (50, y0))
     hang(C('10u/25V', 'VLIM'), 58, y0)
     dio = d.add(Part(ref('D'), 'Diode:BAT54C', 'BAT54C', {1: 'VBK', 2: 'VLIM', 3: 'HOLD_EN'},
-                     'Package_TO_SOT_SMD:SOT-23', 'C181200', 'BAT54C', note='Keeps the converter on from its own output'))
+                     'Package_TO_SOT_SMD:SOT-23', 'C22466350', 'BAT54C', note='Keeps the converter on from its own output'))
     d.put(dio, 78, y0 + 3, 90, fields=(-4.6, -0.4))
     d.power('VBK', dio.ref + '.1', 'D')
     d.wire(dio.ref + '.3', u.ref + '.EN')
@@ -97,8 +97,8 @@ def build(pr):
     f = d.add(Part(ref('#FLG'), 'power:PWR_FLAG', 'PWR_FLAG', {1: 'VBK'}, in_bom=False))
     d.put(f, 134, y0)
     d.power('VBK', (138, y0))
-    for pin, net, val, x, note in (('OSEL', 'HOLD_OSEL', '17.4k', 113, 'Boost output 3.6 V'),
-                                   ('VCHG', 'HOLD_VCHG', '4.75k', 108, 'Charge to 2.2 V, 81 % of the cell rating'),
+    for pin, net, val, x, note in (('OSEL', 'HOLD_OSEL', '22k', 113, 'Boost output 3.7 V'),
+                                   ('VCHG', 'HOLD_VCHG', '4.7k', 108, 'Charge to 2.2 V, 81 % of the cell rating'),
                                    ('ICHG', 'HOLD_ICHG', '75k', 103, 'Charge with 250 mA')):
         yy = d.pin(f'{u.ref}.{pin}')[1]
         d.wire(f'{u.ref}.{pin}', (x, None))
@@ -110,7 +110,7 @@ def build(pr):
     d.gnd(u.ref + '.PGND')
     for k, t in enumerate(('Limit: 0.31-0.40 A (default, TERMPWR); 1.2-1.4 A with ILIM_FULL high.',
                            'Above the limit, input and bank feed the load together.',
-                           'Without input the bank feeds VBK at 3.6 V.',
+                           'Without input the bank feeds VBK at 3.7 V.',
                            'Bank: 2.2 V full, 90 s to charge, 4 s at 2.5 W with',
                            '70 % capacitance. One cell, so no balancing.')):
         d.text(t, 115, 27 + 1.2 * k)

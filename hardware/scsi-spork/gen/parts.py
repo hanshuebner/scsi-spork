@@ -13,28 +13,24 @@ FP_C0402 = 'Capacitor_SMD:C_0402_1005Metric'
 FP_C0603 = 'Capacitor_SMD:C_0603_1608Metric'
 FP_C0805 = 'Capacitor_SMD:C_0805_2012Metric'
 
-# Resistors: value -> (LCSC, MPN). UNI-ROYAL 0402 1 % thick film unless noted.
+# Resistors: value -> (LCSC, MPN). UNI-ROYAL 0402 1 % thick film unless noted. Values are
+# JLCPCB basic or preferred parts where one fits.
 R0402 = {
     '0': ('C17168', '0402WGF0000TCE'),
     '10': ('C25077', '0402WGF100JTCE'),
     '49.9': ('C25120', '0402WGF499JTCE'),
-    '27': ('C25100', '0402WGF270JTCE'),
     '33': ('C25105', '0402WGF330JTCE'),
     '330': ('C25104', '0402WGF3300TCE'),
     '470': ('C25117', '0402WGF4700TCE'),
     '1k': ('C11702', '0402WGF1001TCE'),
-    '1.1k': ('C25860', '0402WGF1101TCE'),
-    '1.65k': ('C25869', '0402WGF1651TCE'),
+    '1.5k': ('C25867', '0402WGF1501TCE'),
     '2.2k': ('C25879', '0402WGF2201TCE'),
     '4.7k': ('C25900', '0402WGF4701TCE'),
     '5.1k': ('C25905', '0402WGF5101TCE'),
-    '5.6k': ('C25908', '0402WGF5601TCE'),
     '10k': ('C25744', '0402WGF1002TCE'),
-    '4.75k': ('C25901', '0402WGF4751TCE'),
     '12k': ('C25752', '0402WGF1202TCE'),
     '12.4k': ('C11692', '0402WGF1242TCE'),
     '1M': ('C26083', '0402WGF1004TCE'),
-    '17.4k': ('C26957', '0402WGF1742TCE'),
     '75k': ('C25798', '0402WGF7502TCE'),
     '150k': ('C25755', '0402WGF1503TCE'),
     '330k': ('C25778', '0402WGF3303TCE'),
@@ -42,11 +38,8 @@ R0402 = {
     '22k': ('C25768', '0402WGF2202TCE'),
     '27k': ('C25771', '0402WGF2702TCE'),
     '33k': ('C25779', '0402WGF3302TCE'),
-    '36k': ('C43676', '0402WGF3602TCE'),
-    '43k': ('C8329', '0402WGF4302TCE'),
-    '44.2k': ('C25895', '0402WGF4422TCE'),
+    '51k': ('C25794', '0402WGF5102TCE'),
     '47k': ('C25792', '0402WGF4702TCE'),
-    '82k': ('C4142', '0402WGF8202TCE'),
     '100k': ('C25741', '0402WGF1003TCE'),
 }
 
@@ -57,7 +50,7 @@ CAPS = {
     '22p': ('C1555', '0402CG220J500NT', FP_C0402),
     '1n': ('C1523', '0402B102K500NT', FP_C0402),
     '2.2n': ('C1531', '0402B222K500NT', FP_C0402),
-    '3.3n': ('C1536', '0402B332K500NT', FP_C0402),
+    '3.3n': ('C26404', 'CL05B332KB5NNNC', FP_C0402),
     '6.8n': ('C1542', '0402B682K500NT', FP_C0402),
     '22n': ('C1532', '0402B223K500NT', FP_C0402),
     '10n': ('C15195', 'CL05B103KB5NNNC', FP_C0402),
@@ -86,7 +79,7 @@ def ref(prefix):
 
 def R(value, a, b, size='0402', note=''):
     if size == '0603':
-        lcsc, mpn = {'100': ('C22775', '0603WAF1000T5E')}[value]
+        lcsc, mpn = {'100': ('C22775', '0603WAF1000T5E'), '27': ('C25190', '0603WAF270JT5E')}[value]
         fp = FP_R0603
     elif size == '1206':
         lcsc, mpn = {'0.02': ('C7420010', 'FRM121WFR020TM')}[value]
@@ -105,7 +98,7 @@ def C(value, a, b='GND', note=''):
 
 def LED(color, anode, cathode='GND'):
     # Both have a forward voltage near 2 V, so they light from 2.85 V and 3.3 V.
-    lcsc, mpn = {'green': ('C2289', 'KT-0603YG'), 'red': ('C2286', 'KT-0603R')}[color]
+    lcsc, mpn = {'yellow': ('C89811', 'NCD0603Y2'), 'red': ('C2286', 'KT-0603R')}[color]
     return Part(_next('D'), 'Device:LED', color, {'A': anode, 'K': cathode}, 'LED_SMD:LED_0603_1608Metric',
                 lcsc, mpn, angle=180)
 

@@ -385,7 +385,7 @@ def termination(pr):
     d.label('TERM_OE', (65, 50), 'L')
     d.wire((65, 50), q.ref + '.G')
     d.power('+2V85', q.ref + '.S')
-    r, led = d.add(R('470', 'LED_TERM_R', 'LED_TERM_A'), LED('green', 'LED_TERM_A'))
+    r, led = d.add(R('470', 'LED_TERM_R', 'LED_TERM_A'), LED('yellow', 'LED_TERM_A'))
     d.put(r, 71, 54.5)
     d.put(led, 71, 58.5, 90)
     d.wire(q.ref + '.D', r.ref + '.1')
