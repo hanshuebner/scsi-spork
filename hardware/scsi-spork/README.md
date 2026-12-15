@@ -1,0 +1,226 @@
+# scsi-spork board, rev A: schematic
+
+KiCad 10 schematic of the scsi-spork board specified in
+`docs/hardware/new-board-requirements.md` (HW-n below, as of commit 46ecaf0
+of 2026-12-09). Licence: CERN-OHL-S v2 (`../LICENSE.adoc`).
+
+Sources:
+
+- SCSI bus interface: the v2 Desktop 50-pin board (`../bluescsi-v2-desktop-50`),
+  changed as described in `docs/hardware/mixed-initiator-target.md`.
+- Ethernet: WIZnet's W5500 reference schematic for jacks with magnetics.
+- MCU circuit: the Raspberry Pi Pico 2 W schematic and the RP2350 minimal
+  design (crystal, core regulator, flash, USB, boot button). The radio is
+  the Raspberry Pi RM2 module, wired like the Pico 2 W's on-board CYW43439.
+
+## Files
+
+| File | Content |
+|---|---|
+| `scsi-spork.kicad_pro`, `scsi-spork.kicad_sch` | Project and root sheet |
+| `power.kicad_sch` | Power inputs and OR-ing, 3.3 V buck, 2.85 V terminator supply, TERMPWR source, I²C ADC |
+| `holdup.kicad_sch` | Input current limiter, supercapacitor converter, power-fail and reserve comparators |
+| `mcu.kicad_sch` | RP2350B, flash, PSRAM, crystal, USB-C, buttons, SWD, UART, LEDs |
+| `scsi_data.kicad_sch` | SCSI connectors, ESD, data transceiver, arbitration ID drivers |
+| `scsi_ctrl.kicad_sch` | Drivers and receivers of the nine control lines |
+| `scsi_term.kicad_sch` | Switched terminators and termination control |
+| `sd.kicad_sch` | microSD with card power switch and 1.8/3.3 V level shifting |
+| `io.kicad_sch` | I/O expanders, revision straps, configuration switch, user button, RTC, RM2, expansion and Qwiic headers |
+| `audio.kicad_sch` | I²S DAC with line output, speaker amplifier |
+| `ethernet.kicad_sch` | W5500 controller and RJ45 jack |
+| `dut_power.kicad_sch` | Switched drive power for the device under test, power monitor |
+| `scsi-spork.kicad_sym`, `scsi-spork.pretty/` | Project symbols and footprints |
+| `gen/` | Generator: `gen/regen.sh` writes all of the above from `gen/design.py` |
+
+The schematic is written by `gen/design.py`, which holds the whole netlist
+as code. `gen/regen.sh` regenerates the files, converts them to the
+installed KiCad's format, compares KiCad's netlist with `gen/design.py` pin
+by pin and runs ERC. The sheets are drawn block by block with wires
+(`gen/layout_power.py`, `gen/mcu.py`, `gen/scsi.py`, `gen/peripherals.py`,
+`gen/ethernet.py`, `gen/holdup.py`, `gen/audio.py`).
+Edits
+made in KiCad are overwritten by the next `gen/regen.sh`. The project turns
+off ERC's warning about local and global labels of the same name: the wires
+between J1 and J2 carry plain labels that join the global nets.
+
+## GPIO map (RP2350B)
+
+| GPIO | Signal | GPIO | Signal |
+|---|---|---|---|
+| 0–7 | DB0–DB7 | 25 | SD_CLK |
+| 8 | DBP | 26 | SD_CMD |
+| 9 | DB_DIR (high: drive the bus) | 27–30 | SD_D0–SD_D3 |
+| 10 | IO | 31 | SD_CMD_DIR |
+| 11 | CD | 32 | UART0 TX (console) |
+| 12 | MSG | 33 | SD_DAT_DIR |
+| 13 | REQ | 34 | I²S DATA |
+| 14 | ACK | 35 | I²S BCLK |
+| 15 | ATN | 36 | I²S LRCLK |
+| 16 | BSY_IN | 37 | IRQ_N, shared interrupt (HW-62a) |
+| 17 | SEL_IN | 38 | I²C1 SDA |
+| 18 | RST_IN | 39 | I²C1 SCL |
+| 19 | BSY_OUT (low asserts) | 40 | NET_MISO: SPI1 RX, or RM2 data |
+| 20 | SEL_OUT (low asserts) | 41 | NET_CS: SPI1 CSn, or RM2 chip select |
+| 21 | RST_OUT (low asserts) | 42 | NET_SCK: SPI1 SCK, or RM2 clock |
+| 22 | TGT_EN (low enables IO, CD, MSG, REQ) | 43 | NET_MOSI: SPI1 TX |
+| 23 | INI_EN (low enables ACK, ATN) | 44 | EXP_RST_N, expander reset (HW-62b) |
+| 24 | ARB_EN (high enables the ID driver) | 45 | PFAIL_N, power-fail (HW-54) |
+| | | 46 | RESERVE_N, hold-up reserve (HW-54a) |
+| | | 47 | PSRAM chip select (QMI CS1) |
+
+All 25 bus signals are in GPIO 0–24, one PIO window (HW-11, HW-15a). The
+bus lines are active low on the wire and at the GPIO. Pull resistors hold
+every driver off at reset: TGT_EN, INI_EN, BSY_OUT, SEL_OUT and RST_OUT
+high, DB_DIR and ARB_EN low.
+
+IO, CD, MSG, REQ, ACK and ATN use one GPIO each: the GPIO drives the driver
+input, and the always-enabled receiver feeds the same GPIO through 330 Ω.
+
+All 48 GPIOs are used, as in the pin budget of the requirements.
+
+## I²C devices
+
+| Address | Device | Function |
+|---|---|---|
+| 0x74 | PCA9539 (U39) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
+| 0x75 | PCA9539 (U40) | Port 0: SD_CD_N, USER_BTN_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIP0–1. Port 1: DIP2–3, REV0–2, spares SP1–3 |
+| 0x48 | ADS1015 | AIN0 TERMPWR / 3, AIN1 terminator supply × 2/3, AIN2 hold-up bank voltage |
+| 0x40 | INA3221 | Channel 1 DUT 12 V, channel 2 DUT 5 V, channel 3 board VSYS (20 mΩ shunts) |
+| 0x51 | PCF8563 | RTC (assembly-optional) |
+
+EXP_RST_N holds both expanders in reset whenever the MCU is in reset. Their
+pins are then inputs, and a resistor on every output sets its safe state.
+DUT_PG joins the power-good outputs of both DUT supplies: high when both are
+good. The four spares go to the expansion header.
+
+## Design notes
+
+- **Supply rails.** VSYS is the OR of the inputs, about 5 V. It feeds the
+  2.85 V terminator supply, the TERMPWR source and audio, which all fail
+  with the input. +3V3 is the backed rail (HW-55): VSYS, limiter, hold-up
+  converter (VBK, 3.6–5 V), buck. It feeds the MCU, memories, SD card,
+  expanders, ADC, RTC, network and the SCSI drivers and receivers.
+- **Safe bus at power-up.** The pull-up that holds a bus gate off uses the
+  rail of that gate, so no bus line is asserted while the supplies start,
+  in whichever order they come up.
+- **Hold-up (HW-53 to HW-56):** a TPS2553 limits the input current of the
+  backed rail to 0.31–0.40 A, or 1.2–1.4 A with ILIM_FULL high. A TPS61094
+  passes the input through, charges one 10 F cell to 2.2 V with 250 mA, and
+  adds the cell's power when the load exceeds the limit or the input fails.
+  By calculation the cell lasts about 4 s at 2.5 W with 70 % of its rated
+  capacitance, and takes about 90 s to charge. PFAIL_N falls when the input
+  drops below 3.98 V, RESERVE_N when the cell drops below 1.56 V. The cell
+  (C62) is optional.
+- **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
+  and either drive power or USB, so it never runs from bus TERMPWR.
+- **Audio (HW-42, HW-42a):** a PCM5102A drives the line output; a PAM8302A
+  drives a 4 or 8 Ω speaker with both channels mixed. Both run from the
+  unbacked rail. The amplifier is off by default.
+- **Data bus:** 74LVTH16245 (U17), eight channels for DB0–7 and one for DBP,
+  one direction GPIO, outputs always enabled. 330 Ω series resistors to the
+  GPIOs limit the current while the transceiver and a GPIO both drive the
+  A side, with an RC delay of about 3 ns.
+- **Control lines:** 74LVTH125 gates. Target drivers (IO, CD, MSG, REQ) on
+  TGT_EN; initiator drivers (ACK, ATN) on INI_EN; BSY, SEL and RST as
+  open-drain drivers (input low, enable from the GPIO); receivers on all
+  nine lines always enabled (HW-11–13).
+- **Arbitration ID (HW-15):** eight open-drain 74LVTH125 gates on DB0–7,
+  enabled by a 74LVC138A. The address comes from the expander, the enable
+  from ARB_EN. DBP has no ID driver.
+- **Termination (HW-20):** every line has a 74LVTH125 gate that sources
+  2.85 V through 100 Ω. The gate adds about 20 Ω, so the terminator is
+  about 120 Ω, inside the 100–132 Ω of SCSI-2 5.4.1. A disabled or
+  unpowered gate is high-impedance. TERM_OE comes from the expander through
+  1 kΩ; jumper J3 1-2 forces termination on, 2-3 forces it off. Termination
+  is off by default.
+- **SCSI connectors:** contacts per SCSI-2 table 2. The RESERVED contacts
+  are grounded, which 5.4.4 allows and requires at the ends of the cable.
+- **Network (HW-41, HW-44 to HW-46):** the W5500 and the RM2 share four
+  GPIOs, and a board carries one of them. The default build has WiFi: the
+  RM2 (M1) is fitted and every part of the Ethernet sheet is DNP. For the
+  Ethernet version, fit the parts whose `Populate` field says
+  `Ethernet option` and leave out M1. A
+  BAT54C makes the W5500's interrupt output open-drain for the shared line.
+- **TERMPWR (HW-21/22):** an SY6280 switch (1.21 A limit), an SS34 and a
+  1.1 A polyfuse supply the bus. TERMPWR also powers the board through an
+  LM66100 ideal diode when jumper JP1 is fitted. JP1 is open by default. The ADC measures
+  TERMPWR and the terminator supply. TP2 shows when the board runs
+  from TERMPWR. SCSI-2 5.4.3 limits what a device draws from TERMPWR to
+  1 mA plus its terminator; the board exceeds this with JP1 fitted. With
+  JP1 open, the terminators need drive or USB power. JP1 and J3 take
+  standard 2.54 mm jumpers (LCSC C5305), fitted by hand.
+- **Power input (HW-50–52):** drive power enters through J10 (Molex, fitted)
+  or J11 (3.5" floppy style, DNP); fit one. It has priority over
+  USB-C in a TPS2121, which also switches off either input at 5.62 V
+  (5.3–5.9 V over tolerance), below the 6 V absolute maximum of the parts
+  on VSYS.
+  Every input has a polyfuse and an SMAJ5.0A. A TLV62569 buck makes 3.3 V
+  at up to 2 A for the RP2350B, RM2, SD card and logic.
+- **microSD (HW-30/31):** card power through a P-MOSFET, off by default,
+  with a 1 ms turn-on to limit the inrush. A TLV75801 makes the card-side
+  I/O supply: 3.3 V by default, 1.8 V when SD_VSEL_3V3 is low. 1 kΩ loads
+  discharge the card for a power cycle and pull the I/O supply down to
+  1.8 V in about 1 ms. An SN74AVC1T45 each translates CLK and CMD; an
+  SN74AVC4T245 translates DAT0–3, with one direction GPIO each for CMD and
+  DAT.
+- **ACSI (HW-43):** the adapter grounds pin 25 of the SCSI header. Pin 25
+  is open in SCSI-2 single-ended cabling. The firmware reads it as
+  ACSI_ID_N. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
+  R/W to IO, ACK to ACK and RST to RST (receivers), and IRQ to BSY and DRQ
+  to SEL (open-drain drivers).
+- **Exerciser (HW-80/81):** J1 and J2 are wired straight through. Two
+  TPS259474L eFuses switch the DUT supply from J50 to J51 with latch-off
+  current limits of 3.0 A at 12 V and 2.0 A at 5 V. They are enabled from
+  the expander and off by default, and their power-good outputs go to the
+  expander. The outputs ramp up in about 20 ms (12 V) and 8 ms (5 V). TVS
+  diodes at the inputs and Schottky diodes at the outputs clamp the spikes
+  when an eFuse cuts off.
+
+## Parts and LCSC
+
+Every part except RM2 and the hold-up cell has an LCSC number in the `LCSC` field; the MPN is in
+`MPN`. The numbers were checked against LCSC and JLCPCB stock on 2026-12-14
+and 2026-12-15.
+Passives are JLCPCB basic parts where the value exists as one. Exceptions:
+
+- **RM2 radio (M1):** not stocked by LCSC or JLCPCB. The MPN is RMC20452T
+  (Raspberry Pi SC1169, from DigiKey and Pimoroni). It is
+  assembly-optional; with JLCPCB, order it through global sourcing or
+  hand-solder it.
+- **RP2350 core inductor (L2):** AOTA-B201610S3R3-101-T (C42411119), the
+  polarity-marked part Raspberry Pi specifies for the core regulator.
+  Stock is nearly gone (58 at JLCPCB, 10 at LCSC on
+  2026-12-15). The `LCSC alternate` field
+  names a stocked TDK part without a polarity mark.
+- **Hold-up cell (C62):** LCSC stocks no 10 F, 2.7 V cell. The MPN is Eaton
+  HV1030-2R7106-R (DigiKey), fitted by hand. Any radial 10 mm, 5 mm pitch
+  EDLC with at most 0.1 Ω ESR fits.
+- **Low stock:** ADS1015 (C193969, about 650), AMS1117-2.85 (C14791, about
+  1000) and the TE 641737-1 power headers (C589534, about 1500).
+- Assembly-optional parts carry `Populate = optional`: RTC, its crystal,
+  diode and battery holder, and RM2. The revision-strap 0 Ω resistors are
+  marked DNP.
+
+## Open items
+
+- Footprints: every part has one. `scsi-spork.pretty` holds those drawn from
+  manufacturer drawings (eFuse, TE 641737-1, TF PUSH socket), the RP2350
+  core inductor from Raspberry Pi's minimal design, and the v2 Berg
+  connector. The USB-C footprint agrees with the LCSC part's drawing.
+- Check the circuit numbering of a real 641737-1 and 171826-4 against the
+  footprints before layout: reversing one swaps 5 V and 12 V.
+- J51 (DUT power out) is a male Mate-N-Lok header like the drive's own, so
+  the cable to the drive needs female housings at both ends.
+- Bus capacitance per line (HW-17, at most 25 pF), typical datasheet values
+  before connectors and traces: data lines 23 pF (transceiver 9, ID driver
+  6.5, terminator 6.5, ESD 1), control lines 18 pF. Data lines leave 2 pF
+  for two connectors and traces; measure them on the first boards.
+- Hold-up: measure the transitions between input, limiter and bank on the
+  first boards, including a start with an empty cell and from TERMPWR.
+- Driver low level: SCSI-2 allows 0.5 V at 48 mA; the SN74LVTH125 is
+  specified for 0.55 V maximum.
+- Card detect: the TF PUSH drawing does not state whether the switch closes
+  or opens with a card. SD_CD_N works with either; the firmware sets the
+  polarity.
+- Receiver hysteresis: the 74LVTH inputs have about 100 mV, below the
+  200 mV target of HW-17.

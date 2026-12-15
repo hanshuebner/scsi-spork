@@ -1,0 +1,4 @@
+(sym_lib_table
+  (version 7)
+  (lib (name "scsi-spork")(type "KiCad")(uri "${KIPRJMOD}/scsi-spork.kicad_sym")(options "")(descr "scsi-spork project symbols"))
+)

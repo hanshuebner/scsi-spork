@@ -1,0 +1,13 @@
+{
+  "meta": {
+    "filename": "scsi-spork.kicad_pro",
+    "version": 3
+  },
+  "sheets": [],
+  "text_variables": {},
+  "erc": {
+    "rule_severities": {
+      "same_local_global_label": "ignore"
+    }
+  }
+}

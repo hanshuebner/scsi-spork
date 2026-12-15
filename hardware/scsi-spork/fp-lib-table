@@ -1,0 +1,4 @@
+(fp_lib_table
+  (version 7)
+  (lib (name "scsi-spork")(type "KiCad")(uri "${KIPRJMOD}/scsi-spork.pretty")(options "")(descr "scsi-spork project footprints"))
+)
