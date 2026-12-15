@@ -246,13 +246,21 @@ sd_image() {
     e=$(date +%s%N); local w=$((67108864 * 1000 / ((e - s) / 1000)))
     s=$(date +%s%N); timeout 300 dd if="/dev/$dev" bs=262144 iflag=direct status=none | cmp -s - "$work/sd.bin" || { bench_unlock; echo "64 MB read back different"; return 1; }
     e=$(date +%s%N); local r=$((67108864 * 1000 / ((e - s) / 1000)))
+    # The access time: single requests at random positions (TST-14).
+    timeout 120 python3 "$HIL_DIR/cardbench.py" "/dev/$dev" -w --access-only --json "$work/access.json" \
+        > "$out/access.txt" || { bench_unlock; echo "access time not measured"; return 1; }
     bench_unlock
+    # Closing the device after writes makes udev probe it: removing it
+    # before the probe is done turns its reads into errors in the log.
+    sleep 1; udevadm settle -t 10 2> /dev/null || true
+    python3 -c 'import json,sys; [print(k, v) for k, v in json.load(open(sys.argv[1])).items()]' \
+        "$work/access.json" >> "$work/perf"
     local period
     period=$(cat "$SD_SPI/period" 2>/dev/null || echo ?)
     $PRIV --id 4 delete
     echo "sd-read-262144 $((r / 1000)).$((r % 1000 / 10))" >> "$work/perf"
     echo "sd-write-262144 $((w / 1000)).$((w % 1000 / 10))" >> "$work/perf"
-    echo "period $period ns; round trips equal; $((r / 1000)).$((r % 1000 / 10)) MB/s read, $((w / 1000)).$((w % 1000 / 10)) MB/s write at 256 KiB"
+    echo "period $period ns; round trips equal; $((r / 1000)).$((r % 1000 / 10)) MB/s read, $((w / 1000)).$((w % 1000 / 10)) MB/s write at 256 KiB; access $(sed -n 's/^read  access bs=   512: *\([0-9.]*\) ms.*/\1/p' "$out/access.txt") ms read, $(sed -n 's/^write access bs=   512: *\([0-9.]*\) ms.*/\1/p' "$out/access.txt") ms write at 512 B"
 }
 
 host_errors() {

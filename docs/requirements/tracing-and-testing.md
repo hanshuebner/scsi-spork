@@ -164,10 +164,12 @@ suite that checks the requirements.
   O_DIRECT reads and writes, the RAM disk at ID 3 with 512-byte, 4 KiB
   and 256 KiB requests (the 512-byte requests measure the firmware's
   time per command, the 256 KiB ones the bus) and the SD card image at
-  ID 4 with 256 KiB requests, and writes them to `perf.json` in its
-  output. `hil/perf.py` compares them with the floors of the board in
-  `hil/perf-baseline.json`: a value below its floor fails the smoke
-  suite and so the CI run. The floors lie below the values measured on
+  ID 4 with 256 KiB requests, and its access time: the median time of
+  single 512-byte and 4 KiB reads and writes at random positions
+  (`hil/cardbench.py`). It writes them to `perf.json` in its output.
+  `hil/perf.py` compares them with the limits of the board in
+  `hil/perf-baseline.json`: a throughput below its floor or an access
+  time above its ceiling fails the smoke suite and so the CI run. The floors lie below the values measured on
   the rig by the run-to-run spread; a change that makes the firmware
   faster raises them in the same commit, so the gain is kept. The
   throughput targets of PLT-160 are floors as well.
@@ -176,3 +178,14 @@ suite that checks the requirements.
   shows what that buys and keeps it. A build with
   `SPORK_CODE_IN_FLASH=1` runs all code from the flash for the
   comparison (`docs/testing/hil-runner.md`, "Performance").
+- TST-15: Comparison with the reference firmware. `hil/refbench.sh`
+  measures this firmware and BlueSCSI (its release UF2) one after the
+  other on the same rig board, with the same SD card image at ID 4, the
+  same host and the same method (`hil/cardbench.py`: throughput with
+  512-byte to 256 KiB requests, access time with single requests at
+  random positions), and writes the table of both. It runs on the Pico
+  and the Pico 2 for every release; the manual's performance table
+  (`docs/manual/src/introduction.md`) shows the result with both
+  firmwares on both boards, with the versions and the date.
+  Rationale: the users compare with the firmware they would otherwise
+  run; measured on one rig with one method, the numbers compare.

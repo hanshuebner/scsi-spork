@@ -565,6 +565,14 @@ fallback for CD-ROM commands not handled in section 9.
   shall be discarded on any write, bus reset, and whenever the image content
   can have changed by other means; a read shall never return data older than
   the last write. `PrefetchBytes=0` disables prefetch.
+- DSK-99a: The firmware reads ahead only after the first read of a
+  target and after a read that starts at the block following the end of
+  the previous read on that target. A read elsewhere does not read ahead.
+  Rationale: a read-ahead keeps the SD card busy until its piece is in,
+  and the next command waits for it; after a random read the host rarely
+  asks for the blocks that follow. Measured on 2026-12-15 on the RP2040
+  (2940, Fast-10): a random 512-byte read took 3.19 ms with the read-ahead
+  after every read and 2.25 ms without it.
 
 ## 9. CD-ROM
 

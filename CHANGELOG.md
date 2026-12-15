@@ -12,6 +12,8 @@ section `Unreleased` collects changes until the release renames it to
 - `kiosk = true` in a device table: the disk gets an overlay that is emptied at every power-up, so the host finds the disk as its image after each power cycle, without copying `.ori` files.
 - User manual at https://scsi-spork.netzhansa.com/: getting started, the web interface, the devices, overlays and kiosk mode, initiator mode, the USB device, the console, configuration, updating and troubleshooting, with the requirements as an appendix.
 - In initiator mode the status view names the board's role as initiator.
+- Writes are no longer corrupted after the board was switched off and on, or updated with a UF2 file, while the host kept running: the host still sent synchronously, and every write landed shifted by one byte until it negotiated again. Seen with an Adaptec 2940UW at Fast-20 on the Pico 2.
+- Random reads are faster: a disk reads ahead only when a read continues the one before, so a read elsewhere no longer waits for the card. A random 512-byte read takes 2.2 instead of 3.2 ms on the Pico.
 
 ## 0.1.7 (2026-12-14)
 

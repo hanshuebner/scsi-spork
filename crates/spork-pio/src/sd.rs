@@ -41,18 +41,30 @@ pub const HIGH_SPEED_CYCLES: u32 = 6;
 /// Of those, CLK is high for this many.
 pub const CYCLES_HIGH: u32 = 2;
 
-/// The two words [`cmd`] takes for a command: bit count, response length
-/// and the 48-bit frame, sent MSB first. `response_bits` counts the
-/// response with its start bit, 0 when the command has none.
-pub fn cmd_words(frame: &[u8; 6], response_bits: usize) -> [u32; 2] {
+/// Idle bits [`cmd`] drives before a command's start bit.
+pub const CMD_LEAD_BITS: u32 = 32;
+
+/// The three words [`cmd`] takes for a command: bit count, response
+/// length, [`CMD_LEAD_BITS`] idle bits and the 48-bit frame, sent MSB
+/// first. `response_bits` counts the response with its start bit, 0 when
+/// the command has none.
+///
+/// The idle bits go first because the state machine takes CMD over at any
+/// point of the clock: its first wait for CLK may complete late in a high
+/// phase, and the first bit then changes a cycle late, too close to the
+/// next rising edge for the card above 25 MHz (OQ-PLT-25). A late idle bit
+/// changes nothing on the line; the start bit follows in step.
+pub fn cmd_words(frame: &[u8; 6], response_bits: usize) -> [u32; 3] {
     let rest = if response_bits == 0 {
         0
     } else {
         response_bits as u32 - 2
     };
     debug_assert!(rest < 256 && (response_bits == 0 || response_bits >= 3));
+    let bits = CMD_LEAD_BITS + 48 - 1;
     [
-        (47 << 24) | (rest << 16) | u32::from(frame[0]) << 8 | u32::from(frame[1]),
+        (bits << 24) | (rest << 16) | 0xFFFF,
+        0xFFFF_0000 | u32::from(frame[0]) << 8 | u32::from(frame[1]),
         u32::from_be_bytes([frame[2], frame[3], frame[4], frame[5]]),
     ]
 }
@@ -87,7 +99,8 @@ pub fn cmd_response(words: &[u32], response_bits: usize, out: &mut [u8]) {
 }
 
 /// Command and response on CMD. Takes [`cmd_words`] from the TX FIFO
-/// (autopull, MSB first), drives the 48 bits, releases CMD and, for a
+/// (autopull, MSB first), drives the idle bits and the 48 bits of the
+/// frame, releases CMD and, for a
 /// response, waits for its start bit and pushes the bits after it (autopush
 /// at 32, the remainder with an explicit push).
 pub fn cmd() -> SmProgram {
@@ -133,6 +146,37 @@ pub fn cmd() -> SmProgram {
         join_tx: false,
         set_pins: Some((CMD, 1)),
     }
+}
+
+/// The `wait 1 gpio CLK [delay]` instructions of `p`: their indices in
+/// the program and their code, at most three. With delay 1 these are the
+/// waits before a sample in [`cmd`] and [`data_rx`], with delay 0 the
+/// waits before a line changes in [`cmd`] and [`data_tx`]; [`with_delay`]
+/// sets another delay on them, which moves the samples or the changes by
+/// as many cycles.
+pub fn clk_waits(p: &SmProgram, delay: u8) -> [Option<(u8, u16)>; 3] {
+    let wait_clk = 0x2080 | u16::from(CLK);
+    let mut out = [None; 3];
+    let waits = p
+        .program
+        .code
+        .iter()
+        .enumerate()
+        .filter(|(_, c)| **c & 0xE0FF == wait_clk && (**c >> 8) & 0x1F == u16::from(delay));
+    for (slot, (i, c)) in out.iter_mut().zip(waits) {
+        *slot = Some((i as u8, *c));
+    }
+    out
+}
+
+/// The waits before a sample: [`clk_waits`] with delay 1.
+pub fn sample_waits(p: &SmProgram) -> [Option<(u8, u16)>; 3] {
+    clk_waits(p, 1)
+}
+
+/// Instruction `code` with delay `delay` (no side-set: five delay bits).
+pub const fn with_delay(code: u16, delay: u8) -> u16 {
+    code & !0x1F00 | (delay as u16 & 0x1F) << 8
 }
 
 /// Entry of [`data_rx`] for the CRC status token after a written block:

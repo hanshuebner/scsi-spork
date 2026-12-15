@@ -42,6 +42,14 @@ struct Initiator {
     data: Option<u16>,
     pending: Option<(u64, bool)>,
     req_seen: bool,
+    /// Cycles the data comes before ACK (SCSI-2: deskew and cable skew,
+    /// 55 ns), at the earliest when REQ is seen.
+    setup: u64,
+    /// Cycles the data stays after ACK is asserted before it turns to
+    /// garbage; `None`: until ACK is released (asynchronous).
+    hold: Option<u64>,
+    data_at: Option<u64>,
+    garbage_at: Option<u64>,
 }
 
 impl Initiator {
@@ -56,7 +64,18 @@ impl Initiator {
             data: None,
             pending: None,
             req_seen: false,
+            setup: cycles(55),
+            hold: None,
+            data_at: None,
+            garbage_at: None,
         }
+    }
+
+    /// An initiator that sends with synchronous ACK pulses: the data holds
+    /// `hold` cycles after ACK is asserted.
+    fn holding(mut self, hold: u64) -> Self {
+        self.hold = Some(hold);
+        self
     }
 
     /// External levels this cycle, given the pads of this cycle.
@@ -72,23 +91,33 @@ impl Initiator {
                 }
             }
             self.pending = Some((now + self.ack_after_req, true));
+            if !target_drives_data {
+                self.data_at = Some(now + self.ack_after_req.saturating_sub(self.setup));
+            }
         } else if !req && self.req_seen {
             self.req_seen = false;
             self.pending = Some((now + self.release_after_req, false));
+        }
+        if self.data_at.is_some_and(|at| now >= at) {
+            self.data_at = None;
+            let b = self.to_target.remove(0);
+            self.data = Some(bus::to_levels(b));
+        }
+        if self.garbage_at.is_some_and(|at| now >= at) {
+            self.garbage_at = None;
+            self.data = Some(0x0A5);
         }
         if let Some((at, ack)) = self.pending {
             if now >= at {
                 self.pending = None;
                 self.ack = ack;
                 if !target_drives_data {
-                    // Data appears together with ACK (no setup at all) and
-                    // turns to garbage when ACK is released.
-                    self.data = if ack {
-                        let b = self.to_target.remove(0);
-                        Some(bus::to_levels(b))
+                    if ack {
+                        self.garbage_at = self.hold.map(|h| now + h);
                     } else {
-                        Some(0x0A5)
-                    };
+                        // Garbage once ACK is released.
+                        self.data = Some(0x0A5);
+                    }
                 }
             }
         }
@@ -277,7 +306,7 @@ fn run_receive_calls(
         }
         if now % pull_every == 0 {
             if let Some(w) = pio.pull(1) {
-                words.push(w as u16);
+                words.push((w & u32::from(bus::WORD_MASK)) as u16);
             }
         }
         let ext = ini.step(now, pio.pads(IDLE), false);
@@ -308,20 +337,20 @@ fn tgt_26_receive_samples_bytes_and_parity() {
 }
 
 #[test]
-fn tgt_26_receive_samples_after_ack_without_initiator_setup() {
-    // The initiator puts data on the bus in the same cycle as ACK; the
-    // target still samples valid data, and releases REQ only after that.
-    let bytes = [0x81, 0x7E, 0x00];
-    let (words, trace) = run_receive(&bytes, &[3], Initiator::new(20, 2), 1);
-    assert_eq!(words, bytes.map(bus::to_levels));
-    let acks = trace.edges(ACK, true);
-    let rises = trace.edges(REQ, false);
-    for (a, r) in acks.iter().zip(&rises) {
-        assert!(
-            (r - a) as u64 >= cycles(100),
-            "REQ held {} cycles after ACK",
-            r - a
-        );
+fn tgt_26_oq_tgt_8_receive_takes_the_byte_from_before_ack() {
+    // An initiator that still sends with synchronous ACK pulses to a
+    // target restarted without its agreement: the data holds only 10 ns
+    // after ACK. The target takes each byte from before the ACK edge and
+    // releases REQ only after ACK.
+    let bytes = [0x81, 0x7E, 0x00, 0xA5, 0x5A];
+    for hold in [0, 1, cycles(10)] {
+        let (words, trace) = run_receive(&bytes, &[5], Initiator::new(20, 2).holding(hold), 1);
+        assert_eq!(words, bytes.map(bus::to_levels), "hold {hold}");
+        let acks = trace.edges(ACK, true);
+        let rises = trace.edges(REQ, false);
+        for (a, r) in acks.iter().zip(&rises) {
+            assert!(r > a, "REQ released before ACK");
+        }
     }
 }
 

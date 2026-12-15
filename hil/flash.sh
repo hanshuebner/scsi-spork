@@ -11,6 +11,10 @@
 # This needs the controller's USB port on the PC and takes about 20 s for
 # the RP2040 image. Without picotool, or when no BOOTSEL device appears,
 # the probe writes everything over SWD, which takes minutes on the RP2040.
+#
+# A UF2 file in place of ELF (another firmware, hil/refbench.sh) loads over
+# USB only, with the blocks of this board's chip family: 0xe48bff56 for
+# the RP2040, 0xe48bff59 (RP2350 Arm) for the RP2350.
 set -u
 . "$(dirname "$0")/lib.sh"
 
@@ -57,8 +61,26 @@ flash_usb() {
         timeout 30 "$PICOTOOL" load --ser "$BOARD_SERIAL" -t bin "$board" -o "$addr" 2>&1 | tail -c 200 >&2
         [ "${PIPESTATUS[0]}" = 0 ] || return 1
     fi
-    timeout 90 "$PICOTOOL" load --ser "$BOARD_SERIAL" -t elf "$elf" 2>&1 | tail -c 200 >&2
-    [ "${PIPESTATUS[0]}" = 0 ] || return 1
+    if [ "${elf%.uf2}" != "$elf" ]; then
+        local family uf2 rc
+        case $CHIP in RP2040) family=0xe48bff56 ;; *) family=0xe48bff59 ;; esac
+        uf2=$(mktemp --suffix=.uf2)
+        python3 - "$elf" "$family" "$uf2" <<'PY' || { rm -f "$uf2"; return 1; }
+import struct, sys
+src, family, dst = open(sys.argv[1], 'rb').read(), int(sys.argv[2], 16), sys.argv[3]
+blocks = [src[i:i + 512] for i in range(0, len(src), 512)
+          if struct.unpack_from('<I', src, i + 8)[0] & 0x2000 and struct.unpack_from('<I', src, i + 28)[0] == family]
+assert blocks, f'no blocks of family {family:#x}'
+open(dst, 'wb').write(b''.join(blocks))
+PY
+        timeout 120 "$PICOTOOL" load --ser "$BOARD_SERIAL" -t uf2 "$uf2" 2>&1 | tail -c 200 >&2
+        rc=${PIPESTATUS[0]}
+        rm -f "$uf2"
+        [ "$rc" = 0 ] || return 1
+    else
+        timeout 90 "$PICOTOOL" load --ser "$BOARD_SERIAL" -t elf "$elf" 2>&1 | tail -c 200 >&2
+        [ "${PIPESTATUS[0]}" = 0 ] || return 1
+    fi
     echo >&2
     timeout 20 "$PICOTOOL" reboot --ser "$BOARD_SERIAL" 2>&1 | tail -1 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || return 1
@@ -80,6 +102,7 @@ t0=$(date +%s)
 if flash_usb; then
     log "flashed over USB in $(( $(date +%s) - t0 )) s and restarted"
 else
+    [ "${elf%.uf2}" = "$elf" ] || rig_fail "the UF2 file did not load over USB"
     log "USB path unavailable; flashing over SWD"
     flash_swd
     log "flashed over SWD in $(( $(date +%s) - t0 )) s and reset"

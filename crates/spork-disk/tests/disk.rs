@@ -1352,6 +1352,36 @@ fn dsk_99_read_elsewhere_reads_the_image() {
 }
 
 #[test]
+fn dsk_99a_only_a_continued_read_reads_ahead() {
+    let mut t = fixed();
+    // The first read has nothing to go by and reads ahead.
+    select(&mut t, cmd(&read10(0, 1)));
+    assert!(t.unit().wants_read_ahead());
+    read_ahead(&mut t);
+    // A read elsewhere does not.
+    select(&mut t, cmd(&read10(40, 1)));
+    assert!(!t.unit().wants_read_ahead());
+    select(&mut t, cmd(&read10(7, 2)));
+    assert!(!t.unit().wants_read_ahead());
+    reads(&t);
+    // The read that continues it does, from its end.
+    let ini = select(&mut t, cmd(&read10(9, 2)));
+    assert_eq!(ini.data_in(), expected(9 * 512, 1024));
+    assert_eq!(read_ahead(&mut t), 1);
+    assert_eq!(reads(&t), [(9 * 512, 1024), (11 * 512, 4096)]);
+    // So do the reads served from the read-ahead.
+    let ini = select(&mut t, cmd(&read10(11, 8)));
+    assert_eq!(ini.data_in(), expected(11 * 512, 4096));
+    assert_eq!(reads(&t), []);
+    assert!(t.unit().wants_read_ahead());
+    // A write in between ends the run: the next read is elsewhere.
+    let block = vec![0x5Au8; 512];
+    select(&mut t, cmd(&write10(60, 1)).data(&block));
+    select(&mut t, cmd(&read10(30, 1)));
+    assert!(!t.unit().wants_read_ahead());
+}
+
+#[test]
 fn dsk_99_write_drops_read_ahead() {
     let mut t = fixed();
     select(&mut t, cmd(&read10(0, 4)));
@@ -1495,7 +1525,10 @@ fn dsk_99_read_ahead_runs_in_pieces_and_stops_at_the_end() {
     let ini = select(&mut t, cmd(&read10(4, 16)));
     assert_eq!(ini.data_in(), expected(2048, 8192));
     assert_eq!(reads(&t), []);
-    // Two blocks before the end, the read-ahead takes those two.
+    // Two blocks before the end, the read-ahead takes those two; the
+    // read before makes it a continued read (DSK-99a).
+    select(&mut t, cmd(&read10(BLOCKS as u32 - 6, 2)));
+    read_ahead(&mut t);
     select(&mut t, cmd(&read10(BLOCKS as u32 - 4, 2)));
     reads(&t);
     assert_eq!(read_ahead(&mut t), 1);

@@ -272,14 +272,46 @@ afterwards. A failed installation leaves the board in BOOTSEL;
 
 The smoke suite writes `perf.json` (MB/s): `ramdisk-<read|write>-<bytes>`
 from `hil/bench.py` on the RAM disk at ID 3 (512, 4096, 32768, 131072 and
-262144-byte requests) and `sd-<read|write>-262144` from the 64 MB round
-trip on the SD card image at ID 4. Its check "PLT-160 TST-14
-performance" runs `hil/perf.py`, which fails when a value of
-`hil/perf-baseline.json` (per board, `floors`) is not reached. The floors
-sit below the slowest of several runs on the rig by the run-to-run
-spread; `hil/perf.py --record perf.json…` prints the slowest values of
-several runs. A change that makes the firmware faster raises the floors
-in the same commit.
+262144-byte requests), `sd-<read|write>-262144` from the 64 MB round
+trip on the SD card image at ID 4 and, in ms,
+`sd-access-<read|write>-<512|4096>-ms`: the median time of 300 single
+requests at random positions of the image (`hil/cardbench.py
+--access-only`, also in `access.txt` with the 95th percentile). Its check
+"PLT-160 TST-14 performance" runs `hil/perf.py`, which fails when a
+throughput is below its floor or an access time above its ceiling in
+`hil/perf-baseline.json` (per board, `floors` and `ceilings`). The limits
+sit beyond the worst of several runs on the rig by the run-to-run
+spread; `hil/perf.py --record perf.json…` prints the worst values of
+several runs. A change that makes the firmware faster tightens the
+limits in the same commit.
+
+The access time is the same anywhere on the image: a block read again
+right away costs as much as one at a random position, since the firmware
+keeps no blocks. About 1.3 ms of a 512-byte read on the RP2040 is the
+command (host, adapter, bus phases, firmware), the rest the card's read;
+sequential reads take less because the firmware reads ahead (DSK-99), after the first read and after reads that continue the one before (DSK-99a).
+Writes vary more than reads: the card's own housekeeping now and then
+holds up a write by tens of ms.
+
+### Comparison with BlueSCSI (TST-15)
+
+`hil/refbench.sh REF_UF2 ELF OUTDIR` measures this firmware (ELF) and
+the reference firmware (BlueSCSI's universal release UF2, flashed with
+`hil/flash.sh`, which takes the blocks of the board's chip from it) on
+the board `HIL_BOARD`, one after the other on the same card image at ID 4,
+with `hil/cardbench.py -w` at the fastest agreement the adapter offers,
+and writes `summary.md` with both and their ratio. At the end the board
+has ELF and its board configuration again; the reference firmware leaves
+its log file on the card. Run it on both boards for every release and
+put the result into the manual's performance table
+(`docs/manual/src/introduction.md`):
+
+```
+HIL_BOARD=rp2040 hil/refbench.sh ~/BlueSCSI_V2_Universal_<date>_<sha>.uf2 \
+    target/thumbv6m-none-eabi/release/spork /tmp/refbench-rp2040
+HIL_BOARD=rp2350 hil/refbench.sh ~/BlueSCSI_V2_Universal_<date>_<sha>.uf2 \
+    target/thumbv8m.main-none-eabihf/release/spork /tmp/refbench-rp2350
+```
 
 Both boards' suites run at the same time in CI, and their throughput
 measurements take turns (`bench_lock` in `hil/lib.sh`,

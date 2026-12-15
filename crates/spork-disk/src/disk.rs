@@ -228,6 +228,9 @@ pub struct Disk<S, T, B = [u8; 8192]> {
     firmware_tail: [u8; FIRMWARE_ID_MAX + 1],
     firmware_tail_len: usize,
     ahead: Option<ReadAhead>,
+    /// Where the last READ ended: a read starting there continues it, and
+    /// only then, or on the first read, is read ahead (DSK-99a).
+    last_end: Option<u64>,
     /// The drive geometry a host set on a SASI personality (SAS-3).
     host_geometry: Option<HostGeometry>,
     buf: B,
@@ -491,6 +494,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             // A 00h byte follows the string.
             firmware_tail_len: FIRMWARE_ID_MAX + 1,
             ahead: None,
+            last_end: None,
             host_geometry: None,
             buf,
         }
@@ -689,7 +693,10 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
     /// READ(6/10/12/16) (DSK-53, DSK-55 to DSK-58, DSK-60 to DSK-62).
     /// A read that starts in the read-ahead data sends that part from the
     /// buffer, and the next read ahead follows the last block read
-    /// (DSK-99).
+    /// (DSK-99). Only the first read and a read that continues the previous
+    /// one read ahead: after a read elsewhere, the card would be busy with
+    /// data the host most likely does not ask for when its next command
+    /// comes (DSK-99a).
     async fn read<D: DataPhase>(
         &mut self,
         r: BlockRange,
@@ -706,6 +713,8 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
         let end = pos + u64::from(r.blocks) * bs;
         let window = self.ahead.take();
         let hit = window.and_then(|a| self.ahead_at(&a, pos));
+        let sequential = self.last_end.is_none_or(|e| e == pos);
+        self.last_end = Some(end);
         let capacity = self.capacity() * bs;
         let (image, buf) = self.image_and_buf();
         let half = buf.len() / 2;
@@ -716,6 +725,7 @@ impl<S: ImageStore, T: Delay, B: Buffer> Disk<S, T, B> {
             (Some(a), Some((offset, len))) if ((end - pos) as usize) < len - offset => {
                 Some(ReadAhead { generation, ..a })
             }
+            _ if !sequential => None,
             _ => {
                 let want = (self.config.prefetch_bytes.min(PREFETCH_MAX) as u64)
                     .min(half as u64)

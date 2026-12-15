@@ -100,6 +100,27 @@ native ACSI (ACS-), the exerciser (EXR-), the drive library (DRV-),
 mechanics and sound (MEC-, SND-), and the new board's power, RTC and
 Ethernet features.
 
+## Throughput against BlueSCSI (2026-12-15)
+
+The comparison of TST-15 (`docs/manual/src/introduction.md`) leaves these
+gaps, in this order:
+
+1. The SD clock above 25 MHz (OQ-PLT-25): commands start with idle bits
+   since 2026-12-15, and the card on each rig board then runs cleanly at
+   40 MHz (RP2040) and 30 MHz (RP2350); more cards are to be tried before
+   the limit rises (`SPORK_SD_HS_CYCLES`, `SPORK_SD_CLK_BYPASS` and the
+   other build variables in `firmware/src/sdio.rs`).
+2. Large reads on the RP2040: the card delivers 9.7 MB/s at 40 MHz, the
+   bus 6.1 MB/s, BlueSCSI 9.2 MB/s; the card's reads and the bus
+   transfers overlap too little.
+3. The RP2040's bus code runs from the flash through the 16 KiB XIP
+   cache, and where a change puts it moves the speed: a build laid out
+   like DSK-99a's but behaving as before read 512-byte blocks 5 % slower
+   than the build before it (1.53 against 1.44 ms per command, the
+   synchronous burst 123 against 81 µs). Grouping the hot code so its
+   place stays the same keeps the floors of TST-14 meaningful.
+4. Large writes on the RP2350: 6.3 MB/s against BlueSCSI's 7.2 MB/s.
+
 ## Milestones
 
 1. **Bus PHY for the BlueSCSI v2 Desktop board, target mode.** PIO programs and DMA

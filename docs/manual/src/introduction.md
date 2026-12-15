@@ -30,15 +30,33 @@ are.
 
 ## Performance
 
-Measured with Linux, `dd` with direct I/O on the card image, the Pico on
-an Adaptec 2940 and the Pico 2 on a 2940UW, firmware 0.1.7, in MB/s:
+Measured on 2026-12-15 with Linux on the same SD card image and the same
+host, the Pico on an Adaptec 2940 (Fast-10) and the Pico 2 on a 2940UW,
+scsi-spork 0.1.8 against BlueSCSI v2 2026-12-03 (14cf349) on the same
+board. Throughput in MB/s with direct I/O, sequential; access time in ms,
+the median of 300 single requests at random positions of the image (the
+time a host waits for a block it did not ask for before):
 
-| Block size | Pico read | Pico write | Pico 2 read | Pico 2 write |
+| Measurement | Pico, scsi-spork | Pico, BlueSCSI | Pico 2, scsi-spork | Pico 2, BlueSCSI |
 |---|---|---|---|---|
-| 512 bytes | 0.35 | 0.11 | 1.4 | 0.28 |
-| 4 KiB | 1.4 | 0.80 | 3.1 | 1.8 |
-| 32 KiB | 4.0 | 2.7 | 6.6 | 4.7 |
-| 256 KiB | 5.7 | 3.7 | 9.0 | 6.3 |
+| Read, 512 bytes | 0.34 | 0.32 | 1.39 | 0.36 |
+| Read, 4 KiB | 1.39 | 1.83 | 3.21 | 2.14 |
+| Read, 32 KiB | 4.03 | 6.28 | 6.70 | 7.05 |
+| Read, 256 KiB | 5.71 | 9.23 | 9.26 | 9.38 |
+| Write, 512 bytes | 0.14 | 0.16 | 0.28 | 0.20 |
+| Write, 4 KiB | 0.86 | 1.14 | 1.85 | 1.41 |
+| Write, 32 KiB | 2.63 | failed | 4.75 | 3.93 |
+| Write, 256 KiB | 4.20 | failed | 6.26 | 7.19 |
+| Access, read 512 bytes | 2.21 ms | 2.06 ms | 0.55 ms | 1.76 ms |
+| Access, read 4 KiB | 3.14 ms | 2.23 ms | 1.31 ms | 1.91 ms |
+| Access, write 512 bytes | 6.18 ms | failed | 1.61 ms | 2.30 ms |
+| Access, write 4 KiB | 6.86 ms | failed | 2.05 ms | 2.72 ms |
+
+"failed": on the Pico, BlueSCSI's writes of 32 KiB and more ended with
+an error from its SD card in every run (sense "logical unit communication
+failure"), and it answered nothing more until it was restarted. It runs
+the SD card at 41 MHz, scsi-spork at 25 MHz, which explains its faster
+large reads on the Pico.
 
 ## License
 

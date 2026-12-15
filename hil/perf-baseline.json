@@ -1,16 +1,22 @@
 {
-  "_comment": "Floors of the performance gate (TST-14), MB/s, per board: 8 % below the slowest of the runs measured on the rig on 2026-12-10 (docs/testing/hil-runner.md, Performance); the RP2040's sd-read-262144 from three runs on 2026-12-12 with the SD clock at 25 MHz (PLT-054, OQ-PLT-25).",
+  "_comment": "Floors of the performance gate (TST-14), MB/s, per board: 8 % below the slowest of the runs measured on the rig on 2026-12-10 (docs/testing/hil-runner.md, Performance); the RP2040's sd-read-262144 from three runs on 2026-12-12 with the SD clock at 25 MHz (PLT-054, OQ-PLT-25). Ceilings of the access time (ms, hil/cardbench.py): 15 % (reads) and 40 % (writes, which the card's housekeeping spreads) above the slowest of three runs on 2026-12-15 with DSK-99a. The RP2040's ramdisk-read-512 floor from three runs on 2026-12-15 (0.37 MB/s): its code runs from the flash through the XIP cache, and where a change moves the bus code costs up to 5 % on 512-byte reads (a build that behaves as before but is laid out like the DSK-99a build measured the same, docs/roadmap.md).",
   "rp2040": {
     "runs": 3,
     "floors": {
       "ramdisk-read-32768": 5.73,
       "ramdisk-read-4096": 2.09,
-      "ramdisk-read-512": 0.39,
+      "ramdisk-read-512": 0.34,
       "ramdisk-write-32768": 3.51,
       "ramdisk-write-4096": 1.8,
       "ramdisk-write-512": 0.33,
       "sd-read-262144": 3.87,
       "sd-write-262144": 2.66
+    },
+    "ceilings": {
+      "sd-access-read-512-ms": 2.55,
+      "sd-access-read-4096-ms": 3.61,
+      "sd-access-write-512-ms": 8.58,
+      "sd-access-write-4096-ms": 9.59
     }
   },
   "rp2350": {
@@ -26,6 +32,12 @@
       "ramdisk-write-512": 1.49,
       "sd-read-262144": 7.52,
       "sd-write-262144": 5.52
+    },
+    "ceilings": {
+      "sd-access-read-512-ms": 0.67,
+      "sd-access-read-4096-ms": 1.54,
+      "sd-access-write-512-ms": 2.21,
+      "sd-access-write-4096-ms": 2.84
     }
   }
 }

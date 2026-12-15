@@ -98,9 +98,16 @@ pub mod target {
     }
 
     /// Receives bytes: a TX FIFO word gives the byte count minus one, then
-    /// each byte asserts REQ, waits for ACK, samples DB0–DB7 and DBP 16
-    /// cycles later (TGT-26), releases REQ and waits for ACK to be released.
-    /// Each RX FIFO word holds the levels of one byte in bits 0–8.
+    /// each byte asserts REQ, copies DB0–DB7 and DBP (with the rest of the
+    /// inputs) into the ISR every other cycle until ACK (the jump pin)
+    /// reads asserted, and pushes the copy taken just before, releases
+    /// REQ and waits for ACK to be released (TGT-26). Each RX FIFO word
+    /// holds the levels of one byte in bits 0–8. An initiator sets the
+    /// data up before it asserts ACK and holds it until REQ is released,
+    /// so the copy is the byte; one that sends with synchronous ACK pulses
+    /// although the target is asynchronous (a target restarted without
+    /// its agreements, OQ-TGT-8) may change the data soon after ACK, and
+    /// the copy from before the edge is its byte all the same.
     pub fn receive() -> SmProgram {
         SmProgram {
             program: pio::pio_asm!(
@@ -108,10 +115,9 @@ pub mod target {
                 ".wrap_target",
                 "    out x, 32       side 1",
                 "byte:",
-                "    wait 0 gpio 26  side 0",
-                "    nop                    [7]",
-                "    nop                    [7]",
-                "    in pins, 9",
+                "    mov isr, pins   side 0",
+                "    jmp pin byte",
+                "    push block",
                 "    wait 1 gpio 26  side 1",
                 "    jmp x-- byte",
                 ".wrap",
@@ -120,7 +126,7 @@ pub mod target {
             out_pins: None,
             in_base: DATA_BASE,
             side_set_base: Some(OREQ_IREQ),
-            jmp_pin: None,
+            jmp_pin: Some(OACK_IACK),
             shift_in: Shift {
                 threshold: 9,
                 right: false,

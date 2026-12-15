@@ -170,8 +170,18 @@ Conventions:
   (deskew plus cable skew) before REQ is asserted; release data and REQ after
   ACK is seen; wait for ACK to be deasserted before the next byte. The
   single-byte path used for status and message bytes uses 100 ns data setup.
-- TGT-26: Asynchronous byte transfer from the host: assert REQ, wait for ACK,
-  wait 100 ns, sample data and parity, deassert REQ, wait for ACK deasserted.
+- TGT-26: Asynchronous byte transfer from the host: assert REQ, sample
+  data and parity continuously until ACK is seen asserted and take the
+  sample from just before that, deassert REQ, wait for ACK deasserted.
+  An initiator sets the data up a deskew delay and cable skew (55 ns)
+  before it asserts ACK and holds it until REQ is deasserted (SCSI-2
+  5.1.1), so the sample is the byte.
+  Rationale: an initiator that still sends with synchronous ACK pulses to
+  a target that starts without its agreement (OQ-TGT-8) changes the data
+  soon after ACK; a sample 100 ns after ACK, as the reference firmware
+  takes it, stores each byte as the one after it. Measured on 2026-12-15
+  on the RP2350 with an AHA-2940UW at Fast-20 after a power-up of the
+  board: every DATA OUT arrived shifted by one byte, without an error.
 - TGT-27: Synchronous transfers shall be used only in DATA IN and DATA OUT
   phases, and only after a successful SDTR (Section 7). COMMAND, STATUS and
   MESSAGE phases are always asynchronous and 8 bits wide.

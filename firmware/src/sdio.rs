@@ -85,6 +85,11 @@ pub struct Sdio<'d> {
     rx_cfg: Config<'d, PIO1>,
     tx_cfg: Config<'d, PIO1>,
     rx_origin: u8,
+    /// The waits before a sample in the command and receive programs:
+    /// their addresses and code, for the delay of each speed.
+    sample_waits: [Option<(u8, u16)>; 6],
+    /// The waits before a line changes in the command and send programs.
+    change_waits: [Option<(u8, u16)>; 6],
     pwm: Pwm<'d>,
     _pins: [Pin<'d, PIO1>; 5],
     sys_hz: u32,
@@ -253,9 +258,23 @@ impl<'d> Sdio<'d> {
         }
         let mask = 0x1F << sd::CMD;
         common.set_input_sync_bypass(mask, mask);
-        let (cmd_cfg, _) = configure(&mut common, &sd::cmd(), &pins);
+        let (cmd_cfg, cmd_origin) = configure(&mut common, &sd::cmd(), &pins);
         let (rx_cfg, rx_origin) = configure(&mut common, &sd::data_rx(), &pins);
-        let (tx_cfg, _) = configure(&mut common, &sd::data_tx(), &pins);
+        let (tx_cfg, tx_origin) = configure(&mut common, &sd::data_tx(), &pins);
+        let mut sample_waits = [None; 6];
+        let waits = [(cmd_origin, sd::cmd()), (rx_origin, sd::data_rx())]
+            .into_iter()
+            .flat_map(|(origin, p)| sd::sample_waits(&p).map(|w| w.map(|(i, c)| (origin + i, c))));
+        for (slot, w) in sample_waits.iter_mut().zip(waits) {
+            *slot = w;
+        }
+        let mut change_waits = [None; 6];
+        let waits = [(cmd_origin, sd::cmd()), (tx_origin, sd::data_tx())]
+            .into_iter()
+            .flat_map(|(origin, p)| sd::clk_waits(&p, 0).map(|w| w.map(|(i, c)| (origin + i, c))));
+        for (slot, w) in change_waits.iter_mut().zip(waits) {
+            *slot = w;
+        }
         cmd.set_config(&cmd_cfg);
         tx.set_config(&tx_cfg);
         {
@@ -268,11 +287,18 @@ impl<'d> Sdio<'d> {
         let pwm = Pwm::new_output_a(slice, p.clk, pwm::Config::default());
         // The state machines follow CLK through its pad input. Fast edges
         // and 8 mA keep CLK, CMD and DAT clean at 25 MHz.
+        // OQ-PLT-25 experiment, never released: SPORK_SD_PADS=slow4 for
+        // slow edges at 4 mA.
+        let gentle = option_env!("SPORK_SD_PADS").is_some();
         for gpio in sd::CLK..=sd::DAT0 + 3 {
             pac::PADS_BANK0.gpio(usize::from(gpio)).modify(|w| {
                 w.set_ie(true);
-                w.set_slewfast(true);
-                w.set_drive(pac::pads::vals::Drive::_8M_A);
+                w.set_slewfast(!gentle);
+                w.set_drive(if gentle {
+                    pac::pads::vals::Drive::_4M_A
+                } else {
+                    pac::pads::vals::Drive::_8M_A
+                });
             });
         }
         let mut sdio = Sdio {
@@ -284,6 +310,8 @@ impl<'d> Sdio<'d> {
             rx_cfg,
             tx_cfg,
             rx_origin,
+            sample_waits,
+            change_waits,
             pwm,
             _pins: pins,
             sys_hz: embassy_rp::clocks::clk_sys_freq(),
@@ -803,9 +831,46 @@ impl<'d> Sdio<'d> {
     }
 }
 
+/// A number from the build's environment, or `default`.
+const fn env_u32(v: Option<&str>, default: u32) -> u32 {
+    let Some(v) = v else {
+        return default;
+    };
+    let b = v.as_bytes();
+    let mut n = 0;
+    let mut i = 0;
+    while i < b.len() {
+        n = n * 10 + (b[i] - b'0') as u32;
+        i += 1;
+    }
+    n
+}
+
+/// High speed's timing for measurements of OQ-PLT-25, never released:
+/// `SPORK_SD_HS_CYCLES` system clock cycles per CLK period (at least),
+/// `SPORK_SD_HS_HIGH` of them high, the waits before a sample delayed by
+/// `SPORK_SD_RX_DELAY` cycles (`spork_pio::sd::sample_waits`; period - 3
+/// samples at the next rising edge). Any of them lifts the clock's limit
+/// to 50 MHz.
+const HS_CYCLES: u32 = env_u32(option_env!("SPORK_SD_HS_CYCLES"), sd::HIGH_SPEED_CYCLES);
+const HS_HIGH: u32 = env_u32(option_env!("SPORK_SD_HS_HIGH"), sd::CYCLES_HIGH);
+const HS_RX_DELAY: u32 = env_u32(option_env!("SPORK_SD_RX_DELAY"), 1);
+/// `SPORK_SD_TX_DELAY`: delay of the waits before a line changes;
+/// `SPORK_SD_CLK_BYPASS`: CLK past the input synchronizer in high speed.
+const HS_TX_DELAY: u32 = env_u32(option_env!("SPORK_SD_TX_DELAY"), 0);
+const HS_CLK_BYPASS: bool = option_env!("SPORK_SD_CLK_BYPASS").is_some();
+const HS_EXPERIMENT: bool = option_env!("SPORK_SD_HS_CYCLES").is_some()
+    || HS_CLK_BYPASS
+    || option_env!("SPORK_SD_HS_HIGH").is_some()
+    || option_env!("SPORK_SD_RX_DELAY").is_some();
+
 /// The highest SD clock in High Speed (PLT-054, OQ-PLT-25): at 33.3 MHz
 /// some cards fail multi-block reads and writes on the v2 board.
-const HIGH_SPEED_MAX_HZ: u32 = 25_000_000;
+const HIGH_SPEED_MAX_HZ: u32 = if HS_EXPERIMENT {
+    50_000_000
+} else {
+    25_000_000
+};
 
 impl SdBus for Sdio<'_> {
     fn set_clock(&mut self, hz: u32, high_speed: bool) -> u32 {
@@ -816,8 +881,9 @@ impl SdBus for Sdio<'_> {
         };
         // The timing of both modes is described in `spork_pio::sd`.
         let period = self.sys_hz.div_ceil(hz);
-        let (d, cycles) = if high_speed && period <= 12 {
-            (1, period.max(sd::HIGH_SPEED_CYCLES))
+        let fast = high_speed && period <= 12;
+        let (d, cycles) = if fast {
+            (1, period.max(HS_CYCLES))
         } else {
             let d = self.sys_hz.div_ceil(sd::CYCLES_PER_CLOCK * hz);
             (
@@ -829,7 +895,27 @@ impl SdBus for Sdio<'_> {
         self.period = cycles * d;
         let mut cfg = pwm::Config::default();
         cfg.top = (cycles * d - 1) as u16;
-        cfg.compare_a = (sd::CYCLES_HIGH * d) as u16;
+        cfg.compare_a = (if fast { HS_HIGH } else { sd::CYCLES_HIGH } * d) as u16;
+        let delay = if fast { HS_RX_DELAY } else { 1 } as u8;
+        for (at, code) in self.sample_waits.iter().flatten() {
+            pio()
+                .instr_mem(usize::from(*at))
+                .write(|w| w.set_instr_mem(sd::with_delay(*code, delay)));
+        }
+        let delay = if fast { HS_TX_DELAY } else { 0 } as u8;
+        for (at, code) in self.change_waits.iter().flatten() {
+            pio()
+                .instr_mem(usize::from(*at))
+                .write(|w| w.set_instr_mem(sd::with_delay(*code, delay)));
+        }
+        let clk = 1u32 << sd::CLK;
+        pio().input_sync_bypass().modify(|w| {
+            if fast && HS_CLK_BYPASS {
+                *w |= clk;
+            } else {
+                *w &= !clk;
+            }
+        });
         self.pwm.set_config(&cfg);
         self.apply_divider();
         self.sys_hz / (cycles * d)

@@ -213,6 +213,18 @@ Questions raised while implementing, with the source that resolved them.
   bus by then. Each byte is stored as the one after it, so the first byte
   is lost and the last one is whatever the bus holds afterwards; PIO0
   showed the asynchronous receive program running during the write.
+  Finding (2026-12-15, RP2350 with an AHA-2940UW at Fast-20): the
+  agreements of TGT-42a survive a restart by the firmware (web, console,
+  watchdog, an update through the web page), but not a reset through
+  the debug probe, a power-up of the board or an update through BOOTSEL
+  with a UF2 file: the record at the top of SRAM9 reads zero afterwards.
+  The host keeps sending synchronously, and every DATA OUT then arrived
+  shifted by one byte with GOOD status, until the host negotiated again.
+  Decided: the asynchronous receive takes the sample from just before
+  the ACK edge (TGT-26), which is the byte for a compliant asynchronous
+  initiator and for one that still sends with synchronous ACK pulses;
+  the transfer is then correct and runs at asynchronous speed until the
+  host negotiates again.
 - OQ-TGT-9 (quirks QRK-204, target-core TGT-44): which initiators besides
   the Linux driver dc395x negotiate SDTR before WDTR and keep their
   synchronous agreement after the WDTR exchange. The Linux driver comes
@@ -863,6 +875,24 @@ Questions raised while implementing, with the source that resolved them.
   and which waveform runs above 25 MHz on every card; until then the
   firmware stays at 25 MHz (about 15 % less throughput on large reads
   on the RP2040).
+  Measured on 2026-12-15 on the RP2040 board with the "NCard": at
+  33.3 MHz the card reports COM_CRC_ERROR (bit 23 of the card status)
+  for commands it received, does not answer CMD12 during a multi-block
+  read and stays in its sending state; moving the receive samples to
+  the next rising edge changes nothing, CLK high for 3 of 6 cycles or
+  slow 4 mA pads make it worse, 40 MHz fails at start-up. The command
+  state machine takes CMD over at any point of the clock, so its first
+  wait for CLK can complete late in a high phase and the start bit then
+  changes one cycle late (the SDIO simulator in
+  `crates/spork-pio/tests/sd.rs` shows it at phase 5 of 6), one cycle
+  before the card samples it: the card misses the start bit and reads a
+  shifted frame. Data blocks start with seven idle nibbles and do not
+  show it. Commands now start with 32 idle bits, so the first change on
+  CMD is the start bit in step (`sd::CMD_LEAD_BITS`); with CLK past the
+  input synchronizer in high speed the lines change 2 cycles plus the
+  pad's round trip after the edge, which keeps at least 2 cycles of
+  setup and hold at 6 cycles per clock for a round trip of up to 2
+  cycles.
 - OQ-PLT-24 (PLT-197, WEB-158a, BCF-55 `[time] timezone`): IANA zone
   names or POSIX TZ strings. An IANA name (`Europe/Berlin`) follows
   rule changes and is what users know, but the board would need the

@@ -23,9 +23,47 @@ enum Launch {
     AfterFalling(u64),
 }
 
+/// High speed's CLK and sample timing in system clock cycles: the period,
+/// its high part and the delay of the waits before a sample.
+#[derive(Clone, Copy)]
+struct HighSpeed {
+    period: u64,
+    high: u64,
+    rx_delay: u8,
+    /// Delay of the waits before a line changes.
+    tx_delay: u8,
+    /// CLK bypasses the input synchronizer.
+    clk_bypass: bool,
+    /// Cycles from CLK's edge at the pin to the state machines' input
+    /// (the pad's round trip), with or without the synchronizer.
+    lag: u64,
+}
+
+const HIGH_SPEED: HighSpeed = HighSpeed {
+    period: sd::HIGH_SPEED_CYCLES as u64,
+    high: sd::CYCLES_HIGH as u64,
+    rx_delay: 1,
+    tx_delay: 0,
+    clk_bypass: false,
+    lag: 0,
+};
+
+/// `p` with its sample waits at `rx` and the waits before a change at `tx`.
+fn delayed(mut p: spork_pio::SmProgram, rx: u8, tx: u8) -> spork_pio::SmProgram {
+    let changes = sd::clk_waits(&p, 0);
+    for (i, c) in sd::sample_waits(&p).into_iter().flatten() {
+        p.program.code[usize::from(i)] = sd::with_delay(c, rx);
+    }
+    for (i, c) in changes.into_iter().flatten() {
+        p.program.code[usize::from(i)] = sd::with_delay(c, tx);
+    }
+    p
+}
+
 struct Rig {
     pio: Pio,
     divider: u64,
+    hs: HighSpeed,
     launch: Launch,
     cycle: u64,
     rx_origin: u8,
@@ -41,14 +79,33 @@ struct Rig {
     /// Queued for the card once the host releases DAT.
     after_tx: Vec<u8>,
     cfgs: Option<Vec<SmConfig>>,
+    /// The host-driven CMD and DAT levels in the last cycle, and the
+    /// phases after CLK's rising edge at which they changed.
+    driven_before: u32,
+    dirs_before: u32,
+    change_phases: std::collections::BTreeSet<u64>,
 }
 
 impl Rig {
     fn new(divider: u16, launch: Launch) -> Rig {
+        Rig::timed(divider, launch, HIGH_SPEED)
+    }
+
+    fn timed(divider: u16, launch: Launch, hs: HighSpeed) -> Rig {
         let mut pio = Pio::new();
         let mut cfgs: Vec<SmConfig> = Vec::new();
         let mut rx_origin = 0;
-        for (i, p) in [sd::cmd(), sd::data_rx(), sd::data_tx()].iter().enumerate() {
+        let (rx, tx) = if divider == 1 {
+            (hs.rx_delay, hs.tx_delay)
+        } else {
+            (1, 0)
+        };
+        let programs = [
+            delayed(sd::cmd(), rx, tx),
+            delayed(sd::data_rx(), rx, tx),
+            delayed(sd::data_tx(), rx, tx),
+        ];
+        for (i, p) in programs.iter().enumerate() {
             let (l, mut c) = common::load(&mut pio, p);
             if let Some((base, count)) = p.set_pins {
                 c.set_base = base;
@@ -60,12 +117,18 @@ impl Rig {
             }
             cfgs.push(c);
         }
-        pio.set_input_sync_bypass(1 << CMD | DAT_MASK);
+        let clk = if divider == 1 && hs.clk_bypass {
+            1 << CLK
+        } else {
+            0
+        };
+        pio.set_input_sync_bypass(1 << CMD | DAT_MASK | clk);
         // CMD and DAT idle high in the output latches.
         pio.set_pins(1 << CMD | DAT_MASK, true);
         let mut rig = Rig {
             pio,
             divider: u64::from(divider),
+            hs,
             launch,
             cycle: 0,
             rx_origin,
@@ -78,6 +141,9 @@ impl Rig {
             host_drove_dat: false,
             after_tx: Vec::new(),
             cfgs: None,
+            driven_before: 0,
+            dirs_before: 0,
+            change_phases: Default::default(),
         };
         let cmd_origin = rig.pio_origin(&cfgs[CMD_SM]);
         rig.pio.start(CMD_SM, cfgs[CMD_SM], cmd_origin);
@@ -107,18 +173,28 @@ impl Rig {
     /// High speed at the system clock, default speed divided.
     fn period(&self) -> u64 {
         if self.divider == 1 {
-            u64::from(sd::HIGH_SPEED_CYCLES)
+            self.hs.period
         } else {
             u64::from(sd::CYCLES_PER_CLOCK) * self.divider
         }
     }
 
+    fn high(&self) -> u64 {
+        if self.divider == 1 {
+            self.hs.high
+        } else {
+            u64::from(sd::CYCLES_HIGH) * self.divider
+        }
+    }
+
     fn clk(&self, cycle: u64) -> bool {
-        cycle % self.period() < u64::from(sd::CYCLES_HIGH) * self.divider
+        cycle % self.period() < self.high()
     }
 
     fn external(&self) -> u32 {
-        u32::from(self.clk(self.cycle)) << CLK
+        // The state machines see CLK `lag` cycles late; the card on time.
+        let lag = if self.divider == 1 { self.hs.lag } else { 0 };
+        u32::from(self.cycle >= lag && self.clk(self.cycle - lag)) << CLK
             | u32::from(self.cmd_level) << CMD
             | u32::from(self.dat_level) << DAT0
     }
@@ -128,6 +204,14 @@ impl Rig {
         let pads = self.pio.pads(ext);
         let (_, dirs) = self.pio.driven();
         let phase = self.cycle % self.period();
+        // Level changes of lines driven before and after: taking a line
+        // over or releasing it changes no level on the wire.
+        let both = dirs & self.dirs_before & (1 << CMD | DAT_MASK);
+        if (pads ^ self.driven_before) & both != 0 {
+            self.change_phases.insert(phase);
+        }
+        self.driven_before = pads;
+        self.dirs_before = dirs;
         if phase == 0 {
             // Rising edge: the card samples what the host drives.
             // From the start bit on, as a card reads a command.
@@ -145,7 +229,7 @@ impl Rig {
         }
         let launch = match self.launch {
             Launch::AfterRising(d) => phase == d,
-            Launch::AfterFalling(d) => phase == u64::from(sd::CYCLES_HIGH) * self.divider + d,
+            Launch::AfterFalling(d) => phase == self.high() + d,
         };
         if launch {
             self.cmd_level = self.cmd_out.pop_front().unwrap_or(1);
@@ -182,7 +266,16 @@ fn pattern(n: usize) -> Vec<u8> {
 }
 
 fn command_and_response(divider: u16, launch: Launch, response: &[u8]) {
-    let mut rig = Rig::new(divider, launch);
+    command_and_response_timed(divider, launch, HIGH_SPEED, response);
+}
+
+fn command_and_response_timed(
+    divider: u16,
+    launch: Launch,
+    hs: HighSpeed,
+    response: &[u8],
+) -> Vec<u64> {
+    let mut rig = Rig::timed(divider, launch, hs);
     let frame = [0x48, 0x00, 0x00, 0x01, 0xAA, 0x87];
     for w in sd::cmd_words(&frame, response.len() * 8) {
         rig.pio.push(CMD_SM, w);
@@ -204,6 +297,7 @@ fn command_and_response(divider: u16, launch: Launch, response: &[u8]) {
     let mut out = vec![0u8; response.len()];
     sd::cmd_response(&got, response.len() * 8, &mut out);
     assert_eq!(out, response);
+    rig.change_phases.into_iter().collect()
 }
 
 #[test]
@@ -242,7 +336,11 @@ fn plt_054_command_and_response_default_speed() {
 }
 
 fn receive_block(divider: u16, launch: Launch) {
-    let mut rig = Rig::new(divider, launch);
+    receive_block_timed(divider, launch, HIGH_SPEED);
+}
+
+fn receive_block_timed(divider: u16, launch: Launch, hs: HighSpeed) {
+    let mut rig = Rig::timed(divider, launch, hs);
     rig.start_rx(false);
     let data = pattern(512 + 8);
     rig.pio.push(RX_SM, sd::block_nibbles(512) - 1);
@@ -271,7 +369,13 @@ fn plt_054_receives_a_block_default_speed() {
 }
 
 fn send_block(divider: u16, launch: Launch) {
-    let mut rig = Rig::new(divider, launch);
+    send_block_timed(divider, launch, HIGH_SPEED);
+}
+
+/// Sends a block and reads its CRC status; the phases at which the host's
+/// lines changed.
+fn send_block_timed(divider: u16, launch: Launch, hs: HighSpeed) -> Vec<u64> {
+    let mut rig = Rig::timed(divider, launch, hs);
     rig.start_rx(true);
     rig.pio.push(RX_SM, 7);
     // After the end bit: one idle clock, start bit, status 010, end bit,
@@ -310,6 +414,7 @@ fn send_block(divider: u16, launch: Launch) {
     let s = status.unwrap();
     let dat0: Vec<u32> = (0..8).map(|i| (s >> (28 - 4 * i)) & 1).collect();
     assert_eq!(dat0, [0, 1, 0, 1, 0, 0, 0, 0]);
+    rig.change_phases.into_iter().collect()
 }
 
 #[test]
@@ -408,5 +513,97 @@ fn plt_050_high_speed_receive_across_the_card_output_delay() {
             Launch::AfterRising(delay),
             &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
         );
+    }
+}
+
+#[test]
+fn plt_050_oq_plt_25_sampling_at_the_next_rising_edge() {
+    // With the waits before a sample delayed by period - 3 cycles, the
+    // samples fall on the next rising edge: the card's outputs launched
+    // after one edge are read at the next, wherever between the edges
+    // they change. 5 cycles: 40 MHz at 200 MHz; 6: 33.3 MHz.
+    for (period, high) in [(5, 2), (5, 3), (6, 2), (6, 3)] {
+        let hs = HighSpeed {
+            period,
+            high,
+            rx_delay: (period - 3) as u8,
+            ..HIGH_SPEED
+        };
+        for delay in 1..period {
+            receive_block_timed(1, Launch::AfterRising(delay), hs);
+            command_and_response_timed(
+                1,
+                Launch::AfterRising(delay),
+                hs,
+                &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+            );
+        }
+    }
+}
+
+/// Setup and hold of the host's changes at the card's rising edge, in
+/// cycles: the period minus the latest change, and the earliest change.
+fn margins(period: u64, phases: &[u64]) -> (u64, u64) {
+    let latest = *phases.iter().max().unwrap();
+    let earliest = *phases.iter().min().unwrap();
+    (period - latest, earliest)
+}
+
+#[test]
+fn plt_050_oq_plt_25_clk_without_synchronizer() {
+    // CLK past the input synchronizer: whatever the pad's round trip (0
+    // to 2 cycles), the host's lines change in the middle of the period
+    // and the samples fall late in it. 6 cycles: 33.3 MHz at 200 MHz.
+    for lag in 0..=2 {
+        let hs = HighSpeed {
+            period: 6,
+            high: 2,
+            rx_delay: 3,
+            tx_delay: 0,
+            clk_bypass: true,
+            lag,
+        };
+        let mut phases = Vec::new();
+        for delay in 1..6 {
+            receive_block_timed(1, Launch::AfterRising(delay), hs);
+            phases.extend(command_and_response_timed(
+                1,
+                Launch::AfterRising(delay),
+                hs,
+                &[0x08, 0x00, 0x00, 0x01, 0xAA, 0x13],
+            ));
+            phases.extend(send_block_timed(1, Launch::AfterRising(delay), hs));
+        }
+        let (setup, hold) = margins(6, &phases);
+        assert!(
+            setup >= 2 && hold >= 2,
+            "lag {lag}: setup {setup}, hold {hold}, phases {phases:?}"
+        );
+    }
+}
+
+#[test]
+fn plt_050_oq_plt_25_a_command_starts_in_step() {
+    // The command machine takes CMD over at any point of the clock: at
+    // every start phase, CMD changes only at the cycle the steady loop
+    // gives (4 after the edge with the synchronizer), the start bit
+    // included, thanks to the idle bits before it.
+    for start in 0..6 {
+        let hs = HighSpeed {
+            period: 6,
+            ..HIGH_SPEED
+        };
+        let mut rig = Rig::timed(1, Launch::AfterRising(2), hs);
+        for _ in 0..start {
+            rig.step();
+        }
+        let frame = [0x48, 0x00, 0x00, 0x01, 0xAA, 0x87];
+        for w in sd::cmd_words(&frame, 0) {
+            rig.pio.push(CMD_SM, w);
+        }
+        rig.run_until(|r| r.cmd_seen.len() == 48);
+        assert_eq!(rig.cmd_seen, bits_of(&frame));
+        let phases: Vec<u64> = rig.change_phases.iter().copied().collect();
+        assert_eq!(phases, [4], "start {start}");
     }
 }
