@@ -182,6 +182,9 @@ fn device_value(key: &str, d: &DeviceSettings<'_>) -> Val {
         "overlay" => {
             let _ = write!(v, "{}", d.overlay);
         }
+        "kiosk" => {
+            let _ = write!(v, "{}", d.kiosk);
+        }
         "sector-sd-begin" => num(&mut v, d.sector_sd_begin),
         "sector-sd-end" => num(&mut v, d.sector_sd_end),
         "vendor-extensions" => list(

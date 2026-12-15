@@ -3308,7 +3308,8 @@ function usesHtml(uses, pend) {
 // the blocks it holds while a target has it open.
 function overlayLine(e, st) {
   const o = e.open != null && ((st || status || {}).overlays || []).find((x) => x.id === e.open && !x.lun);
-  return `<br><span class="sub2">Overlay active${o ? ` · ${plural(o.blocks, "block")}` : " · not served"}</span>`;
+  // DSK-113: a kiosk overlay is emptied at every power-up.
+  return `<br><span class="sub2">${o && o.kiosk ? "Kiosk overlay, emptied at power-up" : "Overlay active"}${o ? ` · ${plural(o.blocks, "block")}` : " · not served"}</span>`;
 }
 // The new file of "Consolidate into a new file…" (DSK-109): "merged-"
 // before the image's name, so the name assigns no ID in compatible mode

@@ -946,6 +946,20 @@ before implementing the affected requirement.
 - Options: a) as DSK-111 and WEB-174 describe, on the running board; b) as start-up work, like a card conversion (PLT-057b): the page writes the request to the card (`spork-overlay.req`) and the board restarts, and the start-up carries it out before the card is loaded, when no target has the image or its overlay open.
 - Decision (adopted recommendation): b). The restart takes every ID offline for the duration, and the hosts see the power-on unit attention 06/2900, which covers 06/2800. The copy has no cancel; the log reports its progress in tenths, and the new file is `<name>.part` until it is complete. An overlay the start-up cannot use (a dynamic VHD for a consolidation, a changed image) stays as it is and the log says why. The Images sub-tab shows the blocks of an overlay a target has open; for one that no target serves it shows "not served", since counting its blocks reads its whole table.
 
+
+### OQ-DSK-6: Kiosk mode as an overlay
+
+- **Context:** kiosk restore (CFG-105) copies every `<name>.ori` over
+  `<name>` at each power-up. That copies the whole image at every start,
+  keeps a second full copy on the card, and rewrites the card each time.
+- **Options:** (a) keep only `.ori`; (b) a device key that empties an
+  overlay at power-up; (c) replace `.ori` by (b).
+- **Decision:** (b), decided 2026-12-15: `kiosk = true` (DSK-113). The
+  overlay is emptied by deleting its file, which takes no time and
+  writes no image. `.ori` stays for cards made for BlueSCSI and for more
+  kiosk disks than the board has overlays (one on the RP2040, two on the
+  RP2350, OQ-DSK-4).
+
 ### OQ-TAP-1: Disconnect during COPY
 - Document: tape-printer-network.md (TAP-107, TGT-7)
 - Question: A real TDC 3820 disconnects after receiving the COPY parameter list and reselects the host when the copy ends (manual appendix A); this personality holds the bus for the whole copy. Does TAMOS time out on long copies without disconnect?

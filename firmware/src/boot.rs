@@ -802,7 +802,17 @@ fn kiosk_due() -> bool {
     let r = embassy_rp::pac::WATCHDOG.scratch2();
     let due = r.read() != KIOSK_DONE;
     r.write_value(KIOSK_DONE);
+    POWER_UP.store(due, core::sync::atomic::Ordering::Relaxed);
     due
+}
+
+/// This start is the first with a card since power-up (CFG-105): kiosk
+/// overlays are emptied (DSK-113).
+static POWER_UP: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
+/// Kiosk overlays are emptied in this start (DSK-113).
+pub fn power_up() -> bool {
+    POWER_UP.load(core::sync::atomic::Ordering::Relaxed)
 }
 
 /// The log lines and LED of a kiosk restore (CFG-105).
@@ -1538,7 +1548,7 @@ fn open_lun(
 ) -> Option<(Image, Option<spork_disk::HostGeometry>)> {
     // On the idle stack already (`serve_lun`'s caller).
     if let Some(v) = vol.as_ref().filter(|_| config.overlay) {
-        crate::overlays::prepare(v, handle, slot);
+        crate::overlays::prepare(v, handle, slot, config.kiosk);
     }
     let (img, vhd) = embassy_futures::block_on(open_disk(vol.as_ref(), handle, slot))?;
     if let Some(v) = vhd {
@@ -1922,7 +1932,7 @@ pub fn with_overlay(
 ) -> Image {
     match vol {
         Some(v) if config.overlay => on_idle_stack(Some("Opening an overlay"), || {
-            crate::overlays::prepare(v, handle, slot);
+            crate::overlays::prepare(v, handle, slot, config.kiosk);
             crate::overlays::attach(v, handle, slot, img, config)
         }),
         _ => img,

@@ -115,6 +115,7 @@ fn config(device_type: DeviceType) -> DiskConfig {
         prefetch_bytes: 8192,
         sasi: None,
         overlay: false,
+        kiosk: false,
     }
 }
 

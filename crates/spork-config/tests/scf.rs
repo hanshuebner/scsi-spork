@@ -740,3 +740,24 @@ fn dsk_100_the_overlay_key_and_its_device_types() {
     assert!(s.devices[0].overlay && s.devices[2].overlay);
     assert!(!s.devices[3].overlay);
 }
+
+#[test]
+fn dsk_113_the_kiosk_key_and_its_device_types() {
+    let (s, d) = settings(
+        "[device.0]\n\
+         kiosk = true\n\
+         [device.1]\n\
+         type = \"cdrom\"\n\
+         kiosk = true\n\
+         [device.2]\n\
+         type = \"removable\"\n",
+    );
+    assert_eq!(
+        d,
+        [
+            "line 5: [device.1] kiosk: only fixed, removable and magneto-optical disks have an overlay to empty"
+        ]
+    );
+    assert!(s.devices[0].kiosk && !s.devices[0].overlay);
+    assert!(!s.devices[2].kiosk);
+}

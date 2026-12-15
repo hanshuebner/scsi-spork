@@ -609,15 +609,16 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
     let mut n = 0;
     for t in targets.targets.iter() {
         if let Unit::Disk(d) = t.unit()
-            && let Some(blocks) = d.image().and_then(crate::overlays::held)
+            && let Some((blocks, kiosk)) = d.image().and_then(crate::overlays::held)
         {
             let _ = write!(
                 s,
-                "{}{{\"id\":{},\"lun\":{},\"blocks\":{}}}",
+                "{}{{\"id\":{},\"lun\":{},\"blocks\":{},\"kiosk\":{}}}",
                 if n > 0 { "," } else { "" },
                 t.id(),
                 t.lun(),
-                blocks
+                blocks,
+                kiosk
             );
             n += 1;
         }

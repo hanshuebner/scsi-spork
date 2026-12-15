@@ -413,6 +413,8 @@ pub enum Diagnostic<'a> {
     /// `overlay = true` on a device type without overlays (DSK-100);
     /// it has no effect.
     OverlayNotForType { line: u32, id: u8 },
+    /// `kiosk = true` on a device type without overlays (DSK-113).
+    KioskNotForType { line: u32, id: u8 },
     /// A board configuration key in the card configuration (BCF-30,
     /// BCF-32); ignored.
     BoardSetting {
@@ -456,6 +458,7 @@ impl Diagnostic<'_> {
             | NativeIgnored { .. }
             | BoardSetting { .. }
             | OverlayNotForType { .. }
+            | KioskNotForType { .. }
             | IncompleteStaticAddress => true,
         }
     }
@@ -479,6 +482,7 @@ impl Diagnostic<'_> {
             | NoScaConnector { line }
             | NoType { line, .. }
             | OverlayNotForType { line, .. }
+            | KioskNotForType { line, .. }
             | BoardSetting { line, .. } => Some(line),
             _ => None,
         }
@@ -661,6 +665,11 @@ impl<'a> Diagnostic<'a> {
                 "{}[device.{id}] overlay: only fixed, removable and magneto-optical disks have an overlay",
                 At(line, lines)
             ),
+            KioskNotForType { line, id } => write!(
+                f,
+                "{}[device.{id}] kiosk: only fixed, removable and magneto-optical disks have an overlay to empty",
+                At(line, lines)
+            ),
             BoardSetting { line, table, key } => write!(
                 f,
                 "{}{table}.{}: board setting, ignored on the card",
@@ -835,6 +844,9 @@ pub struct DeviceSettings<'a> {
     pub disable_mac_sanity_check: bool,
     /// Writes go to the image's overlay `<image>.ovl` (DSK-100).
     pub overlay: bool,
+    /// An overlay that is emptied at every power-up (DSK-113): the disk
+    /// starts as its image after each power-up. Implies `overlay`.
+    pub kiosk: bool,
     pub sector_sd_begin: u64,
     pub sector_sd_end: u64,
     pub vendor_extensions: u32,
@@ -884,6 +896,7 @@ impl Default for DeviceSettings<'_> {
             start_ejected: false,
             disable_mac_sanity_check: false,
             overlay: false,
+            kiosk: false,
             sector_sd_begin: 0,
             sector_sd_end: 0,
             vendor_extensions: 0,

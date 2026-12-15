@@ -56,7 +56,7 @@ pub static SYSTEM_KEYS: [&str; 36] = [
 ];
 
 /// Keys of `[defaults]` and `[device.<id>]`. `image` counts as `images`.
-pub static DEVICE_KEYS: [&str; 36] = [
+pub static DEVICE_KEYS: [&str; 37] = [
     "enabled",
     "type",
     "quirks",
@@ -83,6 +83,7 @@ pub static DEVICE_KEYS: [&str; 36] = [
     "start-ejected",
     "disable-mac-sanity-check",
     "overlay",
+    "kiosk",
     "sector-sd-begin",
     "sector-sd-end",
     "vendor-extensions",
@@ -1066,9 +1067,10 @@ impl<'a> Settings<'a> {
 
         // DSK-100: an overlay only on fixed, removable and MO disks.
         for e in doc.entries() {
-            if let Some((id, b"overlay")) = device_entry(&e, board) {
+            if let Some((id, key @ (b"overlay" | b"kiosk"))) = device_entry(&e, board) {
                 let d = &devices[usize::from(id)];
-                if d.overlay
+                let on = if key == b"kiosk" { d.kiosk } else { d.overlay };
+                if on
                     && d.device_type.is_some_and(|t| {
                         !matches!(
                             t,
@@ -1077,9 +1079,11 @@ impl<'a> Settings<'a> {
                     })
                 {
                     cx.pos = e.pos;
-                    let d = Diagnostic::OverlayNotForType {
-                        line: cx.line(),
-                        id,
+                    let line = cx.line();
+                    let d = if key == b"kiosk" {
+                        Diagnostic::KioskNotForType { line, id }
+                    } else {
+                        Diagnostic::OverlayNotForType { line, id }
                     };
                     cx.report(d);
                 }
@@ -1592,6 +1596,7 @@ fn device_key<'a>(
         "start-ejected" => cx.set_bool(v, &mut d.start_ejected),
         "disable-mac-sanity-check" => cx.set_bool(v, &mut d.disable_mac_sanity_check),
         "overlay" => cx.set_bool(v, &mut d.overlay),
+        "kiosk" => cx.set_bool(v, &mut d.kiosk),
         "sector-sd-begin" => cx.set_int(v, 0..=i64::MAX, &mut d.sector_sd_begin),
         "sector-sd-end" => cx.set_int(v, 0..=i64::MAX, &mut d.sector_sd_end),
         "vendor-extensions" => {

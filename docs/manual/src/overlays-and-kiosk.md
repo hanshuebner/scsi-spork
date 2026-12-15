@@ -36,17 +36,39 @@ Renaming or deleting an image takes its overlay along.
 For exhibitions and demonstration machines: after every power-up, the
 disks are back to their original state, whatever the visitors did.
 
-Put a copy of the image with the ending `.ori` into the card's top
-directory: `HD4.hda` and `HD4.hda.ori`. At every power-up, before the
-devices start, the board copies each `<name>.ori` over `<name>`.
+### With `kiosk = true`
+
+```toml
+[device.4]
+kiosk = true
+```
+
+The disk gets an [overlay](#copy-on-write-overlays), and the board
+[empties it at every power-up](../../requirements/block-and-optical.md#dsk-113):
+the host's writes go into the overlay, and after the next power cycle
+the disk is its image again. Emptying the overlay takes no time and
+writes nothing into the image.
 
 - **Only at power-up:** the board's own restarts (applying the
   configuration, a card change, a card mode conversion, a restart from
-  the console or the web page) restore nothing.
+  the console or the web page) keep the overlay.
+- The [Images view](web-interface.md#images) shows it as "Kiosk overlay,
+  emptied at power-up".
+- It counts against the board's overlays: one on the Pico, two on the
+  Pico 2.
+
+### With `.ori` copies
+
+Put a copy of the image with the ending `.ori` into the card's top
+directory: `HD4.hda` and `HD4.hda.ori`. At every power-up, before the
+devices start, the board
+[copies each `<name>.ori` over `<name>`](../../requirements/configuration-files.md#cfg-105).
+This is the convention of BlueSCSI cards, which work unchanged, and it
+has no limit on the number of disks.
+
+- **Only at power-up**, as above.
 - **Duration:** the whole `.ori` file is copied at every power-up, also
   when nothing changed; large images make the start longer. The log
   shows the progress every 10 MB, and the time taken; the LED blinks
   meanwhile.
 - `.ori` files themselves are never served as images.
-
-This is the convention of BlueSCSI cards; such cards work unchanged.

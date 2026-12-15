@@ -169,6 +169,8 @@ fn set_size(
 pub struct OverlayImage {
     ov: Overlay<'static, Base, OvlFile>,
     slot: u8,
+    /// Emptied at every power-up (DSK-113).
+    kiosk: bool,
 }
 
 impl OverlayImage {
@@ -213,10 +215,11 @@ fn release(slot: u8) {
     USED.fetch_and(!(1 << slot), Ordering::Release);
 }
 
-/// Blocks the overlay of `img` holds, for the status (DSK-112).
-pub fn held(img: &Image) -> Option<u64> {
+/// Blocks the overlay of `img` holds, and whether it is a kiosk
+/// overlay, for the status (DSK-112, DSK-113).
+pub fn held(img: &Image) -> Option<(u64, bool)> {
     match img {
-        Image::Overlay(o) => Some(o.ov.held()),
+        Image::Overlay(o) => Some((o.ov.held(), o.kiosk)),
         _ => None,
     }
 }
@@ -252,14 +255,24 @@ fn ovl_path(path: &[u8]) -> Option<Path> {
 
 /// Makes the overlay file of `slot` when missing (DSK-101), before
 /// [`attach`]: called first, its frames stay apart from the overlay's.
+/// A kiosk overlay is deleted first at the start after a power-up
+/// (DSK-113), so it starts empty.
 #[inline(never)]
-pub fn prepare(vol: &Volume, dev: SdHandle, slot: &Slot) {
+pub fn prepare(vol: &Volume, dev: SdHandle, slot: &Slot, kiosk: bool) {
     if slot.path.starts_with(b"RAW:") || slot.path.starts_with(b"ROM:") {
         return;
     }
-    if let Some(path) = ovl_path(&slot.path)
-        && let Err(e) = ensure(vol, dev, &path)
-    {
+    let Some(path) = ovl_path(&slot.path) else {
+        return;
+    };
+    if kiosk && crate::boot::power_up() {
+        match remove(vol, dev, &path) {
+            Ok(()) => log_info!("---- Overlay {}: emptied at power-up (kiosk)", Text(&path)),
+            Err(spork_fs::Error::NotFound) => {}
+            Err(e) => log_warn!("---- Overlay {}: not emptied: {:?}", Text(&path), e),
+        }
+    }
+    if let Err(e) = ensure(vol, dev, &path) {
         log_warn!("---- Overlay {}: {:?}", Text(&path), e);
     }
 }
@@ -355,6 +368,7 @@ fn open(
         let mut img = OverlayImage {
             ov: Overlay::new(base, state),
             slot: slot_no,
+            kiosk: config.kiosk,
         };
         if !img.ov.state().header().consolidating {
             log_info!(
@@ -645,6 +659,7 @@ fn open_merged(vol: &Volume, dev: SdHandle, image: &[u8], ovl: &Path) -> Option<
     Some(OverlayImage {
         ov: Overlay::new(base, state),
         slot: slot_no,
+        kiosk: false,
     })
 }
 

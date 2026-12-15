@@ -110,8 +110,10 @@ pub struct DiskConfig {
     /// SAS-8).
     pub sasi: Option<SasiController>,
     /// Writes go to an overlay (DSK-100): fixed, removable and
-    /// magneto-optical disks with `overlay = true`.
+    /// magneto-optical disks with `overlay = true` or `kiosk = true`.
     pub overlay: bool,
+    /// The overlay is emptied at every power-up (DSK-113).
+    pub kiosk: bool,
 }
 
 impl DiskConfig {
@@ -143,7 +145,12 @@ impl DiskConfig {
             start_ejected: device.start_ejected,
             prefetch_bytes: device.prefetch_bytes,
             sasi: device.preset.and_then(|p| p.sasi()),
-            overlay: device.overlay
+            overlay: (device.overlay || device.kiosk)
+                && matches!(
+                    device_type,
+                    DeviceType::Fixed | DeviceType::Removable | DeviceType::MagnetoOptical
+                ),
+            kiosk: device.kiosk
                 && matches!(
                     device_type,
                     DeviceType::Fixed | DeviceType::Removable | DeviceType::MagnetoOptical

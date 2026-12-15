@@ -1,11 +1,13 @@
 # Configuration
 
-The firmware reads `spork.toml` from the SD root (SCF-1, TOML v1.0 without
-date and time values). Without it, it reads `bluescsi.ini` and converts it
-in RAM; without either, it uses the built-in defaults (SCF-2). It never
-writes `bluescsi.ini` (SCF-3). The keys mean what their `bluescsi.ini`
-equivalents in `requirements/configuration-files.md` mean; this page
-lists the `spork.toml` names, value types and the mapping (SCF-30).
+The firmware [reads `spork.toml`](../../requirements/configuration-files.md#scf-1) from the SD root (TOML v1.0
+without date and time values). Without it, it [reads `bluescsi.ini`](../../requirements/configuration-files.md#scf-2)
+and converts it in RAM; without either, it uses the built-in defaults. It
+[never writes `bluescsi.ini`](../../requirements/configuration-files.md#scf-3). The keys mean what their
+`bluescsi.ini` equivalents mean in the
+[requirements](../../requirements/configuration-files.md); this page lists
+the `spork.toml` names, value types and the
+[mapping](../../requirements/configuration-files.md#scf-30).
 
 ## Tables
 
@@ -14,29 +16,29 @@ lists the `spork.toml` names, value types and the mapping (SCF-30).
 | `[system]` | System preset, quirks, bus settings, delays, logging, LED, USB, image directories |
 | `[defaults]` | Device keys for every ID; compatible mode only |
 | `[device.<id>]` | One SCSI ID, decimal 0–15; `[device.<id>.lun.0]` is the same table |
-| `[device.<id>.lun.<n>]` | LUN 1 to 7 of an ID: a disk served beside LUN 0 (SCF-70, SCF-71) |
-| `[device.sca]` | The SCA drive of an Ultra Wide SCA board, at the ID its connector gives (SCF-63) |
-| `[wifi]` | Network, passphrase, security, MAC address; used while the board configuration has no WiFi network (BCF-32) |
+| `[device.<id>.lun.<n>]` | LUN 1 to 7 of an ID: [a disk served beside LUN 0](../../requirements/configuration-files.md#scf-70) |
+| `[device.sca]` | The SCA drive of an Ultra Wide SCA board, [at the ID its connector gives](../../requirements/configuration-files.md#scf-63) |
+| `[wifi]` | Network, passphrase, security, MAC address; [used while the board configuration has no WiFi network](../../requirements/board-configuration.md#bcf-32) |
 | `[initiator]` | Initiator mode |
 | `[timing]` | Custom speed grade: the `[settings]` keys of `bluescsi_timings.ini`, its other sections as `[timing.pll]`, `[timing.scsi]`, `[timing.scsi-20]`, `[timing.scsi-10]`, `[timing.scsi-5]`, `[timing.sdio]`, `[timing.audio]`; names in kebab case |
 
 `[web]`, `[ramdisk]`, `[passthrough]`, `[board]`, `[time]` and `[log]` are board
 configuration: they are stored in the board's flash, not on the card
-(`requirements/board-configuration.md`), and are edited in the web
-interface, with the console's `:set` command or through
-`spork-board-import.toml` on the card (BCF-63). On the card they are
-reported and ignored (BCF-30). The board also holds defaults for
+([requirements](../../requirements/board-configuration.md)), and are edited
+in the web interface, with the console's `:set` command or through
+[`spork-board-import.toml`](../../requirements/board-configuration.md#bcf-63) on the card. On the card they are
+[reported and ignored](../../requirements/board-configuration.md#bcf-30). The board also holds defaults for
 `[system]` keys that describe the board (`invert-status-led`,
 `disable-status-led`, `sca-model-led-enable`, `debug`, `speed-grade`,
-`disable-i2c`, `enable-front-panel`, `enable-usb-mass-storage`); the card's
-value wins when it sets one (BCF-31).
+`disable-i2c`, `enable-front-panel`, `enable-usb-mass-storage`);
+[the card's value wins](../../requirements/board-configuration.md#bcf-31) when it sets one.
 
 The board configuration keeps `[wifi] password` and `[web] password` as
 plain text in flash; anyone holding the board can read them with a debug
-probe or `picotool` (OQ-BCF-3). Exports leave them out unless asked for
-(`:export secrets`, BCF-62).
+probe or `picotool` ([why](../../requirements/open-questions.md#oq-bcf-3)). [Exports leave them out](../../requirements/board-configuration.md#bcf-62)
+unless asked for (`:export secrets`).
 
-Console line commands (`:` on the USB console, BCF-80 to BCF-83):
+[Console line commands](../../requirements/board-configuration.md#bcf-80) (`:` on the USB console):
 `:board` shows every board key with its value and source, `:set
 ramdisk.id 3` and `:unset ramdisk.id` change one key, `:export`,
 `:export secrets` and `:import` exchange `spork-board.toml` with the
@@ -44,14 +46,14 @@ card, `:reset-board` returns to factory defaults after `y`,
 `:wifi-from-card` stores the card's WiFi keys on the board, `:help` lists
 them. A change is saved to flash once the SCSI bus has been free for 1 s.
 
-Settings apply in the order of CFG-010: built-in defaults, the preset of
+Settings apply [in this order](../../requirements/configuration-files.md#cfg-010): built-in defaults, the preset of
 `[system] system`, the other `[system]` keys, `[defaults]`, the device
 preset (`device` in `[device.<id>]`, else in `[defaults]`), then
-`[device.<id>]` (SCF-14).
+[`[device.<id>]`](../../requirements/configuration-files.md#scf-14).
 
 ## Card modes
 
-`[system] card-mode` chooses how the card is read (SCF-50 to SCF-63);
+`[system] card-mode` chooses [how the card is read](../../requirements/configuration-files.md#scf-50);
 every load logs `Card mode: compatible` or `Card mode: native`, and the
 status shows it.
 
@@ -86,24 +88,31 @@ type = "cdrom"
 images = ["discs/a.iso", { path = "discs/b.bin", block-size = 2352 }]
 ```
 
-An `images` entry is a path or an inline table with its own
-`block-size` (SCF-61); the images of an `image-dir` take the device's.
+An `images` entry is a path or an inline table with
+[its own `block-size`](../../requirements/configuration-files.md#scf-61); the images of an `image-dir` take the device's.
 
-`enabled = false` in `[device.<id>]` takes the ID off the bus (SCF-15):
+`enabled = false` in `[device.<id>]` [takes the ID off the bus](../../requirements/configuration-files.md#scf-15):
 it does not answer, its image stays on the card unused and no image
 found by its file name takes the ID. A tape or CD-ROM taken off the bus
 frees its media slot. The other keys of the table stay and apply again
 with `enabled = true` or the key removed. The web interface's ID
-sub-tab writes it with the switch "On the bus".
+sub-tab writes it with the switch "Device enabled".
 
 The key `overlay`, set to `true` in `[device.<id>]` or `[defaults]`, keeps the image
 unchanged: the host's writes go to `<image>.ovl` next to it, made when
-the ID loads, and reads take each block from there once written
-(DSK-100 to DSK-106). It applies to fixed, removable and magneto-optical
-disks, raw or VHD; a dynamic VHD becomes writable this way (DSK-36b).
+the ID loads, and [reads take each block from there](../../requirements/block-and-optical.md#dsk-100) once
+written. It applies to fixed, removable and magneto-optical disks, raw or
+VHD; [a dynamic VHD becomes writable this way](../../requirements/block-and-optical.md#dsk-36b).
 An overlay made for another image (its size or first cluster changed)
 is not used, and the ID is then write-protected. `.ovl` files are never
 served as images.
+
+The key `kiosk`, set to `true` in the same places, gives the disk an
+overlay as `overlay` does and [empties it at the first start after each power-up](../../requirements/block-and-optical.md#dsk-113):
+after a power cycle the host finds the disk as its image is. The board's
+own restarts keep the overlay. It is the kiosk mode without the
+[copy of `.ori` files](../../requirements/configuration-files.md#cfg-105), and it counts against the board's
+overlays like `overlay`.
 
 LUN tables `[device.<id>.lun.<n>]` (n 1 to 7) take every key they do not
 set from `[device.<id>]`, their image source excepted; `max-sync-speed`
@@ -154,9 +163,9 @@ were done`), or rolls the renames back when the new configuration was
 not yet complete. A failed rename undoes the renames done; when the undo
 fails too, the journal stays and the SD card tab offers "Try again".
 
-Every board converts, whatever holds the RAM region of BCF-48: the plan
-and the run use 32 KiB of the RAM the SCSI transfers leave idle between
-commands (SCF-91). The plan is written onto the card as
+Every board converts, whatever [holds the RAM region](../../requirements/board-configuration.md#bcf-48): the plan
+and the run use [32 KiB of the RAM the SCSI transfers leave idle](../../requirements/configuration-files.md#scf-91)
+between commands. The plan is written onto the card as
 `spork-convert.new` (the journal to be, with the plan as shown) and
 `spork-convert.cfg` (the new configuration); the run installs both by
 renames and reads each rename from the journal. A plan that does not run
@@ -180,15 +189,15 @@ name's ID, also without a card. In native mode a device table with
 
 | Table | Key | Value |
 |---|---|---|
-| `[system]` | `card-mode` | `"compatible"` (default) or `"native"` (SCF-51); native mode starts without the quirks of `original-defaults` |
-| `[system]` | `scan` | boolean, default `true`: find images by file name (SCF-13) |
-| `[system]` | `enable-front-panel` | boolean: drive the front panel (CFG-022) |
+| `[system]` | `card-mode` | `"compatible"` (default) or `"native"` ([modes](../../requirements/configuration-files.md#scf-51)); native mode starts without the quirks of `original-defaults` |
+| `[system]` | `scan` | boolean, default `true`: [find images by file name](../../requirements/configuration-files.md#scf-13) |
+| `[system]` | `enable-front-panel` | boolean: [drive the front panel](../../requirements/configuration-files.md#cfg-022) |
 | `[defaults / device.<n>]` | `image` | path, or `"RAW:<first>:<last>"`: a one-image `images` list |
 | `[timing]` | `extends-speed-grade`, `boot-with-sync-value`, `boot-with-offset-value`, `clk-hz`, `disable` | the `[settings]` keys of `bluescsi_timings.ini` |
 
 ## Board keys
 
-The board configuration (`spork-board.toml` syntax, BCF-21) has these
+The [board configuration](../../requirements/board-configuration.md#bcf-21) (`spork-board.toml` syntax) has these
 keys; `[system]` holds the board defaults listed above.
 
 | Table | Key | Value | Default |
@@ -206,7 +215,7 @@ keys; `[system]` holds the board defaults listed above.
 | `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` |
 | `[web]` | `password` | string up to 64 | empty |
 | `[web]` | `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 addresses, all three or none | DHCP |
-| `[web]` | `update-check` | boolean; the page asks on first use (WEB-172i) | unset |
+| `[web]` | `update-check` | boolean; [the page asks on first use](../../requirements/web-interface.md#web-172i) | unset |
 | `[web]` | `update-feed` | URL of the release list, up to 64 | `"https://updates.netzhansa.com/scsi-spork/releases.json"` |
 | `[web]` | `update-id` | 16 hex digits, set by the opt-in; not exported or imported | unset |
 | `[web]` | `allow-unsigned-firmware` | boolean; not settable over WiFi | `false` |
@@ -239,20 +248,19 @@ keys; `[system]` holds the board defaults listed above.
   `"tape"`, `"network"`, `"zip100"`, `"amiga-network"`, `"printer"`.
 - An empty string leaves a key unset.
 - `[system] scan = false` turns off image discovery by file name;
-  `[device.<id>] image = "path"` is a one-image `images` list (SCF-13).
+  `[device.<id>] image = "path"` is [a one-image `images` list](../../requirements/configuration-files.md#scf-13).
 
 ## Quirks
 
-`quirks` is an array of profile and quirk names; `-name` removes one
-(SCF-21). The card mode gives the starting set (SCF-54): in compatible
-mode the quirks of `original-defaults` (`quirks.md`, QRK-1a), in native
-mode none; in both modes the quirks on by default (QRK-1b), so far
-`wdtr-keeps-sync` (QRK-204), which `quirks = ["-wdtr-keeps-sync"]`
+`quirks` is an array of profile and quirk names; [`-name` removes one](../../requirements/configuration-files.md#scf-21).
+[The card mode gives the starting set](../../requirements/configuration-files.md#scf-54): in compatible
+mode the quirks of [`original-defaults`](../../requirements/quirks.md#qrk-1a), in native
+mode none; in both modes [the quirks on by default](../../requirements/quirks.md#qrk-1b), so far
+[`wdtr-keeps-sync`](../../requirements/quirks.md#qrk-204), which `quirks = ["-wdtr-keeps-sync"]`
 removes. `[system] quirks` adds to and removes from it for every
 device; without it the system preset decides the quirk mode, and without
-a preset it is `apple` in compatible mode (SCF-24). `quirks` in
-`[defaults]` and `[device.<id>]` add to and remove from that set
-(SCF-22). `enable-unit-attention = false` adds `no-unit-attention` and
+a preset it is [`apple` in compatible mode](../../requirements/configuration-files.md#scf-24). `quirks` in
+`[defaults]` and `[device.<id>]` [add to and remove from that set](../../requirements/configuration-files.md#scf-22). `enable-unit-attention = false` adds `no-unit-attention` and
 `true` removes it; `enable-sel-latch = true` adds `late-selection`.
 
 | Set | Quirks |
@@ -274,22 +282,22 @@ a preset it is `apple` in compatible mode (SCF-24). `quirks` in
 `scsi1-selection-delay` act on the bus and are accepted only in
 `[system]`. One `quirks` array holds one status format
 (`omti-status-id`, `xebec-status`) and one sense format (`omti-sense`,
-`xebec-sense`, `sense-22`); a later one replaces an earlier one with a log
-line (SCF-23). The disk, optical and tape units act on the profile that
+`xebec-sense`, `sense-22`); [a later one replaces an earlier one](../../requirements/configuration-files.md#scf-23)
+with a log line. The disk, optical and tape units act on the profile that
 stands for a device's set: the first of `as400`, `pc-9801-55`, `ewsd`,
 `x68000`, `xebec`, `omti`, `apple` with a quirk in the set; the VMS quirk
 applies per ID.
 
 ## SASI controllers
 
-`device` in `[device.<id>]` names a SASI controller personality for that
-ID (SAS-8): `"sasi"` (generic SASI), `"xebec-s1410"`, `"xebec-s1420"`,
+`device` in `[device.<id>]` names a [SASI controller personality](../../requirements/sasi-acsi.md#sas-8)
+for that ID: `"sasi"` (generic SASI), `"xebec-s1410"`, `"xebec-s1420"`,
 `"omti-5000"`, `"dtc-510"`, `"sa1400"`, `"wd1002-shd"` or `"acb-4000"`.
-The ID becomes a fixed disk in SASI target mode with the controller's
-command set, status byte and sense layout (SAS-2). A geometry the host
-sets with the controller's parameter command limits the capacity until
-the board restarts (SAS-3); the file `<image>.geometry.txt` that keeps it
-with the image (SAS-3a) is on the roadmap. For the
+The ID becomes a fixed disk in SASI target mode with
+[the controller's command set, status byte and sense layout](../../requirements/sasi-acsi.md#sas-2).
+[A geometry the host sets](../../requirements/sasi-acsi.md#sas-3) with the controller's parameter
+command limits the capacity; [the file `<image>.geometry.txt`](../../requirements/sasi-acsi.md#sas-3a)
+keeps it with the image across restarts. For the
 Xebec selection timing add `quirks = ["xebec-selection"]` to `[system]`.
 
 ```toml
@@ -303,15 +311,16 @@ image = "xt-10mb.img"
 Each syntax error is logged with line and column, and its statement is
 skipped; unknown tables, keys and names are logged with the closest known
 name; a repeated key is logged and its first value is used. The rest of
-the file applies (SCF-10). For a converted `bluescsi.ini` the messages
+[the file applies](../../requirements/configuration-files.md#scf-10). For a converted `bluescsi.ini` the messages
 name the original line.
 
 ## Mapping from bluescsi.ini
 
 `[SCSI]` global keys go to the table below, device keys in `[SCSI]` to
-`[defaults]`, `[SCSIn]` to `[device.<n>]` (SCF-30). `MaxSyncSpeed` in
-`[SCSI]` sets both `[system]` and `[defaults]`. A value the CFG- rules
-reject is left out, so the default stays as with `bluescsi.ini` (SCF-31).
+`[defaults]`, [`[SCSIn]` to `[device.<n>]`](../../requirements/configuration-files.md#scf-30). `MaxSyncSpeed` in
+`[SCSI]` sets both `[system]` and `[defaults]`. A value the
+[`bluescsi.ini` rules](../../requirements/configuration-files.md) reject
+[is left out](../../requirements/configuration-files.md#scf-31), so the default stays as with `bluescsi.ini`.
 The test `scf_30_the_mapping_table_lists_every_key` checks this table
 against the converter. Keys outside the table, among them `EnableToolbox`
 and `ToolBoxSharedDir`, are reported as unknown keys and not converted.

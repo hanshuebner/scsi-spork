@@ -117,6 +117,25 @@ const QUIRKS: [Quirks; 9] = [
     Quirks::As400,
 ];
 
+// DSK-113: `kiosk = true` gives a disk an overlay and marks it for
+// emptying at power-up; other device types get neither.
+#[test]
+fn dsk_113_kiosk_means_an_overlay_on_disks_only() {
+    let s = Settings::defaults(BOARD);
+    let mut device = s.devices[1];
+    device.kiosk = true;
+    let id = Identity {
+        vendor: *b"QUANTUM ",
+        product: *b"KIOSK DISK      ",
+        version: *b"2026",
+        serial: None,
+    };
+    let disk = DiskConfig::from_settings(&s.system, &device, DeviceType::Fixed, 512, id, b"spork");
+    assert!(disk.overlay && disk.kiosk);
+    let cd = DiskConfig::from_settings(&s.system, &device, DeviceType::Optical, 2048, id, b"spork");
+    assert!(!cd.overlay && !cd.kiosk);
+}
+
 fn random_config(rng: &mut Rng) -> (DiskConfig, Quirks) {
     let s = Settings::defaults(BOARD);
     let mut system = s.system;

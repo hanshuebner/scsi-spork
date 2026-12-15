@@ -239,6 +239,16 @@ block size and with raw images.
   active and how many blocks it holds, and the Images sub-tab shows the
   same for each image with an overlay file, whether or not a target has
   it open (WEB-175).
+- DSK-113: Kiosk overlay: `kiosk = true` in `[device.<id>]` or
+  `[defaults]` gives the ID an overlay as `overlay = true` does, for the
+  same device types, and the overlay file is deleted at the first start
+  after a power-up, before the ID is loaded, so that it starts empty. The
+  board's own restarts (applying the configuration, a card change, a
+  conversion, a restart from the console or the web page) keep it, as
+  they skip the kiosk restore (CFG-105, OQ-CFG-15). The log says
+  `---- Overlay <file>: emptied at power-up (kiosk)`. The status page and
+  the Images sub-tab mark such an overlay as a kiosk overlay
+  (OQ-DSK-6).
 
 ## 3. Geometry
 

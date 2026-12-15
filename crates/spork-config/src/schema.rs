@@ -262,7 +262,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 129] = [
+pub const FIELDS: [Field; 130] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -884,6 +884,15 @@ pub const FIELDS: [Field; 129] = [
         "image",
         "Overlay",
         "Writes go to <image>.ovl; the image stays unchanged",
+        Ty::Bool,
+    )
+    .def("false")
+    .on(OVERLAY),
+    dev(
+        "kiosk",
+        "image",
+        "Kiosk",
+        "An overlay that is emptied at every power-up: the disk starts as its image",
         Ty::Bool,
     )
     .def("false")
