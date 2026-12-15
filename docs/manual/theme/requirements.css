@@ -1,0 +1,17 @@
+/* Links from the manual's text to the requirements (tools/mdbook-requirements.py):
+   rarely followed, so they keep the text's colour and only a faint dotted
+   underline marks them. */
+.content main a[href^="requirements/"]:link,
+.content main a[href^="requirements/"]:visited {
+  color: inherit;
+  text-decoration: underline dotted;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.2em;
+}
+.content main a[href^="requirements/"]:hover {
+  color: var(--links);
+  text-decoration-color: currentColor;
+}
+.content main a[href^="requirements/"] code {
+  color: inherit;
+}

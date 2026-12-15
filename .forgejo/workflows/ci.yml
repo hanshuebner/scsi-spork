@@ -145,6 +145,8 @@ jobs:
           set -eu
           command -v mdbook >/dev/null 2>&1 || cargo install mdbook --locked --version 0.4.52
           mdbook build docs/manual
+          # mdBook only warns when a preprocessor fails: the requirements must be there.
+          test -f docs/manual/book/requirements/configuration-files.html
 
       - uses: actions/upload-artifact@v3
         with:

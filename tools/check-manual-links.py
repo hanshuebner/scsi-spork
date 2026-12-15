@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Checks the links of the user manual (docs/manual/src): every link to
 another page names a file that exists, every #anchor a heading of that
-page (as mdBook makes its ids), and every image a file. The table of
-contents (SUMMARY.md) must list every page.
+page (as mdBook makes its ids) or, in docs/requirements, a requirement
+defined there (`#scf-1`, the anchors tools/mdbook-requirements.py adds),
+and every image a file. The table of contents (SUMMARY.md) must list
+every page.
 
     python3 tools/check-manual-links.py
 """
@@ -11,6 +13,20 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent.parent / "docs" / "manual" / "src"
+REQ = SRC.parent.parent / "requirements"
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+REQ_IDS = __import__("check-req-ids")
+
+
+def requirement_ids(path):
+    """The anchors of a requirements file: its requirements' IDs."""
+    ids = set()
+    for line in path.read_text().splitlines():
+        m = REQ_IDS.DEF_ITEM.match(line) or REQ_IDS.DEF_HEAD.match(line)
+        if m:
+            ids.add(m.group(1).lower())
+    return ids
 LINK = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)\)|<img[^>]*\ssrc=\"([^\"]+)\"")
 FENCE = re.compile(r"^(```|~~~)")
 
@@ -64,7 +80,10 @@ def main():
             if not dest.exists():
                 problems.append(f"{where}: {target}: no such file")
                 continue
-            if frag and dest.suffix == ".md" and frag not in ids.get(dest.name, set()):
+            if frag and dest.parent == REQ.resolve():
+                if frag not in requirement_ids(dest) | headings(dest):
+                    problems.append(f"{where}: {target}: no requirement #{frag}")
+            elif frag and dest.suffix == ".md" and frag not in ids.get(dest.name, set()):
                 problems.append(f"{where}: {target}: no heading #{frag}")
     listed = set(re.findall(r"\(([^)]+\.md)\)", (SRC / "SUMMARY.md").read_text()))
     for p in pages:

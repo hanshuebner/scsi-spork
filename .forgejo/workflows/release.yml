@@ -217,6 +217,8 @@ jobs:
           command -v mdbook >/dev/null 2>&1 || cargo install mdbook --locked --version 0.4.52
           python3 tools/check-manual-links.py
           mdbook build docs/manual
+          # mdBook only warns when a preprocessor fails: the requirements must be there.
+          test -f docs/manual/book/requirements/configuration-files.html
           dir=$(mktemp -d)
           trap 'rm -rf "$dir"' EXIT
           printf '%s\n' "$SITE_KEY" > "$dir/key"
