@@ -25,5 +25,10 @@ edit-url-template = "https://github.com/hanshuebner/scsi-spork/edit/main/docs/ma
 site-url = "/"
 no-section-label = false
 
+# Chapters with sub-chapters (the requirements) start folded.
+[output.html.fold]
+enable = true
+level = 0
+
 [output.html.search]
 enable = true

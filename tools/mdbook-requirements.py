@@ -105,12 +105,19 @@ def main():
     overview = (REQ / "README.md").read_text()
     order = ["README.md"] + [f for f in ORDER_LINK.findall(overview) if (REQ / f).exists()]
     order += sorted(p.name for p in REQ.glob("*.md") if p.name not in order)
-    book[key].append("Separator")
-    book[key].append({"PartTitle": "Requirements"})
-    for n, f in enumerate(order, 1):
+    # One numbered chapter after the manual's, the overview, with a
+    # sub-chapter per document: the table of contents folds it away
+    # (output.html.fold in book.toml). Unnumbered chapters would be an
+    # appendix, which mdBook does not nest.
+    n = 1 + sum(1 for i in book[key] if isinstance(i, dict) and "Chapter" in i and i["Chapter"]["number"])
+    top = chapter("Requirements", "requirements/README.md", "../../requirements/README.md",
+                  requirement_page(REQ / "README.md"), [n])
+    for k, f in enumerate(order[1:], 1):
         content = requirement_page(REQ / f)
-        name = "Overview" if f == "README.md" else title(content, f)
-        book[key].append(chapter(name, f"requirements/{f}", f"../../requirements/{f}", content, [n]))
+        sub = chapter(title(content, f), f"requirements/{f}", f"../../requirements/{f}", content, [n, k])
+        sub["Chapter"]["parent_names"] = ["Requirements"]
+        top["Chapter"]["sub_items"].append(sub)
+    book[key].append(top)
     json.dump(book, sys.stdout)
 
 
