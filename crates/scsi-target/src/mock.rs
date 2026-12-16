@@ -3,11 +3,25 @@
 
 pub mod fuzz;
 
+use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::vec;
 use std::vec::Vec;
 
-use crate::{BusDelays, BusError, LogicalUnit, Phase, Selection, Target, TargetPhy};
+use crate::{BusDelays, BusError, LogicalUnit, ParityError, Phase, Selection, Target, TargetPhy};
+
+std::thread_local! {
+    static PARITY_ERRORS: RefCell<Vec<ParityError>> = const { RefCell::new(Vec::new()) };
+}
+
+pub(crate) fn record_parity_error(e: ParityError) {
+    PARITY_ERRORS.with_borrow_mut(|v| v.push(e));
+}
+
+/// The parity errors logged on this thread since the last call.
+pub fn take_parity_errors() -> Vec<ParityError> {
+    PARITY_ERRORS.take()
+}
 
 /// Initiator side: bytes it will send, tagged with their phase, and a log
 /// of everything the target sent.
@@ -22,6 +36,10 @@ pub struct Initiator {
     /// (counted from 0) reports a parity error after filling its buffer.
     pub data_out_parity_error_at: Option<usize>,
     data_out_count: usize,
+    /// As `data_out_parity_error_at`, for the COMMAND bytes.
+    pub command_parity_error_at: Option<usize>,
+    command_count: usize,
+    parity_error_at: usize,
 }
 
 impl Initiator {
@@ -64,23 +82,33 @@ impl Initiator {
 
 impl TargetPhy for Initiator {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
-        let mut parity = false;
-        for b in buf.iter_mut() {
+        let mut parity = None;
+        for (i, b) in buf.iter_mut().enumerate() {
             match self.to_target.pop_front() {
                 Some((p, v)) if p == phase => *b = v,
                 Some((p, _)) => panic!("target asked for {phase:?}, initiator has {p:?}"),
                 None => return Err(BusError::Timeout),
             }
-            if phase == Phase::DataOut {
-                parity |= self.data_out_parity_error_at == Some(self.data_out_count);
-                self.data_out_count += 1;
+            let (bad, count) = match phase {
+                Phase::DataOut => (self.data_out_parity_error_at, &mut self.data_out_count),
+                Phase::Command => (self.command_parity_error_at, &mut self.command_count),
+                _ => continue,
+            };
+            if bad == Some(*count) {
+                parity = Some(i);
             }
+            *count += 1;
         }
-        if parity {
+        if let Some(i) = parity {
+            self.parity_error_at = i;
             Err(BusError::Parity)
         } else {
             Ok(())
         }
+    }
+
+    fn parity_error_at(&self) -> usize {
+        self.parity_error_at
     }
 
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {

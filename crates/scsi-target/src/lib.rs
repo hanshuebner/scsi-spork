@@ -66,6 +66,7 @@ mod engine;
 #[cfg(feature = "mock")]
 pub mod mock;
 pub mod mode;
+mod parity;
 mod phy;
 mod unit;
 
@@ -73,6 +74,7 @@ pub use engine::{
     AGREEMENT_SLOTS, Activity, Agreements, CoreQuirks, Handoff, HostMode, SyncLimits, Target,
     TargetConfig,
 };
+pub use parity::ParityError;
 pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, XEBEC_SEL_HOLD_MS,
     XEBEC_SELECTION_DELAY_US, selection_delay_us, selection_valid,

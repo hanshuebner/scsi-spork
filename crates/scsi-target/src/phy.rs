@@ -154,6 +154,12 @@ pub trait TargetPhy {
     /// (COMMAND, DATA OUT, MESSAGE OUT).
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError>;
 
+    /// The position in its buffer of the first byte with bad parity, after
+    /// a [`TargetPhy::receive`] that ended with [`BusError::Parity`].
+    fn parity_error_at(&self) -> usize {
+        0
+    }
+
     /// Sends `data` in a target-to-initiator phase (DATA IN, STATUS,
     /// MESSAGE IN).
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError>;

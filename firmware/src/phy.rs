@@ -227,6 +227,9 @@ pub struct V2TargetPhy<'d> {
     phase_end: Instant,
     delays: BusDelays,
     check_parity: bool,
+    /// The first byte with bad parity of the last receive, as a position
+    /// in its buffer.
+    parity_bad: Option<usize>,
     cycles_100ns: u32,
     /// FIFO words of two chunks; the PIO FIFOs take whole 32-bit accesses.
     words: Words,
@@ -388,6 +391,7 @@ impl<'d> V2TargetPhy<'d> {
             phase_end: Instant::from_ticks(0),
             delays: BusDelays::default(),
             check_parity: true,
+            parity_bad: None,
             cycles_100ns: (sys_hz / 10_000_000).max(1),
             words,
             patched: None,
@@ -842,11 +846,14 @@ impl<'d> V2TargetPhy<'d> {
         start(&mut self.recv, &self.recv_cfg);
         pio.txf(1).write_value((buf.len() - 1) as u32);
         let mut parity_ok = true;
-        for b in buf.iter_mut() {
+        for (i, b) in buf.iter_mut().enumerate() {
             self.spin_until(|| pio.fstat().read().rxempty() & 2 == 0)?;
             let levels = pio.rxf(1).read() as u16;
             *b = bus::byte_of(levels);
-            parity_ok &= bus::parity_ok(levels);
+            if !bus::parity_ok(levels) {
+                parity_ok = false;
+                self.parity_bad.get_or_insert(i);
+            }
         }
         Ok(parity_ok)
     }
@@ -972,6 +979,7 @@ impl<'d> V2TargetPhy<'d> {
             // from the other buffer.
             let mut parity_ok = true;
             let mut cur = 0;
+            let mut decoded = 0;
             let mut prev: Option<&mut [u8]> = None;
             for piece in buf.chunks_mut(CHUNK) {
                 let n = piece.len();
@@ -980,14 +988,23 @@ impl<'d> V2TargetPhy<'d> {
                 let (now, other) = if cur == 0 { (w0, w1) } else { (w1, w0) };
                 let xfer = self.recv.rx().dma_pull(&mut self.dma, &mut now[..n], false);
                 if let Some(bytes) = done {
-                    parity_ok &= decode(&other[..bytes.len()], bytes);
+                    let words = &other[..bytes.len()];
+                    if !decode(words, bytes) {
+                        parity_ok = false;
+                        note_bad(&mut self.parity_bad, decoded, words);
+                    }
+                    decoded += bytes.len();
                 }
                 guarded(xfer, &mut self.rst, filter).await?;
                 prev = Some(piece);
                 cur ^= 1;
             }
             if let Some(bytes) = prev {
-                parity_ok &= decode(&self.words[cur ^ 1][..bytes.len()], bytes);
+                let words = &self.words[cur ^ 1][..bytes.len()];
+                if !decode(words, bytes) {
+                    parity_ok = false;
+                    note_bad(&mut self.parity_bad, decoded, words);
+                }
             }
             parity_ok
         };
@@ -1041,10 +1058,11 @@ impl<'d> V2TargetPhy<'d> {
                 let (b, pos, len) = self.rx_ready[0];
                 let take = (len - pos).min(buf.len() - filled).min(SLICE);
                 let t = Instant::now();
-                parity_ok &= decode(
-                    &self.words[b][pos..pos + take],
-                    &mut buf[filled..filled + take],
-                );
+                let words = &self.words[b][pos..pos + take];
+                if !decode(words, &mut buf[filled..filled + take]) {
+                    parity_ok = false;
+                    note_bad(&mut self.parity_bad, filled, words);
+                }
                 self.prof.add_untimed(Stage::Decode, t, take);
                 filled += take;
                 if pos + take < len {
@@ -1256,6 +1274,7 @@ impl TargetPhy for V2TargetPhy<'_> {
         if phase == Phase::Command && self.moved.2 {
             self.moved = (0, 0, false);
         }
+        self.parity_bad = None;
         self.prof.op_start(phase);
         let r = self.receive_phase(phase, buf).await;
         match r {
@@ -1273,6 +1292,10 @@ impl TargetPhy for V2TargetPhy<'_> {
             Err(e) if e != BusError::Parity => self.fail(e),
             r => r,
         }
+    }
+
+    fn parity_error_at(&self) -> usize {
+        self.parity_bad.unwrap_or(0)
     }
 
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
@@ -1551,6 +1574,19 @@ fn decode(words: &[u32], bytes: &mut [u8]) -> bool {
         errors |= u32::from(bus::PARITY_BAD[(w & u32::from(bus::WORD_MASK)) as usize]);
     }
     errors == 0
+}
+
+/// Keeps in `bad` the position of the first word with bad parity, where
+/// `words` starts at position `base` of the transfer.
+#[cold]
+#[inline(never)]
+fn note_bad(bad: &mut Option<usize>, base: usize, words: &[u32]) {
+    if bad.is_none() {
+        *bad = words
+            .iter()
+            .position(|&w| !bus::parity_ok(w as u16))
+            .map(|i| base + i);
+    }
 }
 
 /// Decodes whole groups of four words: their parity failures collect from

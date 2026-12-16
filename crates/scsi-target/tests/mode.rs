@@ -4,11 +4,13 @@
 use scsi_core::inquiry::{Capabilities, StandardInquiry, device_type};
 use scsi_core::sense::asc;
 use scsi_core::{Cdb, Sense, SenseKey, message};
-use scsi_target::mock::{Initiator, check_mode_page_lengths, mode_round_trip, select, select_from};
+use scsi_target::mock::{
+    Initiator, check_mode_page_lengths, mode_round_trip, select, select_from, take_parity_errors,
+};
 use scsi_target::mode::{ModeGeometry, ModeOptions, ModeParameters, ModeSelect};
 use scsi_target::{
-    BusDelays, CommandError, Context, CoreQuirks, DataPhase, LogicalUnit, Phase, Target,
-    TargetConfig,
+    BusDelays, CommandError, Context, CoreQuirks, DataPhase, LogicalUnit, ParityError, Phase,
+    Target, TargetConfig,
 };
 
 struct Unit {
@@ -785,4 +787,60 @@ fn tgt_135_device_page_reports_its_own_page_controls() {
     assert_eq!(page(&mut t, 0), [0x05, 0x02, 0xAB, 0xCD]);
     assert_eq!(page(&mut t, 1), [0x05, 0x02, 0xFF, 0x00]);
     assert_eq!(page(&mut t, 2), [0x05, 0x02, 0x11, 0x22]);
+}
+
+#[test]
+fn tgt_66_tgt_147a_parity_error_in_the_cdb() {
+    // The bad byte, and the CDB bytes the target still takes.
+    for (bad, taken) in [(0, 1), (1, 6), (5, 6), (6, 10), (9, 10)] {
+        let mut t = target(unit());
+        take_parity_errors();
+        let mut ini = Initiator::default().command(&[0x28, 0x20, 0, 0, 0, 1, 0, 0, 1, 0]);
+        ini.command_parity_error_at = Some(bad);
+        let ini = select(&mut t, ini);
+        assert_eq!(ini.status(), [0x02], "byte {bad}");
+        assert_eq!(ini.sent(Phase::MessageIn), [[0x00]], "byte {bad}");
+        assert_eq!(ini.to_target.len(), 10 - taken, "byte {bad}");
+        let len = if bad == 0 { 6 } else { 10 };
+        let lines: Vec<String> = take_parity_errors().iter().map(|e| e.to_string()).collect();
+        assert_eq!(
+            lines,
+            [format!(
+                "Parity error at ID {} from initiator 7: Command, byte {bad} of {len}",
+                t.id()
+            )]
+        );
+        assert_eq!(sense_of(&mut t), (0x0B, 0x47, 0x00), "byte {bad}");
+    }
+}
+
+#[test]
+fn tgt_147a_parity_error_in_data_out_names_the_command() {
+    let mut t = target(unit());
+    take_parity_errors();
+    let mut ini = mode_select6(&[0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0x04, 0x00]);
+    ini.data_out_parity_error_at = Some(3);
+    select(&mut t, ini);
+    let e = take_parity_errors();
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        (e[0].phase, e[0].command, e[0].offset, e[0].length),
+        (Phase::DataOut, Some((0x15, None)), 3, 12)
+    );
+}
+
+#[test]
+fn tgt_147a_log_line() {
+    let e = ParityError {
+        id: 0,
+        initiator: None,
+        phase: Phase::DataOut,
+        command: Some((0x0A, Some(96))),
+        offset: 700,
+        length: 1024,
+    };
+    assert_eq!(
+        e.to_string(),
+        "Parity error at ID 0 from an unknown initiator: DataOut, command 0Ah block 96, byte 700 of 1024"
+    );
 }

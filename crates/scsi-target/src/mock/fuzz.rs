@@ -365,6 +365,14 @@ impl Session {
                 p.status
             );
         }
+        // TGT-66: so does a parity error in the CDB, which may be a linked
+        // command's.
+        if p.failed_in == Some((Phase::Command, BusError::Parity)) {
+            assert_eq!(out.result, Ok(()), "CDB {cdb:02X?}: COMMAND parity error");
+            let last = p.status.last().copied().unwrap_or(0);
+            assert!(last & 0x02 != 0, "CDB {cdb:02X?}: COMMAND parity error");
+            return;
+        }
         // TGT-147: a DATA OUT parity error ends the command with CHECK
         // CONDITION, sense 4/47/00.
         if p.failed_in == Some((Phase::DataOut, BusError::Parity)) {

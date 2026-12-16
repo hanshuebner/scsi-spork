@@ -422,7 +422,15 @@ fn dsk_59_parity_error_spares_the_pieces_before_it() {
     let mut t = target_with::<1024>(config(DeviceType::Fixed), Mem::new(BLOCKS * 512), false);
     let mut ini = cmd(&write10(0, 4)).data(&[0x66; 2048]);
     ini.data_out_parity_error_at = Some(1500);
+    scsi_target::mock::take_parity_errors();
     select(&mut t, ini);
+    // TGT-147a: the position counts from the start of the transfer.
+    let e = scsi_target::mock::take_parity_errors();
+    assert_eq!(e.len(), 1);
+    assert_eq!(
+        (e[0].command, e[0].offset, e[0].length),
+        (Some((0x2A, Some(0))), 1500, 2048)
+    );
     assert!(image(&t)[..1024].iter().all(|&b| b == 0x66));
     assert_eq!(&image(&t)[1024..2048], &expected(1024, 1024)[..]);
     assert_eq!(sense_of(&mut t), (0x0B, 0x47, 0x00, Some(2)));

@@ -26,6 +26,9 @@
   `max-sync-speed` / `MaxSyncSpeed` for that ID.
 - Hosts that fail when they reset the bus (VAXstation 2000, AS/400): set
   the board setting `[board] reset-sensing = "off"`.
+- Log lines `Parity error at ID …`: with an old host that supplies no
+  parity, set `enable-parity = false` in `[system]` (`EnableParity = 0`);
+  with any other host check cables and termination.
 - The log line `WARNING: Detected supply voltage drop` points to weak
   power: a USB supply alone may not suffice with WiFi.
 

@@ -306,6 +306,32 @@ device = "xebec-s1410"
 image = "xt-10mb.img"
 ```
 
+### Philips P2000C
+
+The P2000C expects 256-byte blocks and addresses its second drive as
+LUN 1 of ID 0, which `map-luns-to-ids` serves from ID 1. Its SASI
+interface needs the parity check off; with the check on, the log shows
+`Parity error at ID 0 …` and the machine keeps asking for a system disk. In a `spork.toml`:
+
+```toml
+[system]
+enable-parity = false
+map-luns-to-ids = true
+enable-sel-latch = true
+selection-delay = 0
+enable-scsi2 = false
+enable-unit-attention = false
+max-sync-speed = 0
+
+[device.0]
+image = "HD0.img"
+block-size = 256
+
+[device.1]
+image = "HD1.img"
+block-size = 256
+```
+
 ## Messages
 
 Each syntax error is logged with line and column, and its statement is

@@ -8,6 +8,7 @@ use scsi_core::{Asc, Cdb, Sense, SenseKey, Status, opcode};
 
 use crate::diag::{self, TRANSLATE_LEN};
 use crate::mode::{self, ModeParameters, SelectRequest, SenseRequest};
+use crate::parity::{CommandPhy, ParityError};
 use crate::phy::{BusDelays, BusError, Phase, Selection, TargetPhy};
 use crate::unit::{CommandError, CommandSet, Context, DataPhase, LogicalUnit, SENSE_DATA_MAX};
 
@@ -590,20 +591,20 @@ impl<L: LogicalUnit> Target<L> {
             let mut buf = [0u8; 16];
             self.initiator_error = false;
             let handed = first.take();
+            let mut garbled = false;
             let len = if let Some(h) = handed {
                 buf = h.cdb;
                 usize::from(h.len)
             } else {
-                phy.receive(Phase::Command, &mut buf[..1]).await?;
-                // TGT-63: the ICD prefix is discarded and the CDB follows.
-                if buf[0] == ICD_PREFIX && self.quirks.icd_prefix {
-                    phy.receive(Phase::Command, &mut buf[..1]).await?;
-                }
-                let len = standard_length(buf[0])
-                    .or_else(|| self.unit.vendor_cdb_length(buf[0]))
-                    .unwrap_or(6)
-                    .clamp(6, 16);
-                phy.receive(Phase::Command, &mut buf[1..len]).await?;
+                let len = match self.receive_cdb(phy, &mut buf).await {
+                    Err(BusError::Parity) => {
+                        // TGT-66: the LUN bits are all that is used of it.
+                        garbled = true;
+                        buf = [0, buf[1] & 0xE0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                        6
+                    }
+                    r => r?,
+                };
                 if phy.atn() {
                     if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
                         return Ok(());
@@ -612,6 +613,7 @@ impl<L: LogicalUnit> Target<L> {
                 len
             };
             match initiator {
+                _ if garbled => {}
                 Some(from) => trace!(
                     "ID {} from {}: CDB {=[u8]:02x}",
                     self.config.id,
@@ -630,7 +632,7 @@ impl<L: LogicalUnit> Target<L> {
                 lun.unwrap_or_else(|| Cdb::new(&buf[..len]).expect("length checked").cdb_lun())
             };
             // TGT-2a: a served LUN of this ID runs on its own target.
-            if l != 0 && l < 8 && self.luns & 1 << l != 0 {
+            if !garbled && l != 0 && l < 8 && self.luns & 1 << l != 0 {
                 self.handoff = Some(Handoff {
                     id: self.config.id,
                     lun: l,
@@ -640,7 +642,7 @@ impl<L: LogicalUnit> Target<L> {
                 return Ok(());
             }
             // TGT-68: LUN n runs on target ID n as LUN 0.
-            if l != 0 && self.lun_map & 1 << l != 0 {
+            if !garbled && l != 0 && self.lun_map & 1 << l != 0 {
                 if l == self.config.id {
                     l = 0;
                 } else {
@@ -664,7 +666,20 @@ impl<L: LogicalUnit> Target<L> {
             } else {
                 (cdb.link(), cdb.flag())
             };
-            let result = self.dispatch(phy, slot, lun, &cdb, flag && !link).await;
+            let result = if garbled {
+                Err(Sense::new(SenseKey::AbortedCommand, asc::SCSI_PARITY_ERROR).into())
+            } else {
+                let mut phy = CommandPhy {
+                    phy: &mut *phy,
+                    id: self.config.id,
+                    initiator,
+                    cdb,
+                    received: 0,
+                    expected: 0,
+                };
+                self.dispatch(&mut phy, slot, lun, &cdb, flag && !link)
+                    .await
+            };
 
             // TGT-51a: INITIATOR DETECTED ERROR during the command.
             if let Flow::BusFree = self.message_out_if_atn(phy, &mut Some(lun)).await? {
@@ -718,7 +733,9 @@ impl<L: LogicalUnit> Target<L> {
             };
             let a = &mut self.activity;
             a.commands = a.commands.wrapping_add(1);
-            a.last_opcode = buf[0];
+            if !garbled {
+                a.last_opcode = buf[0];
+            }
             if status == Status::CheckCondition {
                 a.checks = a.checks.wrapping_add(1);
                 if self.sense[slot].as_ref().is_some_and(|s| s.key.is_fault()) {
@@ -760,6 +777,60 @@ impl<L: LogicalUnit> Target<L> {
                 return Ok(());
             }
         }
+    }
+
+    /// Receives a CDB into `buf` and returns its length. A parity error
+    /// ends the reception, in the first 6 bytes before any byte after them
+    /// is requested (TGT-66).
+    async fn receive_cdb<P: TargetPhy>(
+        &self,
+        phy: &mut P,
+        buf: &mut [u8; 16],
+    ) -> Result<usize, BusError> {
+        self.receive_command(phy, buf, 0, 1, 6).await?;
+        // TGT-63: the ICD prefix is discarded and the CDB follows.
+        if buf[0] == ICD_PREFIX && self.quirks.icd_prefix {
+            self.receive_command(phy, buf, 0, 1, 6).await?;
+        }
+        let len = standard_length(buf[0])
+            .or_else(|| self.unit.vendor_cdb_length(buf[0]))
+            .unwrap_or(6)
+            .clamp(6, 16);
+        self.receive_command(phy, buf, 1, 6, len).await?;
+        if len > 6 {
+            self.receive_command(phy, buf, 6, len, len).await?;
+        }
+        Ok(len)
+    }
+
+    /// Receives bytes `from` to `to` of a CDB of `len` bytes.
+    async fn receive_command<P: TargetPhy>(
+        &self,
+        phy: &mut P,
+        buf: &mut [u8; 16],
+        from: usize,
+        to: usize,
+        len: usize,
+    ) -> Result<(), BusError> {
+        let r = phy.receive(Phase::Command, &mut buf[from..to]).await;
+        if r == Err(BusError::Parity) {
+            self.log_parity_error(Phase::Command, from + phy.parity_error_at(), len);
+        }
+        r
+    }
+
+    /// Logs a parity error outside a command's data phase (TGT-147a).
+    fn log_parity_error(&self, phase: Phase, offset: usize, length: usize) {
+        let slot = usize::from(self.connection);
+        ParityError {
+            id: self.config.id,
+            initiator: (slot != UNIDENTIFIED).then_some(slot as u8),
+            phase,
+            command: None,
+            offset,
+            length,
+        }
+        .log();
     }
 
     /// The status byte for `status`: the standard code, with the LUN in
@@ -825,7 +896,12 @@ impl<L: LogicalUnit> Target<L> {
                 match message::length(&m[..have]) {
                     Length::Complete(n) if n <= have => break n,
                     Length::Complete(n) | Length::NeedAtLeast(n) => {
-                        phy.receive(Phase::MessageOut, &mut m[have..n]).await?;
+                        let r = phy.receive(Phase::MessageOut, &mut m[have..n]).await;
+                        if r == Err(BusError::Parity) {
+                            let at = have + phy.parity_error_at();
+                            self.log_parity_error(Phase::MessageOut, at, n);
+                        }
+                        r?;
                         have = n;
                     }
                 }
