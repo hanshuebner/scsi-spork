@@ -20133,7 +20133,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" "scsi-spork:TE_350211-1_1x04_P5.08mm_Edge"
+		(property "Footprint" "scsi-spork:TE_641737-1_1x04_P5.08mm_Horizontal"
 			(at 27.94 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -20166,7 +20166,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C305826"
+		(property "LCSC" "C589534"
 			(at 27.94 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -20177,7 +20177,7 @@
 				)
 			)
 		)
-		(property "MPN" "350211-1"
+		(property "MPN" "641737-1"
 			(at 27.94 40.64 0)
 			(hide yes)
 			(show_name no)

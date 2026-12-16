@@ -1,4 +1,4 @@
-"""microSD, I/O and DUT power sheets: parts and drawing."""
+"""SD card, I/O and DUT power sheets: parts and drawing."""
 from draw import Drawing
 from parts import C, R, ref
 from sch import Part, box_symbol
@@ -51,7 +51,7 @@ def hang(d, part, x, y, **kw):
 
 # ---------------------------------------------------------------------------
 def microsd(pr):
-    s = pr.sheet('sd', 'microSD', 'A3')
+    s = pr.sheet('sd', 'SD card', 'A3')
     d = Drawing(s)
 
     d.block('Card power, off by default (HW-30)', 7, 8, 78, 34)
@@ -184,21 +184,27 @@ def microsd(pr):
     d.label('SD_DAT_DIR', (33, 77), 'L', 'input')
     hang(d, R('4.7k', 'SD_DAT_DIR', 'GND'), 35, 77)
 
-    j = d.add(Part('J30', 'Connector:Micro_SD_Card_Det1', 'microSD',
-                   {'DAT2': 'SD_D2_C', 'DAT3/CD': 'SD_D3_C', 'CMD': 'SD_CMD_C', 'VDD': 'SD_VDD', 'CLK': 'SD_CLK_C',
-                    'VSS': 'GND', 'DAT0': 'SD_D0_C', 'DAT1': 'SD_D1_C', 'DET': 'SD_CD_N', 'SHIELD': 'GND'},
-                   'scsi-spork:SHOUHAN_TF-PUSH_microSD_PushPush', 'C393941', 'TF PUSH', note='Push-push socket with card detect'))
-    d.put(j, 110, 52, fields=(-6, -8.2))
-    for pin in ('DAT2', 'DAT3/CD', 'CMD', 'VDD', 'CLK', 'DAT0', 'DAT1'):
-        d.label(j.nets[next(p['number'] for p in j.sym.pins if p['name'] == pin)], 'J30.' + pin, 'L')
-    d.wire('J30.VSS', (95, None))
-    d.power('GND', (95, 53), 'L')
-    d.wire('J30.DET', (86, None))
-    d.label('SD_CD_N', (86, 57), 'L', 'output')
-    pu = d.add(R('10k', '+3V3', 'SD_CD_N'))
-    d.put(pu, 88, 55.5)
-    d.power('+3V3', (88, 54))
-    d.gnd('J30.SHIELD')
+    d.add(Part('J30', 'Connector:SD_Card_Receptacle', 'SD card',
+               {'CD/DAT3': 'SD_D3_C', 'CMD': 'SD_CMD_C', 'VSS': 'GND', 'VDD': 'SD_VDD', 'CLK': 'SD_CLK_C', 'DAT0': 'SD_D0_C', 'DAT1': 'SD_D1_C',
+                'DAT2': 'SD_D2_C', 'CARD_DETECT': 'SD_CD_N', 'WRITE_PROTECT': 'SD_WP', 'SHELL': 'GND'},
+               'scsi-spork:Hanbo_SD-111_SD_PushPush', 'C410353', 'SD-111',
+               note='Push-push socket; 10067847-001RLF (LCSC C569097) fits too', extra={'Alternative': 'C569097'}))
+    d.put('J30', 104, 58, fields=(2, 6.2))
+    for pin, net in (('DAT0', 'SD_D0_C'), ('DAT1', 'SD_D1_C'), ('DAT2', 'SD_D2_C'), ('CD/DAT3', 'SD_D3_C'), ('CLK', 'SD_CLK_C'), ('CMD', 'SD_CMD_C')):
+        d.label(net, 'J30.' + pin, 'L')
+    d.label('SD_VDD', 'J30.VDD', 'U')
+    d.gnd('J30.VSS')
+    d.wire('J30.SHELL', (96, None), (None, 64))
+    d.gnd((96, 64))
+    # the switches close to ground: card detect with a card, write protect with a card whose slider is at write
+    d.wire('J30.CARD_DETECT', (118, None))
+    d.label('SD_CD_N', (118, 54), 'R', 'output')
+    d.put(d.add(R('10k', '+3V3', 'SD_CD_N')), 114, 52.5)
+    d.power('+3V3', (114, 51))
+    d.wire('J30.WRITE_PROTECT', (112, None), (None, 60), (118, None))
+    d.label('SD_WP', (118, 60), 'R', 'output')
+    d.put(d.add(R('10k', '+3V3', 'SD_WP', name='R133')), 115, 58.5)
+    d.power('+3V3', (115, 57))
     xs = [130 + 5 * k for k in range(5)]
     d.wire((xs[0], 47), (xs[-1], 47))
     d.wire((xs[0], 47), (128, 47))
@@ -234,7 +240,7 @@ def inout(pr):
     ports = (
         (['TERM_EN_N', 'TPWR_EN', 'ARB_A0', 'ARB_A1', 'ARB_A2', 'SD_PWR_EN', 'SD_VSEL_3V3', 'LED_STATUS_N'],
          ['LED_ACT_N', 'WL_ON', 'ETH_RST_N', 'AMP_SD_N', 'ILIM_FULL', 'DUT12_EN', 'DUT5_EN', 'SP0']),
-        (['SD_CD_N', None, 'DRV_PRESENT', 'USB_PRESENT', 'ACSI_ID_N', 'DUT_PG', 'DIRECT_N', None],
+        (['SD_CD_N', 'SD_WP', 'DRV_PRESENT', 'USB_PRESENT', 'ACSI_ID_N', 'DUT_PG', 'DIRECT_N', None],
          [None, None, 'REV0', 'REV1', 'REV2', 'SP1', 'SP2', 'SP3']))
     outputs = set(ports[0][0] + ports[0][1])
     for k, (p0, p1) in enumerate(ports):

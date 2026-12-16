@@ -1,0 +1,274 @@
+(footprint "Hanbo_SD-111_SD_PushPush"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "Hanbo SD-111 push-push SD card socket, LCSC C410353, or Amphenol 10067847-001RLF, LCSC C569097; card enters from +Y")
+	(property "Reference" "REF**"
+		(at 0.15 -26.2 0)
+		(layer "F.SilkS")
+		(uuid "02be1a62-ef2e-53ac-99b6-ffb90d35c131")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "Hanbo_SD-111_SD_PushPush"
+		(at 0.15 12.5 0)
+		(layer "F.Fab")
+		(uuid "424d7f66-0061-5ce8-8f00-ec1136daa7a6")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(fp_line
+		(start -14.1 -23.7)
+		(end 14.4 -23.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5a3e00e6-9cf7-503c-ad28-f4b3798233fa")
+	)
+	(fp_line
+		(start 14.4 -23.7)
+		(end 14.4 5.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "01e1c969-5b13-506e-8c34-4b3919cbc0ef")
+	)
+	(fp_line
+		(start 14.4 5.5)
+		(end -14.1 5.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "d347ca2e-7f9a-5295-9809-e5b0d65db49d")
+	)
+	(fp_line
+		(start -14.1 5.5)
+		(end -14.1 -23.7)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "5530f10a-e992-5068-8bd2-89b693e6f58c")
+	)
+	(fp_line
+		(start -15.7 -25.2)
+		(end 15.75 -25.2)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "5514d314-c498-5684-8310-f9ab27247f93")
+	)
+	(fp_line
+		(start 15.75 -25.2)
+		(end 15.75 11.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "155f20ee-e20d-5547-811c-7ba863e307da")
+	)
+	(fp_line
+		(start 15.75 11.5)
+		(end -15.7 11.5)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "de4f8470-5db3-5686-b3ac-26f826b9463d")
+	)
+	(fp_line
+		(start -15.7 11.5)
+		(end -15.7 -25.2)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "4810715d-29fb-5bac-8e67-ce9896f81ccb")
+	)
+	(pad "11" smd rect
+		(at -13.1 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "45d4d895-de30-5ac4-a54f-0481d9e73285")
+	)
+	(pad "8" smd rect
+		(at -9.75 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "1c98dc32-bf4d-5bab-94de-e929d8c95c9e")
+	)
+	(pad "7" smd rect
+		(at -8.05 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "fd9f5611-b47e-5850-aa48-ae54ecac342c")
+	)
+	(pad "6" smd rect
+		(at -5.625 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "9c34794a-5202-5a34-8ddd-ecbeecc38563")
+	)
+	(pad "5" smd rect
+		(at -3.125 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "7bf83dbd-b7b0-52f3-934f-9a606458ff5b")
+	)
+	(pad "4" smd rect
+		(at -0.625 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "fb291fce-2908-5c30-b622-7a22e443d506")
+	)
+	(pad "3" smd rect
+		(at 1.075 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "c9e40829-8fab-5c72-9a8b-feb4b86af08f")
+	)
+	(pad "10" smd rect
+		(at 2.725 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "067a886d-eaca-5c34-bb1a-6e89acfd47ce")
+	)
+	(pad "2" smd rect
+		(at 4.375 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "b019c82b-8bae-5abe-afd5-176eb13d16b3")
+	)
+	(pad "1" smd rect
+		(at 6.875 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "9eca3e8f-d814-5253-8ca8-c0d9f35ef46c")
+	)
+	(pad "9" smd rect
+		(at 9.375 -24.3)
+		(size 1 1.5)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "be330e67-b196-59f3-991b-7d4e62f24f6c")
+	)
+	(pad "SH" smd rect
+		(at -14.275 -2.1)
+		(size 2.55 2.2)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "ca96044c-8b3d-58c2-963c-3203609802c3")
+	)
+	(pad "SH" smd rect
+		(at 14.725 -3.3)
+		(size 1.85 2.2)
+		(layers "F.Cu" "F.Paste" "F.Mask")
+		(uuid "493f5f43-0946-5ab2-ae9f-ba787ef18ffa")
+	)
+	(pad "" np_thru_hole circle
+		(at -12.1 0)
+		(size 1.5 1.5)
+		(drill 1.5)
+		(layers "*.Cu" "*.Mask")
+		(uuid "cc316e82-6c16-511c-8668-ed60705b6df8")
+	)
+	(pad "" np_thru_hole circle
+		(at 12.1 0)
+		(size 1.5 1.5)
+		(drill 1.5)
+		(layers "*.Cu" "*.Mask")
+		(uuid "9da6cebb-5a59-5de0-932b-b7af818f073e")
+	)
+	(zone
+		(net 0)
+		(net_name "")
+		(layer "F.Cu")
+		(uuid "bf3d7813-4f4a-5eba-9370-313640433db0")
+		(name "contacts")
+		(hatch edge 0.5)
+		(connect_pads
+			(clearance 0)
+		)
+		(min_thickness 0.2)
+		(keepout
+			(tracks not_allowed)
+			(vias not_allowed)
+			(pads allowed)
+			(copperpour not_allowed)
+			(footprints allowed)
+		)
+		(fill
+			(thermal_gap 0.2)
+			(thermal_bridge_width 0.2)
+		)
+		(polygon
+			(pts
+				(xy -10.4 -18.3)
+				(xy 10.1 -18.3)
+				(xy 10.1 -13.2)
+				(xy -10.4 -13.2)
+			)
+		)
+	)
+	(zone
+		(net 0)
+		(net_name "")
+		(layer "F.Cu")
+		(uuid "d31631bf-b9a5-5637-84ed-25164ae4f2bd")
+		(name "contacts")
+		(hatch edge 0.5)
+		(connect_pads
+			(clearance 0)
+		)
+		(min_thickness 0.2)
+		(keepout
+			(tracks not_allowed)
+			(vias not_allowed)
+			(pads allowed)
+			(copperpour not_allowed)
+			(footprints allowed)
+		)
+		(fill
+			(thermal_gap 0.2)
+			(thermal_bridge_width 0.2)
+		)
+		(polygon
+			(pts
+				(xy -15.1 -16.3)
+				(xy -13.4 -16.3)
+				(xy -13.4 -8.2)
+				(xy -15.1 -8.2)
+			)
+		)
+	)
+	(model "${KIPRJMOD}/3dmodels/SD-111.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

@@ -96,8 +96,8 @@ def data(pr):
     pins.update({p: 'SCSI_' + n for p, n in lines.items()})
     pins.update({26: 'TERMPWR', 25: 'SCSI_PIN25'})
     d.add(Part('J1', 'Connector_Generic:Conn_02x25_Odd_Even', 'SCSI 50-pin', pins,
-               'scsi-spork:IDC-Header_2x25_P2.54mm_Edge', 'C55118377', 'LAIL-SI-2.54-2X25P-ZC',
-               note='SCSI-2 single-ended, A cable'))
+               'Connector_IDC:IDC-Header_2x25_P2.54mm_Horizontal', 'C19193830', 'XDFH-0259-2*25P',
+               note='SCSI-2 single-ended, A cable; right angle'))
     d.put('J1', 24, 27, fields=(-1.0, -13.9))
     for p in range(1, 50, 2):
         if p != 25:

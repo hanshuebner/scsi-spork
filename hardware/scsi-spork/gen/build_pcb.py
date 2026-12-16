@@ -47,12 +47,9 @@ def text(t, x, y, layer, size=1.0, align=None):
     return s
 
 
-# Outline, with a slot per contact of the edge-mounted power connector.
+# Outline
 w, rear, front = data['width'], data['rear'], data['front']
 pts = [(0, rear)]
-for k in range(4):
-    x = data['parts']['J10']['x'] + 5.08 * k
-    pts += [(x - 0.95, rear), (x - 0.95, rear + 4.6), (x + 0.95, rear + 4.6), (x + 0.95, rear)]
 depth, half = data['notch'][0], data['notch'][1] / 2
 pts += [(w, rear)]
 for y in data['side_holes']:

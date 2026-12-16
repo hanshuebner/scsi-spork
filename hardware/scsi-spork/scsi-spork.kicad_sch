@@ -153,7 +153,7 @@
 			(color 0 0 0 0)
 		)
 		(uuid "1a02f821-1f95-5a94-8743-2c5e47f2c901")
-		(property "Sheetname" "microSD"
+		(property "Sheetname" "SD card"
 			(at 152.4 75.4884 0)
 			(show_name no)
 			(do_not_autoplace no)

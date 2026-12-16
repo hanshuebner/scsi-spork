@@ -58,12 +58,6 @@ def th(name, num, x, y, size, drill):
             ['drill', drill], ['layers', Q('*.Cu'), Q('*.Mask')], ['uuid', uid(name, num, x, y)]]
 
 
-def edge_pad(name, num, x, w, h, side):
-    """Pad running in from the board edge, which is the line y = 0."""
-    return ['pad', Q(num), 'smd', 'rect', ['at', round(x, 3), round(0.25 + h / 2, 3)], ['size', w, h],
-            ['layers', Q(side + '.Cu'), Q(side + '.Mask')], ['uuid', uid(name, num, side)]]
-
-
 def te350211_vertical():
     """TE 350211-1 upright, drawing 350211 rev U5."""
     name = 'TE_350211-1_1x04_P5.08mm_Vertical'
@@ -72,26 +66,14 @@ def te350211_vertical():
                      (-19.24, -4.13, 4.0, 4.13), (-20.6, -4.4, 5.4, 5.8), through=True)
 
 
-def te350211_edge():
-    """TE 350211-1 lying at the board edge (y = 0), contacts in 1.9 x 4.6 mm slots, soldered on both sides.
-    The copper keeps 0.25 mm from the slots, JLCPCB asks for 0.2 mm at routed edges.
-
-    Seen from outside the board: pin 1 right, chamfers up, as on a 3.5 inch drive.
-    """
-    name = 'TE_350211-1_1x04_P5.08mm_Edge'
-    pads = [['pad', Q(str(k + 1)), 'smd', 'rect', ['at', round(5.08 * k + x, 3), y], ['size', w, h], ['layers', Q(side + '.Cu'), Q(side + '.Mask')],
-             ['uuid', uid(name, k, side, x)]]
-            for k in range(4) for side in 'FB' for x, y, w, h in ((-1.625, 2.7, 0.85, 4.9), (1.625, 2.7, 0.85, 4.9), (0, 5.0, 2.6, 0.3))]
-    return name, _fp(name, 'TE 350211-1 at the board edge; the board outline has a slot per contact', pads,
-                     (-4.0, -9.53, 19.24, 0), (-5.4, -9.8, 20.6, 5.4))
-
-
-def box_header_edge():
-    """Straight 2x25 box header straddling the board edge (y = 0): odd contacts on top, even ones underneath."""
-    name = 'IDC-Header_2x25_P2.54mm_Edge'
-    pads = [edge_pad(name, str(2 * k + 1 + s), 2.54 * k, 1.5, 3.6, 'FB'[s]) for k in range(25) for s in (0, 1)]
-    return name, _fp(name, 'Straight 2x25 box header soldered to both sides of the board edge', pads,
-                     (-5.1, -8.9, 66.06, 0), (-5.4, -9.15, 66.4, 4.1))
+def te641737():
+    """TE 641737-1, right angle, drawing 641737 rev G2. Origin: contact 1; the mating face is at y = -12.65.
+    On the top side the bevelled corners of the plug point to the board; seen from outside contact 1 is on the left."""
+    name = 'TE_641737-1_1x04_P5.08mm_Horizontal'
+    pads = [th(name, str(k + 1), round(-5.08 * k, 2), 0, 2.8, 1.55) for k in range(4)]
+    pads += [npth(name, x, -2.54, 2.54) for x in (2.54, -17.78)] + [npth(name, x, -10.16, 3.99) for x in (-2.54, -12.7)]
+    return name, _fp(name, 'TE Commercial Mate-N-Lok header, 4 circuits, right angle, drawing 641737, LCSC C589534', pads,
+                     (-20.32, -12.65, 5.08, 0.4), (-20.6, -12.9, 5.4, 1.7), through=True)
 
 
 def edlc_horizontal():
@@ -107,21 +89,31 @@ def hole_6_32():
                      (-3.1, -3.1, 3.1, 3.1), through=True)
 
 
-def tf_push():
-    """SHOU HAN TF PUSH microSD socket, recommended layout in its drawing (2020/07/07). Origin: line of the pegs."""
-    name = 'SHOUHAN_TF-PUSH_microSD_PushPush'
+def keepout(name, x0, y0, x1, y1):
+    """Area without copper on the top layer, part of a footprint."""
+    allow = [[k, v] for k, v in (('tracks', 'not_allowed'), ('vias', 'not_allowed'), ('pads', 'allowed'), ('copperpour', 'not_allowed'), ('footprints', 'allowed'))]
+    return ['zone', ['net', 0], ['net_name', Q('')], ['layer', Q('F.Cu')], ['uuid', uid(name, 'keepout', x0, y0)], ['name', Q('contacts')],
+            ['hatch', 'edge', 0.5], ['connect_pads', ['clearance', 0]], ['min_thickness', 0.2], ['keepout', *allow],
+            ['fill', ['thermal_gap', 0.2], ['thermal_bridge_width', 0.2]],
+            ['polygon', ['pts', *[['xy', x, y] for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]]]]
+
+
+def sd_push():
+    """Hanbo SD-111 SD card socket, drawing rev A4; also takes Amphenol 10067847-001RLF, drawing 10067847 rev K.
+    Contacts and pegs of both are the same, the two shield pads cover the pads of both drawings.
+    Origin: middle between the pegs, the front of the housing is at y = 5.5."""
+    name = 'Hanbo_SD-111_SD_PushPush'
 
     def smd(num, x, y, w, h):
         return ['pad', Q(num), 'smd', 'rect', ['at', round(x, 3), round(y, 3)], ['size', w, h],
                 ['layers', Q('F.Cu'), Q('F.Paste'), Q('F.Mask')], ['uuid', uid(name, num, x, y)]]
-    pads = [smd(str(k), -6.55 + 1.1 * (9 - k), -11.0, 0.7, 1.6) for k in range(1, 10)]  # 9 is card detect
-    pads += [smd('SH', -7.75, -10.0, 1.2, 1.5), smd('SH', 6.85, -10.0, 1.6, 1.5),
-             smd('SH', -7.75, -0.4, 1.2, 2.2), smd('SH', 7.75, -0.4, 1.2, 2.2)]
-    for x in (-4.95, 3.05):
-        pads.append(['pad', Q(''), 'np_thru_hole', 'circle', ['at', x, 0], ['size', 1.0, 1.0], ['drill', 1.0],
-                     ['layers', Q('*.Cu'), Q('*.Mask')], ['uuid', uid(name, 'peg', x)]])
-    return name, _fp(name, 'SHOU HAN TF PUSH microSD push-push socket, LCSC C393941; card enters from +Y', pads,
-                     (-7.4, -11.9, 7.4, 2.6), (-8.6, -12.3, 8.6, 8.2))
+    pads = [smd(num, x, -24.3, 1.0, 1.5) for num, x in (('11', -13.1), ('8', -9.75), ('7', -8.05), ('6', -5.625), ('5', -3.125), ('4', -0.625),
+                                                      ('3', 1.075), ('10', 2.725), ('2', 4.375), ('1', 6.875), ('9', 9.375))]  # 10 card detect, 11 write protect
+    pads += [smd('SH', -14.275, -2.1, 2.55, 2.2), smd('SH', 14.725, -3.3, 1.85, 2.2), npth(name, -12.1, 0, 1.5), npth(name, 12.1, 0, 1.5)]
+    # the contacts bend down to the board when a card is in
+    pads += [keepout(name, -10.4, -18.3, 10.1, -13.2), keepout(name, -15.1, -16.3, -13.4, -8.2)]
+    return name, _fp(name, 'Hanbo SD-111 push-push SD card socket, LCSC C410353, or Amphenol 10067847-001RLF, LCSC C569097; card enters from +Y', pads,
+                     (-14.1, -23.7, 14.4, 5.5), (-15.7, -25.2, 15.75, 11.5))
 
 
 def cr1220_top():
@@ -150,9 +142,9 @@ MODELLED = {
     'Connector_Audio:Jack_3.5mm_PJ320D_Horizontal': 'PJ-320D',
 }
 OWN_MODELS = {
-    'Texas_RPW0010A_VQFN-HR-10_2x2mm': 'VQFN-HR-10_2x2mm', 'SHOUHAN_TF-PUSH_microSD_PushPush': 'TF-PUSH',
-    'TE_350211-1_1x04_P5.08mm_Vertical': 'TE_350211-1_Vertical', 'TE_350211-1_1x04_P5.08mm_Edge': 'TE_350211-1_Edge',
-    'IDC-Header_2x25_P2.54mm_Edge': 'BoxHeader_2x25_Edge', 'EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal': 'EDLC_D10_L30_Horizontal',
+    'Texas_RPW0010A_VQFN-HR-10_2x2mm': 'VQFN-HR-10_2x2mm', 'Hanbo_SD-111_SD_PushPush': 'SD-111',
+    'TE_350211-1_1x04_P5.08mm_Vertical': 'TE_350211-1_Vertical', 'TE_641737-1_1x04_P5.08mm_Horizontal': 'TE_641737-1',
+    'EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal': 'EDLC_D10_L30_Horizontal',
     'BergFloppy_RightAngle': 'TE_171826-4', 'Kinghelm_KH-CR1220-2_TopLoad': 'KH-CR1220-2',
 }
 
@@ -181,7 +173,7 @@ def shared_rj45(node):
 def write(pretty):
     for old in os.listdir(pretty):
         os.remove(os.path.join(pretty, old))
-    nodes = dict([rpw0010a(), tf_push(), te350211_vertical(), te350211_edge(), box_header_edge(), edlc_horizontal(),
+    nodes = dict([rpw0010a(), sd_push(), te350211_vertical(), te641737(), edlc_horizontal(),
                   hole_6_32(), cr1220_top()])
     berg = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'bluescsi-v2-desktop-50', 'Library.pretty',
                         'BergFloppy_RightAngle.kicad_mod')

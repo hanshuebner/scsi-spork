@@ -20,13 +20,13 @@ VIA, DRILL = 0.5, 0.3
 # Supply paths: net, layer, [(width, [points])]. A point is (x, y) or 'REF.PIN'.
 PATHS = [
     # drive power in: 5 V on top, 12 V below, as the two connectors bring them crossed
-    ('DRV_5V_IN', F, [(3, [(22.1, 15.45), (22.1, 17), (10.7, 17), 'J11.1']), (3, [(10.7, 17), (7.8, 20.4)]),
+    ('DRV_5V_IN', F, [(3, ['J10.4', (6.41, 17.5), (7.8, 20.4)]), (1.6, ['J11.1', (7.4, 'J11.1')]),
                       (0.3, [(12.25, 44.5), (12.25, 45.6)]), (1.2, [(12.6, 46), (14.3, 45.4)]), (1, [(14.3, 45.4), 'C91.1']),
                       (1.6, [(12.8, 46.6), (9.4, 50.2)]), (2.6, ['D15.1', (9.1, 53), 'F1.1'])]),
-    ('DRV_5V_IN', B, [(3, [(7.6, 20.7), (7.6, 33.5), (8.2, 37), (8.2, 44), (9.1, 47), (9.1, 52.4)])]),
-    ('DRV_12V_IN', B, [(3, [(6.8, 15.45), (6.8, 17), (23.8, 17), (30.4, 23.6), (30.4, 37)]), (2.5, [(30.4, 37), (28.96, 41), (29.34, 43.3), (29.34, 44.8), (28.5, 46.9)]),
+    ('DRV_5V_IN', B, [(3, ['J10.4', (6.41, 17.5), (7.6, 20.7), (7.6, 33.5), (8.2, 37), (8.2, 44), (9.1, 47), (9.1, 52.4)])]),
+    ('DRV_12V_IN', B, [(3, ['J10.1', (21.65, 14.85), (30.4, 23.6), (30.4, 37)]), (2.5, [(30.4, 37), (28.96, 41), (29.34, 43.3), (29.34, 44.8), (28.5, 46.9)]),
                        (3, [(28, 47), (28, 47.6)]),
-                       (1.6, [(18.2, 17), 'J11.4'])]),
+                       (1.6, ['J11.4', (22.4, 'J11.4')])]),
     ('DRV_12V_IN', F, [(0.3, [(26.25, 44.5), (26.25, 45.6)]), (1.2, [(26.6, 46), (28.3, 45.4)]), (0.95, [(28.3, 45.4), 'C87.1']),
                        (2, [(27.6, 47.4), (26.6, 47.4), 'D13.1'])]),
     # switched drive power: switch, shunt, pass-through connector
@@ -39,7 +39,7 @@ PATHS = [
     # board supply: fuses, input selector, main shunt
     ('DRV_5V', F, [(2.4, ['F1.2', 'D1.1']), (1.2, ['D1.1', (17.3, 57.5), (17.3, 59.6)]), (0.4, [(17.35, 59.9), 'U2.7']),
                    (0.3, [(17.35, 60.5), (17.8, 60.7), (19.2, 60.7), 'C1.1'])]),
-    ('USB_5V', F, [(2, ['F2.2', 'D2.1']), (1.6, ['F2.2', (61.5, 120.6)]), (0.4, ['U2.2', (17.4, 63.8)]), (0.8, ['C2.1', (17.55, 65.1)])]),
+    ('USB_5V', F, [(2, ['F2.2', 'D2.1']), (1.6, ['F2.2', (60.9, 119.1)]), (0.4, ['U2.2', (17.4, 63.8)]), (0.8, ['C2.1', (17.55, 65.1)])]),
     ('VSYS_IN', F, [(0.4, ['U2.8', 'U2.1', (16.6, 63.5), (16.1, 64.4)]), (1, [(15.8, 64.8), (15.7, 66.6)]), (1.6, [(23.1, 59.6), 'R10.1'])]),
     ('VSYS_IN', B, [(1.8, [(15.7, 66.2), (16.4, 66.9), (20, 66.9), (23.1, 63.8), (23.1, 59.6)])]),
     ('VSYS', F, [(1.5, ['C6.1', 'R10.2', 'C5.1']), (1.5, ['R10.2', (26.3, 64.6)]), (0.8, [(31.2, 55.7), 'U4.1']),
@@ -50,7 +50,7 @@ PATHS = [
     ('TPWR_SW', F, [(0.8, ['U4.6', 'C7.1']), (1, [(35, 55.5), (36.6, 55.1), (37.6, 56.1), (37.6, 60.2), (36.3, 61.5)])]),
     ('TPWR_D', F, [(2, ['D4.1', 'F4.1'])]),
     ('TERMPWR', F, [(1.5, ['F4.2', 'C8.1']), (1.2, ['F4.2', (37.6, 66.8)])]),
-    ('TERMPWR', B, [(1.5, ['J1.26', (63.2, 15.5), (67.8, 20.1), (67.8, 56.2), (65.8, 58.2), (42.2, 58.2), (37.7, 62.7), (37.7, 67)]),
+    ('TERMPWR', B, [(1.5, [(63.2, 15.7), (67.8, 20.1), (67.8, 56.2), (65.8, 58.2), (42.2, 58.2), (37.7, 62.7), (37.7, 67)]),
                     (1.5, [(67.8, 51.5), (78, 51.5), (80.2, 53.7), 'JP1.1'])]),
     ('TPWR_J', F, [(1.4, ['F3.1', 'JP1.2'])]),
     ('TPWR_IN', F, [(1.4, ['F3.2', (71.6, 55.9), (65, 56)]), (1, [(12, 69.2), 'C4.1']), (0.6, ['C4.1', 'U3.1']), (1.4, ['D3.1', (7.4, 67.8)])]),
@@ -76,8 +76,8 @@ PATHS += [(net, B, [(0.15, [(x, y), (x, y1 - 0.5), (x - 0.5, y1), (x1, y1)])])
 PATHS += [(net, F, [(0.15, [pin, (xm, ym), (x, y)])]) for net, pin, xm, ym, x, y in (
     ('SD_D0', 'U1.28', 51.7, 68.0, 52.0, 68.2), ('SD_CMD', 'U1.27', 52.3, 67.6, 52.65, 67.75), ('SD_CLK', 'U1.26', 53, 67.2, 53.3, 67.3))]
 PATHS += [(net, F, [(0.15, [(x, y0), (x, y), (x1, y + abs(x - x1)), pin])]) for net, x, y0, y, x1, pin in (
-    ('SD_CLK_R', 47.4, 86.3, 101.6, 42.925, 'U36.6'), ('SD_CMD', 48.15, 83.35, 102.9, 44.225, 'U36.4'), ('SD_D0', 48.9, 82.6, 107.4, 51.475, 'U37.7'),
-    ('SD_D1', 49.45, 74.3, 107.0, 52.125, 'U37.6'), ('SD_D2', 49.9, 74.3, 106.6, 52.775, 'U37.5'), ('SD_D3', 50.35, 74.3, 106.2, 53.425, 'U37.4'))]
+    ('SD_CLK_R', 47.4, 86.3, 92.9, 43.725, 'U36.6'), ('SD_CMD', 48.15, 83.35, 94.2, 45.025, 'U36.4'), ('SD_D0', 48.9, 82.6, 98.7, 52.275, 'U37.7'),
+    ('SD_D1', 49.45, 74.3, 98.3, 52.925, 'U37.6'), ('SD_D2', 49.9, 74.3, 97.9, 53.575, 'U37.5'), ('SD_D3', 50.35, 74.3, 97.5, 54.225, 'U37.4'))]
 PATHS += [(net, F, [(0.15, [pin, (x + 0.35, y - 0.35), (x, y), (x, 74), (x + 0.3, 74.3)])]) for net, pin, x, y in (
     ('SD_D1', 'U1.36', 49.15, 71.6), ('SD_D2', 'U1.37', 49.6, 72.0), ('SD_D3', 'U1.38', 50.05, 72.35))]
 # Ways out for the pins that the fast signals would enclose: each ends in a via.
@@ -97,10 +97,8 @@ PATHS += [(net, F, [(0.15, pts)]) for net, pts in (
 PATHS += [('+3V3', F, [(0.2, ['U1.41', 'C34.1', (51.4, 75.3)])]), ('GND', F, [(0.2, ['C34.2', (51.4, 76.08)])])]
 PATHS += [('VREG_AVDD', F, [(0.2, ['U1.61', 'C28.1'])]), ('+3V3', F, [(0.3, ['C38.1', (62.95, 66.77)])])]
 PATHS += [('SD_CLK', F, [(0.15, [(47.4, 84.1), 'R168.1'])]), ('SD_CLK_R', F, [(0.15, ['R168.2', (47.4, 86.5)])])]
-# The pads of J10 surround the slots of its contacts: copper leaves them beside and below the slots.
-PATHS += [(net, layer, [(0.7, [(x + d, 11.5), (x + d, 14.4), (x, y)])]) for net, layer, x, y in (
-    ('DRV_12V_IN', B, 6.81, 15.2), ('DRV_5V_IN', F, 22.05, 15.2), ('DRV_12V_IN', F, 6.81, 14.75), ('DRV_5V_IN', B, 22.05, 14.75), ('GND', F, 11.89, 14.75), ('GND', F, 16.97, 14.75),
-    ('GND', B, 11.89, 14.75), ('GND', B, 16.97, 14.75)) for d in (-1.55, 1.55)]
+# TERMPWR leaves J1 between the pins of the odd row, on both layers. Pin 25 in the middle leaves on F.Cu to the right.
+PATHS += [('TERMPWR', layer, [(0.5, ['J1.26', (63.2 + d, 12.01), (63.2 + d, 14.65), (63.2 + d / 4, 15.7)])]) for layer, d in ((F, -1.27), (B, -1.27), (B, 1.27))]
 # Supply pins of the processor: +3V3 through a via each to the plane, +1V1 through a ring under the package.
 PATHS += [('+3V3', F, [(0.2, [f'U1.{n}', *([(55.8, 73.1)] if n == 50 else []), p])]) for n, p in (
     (5, (58.2, 65.0)), (15, (54.2, 65.0)), (24, (52.1, 66.4)), (50, (55.6, 72.85)), (59, (59.6, 73.0)), (60, (59.6, 73.0)),
@@ -112,7 +110,7 @@ PATHS += [('+3V3', F, [(0.2, ['U1.29', (50.4, 68.4), (49.6, 67.6), (49.6, 67.3)]
           ('+1V1', B, [(0.5, [(51.45, 73.6), (50.1, 75), (48.7, 75)])]),
           ('VSYS_IN', F, [(0.2, ['U3.6', (15.83, 69.95), (15.83, 71.1), 'U3.3'])])]
 # USB supply from the connector to its fuse, the two supply contacts joined on B.Cu; its clamp in U8
-PATHS += [('USB_VBUS', F, [(1.5, ['F2.1', (59.3, 123.6), (59.3, 125.2), (60, 126), (60, 136.2)]), (0.4, [(60, 136.6), (60.3, 137.67), (61.75, 137.67), 'J22.B9']),
+PATHS += [('USB_VBUS', F, [(1.5, ['F2.1', (60, 126.5), (60, 136.2)]), (0.4, [(60, 136.6), (60.3, 137.67), (61.75, 137.67), 'J22.B9']),
                            (0.4, ['J22.B9', (61.75, 139.3), (62.1, 139.87)]), (0.4, ['J22.A9', (66.65, 139.3), (66.3, 139.87)]),
                            (0.3, ['U8.5', (64.2, 133.4)])]),
           ('USB_VBUS', B, [(0.6, [(62.1, 139.87), (66.3, 139.87)]), (0.3, [(64.2, 133.4), (60.2, 133.4)])])]
@@ -132,24 +130,27 @@ U38_ROW = [(n, net, round(99.975 - 0.65 * (n - 13), 3)) for n, net in (
     (13, 'LED_ACT_N'), (14, 'WL_ON'), (15, 'ETH_RST_N'), (16, 'AMP_SD_N'), (17, 'ILIM_FULL'), (18, 'DUT12_EN'), (19, 'DUT5_EN'), (20, 'SP0'), (21, 'GND'),
     (22, 'I2C_SCL'), (23, 'I2C_SDA'))]
 PATHS += [(net, F, [(0.15, [f'U38.{n}', (59.1, y)])]) for n, net, y in U38_ROW]
-PATHS += [('GND', F, [(0.15, ['U1.65', (60.4, 71.1), (58.1, 71.1), (57.5, 70.5)])]), ('SD_VIO', F, [(0.3, ['R121.1', (48.6, 122.74)])]),
+PATHS += [('GND', F, [(0.15, ['U1.65', (60.4, 71.1), (58.1, 71.1), (57.5, 70.5)])]),
           ('GND', F, [(0.2, ['C81.2', (61.4, 94.3)])]), ('+3V3', F, [(0.2, ['C37.1', (63.95, 69.6)])])]
 # Short links in tight places
-PATHS += [('VREG_AVDD', F, [(0.2, ['C28.1', (62.6, 73.5), (64.3, 73.5), 'R35.2'])]), ('SD_VIO', F, [(0.3, ['R122.1', (50.5, 126.51), 'R120.1'])]),
+PATHS += [('GND', F, [(0.2, ['U37.9', (51.62, 110.5)]), (0.3, ['J30.3', (43.575, 118)]), (0.3, ['J30.6', (36.875, 118)])]), ('SD_VIO', F, [(0.3, ['R120.1', 'R121.1'])]), ('SD_CLK_B', F, [(0.15, ['U36.11', 'R114.1'])]), ('BOOTSEL_SW', F, [(0.15, ['R40.2', (65.25, 66.6)])]),
+          ('USB_DM', F, [(0.15, ['U1.66', (61.37, 70.8), (61.82, 71.25), (62.55, 71.25), (63.5, 72.2), 'R29.2'])]), ('GND', F, [(0.2, ['C38.2', (62.97, 67.43)])]),
+          ('VREG_AVDD', F, [(0.2, ['C28.1', (62.6, 73.5), (64.3, 73.5), 'R35.2'])]),
           ('DUT12_EN', F, [(0.15, ['U41.1', (27.65, 44.3)])]), ('GND', F, [(0.2, ['U41.2', (27.6, 43.62)])]),
-          ('DUT_PG', F, [(0.15, ['U41.3', (27.25, 43.275), (27.6, 42.95)])]), ('RST_IN', F, [(0.15, ['U1.18', (52.8, 65.05)])]),
+          ('DUT5_EN', F, [(0.15, ['U42.1', (13.65, 44.3)])]), ('GND', F, [(0.2, ['U42.2', (13.6, 43.62)])]),
+          ('DUT_PG', F, [(0.15, ['U41.3', (27.25, 43.275), (27.6, 42.95)]), (0.15, ['U42.3', (13.25, 43.275), (13.6, 42.95)])]), ('RST_IN', F, [(0.15, ['U1.18', (52.8, 65.05)])]),
           ('RUN', F, [(0.15, ['U1.35', (50.6, 70.85), (49.9, 70.85), (49.6, 70.55)])]),
           ('USB_DP', F, [(0.15, ['U1.67', (60.3, 70.4), (59.9, 70.55)])]), ('+3V3', F, [(0.15, ['U1.68', (61.58, 70), (61.58, 70.3), (61.9, 70.6), 'C27.1'])]),
           ('NET_MISO', F, [(0.15, ['M1.5', (95.6, 134.45), (97.21, 134.45), 'R131.2'])])]
 # Groups of vias: net, x0, y0, columns, rows, pitch
 VIAS = [
     ('DRV_5V_IN', 6.6, 20.0, 3, 3, 0.9), ('DRV_5V_IN', 7.9, 51.9, 4, 2, 0.8), ('DRV_12V_IN', 26.9, 46.7, 3, 3, 0.9),
-    ('USB_5V', 61.1, 120.2, 2, 2, 0.8), ('USB_5V', 16.9, 65.27, 3, 1, 0.65), ('VSYS_IN', 15.35, 65, 2, 3, 0.75),
+    ('USB_5V', 60.5, 118.7, 2, 2, 0.8), ('USB_5V', 16.9, 65.27, 3, 1, 0.65), ('VSYS_IN', 15.35, 65, 2, 3, 0.75),
     ('VSYS_IN', 22.7, 59.1, 2, 2, 0.8), ('VSYS', 25.5, 64.2, 3, 2, 0.8), ('VSYS', 31.2, 55.3, 1, 2, 0.8), ('VSYS', 30.2, 78.3, 3, 1, 0.8),
     ('VSYS', 21.9, 78.6, 1, 2, 0.8), ('TERMPWR', 37.3, 66, 2, 3, 0.8), ('TPWR_IN', 65, 55.6, 2, 2, 0.8), ('TPWR_IN', 11.7, 68.5, 1, 2, 0.8),
     ('TPWR_IN', 7, 67.8, 2, 1, 0.8), ('VLIM', 14.3, 79.9, 1, 2, 0.8), ('VLIM', 13.5, 88.6, 1, 2, 0.8), ('VLIM', 13.6, 75.4, 1, 2, 0.8),
     ('VBK', 13.2, 73.1, 2, 1, 0.8), ('VBK', 23.6, 87.2, 2, 2, 0.7), ('+3V3', 39.9, 85.1, 2, 2, 0.8), ('+3V3', 41.3, 85.1, 1, 2, 0.8),
-    ('+2V85', 38.5, 73.4, 2, 4, 0.8), ('DRV_12V_IN', 5.71, 14.75, 4, 1, 0.73), ('DRV_5V_IN', 20.95, 14.75, 4, 1, 0.73), ('GND', 10.79, 14.75, 4, 1, 0.73), ('GND', 15.87, 14.75, 4, 1, 0.73),
+    ('+2V85', 38.5, 73.4, 2, 4, 0.8), ('TERMPWR', 62.8, 15.7, 2, 1, 0.8),
     *[('+3V3', x, y, 1, 1, 0) for x, y in ((58.2, 65.0), (54.2, 65.0), (52.1, 66.4), (55.6, 72.85), (59.6, 73.0), (59.9, 71.6),
                                            (59.9, 69.8), (59.9, 66.8), (49.6, 67.3))],
     *[(n, x, y, 1, 1, 0) for n, x, y in (('SD_CMD_DIR', 50.85, 77.2), ('UART_TX', 51.5, 74.5), ('DB3', 60.05, 65.1), ('DB2', 59.35, 65.6),
@@ -161,8 +162,9 @@ VIAS = [
     *[(n, x, y, 1, 1, 0) for n, x, y in (('SD_D0', 52.0, 68.2), ('SD_D0', 48.9, 82.6), ('SD_CMD', 52.65, 67.75), ('SD_CMD', 48.15, 83.35),
                                          ('SD_CLK', 53.3, 67.3), ('SD_CLK', 47.4, 84.1))],
 ]
-VIAS += [(net, x, y, 1, 1, 0) for net, x, y in (('DUT12_EN', 27.65, 44.3), ('GND', 27.6, 43.62), ('DUT_PG', 27.6, 42.95), ('RST_IN', 52.8, 65.05), ('RUN', 49.6, 70.55))]
-VIAS += [(net, 59.1, y, 1, 1, 0) for _, net, y in U38_ROW] + [('USB_DP', 59.9, 70.55, 1, 1, 0), ('SD_VIO', 48.6, 122.74, 1, 1, 0), ('GND', 61.4, 94.3, 1, 1, 0),
+VIAS += [(net, x, y, 1, 1, 0) for net, x, y in (('DUT12_EN', 27.65, 44.3), ('GND', 27.6, 43.62), ('DUT_PG', 27.6, 42.95), ('DUT5_EN', 13.65, 44.3), ('GND', 13.6, 43.62), ('DUT_PG', 13.6, 42.95), ('RST_IN', 52.8, 65.05), ('RUN', 49.6, 70.55))]
+VIAS += [(net, 59.1, y, 1, 1, 0) for _, net, y in U38_ROW] + [('USB_DP', 59.9, 70.55, 1, 1, 0), ('GND', 51.62, 110.5, 1, 1, 0), ('GND', 43.575, 118, 1, 1, 0), ('BOOTSEL_SW', 65.25, 66.6, 1, 1, 0), ('GND', 62.97, 67.43, 1, 1, 0), ('GND', 36.875, 118, 1, 1, 0),
+         ('GND', 61.4, 94.3, 1, 1, 0),
                                                                     ('+3V3', 63.95, 69.6, 1, 1, 0)]
 # Areas on In2, cut out of the +3V3 plane
 AREAS = [
@@ -203,6 +205,8 @@ class Router:
         return n
 
     def point(self, p, net):
+        if isinstance(p, tuple) and isinstance(p[1], str):  # beside a pad
+            return VECTOR2I(at(p[0], 0).x, self.point(p[1], net).y)
         if isinstance(p, str):
             pad = self.pads[p]
             assert pad.GetNetname() == net, (p, pad.GetNetname(), net)
@@ -326,13 +330,16 @@ def tidy(b):
         start, end = VECTOR2I(start), VECTOR2I(end)
         b.Delete(t)
         b.BuildConnectivity()
-        if b.GetConnectivity().GetUnconnectedCount(False) > count:
+        left = b.GetConnectivity().GetUnconnectedCount(False)
+        if left > count:
             t = pcbnew.PCB_VIA(b) if via else pcbnew.PCB_TRACK(b)
             t.SetStart(start), t.SetEnd(end), t.SetWidth(width), t.SetNet(b.FindNet(net))
             t.SetDrill(FromMM(DRILL)) if via else t.SetLayer(layer)
             b.Add(t)
             b.BuildConnectivity()
             keep.add(k)
+        else:
+            count = left  # a removed stub was an open end of its own
 
 
 def stitch(b, net, zones, reach=4.0):
@@ -549,13 +556,30 @@ def resume(src, routed, dst, drop):
 
 
 def gaps(src, dst, program, rounds='60'):
-    """Close the connections left open with the program built from gaps.cpp."""
+    """Close the connections left open with the program built from gaps.cpp. It also routes anew what is too close to other copper."""
     app = wx.App(False)  # noqa: F841
     b = pcbnew.LoadBoard(src)
     code = {n: k for k, n in enumerate(sorted({i.GetNetname() for i in [*b.GetTracks(), *b.GetPads()]} | {''}))}
     plain = {n for n in code if n and not n.startswith(FAST) and n not in {m for c in CLASSES.values() for m in c[2]}
              and n not in ('GND', 'DRV_5V_IN', 'DRV_12V_IN', 'DUT_5V', 'DUT_12V', 'DUT_5V_SW', 'DUT_12V_SW', 'BUCK_SW', 'HOLD_SW')}
     lines = [f'net {k} {int(n in plain)}' for n, k in code.items()]
+    for t in b.GetTracks():  # the width finish gives them
+        if t.Type() != pcbnew.PCB_VIA_T and t.GetWidth() < FromMM(0.1):
+            t.SetWidth(FromMM(0.1))
+    copper = [(i, i.GetBoundingBox(), i.GetNetname()) for i in [*b.GetTracks(), *b.GetPads()]]
+    near = []
+    for t in b.GetTracks():
+        if t.Type() == pcbnew.PCB_VIA_T or t.IsLocked() or t.GetNetname() not in plain:
+            continue
+        box, la = t.GetBoundingBox(), t.GetLayer()
+        box.Inflate(FromMM(0.13))
+        if any(n != t.GetNetname() and box.Intersects(bb) and i.IsOnLayer(la)
+               and i.GetEffectiveShape(la).Collide(t.GetEffectiveShape(la), FromMM(0.1295)) for i, bb, n in copper):
+            near.append(t)
+    del copper
+    for t in near:
+        b.Delete(t)
+    print(len(near), 'tracks too close to other copper')
 
     def xy(p):
         return f'{ToMM(p.x) - OX:.4f} {ToMM(p.y) - OY:.4f}'

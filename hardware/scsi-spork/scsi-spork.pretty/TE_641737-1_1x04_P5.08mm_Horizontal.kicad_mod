@@ -1,0 +1,176 @@
+(footprint "TE_641737-1_1x04_P5.08mm_Horizontal"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "TE Commercial Mate-N-Lok header, 4 circuits, right angle, drawing 641737, LCSC C589534")
+	(property "Reference" "REF**"
+		(at -7.62 -13.9 0)
+		(layer "F.SilkS")
+		(uuid "f3b652f8-c1bf-55ca-a977-952679e467fe")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "TE_641737-1_1x04_P5.08mm_Horizontal"
+		(at -7.62 2.7 0)
+		(layer "F.Fab")
+		(uuid "42ccc6b3-1347-58d8-a010-7c66eccb6bbd")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(fp_line
+		(start -20.32 -12.65)
+		(end 5.08 -12.65)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "abce546d-ca4b-5717-8615-367dc092510c")
+	)
+	(fp_line
+		(start 5.08 -12.65)
+		(end 5.08 0.4)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "252f4d01-05e0-5524-8de3-b135a04fc9e7")
+	)
+	(fp_line
+		(start 5.08 0.4)
+		(end -20.32 0.4)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "68c3b8fb-863f-5c60-9128-bf9498ae35e5")
+	)
+	(fp_line
+		(start -20.32 0.4)
+		(end -20.32 -12.65)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "cae80ad4-5d71-5a7b-820a-466c10927f54")
+	)
+	(fp_line
+		(start -20.6 -12.9)
+		(end 5.4 -12.9)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "9a111dd7-4635-57d7-95db-1717c3f04ffa")
+	)
+	(fp_line
+		(start 5.4 -12.9)
+		(end 5.4 1.7)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "9b437ef8-e055-5c84-9004-c83459ef76f2")
+	)
+	(fp_line
+		(start 5.4 1.7)
+		(end -20.6 1.7)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "6a2c15b1-d10c-5929-a5ab-fca4d8407e57")
+	)
+	(fp_line
+		(start -20.6 1.7)
+		(end -20.6 -12.9)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "7e2f1d68-fa6c-54fa-b514-c03a681caa3e")
+	)
+	(pad "1" thru_hole rect
+		(at 0 0)
+		(size 2.8 2.8)
+		(drill 1.55)
+		(layers "*.Cu" "*.Mask")
+		(uuid "4399cc7b-3d83-5e9d-b30a-cbdf10347fd2")
+	)
+	(pad "2" thru_hole circle
+		(at -5.08 0)
+		(size 2.8 2.8)
+		(drill 1.55)
+		(layers "*.Cu" "*.Mask")
+		(uuid "d02a9b0b-8556-5265-9d4d-2cd7c9520bdb")
+	)
+	(pad "3" thru_hole circle
+		(at -10.16 0)
+		(size 2.8 2.8)
+		(drill 1.55)
+		(layers "*.Cu" "*.Mask")
+		(uuid "045a803b-8027-559f-8d32-d390e11f4ebf")
+	)
+	(pad "4" thru_hole circle
+		(at -15.24 0)
+		(size 2.8 2.8)
+		(drill 1.55)
+		(layers "*.Cu" "*.Mask")
+		(uuid "eb1723c2-33e6-5c5b-be59-3bd0f1e1b06b")
+	)
+	(pad "" np_thru_hole circle
+		(at 2.54 -2.54)
+		(size 2.54 2.54)
+		(drill 2.54)
+		(layers "*.Cu" "*.Mask")
+		(uuid "cb255811-6167-57c7-9228-26fd2049647f")
+	)
+	(pad "" np_thru_hole circle
+		(at -17.78 -2.54)
+		(size 2.54 2.54)
+		(drill 2.54)
+		(layers "*.Cu" "*.Mask")
+		(uuid "f4ed1779-e9dd-5c8f-86a2-1e0c01718d56")
+	)
+	(pad "" np_thru_hole circle
+		(at -2.54 -10.16)
+		(size 3.99 3.99)
+		(drill 3.99)
+		(layers "*.Cu" "*.Mask")
+		(uuid "1af398c0-2c8a-5d68-be66-2de86986c65d")
+	)
+	(pad "" np_thru_hole circle
+		(at -12.7 -10.16)
+		(size 3.99 3.99)
+		(drill 3.99)
+		(layers "*.Cu" "*.Mask")
+		(uuid "9ea7a824-b446-592d-a55d-a93635c06d79")
+	)
+	(model "${KIPRJMOD}/3dmodels/TE_641737-1.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

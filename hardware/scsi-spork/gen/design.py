@@ -56,7 +56,7 @@ s = pr.sheet('power', 'Power', 'A3')
 
 # HW-50/51: drive power (Molex or Berg connector, one fitted), USB-C VBUS, bus TERMPWR.
 s.add(Part('J10', 'Connector_Generic:Conn_01x04', 'Drive power (Molex)', {1: 'DRV_12V_IN', 2: 'GND', 3: 'GND', 4: 'DRV_5V_IN'},
-           'scsi-spork:TE_350211-1_1x04_P5.08mm_Edge', 'C305826', '350211-1',
+           'scsi-spork:TE_641737-1_1x04_P5.08mm_Horizontal', 'C589534', '641737-1',
            note='Fitted by default, alternative to J11: 5.25" style; also feeds the pass-through J51',
            extra={'Populate': 'J10 or J11'}))
 s.add(Part('J11', 'Connector_Generic:Conn_01x04', 'Drive power (Berg)', {1: 'DRV_5V_IN', 2: 'GND', 3: 'GND', 4: 'DRV_12V_IN'},
@@ -177,7 +177,7 @@ mcu.build(pr)
 scsi.build(pr)
 
 # ===========================================================================
-# Sheets 6-10: hold-up (holdup.py), microSD, I/O, DUT power (peripherals.py), Ethernet (ethernet.py),
+# Sheets 6-10: hold-up (holdup.py), SD card, I/O, DUT power (peripherals.py), Ethernet (ethernet.py),
 # audio (audio.py)
 # ===========================================================================
 holdup.build(pr)

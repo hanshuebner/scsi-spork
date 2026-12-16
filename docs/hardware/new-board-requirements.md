@@ -87,11 +87,12 @@ in `mixed-initiator-target.md`.
 
 ## Storage
 
-- HW-30: microSD with SDIO 4-bit and UHS-I 1.8 V signaling: level-shifting
+- HW-30: Full-size SD card socket with SDIO 4-bit and UHS-I 1.8 V signaling: level-shifting
   transceiver with direction control, 1.8 V/3.3 V switchable I/O supply, and a
   firmware-controlled card power switch so the card can be power-cycled.
   Card power and the I/O voltage select are expander outputs (HW-62).
 - HW-31: Card-detect switch on an expander input (HW-62).
+- HW-32: Write-protect switch of the socket on an expander input (HW-62).
 
 ## Connectivity
 
@@ -233,12 +234,13 @@ in `mixed-initiator-target.md`.
 | Amplifier shutdown | out | HW-42a |
 | Drive power enables, 5 V and 12 V | out | HW-81 |
 | SD card detect | in | HW-31 |
+| SD card write protect | in | HW-32 |
 | Drive power present, USB VBUS present | in | HW-57 |
 | Input current limit select | out | HW-53a |
 | Direct mode jumper | in | HW-68 |
 | Board revision strap (3) | in | HW-72 |
 
-  That is 22 signals: two 16-bit expanders with interrupt outputs and a
+  That is 23 signals: two 16-bit expanders with interrupt outputs and a
   reset input (for example two TCA6416A or PCAL6416A). Expander outputs
   are inputs while the expanders are in reset, so every output has a
   pull resistor to its safe state: termination off, TERMPWR off, drive
@@ -349,11 +351,12 @@ pin table.
   - HW-23 (DIFFSENS) stays for a 68-pin connector variant of the narrow
     board.
 - Form factor (decided 2026-12-15): the size of a 3.5" drive, 101.6 mm wide
-  and 146 mm from the SCSI connector face to the front edge. The 50-pin
-  SCSI connector and the drive power connector sit at the rear where a
-  drive has them, the switched drive power output (HW-81) upright
-  behind them; line out, the reset button, the SD card, USB, the network
-  and the LEDs at the front. The bottom and side screw holes are those of SFF-8301, with a
+  and 146 mm long. The 50-pin SCSI connector and the drive power connector
+  are right-angle through-hole parts on the top side with their faces at the
+  rear edge; the power plug goes in turned by 180 degrees against the figure
+  in SFF-8302 (decided 2026-12-16). The switched drive power output (HW-81) is
+  upright behind them; line out, the reset button, the SD card, USB, the network
+  and the LEDs are at the front. The bottom and side screw holes are those of SFF-8301, with a
   printed frame under the board. Parts are on the top side only.
 - Connectors (decided 2026-12-15): 50-pin IDC only in the first batch.
 - Two builds of one board (decided 2026-12-15): full, and lite without the

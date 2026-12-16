@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Placement: connectors, chips and large parts at chosen positions, small parts next to the pins they serve.
 
-Coordinates in mm, seen from above: X from the left edge, Y from the rear face of the SCSI connector
-(the connector end of a 3.5 inch drive, SFF-8301), towards the front. Writes placement.json for build_pcb.py.
+Coordinates in mm, seen from above: X from the left edge, Y from the rear edge of the board, where the
+mating faces of the SCSI and power connectors are (the connector end of a 3.5 inch drive, SFF-8301), towards the front. Writes placement.json for build_pcb.py.
 """
 import json
 import math
@@ -12,7 +12,8 @@ import design
 from footprints import KICAD
 from sexp import child, children, parse
 
-WIDTH, REAR, FRONT = 101.6, 9.05, 146.0
+WIDTH, REAR, FRONT = 101.6, 0.0, 146.0
+PARTS_FROM = 14.55  # the rear connectors take the space up to here
 NOTCH = 5.5, 8.0  # depth and length of the cut-outs for the side screws, 28.5 and 130.1 mm from the connector end
 SIDE_HOLES = 28.5, 130.1
 GAP = 0.25
@@ -20,13 +21,13 @@ PRETTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scsi-sp
 
 # ---------------------------------------------------------------------------------------------------
 # Front edge, left to right: line out, reset, SD card, USB, network; in the order in which the RP2350B
-# brings the signals out, so the buses do not cross. Equal gaps between the groups.
+# brings the signals out, so the buses do not cross.
 # ref: (x, y, rotation) of the footprint origin
 FIXED = {
-    'J1': (32.72, REAR, 0), 'J10': (6.81, REAR, 0), 'J11': (14.4, 25.7, 180),
+    'J1': (32.72, REAR + 13.28, 90), 'J10': (21.65, REAR + 12.65, 0), 'J11': (14.4, 20.9, 180),
     **{f'H{k + 1}': (3.175 if k % 2 == 0 else 98.425, (41.28, 85.73, 117.48)[k // 2], 0) for k in range(6)},
-    'J40': (22.0, FRONT - 5.5, 90), 'J43': (9.6, 133.0, 0),
-    'SW2': (33.8, FRONT - 1.9, 0), 'J30': (48.4, FRONT - 2.6, 0), 'J22': (64.2, FRONT - 3.2, 0),
+    'J40': (10.8, FRONT - 5.5, 90), 'J43': (10.0, 113.0, 0),
+    'SW2': (21.3, FRONT - 1.9, 0), 'J30': (42.5, FRONT - 5.5, 0), 'J22': (64.2, FRONT - 3.2, 0),
     # jumpers and headers in one block, each with room for its labels
     'JP1': (80.2, 57.6, 0), 'J3': (91.2, 57.6, 0), 'JP2': (80.2, 68.3, 0), 'J20': (91.2, 68.3, 0),
     'J21': (93.2, 79.0, 0), 'J41': (83.0, 79.0, 0),
@@ -35,10 +36,10 @@ FIXED = {
 }
 # Body outlines that replace the courtyard: RM2 (its courtyard includes the antenna keep-out) and the socket
 # (its courtyard includes the card).
-BODY = {'M1': (-8, -8.3, 8, 9), 'J30': (-8.6, -12.3, 8.6, 2.6), 'J1': (-5.4, 0, 66.4, 4.1), 'J10': (-2.2, 0, 17.5, 5.2)}
-# One row of LEDs. The pitch leaves 2 mm of front panel between 3 mm light pipes.
+BODY = {'M1': (-8, -8.3, 8, 9), 'J30': (-15.75, -25.3, 15.8, 5.5)}
+# One row of LEDs. The pitch leaves 1.3 mm of front panel between 3 mm light pipes.
 LEDS = ['LED_PWR_A', 'LED_TPWR_A', 'LED_TERM_A', 'LED_STATUS_A', 'LED_ACT_A']
-LED_X, LED_Y, LED_PITCH = 17.4, FRONT - 16.4, 5.08
+LED_X, LED_Y, LED_PITCH = 8.0, FRONT - 16.4, 4.3
 # Chips and large parts by the centre of their outline: ref: (x, y, rotation or None to let the nets decide)
 CENTRE = {
     'J51': (19.0, 28.6, 0),
@@ -61,19 +62,19 @@ CENTRE = {
     'U1': (56.0, 69.0, 270), 'U9': (70.4, 65.6, None), 'U11': (70.2, 74.4, None), 'Y1': (45.2, 69.2, None), 'R31': (48.4, 70.2, 180), 'C20': (48.2, 67.9, 90), 'R168': (47.4, 85.7, 270), 'C34': (52.05, 75.6, 270),
     'U10': (46.4, 77.4, None), 'D7': (40.6, 57.0, None), 'Q2': (40.6, 61.6, None), 'Q1': (40.4, 65.8, None), 'SW1': (90.4, 114.9, 0),
     # SD card: translators directly behind the socket
-    'U37': (53.1, 121.0, None), 'U36': (43.9, 121.0, None), 'U35': (58.6, 116.6, None), 'Q7': (58.6, 111.2, None), 'Q5': (38.6, 95.6, None), 'Q6': (56.9, 127.6, None),
+    'U37': (53.9, 109.0, None), 'U36': (44.7, 109.0, None), 'U35': (59.3, 107.8, None), 'Q7': (59.3, 103.4, None), 'Q5': (38.6, 95.6, None), 'Q6': (59.3, 112.4, None),
     # user area on the right: battery, Qwiic and BOOTSEL; expanders and RTC to its left
     'BT1': (90.2, 102.0, 90), 'J42': (81.4, 114.9, 0),
     'U40': (71.4, 87.6, None), 'Y2': (71.4, 82.2, None), 'U38': (57.4, 96.4, None), 'U39': (68.4, 96.4, None),
     # USB
-    'U8': (64.2, 133.4, None), 'F2': (59.4, 123.6, 0), 'D2': (66.0, 123.6, 0),
+    'U8': (64.2, 133.4, None), 'F2': (60.4, 123.6, 90), 'D2': (66.0, 123.6, 0),
     # network
-    'U44': (67.8, 110.8, None), 'Y3': (67.4, 102.8, None), 'U45': (73.6, 124.0, 0), 'D17': (58.4, 105.0, None),
+    'U44': (67.8, 110.8, None), 'Y3': (67.4, 102.8, None), 'U45': (73.6, 124.0, 0), 'D17': (63.1, 102.6, None),
     # the Ethernet pairs run from the controller through these to the jack
     'R156': (66.3, 118.0, 270), 'R157': (63.6, 117.2, 0), 'R158': (68.9, 118.9, 0), 'R159': (66.3, 120.0, 90),
     'C101': (76.5, 119.3, 0), 'C102': (76.5, 120.45, 0),
     # audio
-    'U46': (23.4, 119.4, None), 'U47': (30.6, 113.6, None), 'U48': (11.4, 122.6, None),
+    'U46': (22.0, 119.4, None), 'U47': (28.6, 112.0, None), 'U48': (11.4, 122.6, None),
 }
 CELL = (24.6, 104.6, 270)
 # Parts with a layout rule: (part, net, pin it must be next to), most critical first.
@@ -99,7 +100,8 @@ C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
 LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('LINE OUT', 22.0, 133.4, 'C'), ('SPEAKER', 10.6, 137.3, 'C'), ('RESET', 33.8, 141.1, 'C'),
+          ('LINE OUT', 10.8, 133.4, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
+          ('5V', 4.2, 15.3, 'C'), ('12V', 24.6, 15.3, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
           ('TERMPWR', 78.6, 55.0, 'L'), ('ON', 82.4, 58.87, 'L'), ('OFF', 82.4, 61.41, 'L'),
           ('TERMINATOR', 89.6, 55.0, 'L'), ('ON', 93.4, 58.87, 'L'), ('OFF', 93.4, 61.41, 'L'), ('open: AUTO', 93.4, 63.8, 'L'),
@@ -115,12 +117,14 @@ KEEPOUT = [(x + a, y0, x + b, y1, 'F') for x in (12.0, 26.0) for a, y0, b, y1 in
 KEEPOUT += [(16.2, 56.9, 19.3, 60.4, 'F'), (18.5, 60.4, 19.3, 63.0, 'F'), (15.0, 63.6, 16.7, 67.0, 'F'), (22.2, 58.6, 24.2, 60.7, 'F'), (25.0, 63.0, 28.0, 65.3, 'F')]
 # The crystal's lines to the processor, and the SD card lines leaving it.
 KEEPOUT += [(48.9, 68.1, 50.6, 84.0, 'F'), (47.0, 82.0, 49.0, 84.6, 'F'), (49.0, 66.6, 50.3, 68.1, 'F')]
+# TERMPWR leaving the SCSI connector.
+KEEPOUT += [(61.4, 14.55, 65.0, 17.2, 'F')]
 # The Ethernet pairs, and the ways out of the processor's lower pins.
 KEEPOUT += [(64.6, 115.7, 67.9, 122.5, 'F'), (67.4, 119.6, 75.9, 122.3, 'F'), (73.1, 122.0, 74.1, 130.3, 'F'), (76.9, 119.0, 81.3, 120.9, 'F'), (80.5, 120.0, 81.3, 126.0, 'F'),
             (50.4, 76.7, 55.2, 77.7, 'F')]
 # Corridor of the SD card bus between processor and level translators.
-KEEPOUT += [(45.6, 84.0, 52.4, 106.0, 'F'), (40.9, 101.0, 54.2, 116.9, 'F'), (15.1, 127.3, 39.9, 128.75, 'F'), (18.4, 132.6, 25.6, 134.3, 'F'), (6.9, 136.4, 14.3, 138.2, 'F'),
-           (31.2, 140.3, 36.4, 141.9, 'F'), (77.8, 53.9, 101.0, 74.9, 'F'), (77.4, 74.9, 101.0, 93.6, 'F'), (74.5, 93.6, 101.0, 118.4, 'F'), (70.25, FRONT - 5, WIDTH, FRONT, 'FB')]  # RM2 antenna: no copper
+KEEPOUT += [(45.6, 84.0, 52.4, 97.0, 'F'), (43.0, 92.5, 53.4, 105.7, 'F'), (53.4, 100.65, 54.7, 105.7, 'F'), (5.9, 127.3, 27.1, 128.75, 'F'), (7.2, 132.6, 14.4, 134.3, 'F'), (14.9, 112.5, 21.6, 114.3, 'F'),
+           (18.7, 140.3, 23.9, 141.9, 'F'), (77.8, 53.9, 101.0, 74.9, 'F'), (77.4, 74.9, 101.0, 93.6, 'F'), (74.5, 93.6, 101.0, 118.4, 'F'), (70.25, FRONT - 5, WIDTH, FRONT, 'FB')]  # RM2 antenna: no copper
 KEEPOUT += [(x0, y - NOTCH[1] / 2 - 0.3, x0 + NOTCH[0] + 0.3, y + NOTCH[1] / 2 + 0.3, 'FB')
             for y in SIDE_HOLES for x0 in (0, WIDTH - NOTCH[0] - 0.3)]
 
@@ -223,7 +227,7 @@ class Board:
                         continue
                     for k in range(-steps, steps + 1):
                         y = round((cy + k * 0.25) * 4) / 4
-                        if y + b[1] < REAR + 5.5 or y + b[3] > FRONT - 0.6:
+                        if y + b[1] < PARTS_FROM or y + b[3] > FRONT - 0.6:
                             continue
                         cost = 0
                         for net, tx, ty, w in targets:

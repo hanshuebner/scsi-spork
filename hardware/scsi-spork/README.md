@@ -24,7 +24,7 @@ Sources:
 | `scsi_data.kicad_sch` | SCSI connectors, ESD, data transceiver, arbitration ID drivers |
 | `scsi_ctrl.kicad_sch` | Drivers and receivers of the nine control lines |
 | `scsi_term.kicad_sch` | Switched terminators and termination control |
-| `sd.kicad_sch` | microSD with card power switch and 1.8/3.3 V level shifting |
+| `sd.kicad_sch` | SD card socket with card power switch and 1.8/3.3 V level shifting |
 | `io.kicad_sch` | I/O expanders, revision straps, direct mode jumper, RTC, RM2, expansion and Qwiic headers |
 | `audio.kicad_sch` | I²S DAC with line output, speaker amplifier |
 | `ethernet.kicad_sch` | W5500 controller and RJ45 jack |
@@ -84,7 +84,7 @@ All 48 GPIOs are used, as in the pin budget of the requirements.
 | Address | Device | Function |
 |---|---|---|
 | 0x74 | PCA9539 (U38) | Port 0: TERM_EN_N, TPWR_EN, ARB_A0–A2, SD_PWR_EN, SD_VSEL_3V3, LED_STATUS_N. Port 1: LED_ACT_N, WL_ON, ETH_RST_N, AMP_SD_N, ILIM_FULL, DUT12_EN, DUT5_EN, spare SP0 |
-| 0x75 | PCA9539 (U39) | Port 0: SD_CD_N, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIRECT_N. Port 1: REV0–2, spares SP1–3. P0.1, P0.7, P1.0 and P1.1 are unconnected; the firmware drives them low |
+| 0x75 | PCA9539 (U39) | Port 0: SD_CD_N, SD_WP, DRV_PRESENT, USB_PRESENT, ACSI_ID_N, DUT_PG, DIRECT_N. Port 1: REV0–2, spares SP1–3. P0.7, P1.0 and P1.1 are unconnected; the firmware drives them low |
 | 0x48 | ADS1015 | AIN0 TERMPWR / 3, AIN1 terminator supply × 2/3, AIN2 hold-up bank voltage |
 | 0x40 | INA3221 | Channel 1 DUT 12 V, channel 2 DUT 5 V, channel 3 board VSYS (20 mΩ shunts) |
 | 0x51 | PCF8563 | RTC (assembly-optional) |
@@ -184,7 +184,12 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   on VSYS.
   Every input has a polyfuse and an SMAJ5.0A. A TLV62569 buck makes 3.3 V
   at up to 2 A for the RP2350B, RM2, SD card and logic.
-- **microSD (HW-30/31):** card power through a P-MOSFET, off by default,
+- **SD card (HW-30/31/32):** a push-push socket for full-size cards; microSD
+  cards fit with an adapter. The Hanbo SD-111 (C410353) is fitted; the
+  Amphenol 10067847-001RLF (C569097) has the same contacts and pegs and fits the
+  footprint. SD_CD_N is low with a card in the socket. SD_WP is low while the
+  card's slider allows writing, and high with the slider at lock or without a
+  card. Card power through a P-MOSFET, off by default,
   with a 1 ms turn-on to limit the inrush. A TLV75801 makes the card-side
   I/O supply: 3.3 V by default, 1.8 V when SD_VSEL_3V3 is low. 1 kΩ loads
   discharge the card for a power cycle and pull the I/O supply down to
@@ -209,9 +214,9 @@ Every part except RM2 and the hold-up cell has an LCSC number in the `LCSC` fiel
 `MPN`. The numbers were checked against LCSC and JLCPCB stock on 2026-12-14
 and 2026-12-15.
 JLCPCB charges a setup fee for an extended part unless it is marked
-preferred. The full build has 35 part types with a fee. Five of them are
-through-hole and can be fitted by hand: the Molex power
-connectors, the SCSI headers, two kinds of pin header and the speaker
+preferred. The full build has 36 part types with a fee. Six of them are
+through-hole and can be fitted by hand: the two kinds of Molex power
+connector, the SCSI connector, two kinds of pin header and the speaker
 connector. The battery holder takes the cell from the top. Resistors and diodes use basic or preferred parts, and one type
 does several jobs where it can. The debug headers (SWD, UART) are 2.54 mm
 pin headers in the pin order of the Raspberry Pi debug connector; the Qwiic
@@ -225,7 +230,8 @@ connector (J42) is plugged from the top. Exceptions:
   HV1030-2R7106-R (DigiKey), fitted by hand. Any radial 10 mm, 5 mm pitch
   EDLC with at most 0.1 Ω ESR fits.
 - **Low stock:** ADS1015 (C193969, about 650), AMS1117-2.85 (C14791, about
-  1000) and the TE 350211-1 power headers (C305826, about 900).
+  1000), the TE power headers 350211-1 (C305826, about 900) and 641737-1
+  (C589534, about 1500) and the Hanbo SD-111 (C410353, about 500).
 - Assembly-optional parts carry `Populate = optional`: RTC, its crystal,
   diode and battery holder, and RM2. The revision-strap 0 Ω resistors are
   marked DNP.
@@ -233,9 +239,9 @@ connector (J42) is plugged from the top. Exceptions:
 ## Open items
 
 - Footprints: every part has one. `scsi-spork.pretty` holds those drawn from
-  manufacturer drawings (eFuse, TE 350211-1, TF PUSH socket) and the v2 Berg
+  manufacturer drawings (eFuse, TE 350211-1 and 641737-1, SD card socket) and the v2 Berg
   connector. The USB-C footprint agrees with the LCSC part's drawing.
-- Board: 101.6 x 137 mm (146 mm from the SCSI connector face), parts on the
+- Board: 101.6 x 146 mm, parts on the
   top side only. Bottom screw holes at 41.28, 85.73 and 117.48 mm; notches
   for the side screws at 28.5 and 130.1 mm, whose threads are in the printed
   frame. The frame holds the board at drive height.
@@ -246,21 +252,27 @@ connector (J42) is plugged from the top. Exceptions:
   supplies, the SD bus, the Ethernet pairs and the ways out of crowded pins; the autorouter
   freerouting 2.6.0 adds the rest and `gen/gaps.cpp` closes what it leaves open. `gen/routing/`
   holds the result, so `gen/route.sh` rebuilds the board without them. All connections are made
-  and the nets match the schematic. KiCad's rule check reports the intended overlaps of J10, J1 and
-  J11 and of J60 and M1. The SCSI lines measure at most 50 mm from J1 to the farthest chip
+  and the nets match the schematic. KiCad's rule check reports the intended overlaps of J10 and
+  J11 and of J60 and M1. The SCSI lines measure at most 47 mm from J1 to the farthest chip
   (HW-18: 50 mm). Tracks, spacing, vias and copper to edge (0.1, 0.13, 0.5/0.3 and 0.25 mm at the
   least) are within JLCPCB's limits for four layers.
 - The Ethernet pairs are 0.2 mm wide and apart over the ground plane, calculated for about 100 ohm;
   order the stackup the calculation assumes (0.21 mm between the outer layer and ground).
 - RM2 and RJ45 share their place: check with a real jack that its shell clears the module's pads.
-- USB (69 and 80 mm) is not laid as a pair; at 12 Mbit/s that is enough.
+- USB (both lines 69 mm) is not laid as a pair; at 12 Mbit/s that is enough.
 - JP1's TERMPWR and fuse F3 are on the right, its protection diode D3 and U3 on the left:
   TPWR_IN crosses the board 1.4 to 1.5 mm wide for 2 A.
 - Battery holder BT1: the drawing does not mark the polarity. The footprint takes the
   side contact as plus; check with a sample.
-- J1 and J10 sit on the board edge, soldered on both sides by hand, so they
-  match the connector position, height and orientation of a 3.5" drive.
-- Check the circuit numbering of a real 350211-1 and 171826-4 against the
+- Rear connectors: J1 and J10 are right-angle through-hole parts on the top
+  side, their mating faces at the rear edge and their contacts about 4.6 mm above
+  the board. SFF-8302 leaves the position of the connectors at the rear open and
+  shows the bevelled corners of the power connector at the top. Those of J10
+  point to the board, so the power plug goes in turned by 180 degrees. The key of J1 is at the
+  top and its pin 1 is next to J10.
+- J11 sits behind the holes of J10, its face 4.3 mm inside the rear edge. Check
+  with a real cable that its plug clears the board.
+- Check the circuit numbering of a real 641737-1, 350211-1 and 171826-4 against the
   footprints before layout: reversing one swaps 5 V and 12 V.
 - J51 (switched drive power) is a male Mate-N-Lok header like the drive's own, so
   the cable to the drive needs female housings at both ends.
@@ -275,8 +287,5 @@ connector (J42) is plugged from the top. Exceptions:
   without input) and the charge voltage (2.2 V) on the first boards.
 - Driver low level: SCSI-2 allows 0.5 V at 48 mA; the SN74LVTH125 is
   specified for 0.55 V maximum.
-- Card detect: the TF PUSH drawing does not state whether the switch closes
-  or opens with a card. SD_CD_N works with either; the firmware sets the
-  polarity.
 - Receiver hysteresis: the 74LVTH inputs have about 100 mV, below the
   200 mV target of HW-17.

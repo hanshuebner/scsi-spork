@@ -62,37 +62,24 @@ def sides(w, h, n, pitch, ln, wd):
     return out
 
 
-def mate_n_lok(edge):
-    """TE 350211-1. Upright: mating face up, pin 1 at the origin, pins towards -X, chamfers at +Y."""
-    w, d, h = 23.24, 8.26, 9.53
-    body = box(-w / 2, -d / 2, 0, w / 2, d / 2, h, WHITE)
+def mate_n_lok_cavity(h):
     c, e, k = 1.65, 10.59, 3.3
-    cavity = extrude(Polygon((-e, -k), (e, -k), (e, k - c), (e - c, k), (-e + c, k), (-e, k - c), align=None), h)
-    body = cut(body, Location((0, 0, 1.6)) * cavity)
-    solids = [body, box(-12.7, -1.6, 0, -w / 2, 1.6, 2.6, WHITE), box(w / 2, -1.6, 0, 12.7, 1.6, 2.6, WHITE)]
-    solids += [box(x - 0.65, -d / 2 - 1.39, 0, x + 0.65, -d / 2, 2.6, WHITE) for x in (-10.9, -5.1, 0, 5.1, 10.2)]
-    for i in range(4):
-        x = 7.62 - 5.08 * i
-        solids += [cyl(x, 0, 4.9, 1.05, 6.6, color=TIN), cyl(x, 0, -2.0, 0.75, 4.2, color=TIN)]
-    out = []
-    for s in solids:
-        # Edge: lie down so the mating face points to +Y (the rear of the board), chamfers up, centred on the board.
-        loc = Location((7.62, 0, -0.8)) * Location((0, 0, 0), (0, 0, 180)) * Location((0, 0, 0), (90, 0, 0)) if edge \
-            else Location((-7.62, 0, 0))
-        m = loc * s
-        m.color = s.color
-        out.append(m)
-    save('TE_350211-1_' + ('Edge' if edge else 'Vertical'), *out)
+    return extrude(Polygon((-e, -k), (e, -k), (e, k - c), (e - c, k), (-e + c, k), (-e, k - c), align=None), h)
 
 
-def box_header_edge():
-    """Straight 2x25 box header (LAIL-SI-2.54-2X25P-ZC) straddling the board edge, pin 1 at X = 0, odd row on top."""
-    x0, x1, z0, z1 = 30.48 - 35.6, 30.48 + 35.6, -0.8 - 4.45, -0.8 + 4.45
-    body = cut(box(x0, 0, z0, x1, 8.9, z1, BLACK), box(x0 + 1, 1.8, z0 + 1.1, x1 - 1, 9, z1 - 1.1),
-               box(30.48 - 2.25, 1.8, z1 - 2, 30.48 + 2.25, 9, z1 + 1))
-    pins = [box(2.54 * i - 0.32, -3.3, z - 0.32, 2.54 * i + 0.32, 7.6, z + 0.32, GOLD)
-            for i in range(25) for z in (-0.8 + 1.27, -0.8 - 1.27)]
-    save('BoxHeader_2x25_Edge', body, *pins)
+def mate_n_lok():
+    """TE 350211-1: mating face up, pin 1 at the origin, pins towards -X, bevelled corners at +Y.
+    TE 641737-1: mating face to +Y, pin 1 at the origin, pins towards -X, bevelled corners down."""
+    w, d, h = 23.24, 8.26, 9.53
+    x0 = -7.62
+    body = cut(box(x0 - w / 2, -d / 2, 0, x0 + w / 2, d / 2, h, WHITE), Location((x0, 0, 1.6)) * mate_n_lok_cavity(h))
+    save('TE_350211-1_Vertical', body, *[box(x0 + s * 12.16 - 0.54, -1.6, 0, x0 + s * 12.16 + 0.54, 1.6, 2.6, WHITE) for s in (-1, 1)],
+         *[box(x0 + x - 0.65, -d / 2 - 1.39, 0, x0 + x + 0.65, -d / 2, 2.6, WHITE) for x in (-10.9, -5.1, 0, 5.1, 10.2)],
+         *[c for i in range(4) for c in (cyl(-5.08 * i, 0, 4.9, 1.05, 6.6, color=TIN), cyl(-5.08 * i, 0, -2.0, 0.75, 4.2, color=TIN))])
+    body = cut(box(x0 - w / 2, 0.4, 0, x0 + w / 2, 12.65, 8.76, WHITE), Location((x0, 3.2, 4.6), (-90, 0, 0)) * mate_n_lok_cavity(11))
+    save('TE_641737-1', body, *[cyl(x0 + s * 10.16, 2.54, -1.6, 1.2, 3.2, color=WHITE) for s in (-1, 1)],
+         *[box(x0 + s * 5.08 - 1.5, 9.2, -3.4, x0 + s * 5.08 + 1.5, 10.4, 0, WHITE) for s in (-1, 1)],
+         *[c for i in range(4) for c in (cyl(-5.08 * i, 7.2, 4.6, 1.05, 8, 'y', TIN), box(-5.08 * i - 0.5, -0.25, -3.5, -5.08 * i + 0.5, 0.25, 4.9, TIN))])
 
 
 def main():
@@ -120,8 +107,9 @@ def main():
     save('RM2', box(-7.25, -8.25, 0, 7.25, 8.25, 0.8, GREEN), box(-6.4, -7.4, 0.8, 6.4, 2.7, 2.55, STEEL),
          box(-6, 4.2, 0.8, 6, 4.8, 0.84, GOLD), box(-6, 6.8, 0.8, 6, 7.4, 0.84, GOLD),
          *[box(x, 4.8, 0.8, x + 0.6, 6.8, 0.84, GOLD) for x in (-6, -2, 2, 5.4)])
-    save('TF-PUSH', cut(box(-7.4, -2.6, 0.05, 7.4, 11.9, 1.9, STEEL), box(-5.6, -3, 0.5, 5.6, 8, 1.5)),
-         box(-5.5, -3.6, 0.7, 5.5, 8, 1.3, BLACK))
+    contacts = (-13.1, -9.75, -8.05, -5.625, -3.125, -0.625, 1.075, 2.725, 4.375, 6.875, 9.375)
+    save('SD-111', cut(box(-14.1, -5.5, 0.05, 14.4, 23.7, 2.8, STEEL), box(-12.1, -6, 0.4, 12.1, 21, 2.55)),
+         box(-12, -10.5, 0.42, 12, 21, 2.52, BLACK), *[box(x - 0.2, 23.7, 0, x + 0.2, 24.9, 0.2, TIN) for x in contacts])
     save('TE_171826-4', box(-5, -16.6, 0.0, 5, -9.2, 1.2, WHITE), box(-5, -9.2, 0, 5, -4.2, 6.7, WHITE),
          *[box(x - 0.32, -16.4, 3.4, x + 0.32, -9, 4.04, TIN) for x in (-3.75, -1.25, 1.25, 3.75)],
          *[box(x - 0.32, -5.45, -3.2, x + 0.32, -4.81, 4.04, TIN) for x in (-3.75, -1.25, 1.25, 3.75)])
@@ -136,9 +124,7 @@ def main():
     save('PJ-320D', cut(box(-6.2, -2.9, 0, 5.575, 2.9, 5.0, BLACK), cyl(-3, 0, 2.5, 1.8, 9, 'x')),
          cut(tube, cyl(-7, 0, 2.5, 1.8, 4, 'x')),
          *[box(x - 0.5, y - 1.0, 0, x + 0.5, y + 1.0, 0.2, TIN) for x, y in ((-0.175, 3.2), (-3.175, 3.2), (3.825, 3.2), (4.925, -3.2))])
-    mate_n_lok(True)
-    mate_n_lok(False)
-    box_header_edge()
+    mate_n_lok()
     # Printed spacer rails between the board and the drive bay, in board coordinates: X from the left edge,
     # Y negative towards the front. Threads for the 6-32 bay screws go into the rails.
     z0, z1 = -5.4, -1.6
