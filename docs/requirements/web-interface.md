@@ -608,9 +608,10 @@ Hence:
     `max-bus-width`, `debug-ignore-busy-free`, `phy-mode` (accepted for old
     files, without effect);
   - device keys: `disable-mac-sanity-check` (the quirk
-    `apple-image-check` covers it), `sector-sd-begin`, `sector-sd-end`,
-    `initiator-start-sector`;
-  - the tables `[timing]` and `[initiator]`;
+    `apple-image-check` covers it), `sector-sd-begin`, `sector-sd-end`;
+  - the table `[timing]`;
+  - in `[initiator]`: `bus-width` and the USB drive keys `msc` and
+    `msc-*`;
   - the card's `[wifi]` table: a setup feature of the file, through which
     a board whose flash memory holds no network joins the card's network
     (BCF-32).
@@ -657,7 +658,8 @@ Hence:
     "ID" (not a tab), then one sub-tab per SCSI ID from 0 to the board's
     highest ID named by its number, dimmed while the ID has no device and
     selectable to set one up; then Images (WEB-164), Device defaults
-    (WEB-105, compatible mode) and System (WEB-106).
+    (WEB-105, compatible mode), System (WEB-106) and Initiator
+    (WEB-106c).
     The tab alone opens the lowest ID with a device.
   - "Board": Sub-tabs: Passthrough (WEB-153), Web interface (`[web]`, its static WiFi address
     as a group; on a board that runs either WiFi or the USB network link
@@ -801,6 +803,15 @@ Hence:
   mode); logging (`debug`, `debug-ids`); LED (WEB-108a); CD audio; ROM
   drive; other (the remaining keys). WEB-100a names the keys the form
   leaves to the text view.
+- WEB-106c: Initiator holds the card's `[initiator]` keys the firmware
+  acts on (INI-): `mode`, `id`, `max-retry`, `density`, `use-read10`,
+  `identify`, `vhd`, `image-handling` and `parity`, under the lead "In
+  initiator mode the board is the host and copies the devices on the bus
+  to the SD card; it emulates no devices. “Save and apply” restarts the
+  board in the mode set here." with a link to the Board tab's "Image
+  automatically" (`[initiator] auto-image`, WEB-179). With the board in
+  initiator mode the SD card tab stays available while no copy or scan
+  runs (WEB-178), so the mode is switched off here as well.
 - WEB-107: Each field is one row: its label, followed by a colon, in a
   column of fixed width, then the input, as wide as its kind of value
   needs (narrow for numbers and sizes, wide for paths), and its unit.

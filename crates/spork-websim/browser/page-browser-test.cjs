@@ -646,6 +646,25 @@ test("web_63e_requester_asks_before_discard", {args: ["--scenario", "native"]}, 
   return problems;
 });
 
+// The Initiator sub-tab (WEB-106c): the mode checkbox writes
+// `[initiator] mode = true` into the working copy.
+test("web_106c_initiator_mode_from_the_card_form", {args: ["--scenario", "native"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/initiator");
+  await cardLoaded(page);
+  const box = 'input[data-f="initiator.mode"]';
+  await waitFor(page, (s) => !!document.querySelector(s), box);
+  assert.strictEqual(await page.locator('[data-k="initiator.bus-width"], [data-k="initiator.msc"]').count(), 0);
+  await page.click(box);
+  await waitFor(page, () => /1 change/.test(document.getElementById("cState").textContent));
+  await page.click("#cText");
+  await waitFor(page, () => /\[initiator\][^[]*mode = true/.test(document.getElementById("cTextArea").value));
+  await page.click("#cText");
+  await page.click("#cDiscard");
+  await page.click('#ask button:has-text("Discard")');
+  await waitFor(page, () => /Saved/.test(document.getElementById("cState").textContent));
+  return problems;
+});
+
 // A device quirk: a grey checkbox clicked writes the opposite state,
 // clicked back removes it (WEB-110); the form leaves file-only keys out
 // (WEB-100a).
@@ -659,11 +678,12 @@ test("web_110_web_100a_quirk_checkbox_and_file_only_keys", {args: ["--scenario",
   await waitFor(page, (s) => document.querySelector(s).closest("label").classList.contains("set"), box);
   await page.click(box);
   await waitFor(page, (s) => document.querySelector(s).closest("label").classList.contains("inh"), box);
-  assert.strictEqual(await page.locator('[data-k$=".sector-sd-begin"], [data-k$=".initiator-start-sector"], [data-k$=".disable-mac-sanity-check"]').count(), 0);
+  assert.strictEqual(await page.locator('[data-k$=".sector-sd-begin"], [data-k$=".disable-mac-sanity-check"]').count(), 0);
+  assert.strictEqual(await page.locator('[data-k$=".initiator-start-sector"]').count(), 1);
   await page.goto(base + "/#card/system");
   await waitFor(page, () => !!document.querySelector('[data-k="system.debug"]'));
   assert.strictEqual(await page.locator('[data-k="system.speed-grade"], [data-k="system.max-volume"], [data-k="system.map-luns-to-ids"]').count(), 0);
-  assert.strictEqual(await page.locator('#cSubs a[data-sub="initiator"], #cSubs a[data-sub="wifi"], #cSubs a[data-sub="timing"]').count(), 0);
+  assert.strictEqual(await page.locator('#cSubs a[data-sub="wifi"], #cSubs a[data-sub="timing"]').count(), 0);
   return problems;
 });
 

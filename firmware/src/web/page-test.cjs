@@ -320,9 +320,9 @@ test("web_64_subtabs", () => {
   assert.match(h, /^<span class="lbl">ID<\/span><a href="#card\/0"/);
   assert.match(h, /<a href="#card\/1" data-sub="1" class="on id">1<\/a>/);
   assert.match(h, /<a href="#card\/2" data-sub="2" class="id dim">2<\/a>/);
-  for (const s of ["images", "defaults", "system"]) assert.match(h, new RegExp(`href="#card/${s}"`));
-  // The card's WiFi, initiator and timing tables are set in the text view (WEB-100a).
-  assert.doesNotMatch(h, /href="#card\/(initiator|wifi|timing)"/);
+  for (const s of ["images", "defaults", "system", "initiator"]) assert.match(h, new RegExp(`href="#card/${s}"`));
+  // The card's WiFi and timing tables are set in the text view (WEB-100a).
+  assert.doesNotMatch(h, /href="#card\/(wifi|timing)"/);
   // Scopes with messages are marked (WEB-103).
   assert.match(h, /data-sub="system" class="mark"/);
   assert.match(h, /data-sub="3" class="id mark"/);
@@ -670,10 +670,26 @@ test("web_152_import_report", () => {
   assert.match(t, /line 5: \[web\] hostname/);
 });
 
-test("web_100a_card_form_without_wifi_initiator_timing", () => {
-  const schema = data("schema.json"), c = JSON.parse(JSON.stringify(data("card.json")));
+test("web_100a_card_form_without_wifi_timing_and_unused_initiator_keys", () => {
+  const schema = page.formSchema(data("schema.json")), c = JSON.parse(JSON.stringify(data("card.json")));
   const html = page.renderCardForm(schema, c, null);
-  assert.doesNotMatch(html, /data-k="(wifi|initiator|timing)\./);
+  assert.doesNotMatch(html, /data-k="(wifi|timing)\./);
+  assert.doesNotMatch(html, /data-k="initiator\.(bus-width|msc)/);
+});
+
+test("web_106c_initiator_subtab_holds_the_initiator_keys_the_firmware_uses", () => {
+  const schema = page.formSchema(data("schema.json")), c = JSON.parse(JSON.stringify(data("card.json")));
+  c.model.set = (c.model.set || []).concat([["initiator", "mode", "true", 9]]);
+  const html = page.renderCardForm(schema, c, null, "initiator");
+  for (const k of ["mode", "id", "max-retry", "density", "use-read10", "identify", "vhd", "image-handling", "parity"])
+    assert.match(html, new RegExp(`data-k="initiator\\.${k}"`));
+  assert.doesNotMatch(html, /data-k="initiator\.(auto-image|bus-width|msc)/);
+  // The set mode shows as set and checked.
+  const row = html.slice(html.indexOf('data-k="initiator.mode"'), html.indexOf('data-k="initiator.id"'));
+  assert.match(row, /^data-k="initiator.mode"/);
+  assert.match(row, /<input type="checkbox"[^>]*data-f="initiator.mode"[^>]* checked/);
+  assert.match(html, /href="#board\/settings"/);
+  assert.doesNotMatch(html, /data-k="system\./);
 });
 
 test("web_151_card_override_names_the_card_value_and_the_board_value", () => {

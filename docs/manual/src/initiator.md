@@ -11,8 +11,10 @@ board can serve afterwards.
 
 - **Jumper:** fit the board's `ACK_En` jumper (J11). It must be open
   again for normal use.
-- **Configuration:** `[initiator] mode = true` in `spork.toml`, or
-  `InitiatorMode = Yes` in `bluescsi.ini`.
+- **Configuration:** in the web interface, SD card tab, sub-tab
+  Initiator: check "Initiator mode" and "Save and apply". In the files:
+  `[initiator] mode = true` in `spork.toml`, or `InitiatorMode = Yes` in
+  `bluescsi.ini`.
 - **Bus:** the board must be the only host on the bus. Remove or switch
   off the computer's host adapter, or keep it idle. Something must
   supply termination power (TERMPWR): a host adapter left on the cable

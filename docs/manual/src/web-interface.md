@@ -61,6 +61,10 @@ the `spork.toml`.
 - **Device defaults** (compatible card mode) and **System**: settings
   for all devices, the system preset, bus and log settings, and the
   [card mode](configuration.md#card-modes) with its conversion.
+- **Initiator** (`#card/initiator`): switches [initiator mode](initiator.md)
+  on and off, with its settings (own ID, retries, READ(10), VHD images,
+  what happens to an existing image). "Save and apply" restarts the
+  board in the new mode.
 
 Edits are collected until **Save**; the tab shows how many are pending,
 and **Discard** drops them. "Save and apply" restarts the board so that

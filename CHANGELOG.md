@@ -9,6 +9,7 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- Initiator mode and its settings are on the SD card tab's new Initiator sub-tab; before, they were set in the text view alone.
 - Short reads go to the host while the card still delivers them: a random 4 KiB read takes 0.96 instead of 1.31 ms on the Pico 2.
 - Blank images on FAT32 cards are written: a large one stayed at 0 % before.
 - A command received with bad parity ends with an error the host can read, and the log names the ID, the phase and the byte of each parity error.

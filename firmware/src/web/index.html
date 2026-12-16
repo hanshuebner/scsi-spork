@@ -2173,12 +2173,13 @@ function show(hash) {
 }
 // Keys the firmware does not act on yet, and the card's WiFi, are set
 // in the text view alone (WEB-100a).
-const FILE_ONLY = /^(system\.(speed-grade|enable-usb-mass-storage|usb-mass-storage-.*|enable-front-panel|max-volume|use-fat-alloc-size|init-p(re|ost)-delay|map-luns-to-ids|max-bus-width|debug-ignore-busy-free|phy-mode)|device\.(disable-mac-sanity-check|sector-sd-.*|initiator-start-sector)|(timing|initiator)\..*)$/;
+const FILE_ONLY = /^(system\.(speed-grade|enable-usb-mass-storage|usb-mass-storage-.*|enable-front-panel|max-volume|use-fat-alloc-size|init-p(re|ost)-delay|map-luns-to-ids|max-bus-width|debug-ignore-busy-free|phy-mode)|device\.(disable-mac-sanity-check|sector-sd-.*)|timing\..*|initiator\.(bus-width|msc(-.*)?))$/;
 async function loadSchema() {
   if (schema) return;
   const j = await viewApi("/api/config/schema");
-  if (!j.error) schema = Object.assign(j, {fields: j.fields.filter((f) => !(f.s !== "b" && FILE_ONLY.test(f.t + "." + f.k)) && !(f.s === "c" && f.t === "wifi"))});
+  if (!j.error) schema = formSchema(j);
 }
+const formSchema = (j) => Object.assign(j, {fields: j.fields.filter((f) => !(f.s !== "b" && FILE_ONLY.test(f.t + "." + f.k)) && !(f.s === "c" && f.t === "wifi"))});
 
 // ---- Board tab (WEB-150 to WEB-153) ----
 let board = null, boardSaved = null, boardText = false, bOps = [], bTimer = null, bBusy = Promise.resolve();
@@ -2896,7 +2897,7 @@ function lunPanel(schema, c, d, n, ids, status) {
     deviceGroups(fs, one, "", group("Image", imageSource(fs.filter((f) => f.g === "image"), one, m, table, cSource[table], opt) + pick));
 }
 // The SD card tab's sub-tabs (WEB-103): "ID", one per ID, then Images and the tables.
-const CARD_SUBS = [["images", "Images"], ["defaults", "Device defaults"], ["system", "System"]];
+const CARD_SUBS = [["images", "Images"], ["defaults", "Device defaults"], ["system", "System"], ["initiator", "Initiator"]];
 const cardSubOf = (t) => t.startsWith("device.") ? t.slice(7).replace(/\.lun\.\d+$/, "") : t;
 // In native mode a [defaults] table's message belongs to System (WEB-105).
 const subOfMode = (c) => (t) => t === "defaults" && cardMode(c) === "native" ? "system" : cardSubOf(t);
@@ -2959,6 +2960,16 @@ function renderCardForm(schema, c, status, sub) {
     const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, sopt, {msgs: per[f.t + "." + f.k]}));
     html.push(titled("system", (sub ? "" : "<h2>System</h2>") + cardModeGroup(c) + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
       !!(status && status.board && status.board.sca))));
+  }
+  // Initiator (WEB-106c): the [initiator] keys the firmware acts on; the
+  // board's auto-image is on the Board tab.
+  if (want("initiator")) {
+    const im = scopeModel(c.model, "initiator", [], "");
+    const ifs = schema.fields.filter((f) => f.t === "initiator" && f.s !== "b");
+    html.push(titled("initiator", (sub ? "" : "<h2>Initiator</h2>") +
+      '<p class="lead">In initiator mode the board is the host and copies the devices on the bus to the SD card; it emulates no devices. ' +
+      '“Save and apply” restarts the board in the mode set here. <a href="#board/settings">Image automatically</a> is a board setting.</p>' +
+      group("Initiator mode", ifs.map(one(im)).join(""))));
   }
   return html.join("");
 }
@@ -4436,7 +4447,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {formSchema, helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
