@@ -163,6 +163,31 @@ series failed with "LU communication failure". The Pico 2 trial at
 3. Run `hil/refbench.sh` on both boards and update the manual's table.
 4. RP2040 access time: CRC on core 1, encoding off the CPU (roadmap).
 
+
+## Survey of 2026-12-16 (Mac)
+
+`sdcard-survey-2026-12-16.jsonl`, 12 cards (no 04). Medians in ms; the
+4 KiB write column also gives the 95th percentile.
+
+| Card | Volume | Read 512 B | Read 4 KiB | Write 512 B | Write 4 KiB (p95) | Seq. write / read MB/s | Card |
+|---|---|---|---|---|---|---|---|
+| 01 | NO NAME | 0.356 | 0.475 | 0.68 | 0.72 (1.44) | 8.6 / 91.0 |  |
+| 02 | INTENSO | 0.271 | 0.422 | 0.95 | 0.96 (1.91) | 9.4 / 20.9 |  |
+| 03 | MacPack | 0.410 | 0.389 | 0.63 | 0.64 (1.31) | 31.1 / 46.7 |  |
+| 05 | 4GB | 0.370 | 0.460 | 0.75 | 0.76 (1.52) | 4.9 / 44.0 |  |
+| 06 | Untitled | 0.383 | 0.407 | 0.57 | 0.59 (1.18) | 50.2 / 83.9 | SanDisk Max Endurance (SH64G or SH32G), now in the rig |
+| 07 | MS-DOS_6 | 0.416 | 0.416 | 9.15 | 9.95 (18.93) | 12.9 / 44.1 |  |
+| 08 | NO NAME | 0.360 | 0.392 | 0.55 | 0.56 (1.14) | 19.0 / 84.4 | SanDisk Max Endurance (SH64G or SH32G), now in the rig |
+| 09 | NO NAME | 0.515 | 0.697 | 1.24 | 1.25 (2.50) | 4.6 / 23.0 |  |
+| 10 | UNTITLED | 0.347 | 0.508 | 1.07 | 1.08 (2.15) | 9.1 / 21.1 |  |
+| 11 | SD | 0.524 | 0.803 | 1.07 | 1.10 (2.31) | 8.9 / 41.5 |  |
+| 12 | PRUSAI3MK3 | 0.599 | 0.638 | 1.04 | 1.06 (2.00) | 3.0 / 42.7 |  |
+| 13 | PCDOS_6 | 0.290 | 0.574 | 166.47 | 168.30 (178.03) | 3.1 / 14.9 |  |
+
+Cards 07 and 13 write too slowly for disks (9 and 166 ms per random
+write). 06, 08 and 03 rank best overall; 02 reads 512 bytes fastest and
+runs at 21 MB/s sequential, which suggests it lacks UHS modes.
+
 ## Rig cards since 2026-12-16
 
 Survey cards 06 and 08, both SanDisk Max Endurance: SH64G (64 GB,
