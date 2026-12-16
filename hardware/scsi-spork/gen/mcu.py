@@ -19,7 +19,7 @@ GPIO = {
     40: 'NET_MISO', 41: 'NET_CS', 42: 'NET_SCK', 43: 'NET_MOSI',  # SPI1: RX, CSn, SCK, TX
     44: 'EXP_RST_N', 45: 'PFAIL_N', 46: 'RESERVE_N', 47: 'PSRAM_CS',
 }
-INPUTS = {'BSY_IN', 'SEL_IN', 'RST_IN', 'IRQ_N', 'PFAIL_N', 'RESERVE_N'}
+INPUTS = {'BSY_IN', 'SEL_IN', 'RST_IN', 'IRQ_N', 'PFAIL_N', 'RESERVE_N', 'SD_CD_N', 'SD_WP', 'ACSI_ID_N', 'TPWR_SENSE'}
 BIDIR = {'DB0', 'DB1', 'DB2', 'DB3', 'DB4', 'DB5', 'DB6', 'DB7', 'DBP', 'IO', 'CD', 'MSG', 'REQ', 'ACK', 'ATN',
          'SD_CMD', 'SD_D0', 'SD_D1', 'SD_D2', 'SD_D3', 'NET_MISO', 'I2C_SDA'}
 QSPI = ('QSPI_SS', 'QSPI_SCLK', 'QSPI_SD0', 'QSPI_SD1', 'QSPI_SD2', 'QSPI_SD3')
@@ -40,7 +40,8 @@ def button(value, net):
                 'C318884', 'TS-1187A-B-A-B')
 
 
-def build(pr):
+def build(pr, gpio=GPIO, basic=False):
+    """basic: the low-cost board, with PSRAM and headers as footprints and without I/O expanders."""
     s = pr.sheet('mcu', 'MCU', 'A3')
     d = Drawing(s)
     pr.boxed |= {'PSRAM_CS'}
@@ -50,7 +51,7 @@ def build(pr):
     pins = {}
     for p in sch.libsym('MCU_RaspberryPi:RP2350B').pins:
         if p['name'].startswith('GPIO'):
-            pins[p['number']] = GPIO[int(p['name'][4:].split('/')[0])]
+            pins[p['number']] = gpio[int(p['name'][4:].split('/')[0])]
     pins.update({n: '+3V3' for n in ('IOVDD', 'VREG_VIN', 'ADC_AVDD', 'USB_OTP_VDD', 'QSPI_IOVDD')})
     pins.update({n: n for n in ('VREG_AVDD', 'XIN', 'XOUT', 'SWCLK', 'SWDIO', 'RUN', 'USB_DM', 'USB_DP',
                                 'QSPI_SCLK', 'QSPI_SD0', 'QSPI_SD1', 'QSPI_SD2', 'QSPI_SD3')})
@@ -147,7 +148,7 @@ def build(pr):
 
     # --- SWD (HW-64), pin order of the Raspberry Pi debug connector -----------------------------
     d.add(Part('J20', 'Connector_Generic:Conn_01x03', 'SWD', {1: 'SWCLK', 2: 'GND', 3: 'SWDIO'},
-               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P'))
+               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P', dnp=basic))
     d.put('J20', 48, 54, mirror=True, fields=(-1, -3.0))
     d.wire('U1.SWCLK', (56, None), (None, 53), 'J20.1')
     d.wire('U1.SWDIO', (58, None), (None, 55), 'J20.3')
@@ -215,7 +216,7 @@ def build(pr):
     ps = d.add(Part(ref('U'), 'Memory_RAM:APS6404L-3SQRx-SN', 'APS6404L-3SQR-SN',
                     {'~{CE}': 'PSRAM_CS', 'SO/SIO1': 'QSPI_SD1', 'SIO2': 'QSPI_SD2', 'VSS': 'GND',
                      'SI/SIO0': 'QSPI_SD0', 'SCLK': 'QSPI_SCLK', 'SIO3': 'QSPI_SD3', 'VDD': '+3V3'},
-                    'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'C5333729', 'APS6404L-3SQR-SN'))
+                    'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'C5333729', 'APS6404L-3SQR-SN', dnp=basic))
     d.put(ps, 122, 54, fields=(1.0, 4.6))
     d.power('+3V3', ps.ref + '.VDD')
     d.gnd(ps.ref + '.VSS')
@@ -266,10 +267,12 @@ def build(pr):
 
     d.block('Console (HW-64)', 140, 64, 158, 84)
     d.add(Part('J21', 'Connector_Generic:Conn_01x03', 'UART', {1: 'UART_TX', 2: 'GND', 3: None},
-               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P'))
+               'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P', dnp=basic))
     d.put('J21', 154, 72, fields=(-1, -3.6))
     d.label('UART_TX', 'J21.1', 'L', 'input')
     d.power('GND', 'J21.2', 'L')
+    if basic:
+        return
 
     # --- expander reset and power-fail inputs ------------------------------------------------------
     d.block('Expander reset and power-fail inputs (HW-62b, HW-54)', 7, 68, 100, 84)

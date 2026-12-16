@@ -28,21 +28,23 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 - HWB-10: Termination by two plug-in resistor networks (nine 110 Ω
   resistors each) on the 2.85 V regulator. Networks in their sockets:
   terminated; removed: not terminated.
-- HWB-11: The board supplies TERMPWR through a diode and a resettable fuse
-  whenever drive power or USB is present. The MCU's ADC measures TERMPWR.
+- HWB-11: One jumper selects what TERMPWR does: the board supplies it from
+  drive power or USB through diodes and a resettable fuse (default), it
+  supplies the board (HWB-40), or neither. The MCU's ADC measures TERMPWR.
 - HWB-20: Full-size SD card socket, four data lines, 3.3 V signalling, high
   speed (50 MHz). Card supply always on. Card detect and write protect on
-  GPIOs where the pin budget allows; card detect comes first.
+  GPIOs.
 - HWB-30: The footprint of the WiFi module (HW-41) with its antenna area is
   on the board and not fitted. No Ethernet.
 - HWB-40: Power from the small 3.5" floppy style drive power connector, from
-  USB-C, and from TERMPWR when a jumper enables it, combined through
+  USB-C, and from TERMPWR when the jumper of HWB-11 selects it, combined through
   diodes, with a resettable fuse and a clamp diode per input. The current
   the board draws from TERMPWR is stated in its documentation.
 - HWB-41: No hold-up. Writes that are in progress when the power fails can
   be lost; the manual says so.
 - HWB-50: Footprints, not fitted: Qwiic connector, direct mode jumper
-  (HW-68), SWD and UART headers.
+  (HW-68), SWD and UART headers. The direct mode jumper and the ACSI
+  adapter's identification (HW-43) share one ADC input with a level for each.
 - HWB-51: A power LED, a status LED and an activity LED, a reset button and a BOOTSEL
   button.
 - HWB-60: Two layers, at most 100 x 100 mm, parts on the top side. Four
@@ -62,26 +64,26 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 | I²C (Qwiic) | 2 |
 | UART TX | 1 |
 | LEDs: status, activity | 2 |
-| Direct mode jumper | 1 |
+| Direct mode jumper, ACSI adapter | 1 |
 | TERMPWR measurement | 1 |
 | **Total** | **48 of 48** |
 
-## Estimated cost per board
+## Cost per board
 
-Parts and JLCPCB part fees, without the bare board and the assembly, as of
-2026-12-16:
+Parts and JLCPCB part fees, without the bare board, the assembly and the
+resistor networks, as of 2026-12-16:
 
 | | 10 boards | 50 boards |
 |---|---|---|
 | Luxus, full | $53.53 | $39.81 |
-| Basic | about $16 | about $11 |
+| Basic | $16.85 | $10.98 |
 
 ## Open questions
 
 - Two layers leave no unbroken ground plane under the bus and the SD lines.
   Whether Fast-20 works reliably is to be measured on the first boards; four
   layers are the fallback.
-- A source for the 110 Ω networks (bussed, nine resistors) and their
-  sockets; the JLCPCB catalogue showed none on 2026-12-16.
+- A source for the 110 Ω networks (bussed, nine resistors); the JLCPCB
+  catalogue showed none on 2026-12-16.
 - The draw from TERMPWR without the current limiter of HW-53a, and whether
   WiFi may run from it.

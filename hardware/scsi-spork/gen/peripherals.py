@@ -226,6 +226,40 @@ def microsd(pr):
 
 
 # ---------------------------------------------------------------------------
+def wifi(d, title='Wi-Fi, assembly option: RM2 or Ethernet (HW-41, HW-46)', populate='RM2 or the Ethernet parts (HW-46)', dnp=False):
+    """HW-41"""
+    d.block(title, 62, 45, 112, 70)
+    m = d.add(Part('M1', RM2, 'RM2', {'SCLK': 'NET_SCK', 'DATA_IN': 'NET_MISO', 'DATA_OUT': 'WL_DO', 'CS': 'NET_CS',
+                                      '~{IRQ}': 'WL_IRQ', 'WL_ON': 'WL_ON', 'BT_ON': 'WL_ON', 'VIN': '+3V3',
+                                      'VDDIO': '+3V3', 'GPIO0': None, 'GPIO1': None, 'GPIO2': None, 'NC': None,
+                                      'GND': 'GND'},
+                   'scsi-spork:RMC20452T', '', 'RMC20452T',
+                   dnp=dnp, extra={'Populate': populate, 'Source': 'Not stocked by LCSC; Raspberry Pi SC1169 (DigiKey, Pimoroni)'}))
+    d.put(m, 91, 58, fields=(-4, -8.6))
+    d.label('NET_SCK', 'M1.SCLK', 'L', 'input')
+    d.label('NET_CS', 'M1.CS', 'L', 'input')
+    d.wire('M1.DATA_IN', (74, None))
+    d.label('NET_MISO', (74, 55), 'L', 'bidirectional')
+    for pin, val, net in (('DATA_OUT', '470', 'WL_DO'), ('~{IRQ}', '10k', 'WL_IRQ')):
+        yy = d.pin('M1.' + pin)[1]
+        r = d.add(R(val, net, 'NET_MISO'))
+        d.put(r, 79, yy, 270, fields='inline')
+        d.wire('M1.' + pin, r.ref + '.1')
+        d.wire(r.ref + '.2', (76, None), (None, 55))
+        d.label(net, (81.5, yy))
+    d.wire('M1.WL_ON', (83, None))
+    d.wire('M1.BT_ON', (83, None), (None, 61))
+    d.label('WL_ON', (83, 61), 'L', 'input')
+    d.wire('M1.1', 'M1.21')
+    d.gnd('M1.1')
+    d.wire('M1.VIN', (108, None))
+    d.wire('M1.VDDIO', (98, None), (None, 52))
+    d.power('+3V3', (99.5, 52))
+    hang(d, C('10u', '+3V3'), 102, 52)
+    hang(d, C('100n', '+3V3'), 108, 52)
+
+
+# ---------------------------------------------------------------------------
 def inout(pr):
     s = pr.sheet('io', 'I/O, RTC, wireless', 'A3')
     pr.boxed |= {'WL_ON', 'DIRECT_N'}
@@ -341,36 +375,7 @@ def inout(pr):
     d.put(d.add(flag('RTC_VDD')), 37, 53)
     d.label('RTC_VDD', (40, 53))
 
-    # HW-41
-    d.block('Wi-Fi, assembly option: RM2 or Ethernet (HW-41, HW-46)', 62, 45, 112, 70)
-    m = d.add(Part('M1', RM2, 'RM2', {'SCLK': 'NET_SCK', 'DATA_IN': 'NET_MISO', 'DATA_OUT': 'WL_DO', 'CS': 'NET_CS',
-                                      '~{IRQ}': 'WL_IRQ', 'WL_ON': 'WL_ON', 'BT_ON': 'WL_ON', 'VIN': '+3V3',
-                                      'VDDIO': '+3V3', 'GPIO0': None, 'GPIO1': None, 'GPIO2': None, 'NC': None,
-                                      'GND': 'GND'},
-                   'scsi-spork:RMC20452T', '', 'RMC20452T',
-                   extra={'Populate': 'RM2 or the Ethernet parts (HW-46)', 'Source': 'Not stocked by LCSC; Raspberry Pi SC1169 (DigiKey, Pimoroni)'}))
-    d.put(m, 91, 58, fields=(-4, -8.6))
-    d.label('NET_SCK', 'M1.SCLK', 'L', 'input')
-    d.label('NET_CS', 'M1.CS', 'L', 'input')
-    d.wire('M1.DATA_IN', (74, None))
-    d.label('NET_MISO', (74, 55), 'L', 'bidirectional')
-    for pin, val, net in (('DATA_OUT', '470', 'WL_DO'), ('~{IRQ}', '10k', 'WL_IRQ')):
-        yy = d.pin('M1.' + pin)[1]
-        r = d.add(R(val, net, 'NET_MISO'))
-        d.put(r, 79, yy, 270, fields='inline')
-        d.wire('M1.' + pin, r.ref + '.1')
-        d.wire(r.ref + '.2', (76, None), (None, 55))
-        d.label(net, (81.5, yy))
-    d.wire('M1.WL_ON', (83, None))
-    d.wire('M1.BT_ON', (83, None), (None, 61))
-    d.label('WL_ON', (83, 61), 'L', 'input')
-    d.wire('M1.1', 'M1.21')
-    d.gnd('M1.1')
-    d.wire('M1.VIN', (108, None))
-    d.wire('M1.VDDIO', (98, None), (None, 52))
-    d.power('+3V3', (99.5, 52))
-    hang(d, C('10u', '+3V3'), 102, 52)
-    hang(d, C('100n', '+3V3'), 108, 52)
+    wifi(d)
 
     # HW-72
     d.block('Board revision (HW-72)', 114, 55, 158, 70)

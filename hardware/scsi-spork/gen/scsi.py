@@ -84,7 +84,7 @@ def build(pr):
 
 
 # ---------------------------------------------------------------------------
-def data(pr):
+def data(pr, address='expander'):
     s = pr.sheet('scsi_data', 'SCSI connector and data bus', 'A3')
     d = Drawing(s)
 
@@ -234,7 +234,7 @@ def data(pr):
     supply(d, chips, 75, 80)
     d.text('Inputs at ground: an enabled gate pulls its line low,', 110, 84)
     d.text('a disabled gate releases it. ARB_A0-2 come from the', 110, 85.2)
-    d.text('expander and are set before ARB_EN.', 110, 86.4)
+    d.text(f'{address} and are set before ARB_EN.', 110, 86.4)
 
 
 # ---------------------------------------------------------------------------
