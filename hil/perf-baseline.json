@@ -30,7 +30,7 @@
       "ramdisk-write-32768": 6.58,
       "ramdisk-write-4096": 3.79,
       "ramdisk-write-512": 1.49,
-      "sd-read-262144": 7.52,
+      "sd-read-262144": 7.0,
       "sd-write-262144": 5.52
     },
     "ceilings": {

@@ -134,7 +134,15 @@ if [ -z "$board" ] && command -v cargo > /dev/null; then
 fi
 [ -n "$board" ] && [ -r "$board" ] || rig_fail "no board configuration image (board-config.bin)"
 
-save_board || log "board configuration not saved; the rig's stays on the board"
+if save_board; then
+    # The card's 64 MB image at ID 4 (hil/cardprep.py), made through the
+    # web interface while the board still has its own configuration with
+    # WiFi; the run's configuration has none. sd_image reports a card
+    # without it.
+    log "card: $(timeout 1200 python3 "$HIL_DIR/cardprep.py" 2>&1 | tail -1)"
+else
+    log "board configuration not saved; the rig's stays on the board, the card is not prepared"
+fi
 "$HIL_DIR/flash.sh" "$elf" "$board" || exit 2
 "$HIL_DIR/rtt.sh" start "$elf" "$work/rtt.log" "$rttpid" || exit 2
 sleep 2
@@ -266,12 +274,13 @@ sd_image() {
 host_errors() {
     local e w
     # Selection timeouts of ID 3 while the probe stopped the cores for the
-    # console line under load (board_save) are the rig's, not the board's.
+    # console line under load (board_save) are the rig's, not the board's;
+    # the host retries a read failed there up to 2.5 s after (run 521).
     w=$(cat "$work/probe-window" 2>/dev/null)
     e=$(kernel_log | python3 -c '
 import re, sys
 w = sys.argv[1].split()
-a, b = (float(w[0]), float(w[1]) + 0.5) if len(w) == 2 else (0, -1)
+a, b = (float(w[0]), float(w[1]) + 3.0) if len(w) == 2 else (0, -1)
 for l in sys.stdin:
     m = re.match(r"\[\s*([0-9.]+)\]", l)
     if m and a <= float(m.group(1)) <= b and re.search(r"DID_NO_CONNECT|CDB: |I/O error", l):

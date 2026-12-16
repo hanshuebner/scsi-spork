@@ -131,7 +131,7 @@ flashes the given ELF. The suite then:
 | Data integrity | `dd` with O_DIRECT | 5 × 256 KiB random write and read back at `min_period` 50, 100 and 200 ns |
 | ext2 round trip | `mkfs.ext2`, mount, `e2fsck -f -n` | files written, fsck clean, contents identical after remount |
 | Throughput | `bench.py` | O_DIRECT read and write per request size (reported, no threshold) |
-| SD card image | `dd` with O_DIRECT on ID 4 | the card's `HD40_512.hda` (64 MB) answers as ID 4; 16 MB and 64 MB random write and read back equal; read and write rate reported |
+| SD card image | `dd` with O_DIRECT on ID 4 | the card's 64 MB image at ID 4 (`hil/cardprep.py` creates it) answers; 16 MB and 64 MB random write and read back equal; read and write rate reported |
 | Board configuration save | `console.sh`, `SPORK_BCF_STATS` | a `:set` over the probe while the host reads ID 3 continuously is answered within 1 s; with an `:unset` it saves twice (BCF-4); erase and program times reported; ID 3 answers and keeps data afterwards |
 | Selection gap | `SPORK_SELECTION_GAP`, `SPORK_STEP_MAX` | core 0's longest stretch away from waiting for a selection since the first connection under 100 ms, none over 100 ms (PLT-161); the longest run of each main-loop step reported |
 | Host errors | kernel log since the board lock was taken | no parity, bus free, offline or timeout messages, including those of the save check |
@@ -140,13 +140,14 @@ Outputs in OUTDIR: `summary.md` (also printed to the job log), `rtt.log`,
 `kernel.log`, `bench.txt`, `state.txt` (commit, firmware hash, kernel,
 probe-rs version, negotiated period and offset).
 
-The SD card in the board is a scratch card with one exFAT partition holding
-`HD40_512.hda`, a 64 MB file (131072 sectors). The SD check overwrites its
-contents on every run. To set the card up again, turn SD card passthrough on in
-`hil/board.toml` (`[passthrough] enabled = true`), let the firmware
-expose the blank card through the RAW fallback (no images on it) as ID 1
-and, on the PC, partition it (`sfdisk`, one type-7 partition from sector 2048),
-`mkfs.exfat` it, and copy a 64 MB file of that name onto it.
+The SD card in the board is a scratch card with a FAT or exFAT file
+system. The smoke suite prepares it itself: before its flash, while the
+board still runs with its own configuration and WiFi, `hil/cardprep.py`
+sets a random web password for the run and, when ID 4 is missing,
+creates `HD40_512.hda` (64 MB, zero filled; about two minutes) through
+the web interface and waits for ID 4 with 131072 blocks. The SD check
+overwrites the image on every run. The CD-ROM and modes suites upload
+their own files. Any blank card therefore works in the rig.
 
 When ID 3 does not answer the scan, `rescan.sh` resets the adapter
 (`spork-hil-priv reset-host` reloads the aic7xxx driver) and scans once

@@ -162,3 +162,18 @@ series failed with "LU communication failure". The Pico 2 trial at
    `docs/testing/hil-runner.md`.
 3. Run `hil/refbench.sh` on both boards and update the manual's table.
 4. RP2040 access time: CRC on core 1, encoding off the CPU (roadmap).
+
+## Rig cards since 2026-12-16
+
+Survey cards 06 and 08, both SanDisk Max Endurance: SH64G (64 GB,
+exFAT) in the Pico, SH32G (32 GB, FAT32) in the Pico 2. The smoke suite
+creates their image at ID 4 itself (`hil/cardprep.py`). The Pico 2's
+256 KiB card read floor went from 7.52 to 7.0 MB/s with the SH32G
+(7.26 to 7.96 MB/s measured).
+
+BlueSCSI (the 2026-12-03 universal release) does not answer at ID 4
+with either card on either board: its log ends after the list of
+configured devices, at 41 MHz SD clock as well as with `SpeedGrade = B`
+(30 MHz). With the earlier rig card it went on to "Initialization
+complete". A BlueSCSI run with a card of another make tells whether it
+is these cards.

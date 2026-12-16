@@ -64,6 +64,14 @@ for board, name in (('rp2040', 'Pico (RP2040), AHA-2940'), ('rp2350', 'Pico 2 (R
     s = f'{out}/{board}/summary.md'
     if os.path.exists(s):
         print(''.join(open(s).readlines()[1:]).strip() + '\n')
+    elif os.path.exists(f'{out}/{board}/spork.json'):
+        # The reference failed: this firmware's values alone.
+        print('| Measurement | scsi-spork |\n|---|---|')
+        for k, v in json.load(open(f'{out}/{board}/spork.json')).items():
+            unit = 'ms' if k.endswith('-ms') else 'MB/s'
+            label = k.removeprefix('sd-').removesuffix('-ms')
+            print(f'| {label} | {"failed" if v is None else f"{v:.2f} {unit}"} |')
+        print()
 PY
 cat "$out/summary.md"
 exit $rc
