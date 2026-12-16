@@ -105,6 +105,7 @@ devices and the host system.
   | `[web]` | `hostname` | string ≤ 32, letters, digits, `-` | `"spork"` | mDNS and DHCP host name (WEB-30, WEB-40) |
   | `[web]` | `usb-address` | IPv4 address | `"10.83.0.1"` | Device address on the USB link (WEB-23) |
   | `[web]` | `password` | string ≤ 64 | empty | Web interface password over WiFi; empty turns the WiFi server off (WEB-32) |
+  | `[web]` | `backup-password` | string ≤ 64 | empty | Password of the backup server, opens only the backup requests (BAK-53) |
   | `[web]` | `wifi-address`, `wifi-netmask`, `wifi-gateway` | IPv4 address | empty | Static WiFi address; all three or none (WEB-30) |
   | `[web]` | `ethernet-address`, `ethernet-netmask`, `ethernet-gateway` | IPv4 address | empty | Static Ethernet address; all three or none (WEB-46) |
   | `[ethernet]` | `enabled` | bool | `true` | Ethernet link on when a controller is present (BCF-54, WEB-46) |
@@ -282,7 +283,7 @@ board uses them as a backup.
 - BCF-62a: `[web] update-id` (WEB-172j) is neither exported nor taken
   from an import, so a configuration copied to another board does not
   share its number.
-- BCF-62: Secrets (`[wifi] password`, `[web] password`) are exported as a
+- BCF-62: Secrets (`[wifi] password`, `[web] password`, `[web] backup-password`) are exported as a
   comment `# password = (set, not exported)` unless the export request
   asks for them (console `:export secrets`, a checkbox in the web
   interface). Automatic export never writes secrets.

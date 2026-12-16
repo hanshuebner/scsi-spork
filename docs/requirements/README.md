@@ -13,6 +13,7 @@
 | [initiator.md](initiator.md) | INI-, MIX- | Initiator mode, imaging, USB MSC initiator, tape and DAT imaging, mixed initiator/target |
 | [web-interface.md](web-interface.md) | WEB- | Web application, USB network link, WiFi link, status and configuration views |
 | [drive-library.md](drive-library.md) | DRV- | Drive personalities: file format, capture during imaging, library, emulation with a personality |
+| [network-backup.md](network-backup.md) | BAK- | Backup of disks to a server on the local network (draft): change recording, sessions, API, backup server |
 | [mechanics-and-sound.md](mechanics-and-sound.md) | MEC-, SND- | Drive timing emulation (spin-up, seek, rotation, media rate, loading, winding) and drive sounds |
 | [tracing-and-testing.md](tracing-and-testing.md) | TRC-, DIA-, TST- | Bus tracing and decoding, diagnostics, test suite |
 | [exerciser.md](exerciser.md) | EXR- | SCSI exerciser: a separate USB-controlled instrument that tests any SCSI device for SCSI-1 and SCSI-2 compliance |

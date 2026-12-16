@@ -1077,3 +1077,50 @@ before implementing the affected requirement.
 - Question: The targets' idle transfer RAM is 64 KiB on the RP2350, so a READ carried 61 sectors while INI-037 allows 64 KiB. Each command costs a fixed time at the target (selection, reading the card before the first byte): imaging the Pico's 64 MiB disk took 46.6 s with 61-sector and 60.2 s with 30-sector commands, at the same 2.05 MB/s while the data moved. Where does a larger buffer come from?
 - Options: a) none, 61 sectors; b) the end of the RAM region, which Wi-Fi fills to 57,304 of 131,072 bytes.
 - Decision (user, 2026-12-14): b). In initiator mode 64 KiB plus the parity area come off the region's end before Wi-Fi gets the remaining 62,464 bytes. With 128-sector commands the copy took 37.7 s instead of 42.3 s (both with the corrected busy waits), image identical.
+
+## Network backup
+
+Raised with the draft of `network-backup.md`, decided 2026-12-16 except
+OQ-BAK-4, which waits for backup on the RP2040.
+
+### OQ-BAK-1: RAM on the RP2040
+- Document: network-backup.md (BAK-12, BAK-30)
+- Question: A session needs 4 KiB for the chunks written during a round, and recording needs at least one cached 512-byte sector of the change set per disk. The RP2040's WiFi region has 132 bytes left. Where does the RAM come from, or does the RP2040 go without backup?
+- Options: a) RP2350 only; b) larger chunks on the RP2040, so that the bitmaps shrink (512 bytes at 4096 chunks, 512 KiB per chunk for a 2 GiB disk); c) the round's bitmap on the card, at the cost of a card write for each chunk first written in a round.
+- Decision (user, 2026-12-16): a) for the first version. The RP2040 follows with b) once its RAM is measured.
+
+### OQ-BAK-2: Hosts that never stop writing
+- Document: network-backup.md (BAK-32, BAK-33)
+- Question: A host that writes all the time (a multi-user system, a logger) may never give a round without writes. How does it get a version?
+- Options: a) none, the server reports the missing version (BAK-62); b) a frozen state: a second overlay takes the writes during the session and is merged afterwards; c) the board holds up write commands during a short last round.
+- Decision (user, 2026-12-16): a). c) is added when a host needs it, with a limit on the delay from that host's command time-out.
+
+### OQ-BAK-3: Hash for the comparison
+- Document: network-backup.md (BAK-40)
+- Question: Which hash tells whether a chunk differs? The RP2350 has SHA-256 in hardware, the RP2040 computes it in software.
+- Options: a) SHA-256 on both; b) CRC-32 on both, where about one changed chunk in 4 billion goes unnoticed; c) no hashes, a comparison fetches the whole disk.
+- Decision (user, 2026-12-16): a). It is computed in hardware on the RP2350, the only chip with backup for now (OQ-BAK-1).
+
+### OQ-BAK-4: Connections on the RP2040
+- Document: network-backup.md (BAK-52), web-interface.md (WEB-16)
+- Question: The RP2040 has two HTTP workers, and an open page uses both at times. A backup session with a kept connection takes one of them. Who waits?
+- Options: a) the server closes its connection after each chunk and retries when refused; b) the board refuses sessions while a page is connected; c) a third worker.
+- Deferred with backup on the RP2040 (OQ-BAK-1). Recommendation: a).
+
+### OQ-BAK-5: Access right of the backup server
+- Document: network-backup.md (BAK-53, BAK-61)
+- Question: The web password lets the backup server change the configuration and delete files. Does backup get a password of its own?
+- Options: a) the web password; b) a second password in the board configuration that only opens `/api/backup`.
+- Decision (user, 2026-12-16): b). The password lies in a file on the server and crosses the network with every request.
+
+### OQ-BAK-6: More than one backup server
+- Document: network-backup.md (BAK-34, BAK-37)
+- Question: The board keeps one change set per disk, so two servers would each force the other into a comparison. Is a second server supported?
+- Options: a) one server per disk; a second copy is made from the server's store; b) a change set per server.
+- Decision (user, 2026-12-16): a).
+
+### OQ-BAK-7: Language and store of the backup server
+- Document: network-backup.md (BAK-60, BAK-63, BAK-64)
+- Question: What is the program written in, and how does it store versions?
+- Options: a) Rust, in this workspace, sharing the API types with the firmware, with a chunk store of its own; b) Rust, writing one raw image per disk and leaving versions to the file system's snapshots or a backup program; c) Python, standard library only.
+- Decision (user, 2026-12-16): a).

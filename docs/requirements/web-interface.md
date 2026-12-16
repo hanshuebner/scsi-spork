@@ -67,7 +67,8 @@ configuration (`board-configuration.md`).
   stack has no listen backlog, so each idle connection holds a listening
   socket, and with every socket held the port refuses connections.
   The answer to an upload request keeps its connection open for the
-  next request, for at most 1 s (`Connection: keep-alive`, WEB-170);
+  next request, for at most 1 s (`Connection: keep-alive`, WEB-170), and
+  so do the answers to backup session requests (BAK-52);
   every other answer closes it. The server closes a connection by
   sending its FIN and waiting up to 2 s for the browser's, so the
   connection ends without a reset; a browser that does not close in
@@ -148,7 +149,8 @@ configuration (`board-configuration.md`).
   device address, so the operating system's captive-portal check opens the
   application.
 - WEB-32: Over WiFi the server is off unless `[web] password` is set; every
-  request then needs it. A password saved over the web interface applies
+  request then needs it, except that the backup requests also take the
+  backup password (BAK-53). A password saved over the web interface applies
   at once; a removed one at the next restart, so the page that removed
   it can still restart the board. Access-point mode for first-time setup follows
   OQ-WEB-3.
@@ -286,7 +288,7 @@ their table is BCF-21.
 ## 8. Design constraints
 
 The application runs in the browser; the firmware stays small. Every
-response except an upload's (WEB-170) closes its connection, and core 0 serves requests that need the
+response except an upload's (WEB-170) and a backup session's (BAK-52) closes its connection, and core 0 serves requests that need the
 card or the parser between SCSI commands on its idle stack through one
 mailbox from core 1:
 
@@ -883,7 +885,8 @@ Hence:
   - Each ID sub-tab shows its effective quirk set (SCF-25) in the
     states of its checkboxes.
   - The page writes the shortest `quirks` array that gives the chosen set.
-- WEB-111: Passwords (`[wifi] password`, `[web] password` of the board,
+- WEB-111: Passwords (`[wifi] password`, `[web] password`,
+  `[web] backup-password` of the board,
   `[wifi] password` of `spork.toml`, `WiFiPassword` of `bluescsi.ini`) are
   write-only: the field says whether one is set, "change" opens a
   password input for a new one, and "clear" removes it. An eye button
@@ -1462,6 +1465,9 @@ Hence:
   consolidate into the image ask first and say that the ID goes offline
   for the duration (DSK-111). The ID page has the `overlay` switch
   (DSK-100).
+- WEB-182: Backup: the ID page has the `backup` switch (BAK-2) for the
+  device types of BAK-1 on an RP2350, and the status page shows the
+  backup state of BAK-54.
 
 ## 20. Firmware update
 

@@ -555,6 +555,9 @@ gaps, in this order:
    diagnostics (DIA-).
 10. **New board**: schematic and layout from `docs/hardware/new-board-requirements.md`,
     then mixed initiator/target (MIX-) and native ACSI (ACS-).
+11. **Network backup** (BAK-, RP2350): change recording in the disk layer
+    and its file, the session API, and the backup server, tested against
+    the web simulator.
 
 The host-side bus simulator (TST-2) grows alongside milestones 1–3, so
 protocol work can be tested without hardware.
