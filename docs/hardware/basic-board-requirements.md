@@ -28,16 +28,17 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 - HWB-10: Termination as on Luxus, a switched driver and a resistor per
   line from the 2.85 V regulator (HW-20). A jumper switches it on or off.
 - HWB-11: One jumper selects what TERMPWR does: the board supplies it from
-  drive power or USB through diodes and a resettable fuse (default), it
-  supplies the board (HWB-40), or neither. The MCU's ADC measures TERMPWR.
+  drive power or USB through diodes and the 1 A slow-blow fuse of HW-21
+  (default), it supplies the board (HWB-40), or neither. The MCU's ADC measures TERMPWR.
 - HWB-20: Full-size SD card socket, four data lines, 3.3 V signalling, high
   speed (50 MHz). Card supply always on. Card detect and write protect on
   GPIOs.
 - HWB-30: The footprint of the WiFi module (HW-41) with its antenna area is
   on the board and not fitted. No Ethernet.
-- HWB-40: Power from the small 3.5" floppy style drive power connector, from
-  USB-C, and from TERMPWR when the jumper of HWB-11 selects it, combined through
-  diodes, with a resettable fuse and a clamp diode per input. The current
+- HWB-40: Power from a drive power header, from USB-C, and from TERMPWR when
+  the jumper of HWB-11 selects it, combined through diodes, with a fuse and a
+  clamp diode per input. One footprint takes either a Berg header (3.5"
+  floppy style) or a Molex header (5.25" style). The current
   the board draws from TERMPWR is stated in its documentation.
 - HWB-41: No hold-up. Writes that are in progress when the power fails can
   be lost; the manual says so.
@@ -45,7 +46,9 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
   (HW-68), SWD and UART headers. The direct mode jumper and the ACSI
   adapter's identification (HW-43) share one ADC input with a level for each.
 - HWB-51: A power LED, a status LED and an activity LED, a reset button and a BOOTSEL
-  button.
+  button. The header for a case activity LED of HW-60a.
+- HWB-52: JLCPCB fits the SMD parts. The through-hole connectors and
+  headers are soldered by hand; the 3D view shows them.
 - HWB-60: Four layers (decided 2026-12-16), ground on an inner layer, at
   most 100 x 100 mm, parts on the top side. Four
   screw holes at the positions of a 3.5" drive's bottom holes (SFF-8301,
@@ -75,8 +78,8 @@ Parts and JLCPCB part fees, without the bare board and the assembly, as of
 
 | | 10 boards | 50 boards |
 |---|---|---|
-| Luxus, full | $53.53 | $39.81 |
-| Basic | $17.32 | $11.65 |
+| Luxus, full | $54.61 | $40.31 |
+| Basic | $16.96 | $11.75 |
 
 ## Open questions
 

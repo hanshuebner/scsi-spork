@@ -241,6 +241,38 @@ def build(pr, gpio=GPIO, basic=False):
         d.label(net + '_N', led.ref + '.K', 'R', 'input')
     d.text('Low lights the LED.', 134, 60)
 
+    # --- external activity LED (HW-60a) ---------------------------------------------------------
+    # Fixed references: the parts of the later sheets keep their numbers.
+    d.block('External activity LED (HW-60a)', 7, 86, 62, 100)
+    inv, sw = d.add(Part('Q20', 'Transistor_FET:2N7002', '2N7002', {'G': 'LED_ACT_N', 'S': 'GND', 'D': 'XLED_G'},
+                         'Package_TO_SOT_SMD:SOT-23', 'C8545', '2N7002'),
+                    Part('Q21', 'Transistor_FET:2N7002', '2N7002', {'G': 'XLED_G', 'S': 'GND', 'D': 'XLED_K'},
+                         'Package_TO_SOT_SMD:SOT-23', 'C8545', '2N7002'))
+    pu, rs = d.add(R('10k', '+3V3', 'XLED_G', name='R200'), R('470', 'VSYS', 'XLED_A', name='R201'))
+    hdr = d.add(Part('J23', 'Connector_Generic:Conn_01x02', 'ACT LED', {1: 'XLED_A', 2: 'XLED_K'},
+                     'Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical', 'C492401', 'PZ254V-11-02P',
+                     note='Pin 1 anode: the LED lead of a PC case for the drive activity'))
+    d.label('LED_ACT_N', (12, 94), 'L', 'input')
+    d.put(inv, 20, 94)
+    d.wire((12, 94), inv.ref + '.G')
+    d.gnd(inv.ref + '.S')
+    d.put(pu, 21, 89.5)
+    d.power('+3V3', pu.ref + '.1')
+    d.wire(pu.ref + '.2', inv.ref + '.D', (25, None), (None, 94), (28, 94))
+    d.label('XLED_G', (25, 92), local=True)
+    d.put(sw, 30, 94)
+    d.gnd(sw.ref + '.S')
+    d.put(rs, 39, 90, 90, fields='inline')
+    d.wire((35, 90), rs.ref + '.1')
+    d.power('VSYS', (35, 90))
+    d.put(hdr, 48, 90, fields=(-1, -3.4))
+    d.wire(rs.ref + '.2', hdr.ref + '.1')
+    d.label('XLED_A', (43, 90), local=True)
+    d.wire(sw.ref + '.D', (44, None), (None, 91), hdr.ref + '.2')
+    d.label('XLED_K', (37, 92), local=True)
+    d.text('Lights together with the activity LED; 470 ohm from VSYS', 9, 98.2)
+    d.text('give 4-7 mA for red to blue case LEDs.', 9, 99.4)
+
     # --- buttons (HW-61) ------------------------------------------------------------------------
     d.block('Boot and reset (HW-61)', 102, 64, 138, 84)
     pu, ser, sw = d.add(R('10k', '+3V3', 'QSPI_SS'), R('1k', 'QSPI_SS', 'BOOTSEL_SW'), button('BOOTSEL', 'BOOTSEL_SW'))

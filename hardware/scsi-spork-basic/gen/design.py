@@ -60,7 +60,8 @@ def power():
 
     d.block('Drive power and USB (HWB-40)', 7, 8, 98, 42)
     d.add(Part('J10', 'Connector_Generic:Conn_01x04', 'Drive power', {1: 'DRV_5V_IN', 2: 'GND', 3: 'GND', 4: None},
-               'scsi-spork:BergFloppy_RightAngle', 'C590635', '171826-4', note='3.5" floppy style, 2 A per contact; 12 V is unused'))
+               'scsi-spork:Power_Berg_Molex', 'C590635', '171826-4',
+               note='Berg (3.5" floppy style) or Molex (TE 641737-1, 5.25" style), one fitted by hand; 12 V is unused'))
     d.put('J10', 11, 15, mirror=True, fields=(-1, -3.2))
     d.wire((13, 15), (15, 15), (15, 16), (13, 16))
     d.power('GND', (15, 16), 'R')
@@ -99,7 +100,7 @@ def power():
     d.put(jp, 20, 52, mirror=True, fields=(-1.0, -3.4))
     d.wire('JP1.1', (25, None), (None, 48), (30, 48))
     d.label('TPWR_D', (30, 48))
-    f = d.add(fuse('TPWR_J', 'TERMPWR'))
+    f = d.add(parts.TERMPWR_FUSE('TPWR_J', 'TERMPWR'))
     d.put(f, 33, 52, 90)
     d.wire('JP1.2', f.ref + '.1')
     d.label('TPWR_J', (26, 52))
@@ -281,10 +282,13 @@ scsi.data(pr, 'MCU')
 scsi.control(pr)
 inout()
 scsi.termination(pr, firmware=False)
+# JLCPCB fits the SMD parts; the through-hole connectors and headers are soldered by hand (HWB-52).
+HAND = ('Connector_PinHeader_2.54mm:', 'Connector_IDC:', 'scsi-spork:Power_Berg_Molex')
 for _s in pr.sheets:
     for _p in _s.parts:
+        _p.hand = _p.in_bom and not _p.dnp and _p.footprint.startswith(HAND)
         if _p.in_bom:
-            _p.extra = {**_p.extra, 'Builds': 'none' if _p.dnp else 'basic'}
+            _p.extra = {**_p.extra, 'Builds': 'none' if _p.dnp else 'basic, by hand' if _p.hand else 'basic'}
 
 
 def write_project(outdir):

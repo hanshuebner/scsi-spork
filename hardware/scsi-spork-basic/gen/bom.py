@@ -11,7 +11,7 @@ os.makedirs(OUT, exist_ok=True)
 rows = collections.OrderedDict()
 for s in design.pr.sheets:
     for p in s.parts:
-        if p.in_bom and not p.dnp:
+        if p.in_bom and not p.dnp and not p.hand:
             rows.setdefault((p.lcsc, p.mpn, p.footprint), []).append(p)
 with open(os.path.join(OUT, 'scsi-spork-basic.csv'), 'w', newline='') as f:
     w = csv.writer(f)

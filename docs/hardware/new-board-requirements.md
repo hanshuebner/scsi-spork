@@ -78,7 +78,9 @@ in `mixed-initiator-target.md`.
   firmware through the I/O expander, with a manual switch that forces it off
   or on. Disabled terminators add minimal capacitance.
 - HW-21: TERMPWR supply to the bus through a reverse-current blocking diode
-  and a resettable fuse rated for at least 1 A, switchable by firmware.
+  and a 1 A slow-blow fuse, switchable by firmware. The source delivers the
+  900 mA of SCSI-2 5.4.3; the fuse opens on a fault before the single
+  0.08 mm² TERMPWR conductor of a ribbon cable overheats.
 - HW-22: Measurement of TERMPWR and of the terminator regulator output
   through the I²C ADC (HW-67), for diagnostics and for detecting whether
   the host supplies TERMPWR.
@@ -145,7 +147,7 @@ in `mixed-initiator-target.md`.
   through ideal-diode OR-ing. Nothing on the board feeds current back into
   an input: not the hold-up, and not one input into another.
 - HW-51: Input over-voltage and reverse-polarity protection; polyfuses on the
-  inputs.
+  drive power and USB inputs, the fuse of HW-21 on the TERMPWR input.
 - HW-52: From drive power or USB, the supply is sized for WiFi transmit
   peaks with SD writes, termination, Ethernet at 100 Mbit/s, the speaker
   amplifier and the hold-up charger (HW-53) active. From TERMPWR alone,
@@ -215,6 +217,9 @@ in `mixed-initiator-target.md`.
 
 - HW-60: Status LED and activity LED on expander outputs (HW-62);
   termination-on and TERMPWR LEDs driven by hardware.
+- HW-60a: A two-pin header for the drive activity LED of a PC case. It
+  lights together with the activity LED, from 5 V through a resistor, so
+  red to blue LEDs work without a resistor of their own.
 - HW-61: Two buttons, reset at the front and BOOTSEL on the board. Media are
   ejected from the web page, the console, the host or a front panel on the
   expansion header (HW-65); an external eject button connects to one of its

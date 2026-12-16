@@ -736,6 +736,158 @@
 			)
 			(embedded_fonts no)
 		)
+		(symbol "Device:Fuse"
+			(pin_numbers
+				(hide yes)
+			)
+			(pin_names
+				(offset 0)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "F"
+				(at 2.032 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "Fuse"
+				(at -1.905 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at -1.778 0 90)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Fuse"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "fuse"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "*Fuse*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "Fuse_0_1"
+				(rectangle
+					(start -0.762 -2.54)
+					(end 0.762 2.54)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(polyline
+					(pts
+						(xy 0 2.54) (xy 0 -2.54)
+					)
+					(stroke
+						(width 0)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+			)
+			(symbol "Fuse_1_1"
+				(pin passive line
+					(at 0 3.81 270)
+					(length 1.27)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at 0 -3.81 90)
+					(length 1.27)
+					(name ""
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
 		(symbol "Device:L"
 			(pin_numbers
 				(hide yes)
@@ -5118,7 +5270,7 @@
 				)
 			)
 		)
-		(property "Builds" "basic"
+		(property "Builds" "basic, by hand"
 			(at 50.8 132.08 0)
 			(hide yes)
 			(show_name no)
@@ -5262,7 +5414,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:Polyfuse")
+		(lib_id "Device:Fuse")
 		(at 83.82 132.08 90)
 		(unit 1)
 		(body_style 1)
@@ -5273,7 +5425,7 @@
 		(dnp no)
 		(uuid "2af79c84-e8b4-5d56-b5f7-f3dd2cd580e3")
 		(property "Reference" "F3"
-			(at 83.82 129.032 90)
+			(at 83.82 129.794 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -5282,8 +5434,8 @@
 				)
 			)
 		)
-		(property "Value" "2A"
-			(at 83.82 135.128 90)
+		(property "Value" "1A T"
+			(at 83.82 134.366 90)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -5292,7 +5444,7 @@
 				)
 			)
 		)
-		(property "Footprint" "scsi-spork:Fuse_1812_4532Metric"
+		(property "Footprint" "Fuse:Fuse_Littelfuse-NANO2-451_453"
 			(at 83.82 132.08 0)
 			(hide yes)
 			(show_name no)
@@ -5325,7 +5477,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C18198340"
+		(property "LCSC" "C44669"
 			(at 83.82 132.08 0)
 			(hide yes)
 			(show_name no)
@@ -5336,7 +5488,7 @@
 				)
 			)
 		)
-		(property "MPN" "1812L200/16GR"
+		(property "MPN" "0452001.MRL"
 			(at 83.82 132.08 0)
 			(hide yes)
 			(show_name no)
@@ -11058,7 +11210,7 @@
 				(justify right)
 			)
 		)
-		(property "Footprint" "scsi-spork:BergFloppy_RightAngle"
+		(property "Footprint" "scsi-spork:Power_Berg_Molex"
 			(at 27.94 38.1 0)
 			(hide yes)
 			(show_name no)
@@ -11080,7 +11232,7 @@
 				)
 			)
 		)
-		(property "Description" "3.5\" floppy style, 2 A per contact; 12 V is unused"
+		(property "Description" "Berg (3.5\" floppy style) or Molex (TE 641737-1, 5.25\" style), one fitted by hand; 12 V is unused"
 			(at 27.94 38.1 0)
 			(hide yes)
 			(show_name no)
@@ -11113,7 +11265,7 @@
 				)
 			)
 		)
-		(property "Builds" "basic"
+		(property "Builds" "basic, by hand"
 			(at 27.94 38.1 0)
 			(hide yes)
 			(show_name no)

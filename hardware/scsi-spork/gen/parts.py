@@ -106,3 +106,9 @@ def LED(color, anode, cathode='GND'):
 def TP(net):
     return Part(_next('TP'), 'Connector:TestPoint', net, {1: net}, 'TestPoint:TestPoint_Pad_D1.0mm',
                 in_bom=False)
+
+
+def TERMPWR_FUSE(a, b):
+    """Littelfuse Nano2 452, 1 A slow-blow: it carries the 900 mA a TERMPWR source supplies (SCSI-2 5.4.3) and opens on a
+    fault before the single 0.08 mm2 TERMPWR conductor of the cable heats up."""
+    return Part(_next('F'), 'Device:Fuse', '1A T', {1: a, 2: b}, 'Fuse:Fuse_Littelfuse-NANO2-451_453', 'C44669', '0452001.MRL')

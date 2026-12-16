@@ -76,6 +76,8 @@ for ref, p in data['parts'].items():
     fp.SetReference(ref)
     fp.SetValue(p['value'])
     fp.SetDNP(p['dnp'])
+    if p.get('hand'):  # soldered by hand: in neither the assembly's parts list nor its placement file
+        fp.SetAttributes(fp.GetAttributes() | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
     board.Add(fp)
     fp.SetPosition(at(p['x'], p['y']))
     if p['side'] == 'B':

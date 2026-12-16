@@ -82,6 +82,28 @@ def te641737():
                      (-20.32, -12.65, 5.08, 0.4), (-20.6, -12.9, 5.4, 1.7), through=True)
 
 
+BERG_SHIFT = 1.46  # the Berg row is this much nearer the mating face than in BergFloppy_RightAngle
+
+
+def power_berg_molex():
+    """Drive power for a Berg (TE 171826-4) or a Molex (TE 641737-1) right-angle header, one of them fitted.
+    Origin and orientation of BergFloppy_RightAngle: the mating faces point to +Y, the Molex face is at y = 16.637,
+    the Berg face 1.46 mm beyond it. Pads carry the Berg numbers, 1 = 5 V and 4 = 12 V; the Molex contacts 4 to 1 are
+    pads 1 to 4. The Molex pegs and latch holes lie outside the Berg contacts."""
+    name = 'Power_Berg_Molex'
+    my = 16.637 - 12.65
+    by = 5.127 + BERG_SHIFT
+    pads = [th(name, str(k + 1), round(7.62 - 5.08 * k, 2), my, 2.8, 1.55) for k in range(4)]
+    pads += [th(name, str(k + 1), round(3.7446 - 2.5 * k, 4), by, 1.7, 1.0) for k in range(4)]
+    pads += [npth(name, x, round(my + 2.54, 3), 2.54) for x in (-10.16, 10.16)]
+    pads += [npth(name, x, round(my + 10.16, 3), 3.99) for x in (-5.08, 5.08)]
+    c = [(-12.7, 16.4), (-12.7, my - 1.7), (12.7, my - 1.7), (12.7, 16.4)]  # the Molex body, behind its pads
+    silk = [['fp_line', ['start', *a], ['end', *b], ['stroke', ['width', 0.15], ['type', 'solid']], ['layer', Q('F.SilkS')],
+             ['uuid', uid(name, 'silk', a, b)]] for a, b in zip(c, c[1:])]
+    return name, _fp(name, 'Drive power, Berg TE 171826-4 or Molex TE 641737-1, right angle, one fitted', pads + silk,
+                     (-12.7, my - 0.4, 12.7, 16.637 + BERG_SHIFT), (-13.0, my - 1.7, 13.0, 16.887 + BERG_SHIFT), through=True)
+
+
 def edlc_horizontal():
     name = 'EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal'
     pads = [th(name, '1', -2.5, 0, 1.8, 0.8), th(name, '2', 2.5, 0, 1.8, 0.8)]
@@ -139,6 +161,7 @@ MODELLED = {
     'Connector_RJ:RJ45_Hanrun_HR911105A_Horizontal': 'HR911105A',
     'Connector_USB:USB_C_Receptacle_HRO_TYPE-C-31-M-12': 'USB-C_16P',
     'Fuse:Fuse_1812_4532Metric': 'Fuse_1812',
+    'Fuse:Fuse_Littelfuse-NANO2-451_453': 'Fuse_Nano2',
     'Package_DFN_QFN:QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm': 'QFN-80_10x10mm',
     'Package_DFN_QFN:Texas_RGV0016A_VQFN-16-1EP_4x4mm_P0.65mm_EP2.1x2.1mm': 'VQFN-16_4x4mm',
     'Package_DFN_QFN:Texas_VQFN-HR-12_2x2.5mm_P0.5mm': 'VQFN-HR-12_2x2.5mm',
@@ -155,9 +178,10 @@ OWN_MODELS = {
 }
 
 
-def with_model(node, model):
+def with_model(node, model, offset=(0, 0, 0)):
+    """offset: model position in mm, +Y up the footprint."""
     node = [c for c in node if not (isinstance(c, list) and c[0] == 'model')]
-    xyz = [['xyz', v, v, v] for v in (0, 1, 0)]
+    xyz = [['xyz', *offset], ['xyz', 1, 1, 1], ['xyz', 0, 0, 0]]
     return node + [['model', Q('${KIPRJMOD}/3dmodels/' + model + '.step'), ['offset', xyz[0]], ['scale', xyz[1]],
                     ['rotate', xyz[2]]]]
 
@@ -179,7 +203,7 @@ def shared_rj45(node):
 def write(pretty):
     for old in os.listdir(pretty):
         os.remove(os.path.join(pretty, old))
-    nodes = dict([rpw0010a(), sd_push(), te350211_vertical(), te641737(), edlc_horizontal(),
+    nodes = dict([rpw0010a(), sd_push(), te350211_vertical(), te641737(), power_berg_molex(), edlc_horizontal(),
                   hole_6_32(), cr1220_top()])
     berg = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'bluescsi-v2-desktop-50', 'Library.pretty',
                         'BergFloppy_RightAngle.kicad_mod')
@@ -190,8 +214,10 @@ def write(pretty):
         nodes[name][1] = Q(name)
     shared_rj45(nodes['RJ45_Hanrun_HR911105A_Horizontal'])
     models = {**{k.split(':')[1]: v for k, v in MODELLED.items()}, **OWN_MODELS}
-    for name, node in nodes.items():
+    for name in list(nodes):
         if name in models:
-            node = with_model(node, models[name])
+            nodes[name] = with_model(nodes[name], models[name])
+    nodes['Power_Berg_Molex'] = with_model(nodes['Power_Berg_Molex'], 'TE_171826-4', (0, -BERG_SHIFT, 0))
+    for name, node in nodes.items():
         with open(os.path.join(pretty, name + '.kicad_mod'), 'w') as f:
             f.write(dump(node) + '\n')

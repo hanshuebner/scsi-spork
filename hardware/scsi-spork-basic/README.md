@@ -35,15 +35,25 @@ All 48 GPIOs are used. ACSI_ID_N carries two things: 3.3 V with a SCSI cable,
 
 ## Design notes
 
-- **Power:** drive power and USB each pass a fuse, a clamp diode and a
-  Schottky diode to VSYS. Both also feed TERMPWR through diodes of their own.
+- **Power:** drive power and USB each pass a polyfuse, a clamp diode and a
+  Schottky diode to VSYS. J10 takes a Berg header (3.5" floppy style) or a
+  Molex header (TE 641737-1, 5.25" style); the Berg row lies 2.6 mm nearer
+  the edge, so its face stands 1.5 mm beyond the board. Both also feed TERMPWR through diodes of their own.
 - **JP1 (TERMPWR):** 1-2, the default: the board supplies TERMPWR to the
-  bus. 2-3: TERMPWR supplies the board. Open: neither. One fuse serves both
-  directions.
+  bus. 2-3: TERMPWR supplies the board. Open: neither. One 1 A slow-blow fuse
+  (Littelfuse Nano2 452) serves both directions. TERMPWR sources deliver
+  900 mA (SCSI-2 5.4.3); the fuse protects the single 0.08 mm² TERMPWR
+  conductor of the ribbon cable.
 - **Termination:** the circuit of Luxus. J3 at 1-2 switches it on, at 2-3 or
   open it is off.
 - **SD card:** its supply is always on. Pulling the card is the way to
   switch it off.
+- **Case LED (J23):** the drive activity LED of a PC case, pin 1 anode. It
+  lights with the activity LED; 470 Ω from VSYS give it 4–7 mA.
+- **Fitted by hand:** JLCPCB fits the SMD parts. J1, J10, JP1, J3 and J23
+  are through-hole and are soldered by hand; they are in neither the parts
+  list nor the placement file, and the 3D view shows them with the Berg
+  header in J10.
 - **Not fitted:** PSRAM, radio, Qwiic, direct mode jumper, SWD and UART
   headers.
 
@@ -59,8 +69,9 @@ Tracks, spacing, vias and copper to edge are at least 0.11, 0.13, 0.5/0.3 and
 ## Cost
 
 Parts and JLCPCB part fees per board, prices of 2026-12-16, without the bare
-board and the assembly: $17.32 for 10 boards, $11.65 for 50. 17 part types
-carry a fee; three of them are through-hole and can be fitted by hand.
+board and the assembly: $16.96 for 10 boards, $11.75 for 50, with the
+through-hole parts bought from LCSC. 15 part types carry a JLCPCB fee; the
+assembly has no through-hole parts and so no hand-soldering charge.
 
 ## Open items
 

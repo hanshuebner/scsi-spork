@@ -34,7 +34,9 @@ def lay(net, layer, width, *points, via=False):
 
 R.PATHS = []
 # drive power: fuse, clamp, diodes to VSYS and TERMPWR
-lay('DRV_5V_IN', F, 2.4, 'J10.1', 'F1.1')
+# from the 5 V contact of the Molex header (6.38, 12.65) and that of the Berg header (10.26, 10.05)
+lay('DRV_5V_IN', F, 2.4, (6.38, 12.65), (6.38, 14.6), 'F1.1')
+lay('DRV_5V_IN', F, 1.6, (10.26, 10.05), (6.38, 12.65))
 lay('DRV_5V', F, 2.4, 'F1.2', 'D1.1')
 lay('DRV_5V', F, 2.0, 'F1.2', 'D2.2')
 lay('DRV_5V', F, 1.6, 'D2.2', 'D3.2')

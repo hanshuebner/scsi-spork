@@ -20,7 +20,7 @@ Sources:
 | `scsi-spork.kicad_pro`, `scsi-spork.kicad_sch` | Project and root sheet |
 | `power.kicad_sch` | Power inputs and OR-ing, 3.3 V buck, 2.85 V terminator supply, TERMPWR source, I²C ADC |
 | `holdup.kicad_sch` | Input current limiter, supercapacitor converter, power-fail and reserve comparators |
-| `mcu.kicad_sch` | RP2350B, flash, PSRAM, crystal, USB-C, buttons, SWD, UART, LEDs |
+| `mcu.kicad_sch` | RP2350B, flash, PSRAM, crystal, USB-C, buttons, SWD, UART, LEDs, case LED header |
 | `scsi_data.kicad_sch` | SCSI connectors, ESD, data transceiver, arbitration ID drivers |
 | `scsi_ctrl.kicad_sch` | Drivers and receivers of the nine control lines |
 | `scsi_term.kicad_sch` | Switched terminators and termination control |
@@ -167,7 +167,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   have solder mask on the top side. A
   BAT54C makes the W5500's interrupt output open-drain for the shared line.
 - **TERMPWR (HW-21/22):** a TPS2553 switch (1.20–1.38 A limit), an SS34 and a
-  2 A polyfuse supply the bus. TERMPWR also powers the board through an
+  1 A slow-blow fuse (Littelfuse Nano2 452) supply the bus. The fuse carries
+  the 900 mA of SCSI-2 5.4.3 and protects the single 0.08 mm² TERMPWR
+  conductor of the ribbon cable; the TERMPWR input has one of its own. TERMPWR also powers the board through an
   LM66100 ideal diode when jumper JP1 is at 1-2. Its default position is 2-3,
   parked. The ADC measures
   TERMPWR and the terminator supply. TP2 shows when the board runs
@@ -175,6 +177,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   1 mA plus its terminator; the board exceeds this with JP1 at 1-2. With
   JP1 parked, the terminators need drive or USB power. JP1, JP2 and J3
   take standard 2.54 mm jumpers (LCSC C5305), fitted by hand.
+- **Case LED (HW-60a):** J23 at the front left takes the drive activity LED
+  of a PC case, pin 1 anode. Two 2N7002 switch it with LED_ACT_N; 470 Ω from
+  VSYS give it 4–7 mA.
 - **Direct mode (HW-68):** jumper JP2 at 1-2 (ON) makes the firmware serve the
   whole SD card as one disk. Its default position is 2-3 (OFF), parked.
 - **Power input (HW-50–52):** drive power enters through J10 (Molex, fitted)
@@ -182,7 +187,7 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   USB-C in a TPS2121, which also switches off either input at 5.63 V
   (5.3–5.9 V over tolerance), below the 6 V absolute maximum of the parts
   on VSYS.
-  Every input has a polyfuse and an SMAJ5.0A. A TLV62569 buck makes 3.3 V
+  Drive power and USB have a polyfuse, every input an SMAJ5.0A. A TLV62569 buck makes 3.3 V
   at up to 2 A for the RP2350B, RM2, SD card and logic.
 - **SD card (HW-30/31/32):** a push-push socket for full-size cards; microSD
   cards fit with an adapter. The Hanbo SD-111 (C410353) is fitted; the
@@ -214,9 +219,9 @@ Every part except RM2 and the hold-up cell has an LCSC number in the `LCSC` fiel
 `MPN`. The numbers were checked against LCSC and JLCPCB stock on 2026-12-14
 and 2026-12-15.
 JLCPCB charges a setup fee for an extended part unless it is marked
-preferred. The full build has 36 part types with a fee. Six of them are
+preferred. The full build has 38 part types with a fee. Seven of them are
 through-hole and can be fitted by hand: the two kinds of Molex power
-connector, the SCSI connector, two kinds of pin header and the speaker
+connector, the SCSI connector, three kinds of pin header and the speaker
 connector. The battery holder takes the cell from the top. Resistors and diodes use basic or preferred parts, and one type
 does several jobs where it can. The debug headers (SWD, UART) are 2.54 mm
 pin headers in the pin order of the Raspberry Pi debug connector; the Qwiic

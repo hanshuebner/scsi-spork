@@ -54,6 +54,9 @@ CENTRE = {
     'R148': (12.0, 37.6, 90), 'D13': (26.0, 50.2, 0), 'D15': (11.4, 50.2, 0),
     # power inputs, TERMPWR, limiter, hold-up, 3.3 V: top to bottom
     'F1': (11.0, 55.2, 0), 'D1': (19.0, 55.2, 0), 'U2': (17.0, 62.0, None), 'R10': (24.6, 62.0, 0),
+    'C8': (34.75, 69.75, 180),
+    # external activity LED below the LEDs
+    'J23': (19.0, 137.0, 270), 'R200': (16.6, 132.4, 0), 'Q20': (19.7, 133.0, 0), 'Q21': (24.1, 134.2, 0), 'R201': (24.6, 137.6, 0),
     'F3': (73.4, 57.2, 90), 'D3': (9.4, 66.0, 0), 'U3': (15.8, 70.6, None),
     'U4': (33.6, 56.6, None), 'D4': (33.6, 61.6, 0), 'F4': (33.6, 66.8, 0), 'U6': (33.8, 74.6, 0),
     'U31': (17.4, 78.4, None), 'Q4': (24.6, 83.6, None), 'U32': (18.0, 89.0, None), 'L2': (12.4, 92.0, None), 'U34': (9.4, 81.0, None),
@@ -103,7 +106,7 @@ C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
 LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('LINE OUT', 10.8, 133.4, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
+          ('LINE OUT', 10.8, 133.4, 'C'), ('ACT', 19.0, 139.2, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
           ('5V', 4.2, 15.3, 'C'), ('12V', 24.6, 15.3, 'C'),
           ('5V', 11.4, 22.6, 'C'), ('12V', 26.6, 22.6, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
@@ -357,7 +360,7 @@ def main():
     print(len(b.out), 'placed,', round(sum((q[2] - q[0]) * (q[3] - q[1]) for q in b.taken['F'] if q[4] != '-') / WIDTH / (FRONT - REAR) * 100), '% occupied')
     far = sorted(report, key=lambda r: -r[4])
     print('rules:', len(report), ' median', sorted(r[4] for r in report)[len(report) // 2], 'mm; farthest:', far[:22])
-    info = {r: dict(b.out[r], footprint=p.footprint, value=p.value, dnp=p.dnp, sheet=s,
+    info = {r: dict(b.out[r], footprint=p.footprint, value=p.value, dnp=p.dnp, hand=getattr(p, 'hand', False), sheet=s,
                     nets={k: v for k, v in p.nets.items() if v}) for r, (p, s) in parts.items()}
     json.dump(dict(name=NAME, frame=FRAME, width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, parts=info, rules=report),
               open(os.path.join(os.environ.get('TMPDIR', '/tmp'), 'placement.json'), 'w'), indent=1)

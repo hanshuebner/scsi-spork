@@ -93,8 +93,7 @@ s.row()
 s.add(Part('JP1', 'Connector_Generic:Conn_01x03', 'TERMPWR IN/OFF', {1: 'TERMPWR', 2: 'TPWR_J', 3: None},
            'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
            note='1-2: bus TERMPWR powers the board. 2-3: parking position, no power from the bus'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_J', 2: 'TPWR_IN'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
-           '1812L200/16GR'))
+s.add(parts.TERMPWR_FUSE('TPWR_J', 'TPWR_IN'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'TPWR_IN', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(Part(ref('U'), 'Power_Management:LM66100DCK', 'LM66100DCKR',
@@ -107,15 +106,14 @@ s.add(R('0.02', 'VSYS_IN', 'VSYS', size='1206', note='VSYS current shunt, INA322
 s.add(C('22u', 'VSYS'), C('22u', 'VSYS'), flag('VSYS'))
 s.row()
 
-# HW-21: TERMPWR to the bus: switch (1.20-1.38 A limit), Schottky, polyfuse.
+# HW-21: TERMPWR to the bus: switch (1.20-1.38 A limit), Schottky, 1 A slow-blow fuse.
 s.add(Part(ref('U'), holdup.TPS2553, 'TPS2553DBVR',
            {'IN': 'VSYS', 'EN': 'TPWR_ON', 'OUT': 'TPWR_SW', 'ILIM': 'TPWR_LIM', '~{FAULT}': None, 'GND': 'GND'},
            'Package_TO_SOT_SMD:SOT-23-6', 'C55266', 'TPS2553DBVR', note='TERMPWR source switch'))
 s.add(R('20k', 'TPWR_LIM', 'GND'), R('100k', 'TPWR_ON', 'GND'), C('1u', 'TPWR_SW'))
 s.add(Part(ref('D'), 'Device:D_Schottky', 'SS34', {'A': 'TPWR_SW', 'K': 'TPWR_D'}, 'Diode_SMD:D_SMA', 'C8678',
            'SS34'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'TPWR_D', 2: 'TERMPWR'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
-           '1812L200/16GR'))
+s.add(parts.TERMPWR_FUSE('TPWR_D', 'TERMPWR'))
 s.add(C('10u/25V', 'TERMPWR', note='SCSI-2 5.4.3: at least 2.2 uF'), flag('TERMPWR'))
 # HW-60: TERMPWR LED, lit whenever TERMPWR is present on the bus.
 s.add(R('4.7k', 'TERMPWR', 'LED_TPWR_A'), LED('red', 'LED_TPWR_A'))
