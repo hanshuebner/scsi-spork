@@ -326,7 +326,8 @@ def control(pr):
 
 
 # ---------------------------------------------------------------------------
-def termination(pr):
+def termination(pr, firmware=True):
+    """firmware=False: only the jumper switches the terminators."""
     s = pr.sheet('scsi_term', 'SCSI termination', 'A3')
     d = Drawing(s)
     d.block('Switched terminators (HW-20)', 7, 8, 158, 41)
@@ -357,39 +358,55 @@ def termination(pr):
     d.text('Disabled or unpowered gates are high-impedance,', 128, 32.2)
     d.text('6.5 pF per line.', 128, 33.4)
 
-    d.block('Termination control (HW-20, HW-60)', 7, 43, 92, 63)
-    ser, pu, tp = d.add(R('1k', 'TERM_EN_N', 'TERM_OE'), R('10k', '+2V85', 'TERM_OE'), TP('TERM_OE'))
-    d.label('TERM_EN_N', (17, 52), 'L', 'input')
-    d.put(ser, 20, 52, 90, fields='inline')
-    d.wire((17, 52), ser.ref + '.1')
-    d.put(pu, 25, 50.5)
-    d.power('+2V85', (25, 49))
-    d.put(tp, 30, 52, fields='tp')
-    d.label('TERM_OE', (33, 52))
-    j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERM OFF/AUTO/ON', {1: 'GND', 2: 'TERM_OE', 3: '+2V85'},
-                   'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
-                   note='Jumper 1-2: termination on; 2-3: off; open: firmware'))
-    d.put(j, 47, 52, 180, mirror=True, fields=(1.2, -0.4))
-    d.wire(ser.ref + '.2', (43, 52), j.ref + '.2')
-    d.wire(j.ref + '.3', (44, None), (None, 50.5))
-    d.power('+2V85', (44, 50.5))
-    d.wire(j.ref + '.1', (44, None), (None, 53.5))
-    d.gnd((44, 53.5))
-    q = d.add(Part(ref('Q'), 'Transistor_FET:AO3401A', 'AO3401A', {'G': 'TERM_OE', 'S': '+2V85', 'D': 'LED_TERM_R'},
-                   'Package_TO_SOT_SMD:SOT-23', 'C15127', 'AO3401A', note='Lights the LED while termination is on'))
-    d.put(q, 70, 50, 180, mirror=True, fields=(2.0, -0.4))
-    d.label('TERM_OE', (65, 50), 'L')
-    d.wire((65, 50), q.ref + '.G')
-    d.power('+2V85', q.ref + '.S')
-    r, led = d.add(R('470', 'LED_TERM_R', 'LED_TERM_A'), LED('yellow', 'LED_TERM_A'))
-    d.put(r, 71, 54.5)
-    d.put(led, 71, 58.5, 90)
-    d.wire(q.ref + '.D', r.ref + '.1')
-    d.wire(r.ref + '.2', led.ref + '.A')
-    d.gnd((71, 60))
-    d.label('LED_TERM_A', (71, 56.5), 'L')
-    d.label('LED_TERM_R', (71, 52.5), 'L')
-    d.text('J3 1-2: on. 2-3: off. Open: firmware, off at reset.', 14, 58)
+    if firmware:
+        d.block('Termination control (HW-20, HW-60)', 7, 43, 92, 63)
+        ser, pu, tp = d.add(R('1k', 'TERM_EN_N', 'TERM_OE'), R('10k', '+2V85', 'TERM_OE'), TP('TERM_OE'))
+        d.label('TERM_EN_N', (17, 52), 'L', 'input')
+        d.put(ser, 20, 52, 90, fields='inline')
+        d.wire((17, 52), ser.ref + '.1')
+        d.put(pu, 25, 50.5)
+        d.power('+2V85', (25, 49))
+        d.put(tp, 30, 52, fields='tp')
+        d.label('TERM_OE', (33, 52))
+        j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERM OFF/AUTO/ON', {1: 'GND', 2: 'TERM_OE', 3: '+2V85'},
+                       'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
+                       note='Jumper 1-2: termination on; 2-3: off; open: firmware'))
+        d.put(j, 47, 52, 180, mirror=True, fields=(1.2, -0.4))
+        d.wire(ser.ref + '.2', (43, 52), j.ref + '.2')
+        d.wire(j.ref + '.3', (44, None), (None, 50.5))
+        d.power('+2V85', (44, 50.5))
+        d.wire(j.ref + '.1', (44, None), (None, 53.5))
+        d.gnd((44, 53.5))
+        q = d.add(Part(ref('Q'), 'Transistor_FET:AO3401A', 'AO3401A', {'G': 'TERM_OE', 'S': '+2V85', 'D': 'LED_TERM_R'},
+                       'Package_TO_SOT_SMD:SOT-23', 'C15127', 'AO3401A', note='Lights the LED while termination is on'))
+        d.put(q, 70, 50, 180, mirror=True, fields=(2.0, -0.4))
+        d.label('TERM_OE', (65, 50), 'L')
+        d.wire((65, 50), q.ref + '.G')
+        d.power('+2V85', q.ref + '.S')
+        r, led = d.add(R('470', 'LED_TERM_R', 'LED_TERM_A'), LED('yellow', 'LED_TERM_A'))
+        d.put(r, 71, 54.5)
+        d.put(led, 71, 58.5, 90)
+        d.wire(q.ref + '.D', r.ref + '.1')
+        d.wire(r.ref + '.2', led.ref + '.A')
+        d.gnd((71, 60))
+        d.label('LED_TERM_A', (71, 56.5), 'L')
+        d.label('LED_TERM_R', (71, 52.5), 'L')
+        d.text('J3 1-2: on. 2-3: off. Open: firmware, off at reset.', 14, 58)
+    else:
+        d.block('Termination jumper (HWB-10)', 7, 43, 92, 63)
+        pu, tp = d.add(R('10k', '+2V85', 'TERM_OE'), TP('TERM_OE'))
+        d.put(pu, 25, 50.5)
+        d.power('+2V85', (25, 49))
+        d.put(tp, 30, 52, fields='tp')
+        d.label('TERM_OE', (33, 52))
+        j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERMINATOR ON/OFF', {1: 'GND', 2: 'TERM_OE', 3: None},
+                       'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
+                       note='Jumper 1-2: termination on; 2-3 (parked) or open: off'))
+        d.put(j, 47, 52, 180, mirror=True, fields=(1.2, -0.4))
+        d.wire(pu.ref + '.2', j.ref + '.2')
+        d.wire(j.ref + '.1', (44, None), (None, 53.5))
+        d.gnd((44, 53.5))
+        d.text('J3 1-2: on. 2-3 or open: off.', 14, 58)
     d.block('Supply', 7, 65, 92, 82)
     supply(d, chips, 12, 70, '+2V85')
     d.block('Unused gates', 94, 65, 121, 82)

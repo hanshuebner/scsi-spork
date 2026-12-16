@@ -185,6 +185,9 @@ CLASSES = {  # class: (track, clearance, nets)
                                 'AUD_VNEG', 'AUD_CAPP', 'AUD_CAPM', 'AUD_LDO']),
 }
 
+# Ground vias in exposed pads: part, pad, columns, rows, pitch
+THERMAL = [('U1', '81', 3, 3, 1.1), ('U43', '17', 2, 2, 0.9), ('U32', '13', 1, 3, 0.8)]
+
 
 def at(x, y):
     return VECTOR2I(FromMM(OX + x), FromMM(OY + y))
@@ -303,7 +306,7 @@ class Router:
             for i in range(nx):
                 for k in range(ny):
                     self.via(net, x0 + i * pitch, y0 + k * pitch)
-        for ref, num, nx, ny, pitch in (('U1', '81', 3, 3, 1.1), ('U43', '17', 2, 2, 0.9), ('U32', '13', 1, 3, 0.8)):
+        for ref, num, nx, ny, pitch in THERMAL:
             p = self.pads[f'{ref}.{num}'].GetPosition()
             for i in range(nx):
                 for k in range(ny):

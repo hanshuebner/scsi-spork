@@ -1131,13 +1131,9 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Mechanical:MountingHole_Pad"
-			(pin_numbers
-				(hide yes)
-			)
+		(symbol "Mechanical:MountingHole"
 			(pin_names
 				(offset 1.016)
-				(hide yes)
 			)
 			(exclude_from_sim no)
 			(in_bom no)
@@ -1145,7 +1141,7 @@
 			(in_pos_files yes)
 			(duplicate_pin_numbers_are_jumpers no)
 			(property "Reference" "H"
-				(at 0 6.35 0)
+				(at 0 5.08 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(effects
@@ -1154,8 +1150,8 @@
 					)
 				)
 			)
-			(property "Value" "MountingHole_Pad"
-				(at 0 4.445 0)
+			(property "Value" "MountingHole"
+				(at 0 3.175 0)
 				(show_name no)
 				(do_not_autoplace no)
 				(effects
@@ -1186,7 +1182,7 @@
 					)
 				)
 			)
-			(property "Description" "Mounting Hole with connection"
+			(property "Description" "Mounting Hole without connection"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1208,7 +1204,7 @@
 					)
 				)
 			)
-			(property "ki_fp_filters" "MountingHole*Pad*"
+			(property "ki_fp_filters" "MountingHole*"
 				(at 0 0 0)
 				(show_name no)
 				(do_not_autoplace no)
@@ -1219,9 +1215,9 @@
 					)
 				)
 			)
-			(symbol "MountingHole_Pad_0_1"
+			(symbol "MountingHole_0_1"
 				(circle
-					(center 0 1.27)
+					(center 0 0)
 					(radius 1.27)
 					(stroke
 						(width 1.27)
@@ -1229,26 +1225,6 @@
 					)
 					(fill
 						(type none)
-					)
-				)
-			)
-			(symbol "MountingHole_Pad_1_1"
-				(pin input line
-					(at 0 -2.54 90)
-					(length 2.54)
-					(name "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
 					)
 				)
 			)
@@ -3293,7 +3269,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "1c61a147-23e5-5883-a8ce-728e076b3abe")
-		(property "Reference" "#PWR0135"
+		(property "Reference" "#PWR0131"
 			(at 154.94 71.12 0)
 			(hide yes)
 			(show_name no)
@@ -3353,7 +3329,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0135")
+					(reference "#PWR0131")
 					(unit 1)
 				)
 			)
@@ -3370,7 +3346,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "1e9a0e62-a728-545a-9682-5a0859fcefd8")
-		(property "Reference" "#PWR0138"
+		(property "Reference" "#PWR0134"
 			(at 252.73 132.08 0)
 			(hide yes)
 			(show_name no)
@@ -3430,7 +3406,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0138")
+					(reference "#PWR0134")
 					(unit 1)
 				)
 			)
@@ -3447,7 +3423,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "2074339e-bcca-579a-b5a3-0b115af68613")
-		(property "Reference" "#PWR0134"
+		(property "Reference" "#PWR0130"
 			(at 154.94 50.8 0)
 			(hide yes)
 			(show_name no)
@@ -3507,7 +3483,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0134")
+					(reference "#PWR0130")
 					(unit 1)
 				)
 			)
@@ -3524,7 +3500,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "21396a27-baee-5c4d-b872-2f68b4a55401")
-		(property "Reference" "#PWR0130"
+		(property "Reference" "#PWR0126"
 			(at 124.46 48.26 0)
 			(hide yes)
 			(show_name no)
@@ -3584,7 +3560,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0130")
+					(reference "#PWR0126")
 					(unit 1)
 				)
 			)
@@ -3829,7 +3805,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "302cf03a-a58d-5474-8c44-dc75ddbc15eb")
-		(property "Reference" "#PWR0144"
+		(property "Reference" "#PWR0140"
 			(at 299.72 38.1 0)
 			(hide yes)
 			(show_name no)
@@ -3889,7 +3865,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0144")
+					(reference "#PWR0140")
 					(unit 1)
 				)
 			)
@@ -3897,7 +3873,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 137.16 44.45 0)
+		(at 274.32 135.89 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -3907,7 +3883,7 @@
 		(dnp no)
 		(uuid "352a04ee-6748-592b-bf9e-b0297709efdc")
 		(property "Reference" "C53"
-			(at 139.446 43.434 0)
+			(at 276.606 134.874 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3918,7 +3894,7 @@
 			)
 		)
 		(property "Value" "100n"
-			(at 139.446 45.466 0)
+			(at 276.606 136.906 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -3929,7 +3905,7 @@
 			)
 		)
 		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
-			(at 137.16 44.45 0)
+			(at 274.32 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3940,7 +3916,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 137.16 44.45 0)
+			(at 274.32 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3951,7 +3927,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 137.16 44.45 0)
+			(at 274.32 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3962,7 +3938,7 @@
 			)
 		)
 		(property "LCSC" "C1525"
-			(at 137.16 44.45 0)
+			(at 274.32 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3973,7 +3949,7 @@
 			)
 		)
 		(property "MPN" "CL05B104KO5NNNC"
-			(at 137.16 44.45 0)
+			(at 274.32 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -3984,7 +3960,7 @@
 			)
 		)
 		(property "Builds" "basic"
-			(at 137.16 44.45 0)
+			(at 274.32 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -4010,7 +3986,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Mechanical:MountingHole_Pad")
+		(lib_id "Mechanical:MountingHole")
 		(at 38.1 210.82 0)
 		(unit 1)
 		(body_style 1)
@@ -4042,7 +4018,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "scsi-spork:MountingHole_6-32_Pad"
+		(property "Footprint" "MountingHole:MountingHole_3.7mm"
 			(at 38.1 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -4075,90 +4051,10 @@
 				)
 			)
 		)
-		(pin "1"
-			(uuid "577a2c57-1bcf-5f0a-96ab-398146bf9de4")
-		)
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
 					(reference "H1")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "scsi-spork:PWR_GND")
-		(at 63.5 213.36 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom no)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "3f52e6d2-b488-575b-823a-ae74b16e6ee8")
-		(property "Reference" "#PWR0148"
-			(at 63.5 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 63.5 217.68 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 63.5 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 63.5 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 63.5 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "3573c31c-08ae-510b-be92-785702012ffe")
-		)
-		(instances
-			(project "scsi-spork-basic"
-				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0148")
 					(unit 1)
 				)
 			)
@@ -4399,7 +4295,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Mechanical:MountingHole_Pad")
+		(lib_id "Mechanical:MountingHole")
 		(at 63.5 210.82 0)
 		(unit 1)
 		(body_style 1)
@@ -4431,7 +4327,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "scsi-spork:MountingHole_6-32_Pad"
+		(property "Footprint" "MountingHole:MountingHole_3.7mm"
 			(at 63.5 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -4464,9 +4360,6 @@
 				)
 			)
 		)
-		(pin "1"
-			(uuid "722b87dd-b6db-58b9-8acc-80780e7d8a5f")
-		)
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
@@ -4487,7 +4380,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "521b770e-73d5-532d-9e6b-19c2d7e24f07")
-		(property "Reference" "#PWR0131"
+		(property "Reference" "#PWR0127"
 			(at 137.16 48.26 0)
 			(hide yes)
 			(show_name no)
@@ -4547,14 +4440,14 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0131")
+					(reference "#PWR0127")
 					(unit 1)
 				)
 			)
 		)
 	)
 	(symbol
-		(lib_id "Mechanical:MountingHole_Pad")
+		(lib_id "Mechanical:MountingHole")
 		(at 88.9 210.82 0)
 		(unit 1)
 		(body_style 1)
@@ -4586,7 +4479,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "scsi-spork:MountingHole_6-32_Pad"
+		(property "Footprint" "MountingHole:MountingHole_3.7mm"
 			(at 88.9 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -4618,9 +4511,6 @@
 					(size 1.27 1.27)
 				)
 			)
-		)
-		(pin "1"
-			(uuid "7980e377-0405-5c46-bcdf-bea970ce9dc5")
 		)
 		(instances
 			(project "scsi-spork-basic"
@@ -4928,6 +4818,120 @@
 		)
 	)
 	(symbol
+		(lib_id "Device:C")
+		(at 124.46 44.45 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "6012e602-d40b-50e2-9497-086e17f808e9")
+		(property "Reference" "C50"
+			(at 126.746 43.434 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "4.7u"
+			(at 126.746 45.466 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+			(at 124.46 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 124.46 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 124.46 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C23733"
+			(at 124.46 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05A475MP5NRNC"
+			(at 124.46 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Builds" "basic"
+			(at 124.46 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "35b823c0-a90a-5f3b-a7da-a0b20817310d")
+		)
+		(pin "2"
+			(uuid "256f31ec-3546-5880-8e43-a044f0883b9f")
+		)
+		(instances
+			(project "scsi-spork-basic"
+				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
+					(reference "C50")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
 		(lib_id "scsi-spork:PWR__3V3")
 		(at 370.84 50.8 90)
 		(unit 1)
@@ -4938,7 +4942,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "60ddfcbd-c862-5655-bbc7-c4d7688932e7")
-		(property "Reference" "#PWR0143"
+		(property "Reference" "#PWR0139"
 			(at 370.84 50.8 0)
 			(hide yes)
 			(show_name no)
@@ -4999,7 +5003,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0143")
+					(reference "#PWR0139")
 					(unit 1)
 				)
 			)
@@ -5130,7 +5134,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "71ba3ea3-d279-55d6-a2f0-437d9460e64f")
-		(property "Reference" "#PWR0140"
+		(property "Reference" "#PWR0136"
 			(at 274.32 139.7 0)
 			(hide yes)
 			(show_name no)
@@ -5190,7 +5194,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0140")
+					(reference "#PWR0136")
 					(unit 1)
 				)
 			)
@@ -5305,83 +5309,6 @@
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
 					(reference "R49")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "scsi-spork:PWR_GND")
-		(at 88.9 213.36 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom no)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "73f5dbd4-226e-535a-adb9-15bda743c2b2")
-		(property "Reference" "#PWR0149"
-			(at 88.9 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 88.9 217.68 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 88.9 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 88.9 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 88.9 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "7ab75b9a-1396-564e-8da8-54ebaeefd45d")
-		)
-		(instances
-			(project "scsi-spork-basic"
-				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0149")
 					(unit 1)
 				)
 			)
@@ -5503,83 +5430,6 @@
 	)
 	(symbol
 		(lib_id "scsi-spork:PWR_GND")
-		(at 114.3 213.36 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom no)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "75402a4d-f002-5c58-80b2-5c787ec02dc4")
-		(property "Reference" "#PWR0150"
-			(at 114.3 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 114.3 217.68 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 114.3 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 114.3 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 114.3 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "014c2402-9682-5375-999a-88228d0c6f00")
-		)
-		(instances
-			(project "scsi-spork-basic"
-				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0150")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "scsi-spork:PWR_GND")
 		(at 223.52 167.64 0)
 		(unit 1)
 		(body_style 1)
@@ -5589,7 +5439,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "7a5c14b6-af78-5736-a240-8d4da6d191fe")
-		(property "Reference" "#PWR0137"
+		(property "Reference" "#PWR0133"
 			(at 223.52 167.64 0)
 			(hide yes)
 			(show_name no)
@@ -5649,7 +5499,121 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0137")
+					(reference "#PWR0133")
+					(unit 1)
+				)
+			)
+		)
+	)
+	(symbol
+		(lib_id "Device:C")
+		(at 137.16 44.45 0)
+		(unit 1)
+		(body_style 1)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(dnp no)
+		(uuid "8246bd2b-10de-5356-8d17-baf680550e67")
+		(property "Reference" "C51"
+			(at 139.446 43.434 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Value" "100n"
+			(at 139.446 45.466 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
+			(at 137.16 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 137.16 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" ""
+			(at 137.16 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "LCSC" "C1525"
+			(at 137.16 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "MPN" "CL05B104KO5NNNC"
+			(at 137.16 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Builds" "basic"
+			(at 137.16 44.45 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(pin "1"
+			(uuid "9892d687-7505-58f6-a3bf-b01ba8929586")
+		)
+		(pin "2"
+			(uuid "3b4d6ba6-1a76-57c7-9674-910304d28b86")
+		)
+		(instances
+			(project "scsi-spork-basic"
+				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
+					(reference "C51")
 					(unit 1)
 				)
 			)
@@ -5666,7 +5630,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "83031ef3-bf28-501e-9a81-0ef1f4b72a52")
-		(property "Reference" "#PWR0142"
+		(property "Reference" "#PWR0138"
 			(at 370.84 48.26 0)
 			(hide yes)
 			(show_name no)
@@ -5727,7 +5691,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0142")
+					(reference "#PWR0138")
 					(unit 1)
 				)
 			)
@@ -6117,83 +6081,6 @@
 		)
 	)
 	(symbol
-		(lib_id "scsi-spork:PWR_GND")
-		(at 38.1 213.36 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom no)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "9bfc5fe6-5736-5f96-b22d-8649797bba59")
-		(property "Reference" "#PWR0147"
-			(at 38.1 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Value" "GND"
-			(at 38.1 217.68 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Footprint" ""
-			(at 38.1 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 38.1 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 38.1 213.36 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "0cdf9df5-02bf-5dc0-bdd1-24035a6964d3")
-		)
-		(instances
-			(project "scsi-spork-basic"
-				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0147")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
 		(lib_id "scsi-spork:PWR__3V3")
 		(at 101.6 40.64 0)
 		(unit 1)
@@ -6204,7 +6091,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "a1cecdd1-29ef-56a6-852b-4c0593503eb1")
-		(property "Reference" "#PWR0129"
+		(property "Reference" "#PWR0125"
 			(at 101.6 40.64 0)
 			(hide yes)
 			(show_name no)
@@ -6264,7 +6151,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0129")
+					(reference "#PWR0125")
 					(unit 1)
 				)
 			)
@@ -6272,7 +6159,7 @@
 	)
 	(symbol
 		(lib_id "Device:C")
-		(at 124.46 44.45 0)
+		(at 259.08 135.89 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -6282,7 +6169,7 @@
 		(dnp no)
 		(uuid "a644d3ce-f0fc-50ed-83bd-866951a7db99")
 		(property "Reference" "C52"
-			(at 126.746 43.434 0)
+			(at 261.366 134.874 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -6292,8 +6179,8 @@
 				(justify left)
 			)
 		)
-		(property "Value" "4.7u"
-			(at 126.746 45.466 0)
+		(property "Value" "10u"
+			(at 261.366 136.906 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -6303,8 +6190,8 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
-			(at 124.46 44.45 0)
+		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
+			(at 259.08 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6315,7 +6202,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 124.46 44.45 0)
+			(at 259.08 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6326,7 +6213,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 124.46 44.45 0)
+			(at 259.08 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6336,8 +6223,8 @@
 				)
 			)
 		)
-		(property "LCSC" "C23733"
-			(at 124.46 44.45 0)
+		(property "LCSC" "C19702"
+			(at 259.08 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6347,8 +6234,8 @@
 				)
 			)
 		)
-		(property "MPN" "CL05A475MP5NRNC"
-			(at 124.46 44.45 0)
+		(property "MPN" "CL10A106KP8NNNC"
+			(at 259.08 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6359,7 +6246,7 @@
 			)
 		)
 		(property "Builds" "basic"
-			(at 124.46 44.45 0)
+			(at 259.08 135.89 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6612,7 +6499,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "ca5731ef-bd97-5e2c-b796-6d531c5f8751")
-		(property "Reference" "#PWR0141"
+		(property "Reference" "#PWR0137"
 			(at 175.26 171.45 0)
 			(hide yes)
 			(show_name no)
@@ -6672,7 +6559,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0141")
+					(reference "#PWR0137")
 					(unit 1)
 				)
 			)
@@ -6689,7 +6576,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "cdb764d0-1cc7-5c11-9ad4-5ca3c7e7aec9")
-		(property "Reference" "#PWR0132"
+		(property "Reference" "#PWR0128"
 			(at 101.6 88.9 0)
 			(hide yes)
 			(show_name no)
@@ -6749,7 +6636,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0132")
+					(reference "#PWR0128")
 					(unit 1)
 				)
 			)
@@ -6766,7 +6653,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "cfb739e9-8491-510c-ab93-29bdf58c1e95")
-		(property "Reference" "#PWR0145"
+		(property "Reference" "#PWR0141"
 			(at 317.5 38.1 0)
 			(hide yes)
 			(show_name no)
@@ -6826,7 +6713,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0145")
+					(reference "#PWR0141")
 					(unit 1)
 				)
 			)
@@ -6843,7 +6730,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "d02f7588-2103-5b7f-ad25-bf8789d647f0")
-		(property "Reference" "#PWR0136"
+		(property "Reference" "#PWR0132"
 			(at 187.96 35.56 0)
 			(hide yes)
 			(show_name no)
@@ -6903,7 +6790,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0136")
+					(reference "#PWR0132")
 					(unit 1)
 				)
 			)
@@ -7018,120 +6905,6 @@
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
 					(reference "R46")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Device:C")
-		(at 259.08 135.89 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "d5f73a0a-c241-5273-9dbc-7066eaa8fa57")
-		(property "Reference" "C54"
-			(at 261.366 134.874 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "10u"
-			(at 261.366 136.906 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "Capacitor_SMD:C_0603_1608Metric"
-			(at 259.08 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 259.08 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 259.08 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C19702"
-			(at 259.08 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "MPN" "CL10A106KP8NNNC"
-			(at 259.08 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Builds" "basic"
-			(at 259.08 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "dfaae9c7-a8a7-51f6-ab85-c6dcfa327e72")
-		)
-		(pin "2"
-			(uuid "f4c2b406-dca1-5446-b9c6-9ee3d50b7a03")
-		)
-		(instances
-			(project "scsi-spork-basic"
-				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "C54")
 					(unit 1)
 				)
 			)
@@ -7262,7 +7035,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "df8b7057-3020-5c76-9f0d-e184a26d2a8c")
-		(property "Reference" "#PWR0133"
+		(property "Reference" "#PWR0129"
 			(at 81.28 83.82 0)
 			(hide yes)
 			(show_name no)
@@ -7322,7 +7095,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0133")
+					(reference "#PWR0129")
 					(unit 1)
 				)
 			)
@@ -7339,7 +7112,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "e25c7c1c-9d2e-5dfe-8ad4-5da3d4183603")
-		(property "Reference" "#PWR0139"
+		(property "Reference" "#PWR0135"
 			(at 259.08 139.7 0)
 			(hide yes)
 			(show_name no)
@@ -7399,7 +7172,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0139")
+					(reference "#PWR0135")
 					(unit 1)
 				)
 			)
@@ -7530,7 +7303,7 @@
 		(in_pos_files yes)
 		(dnp no)
 		(uuid "ef8e02dd-3fff-5af9-9292-af51e978418d")
-		(property "Reference" "#PWR0146"
+		(property "Reference" "#PWR0142"
 			(at 370.84 142.24 0)
 			(hide yes)
 			(show_name no)
@@ -7591,7 +7364,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "#PWR0146")
+					(reference "#PWR0142")
 					(unit 1)
 				)
 			)
@@ -7712,121 +7485,7 @@
 		)
 	)
 	(symbol
-		(lib_id "Device:C")
-		(at 274.32 135.89 0)
-		(unit 1)
-		(body_style 1)
-		(exclude_from_sim no)
-		(in_bom yes)
-		(on_board yes)
-		(in_pos_files yes)
-		(dnp no)
-		(uuid "feb74bbe-7368-556d-85cc-2023901905e7")
-		(property "Reference" "C55"
-			(at 276.606 134.874 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Value" "100n"
-			(at 276.606 136.906 0)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify left)
-			)
-		)
-		(property "Footprint" "Capacitor_SMD:C_0402_1005Metric"
-			(at 274.32 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Datasheet" ""
-			(at 274.32 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Description" ""
-			(at 274.32 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "LCSC" "C1525"
-			(at 274.32 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "MPN" "CL05B104KO5NNNC"
-			(at 274.32 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(property "Builds" "basic"
-			(at 274.32 135.89 0)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-			)
-		)
-		(pin "1"
-			(uuid "d48bba38-abb4-5195-8b33-e6e66be79f3f")
-		)
-		(pin "2"
-			(uuid "d2f3f4cd-2027-5e62-9b8e-35ca829051ff")
-		)
-		(instances
-			(project "scsi-spork-basic"
-				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042/d3704414-1922-598c-a324-cf6f66ccff45"
-					(reference "C55")
-					(unit 1)
-				)
-			)
-		)
-	)
-	(symbol
-		(lib_id "Mechanical:MountingHole_Pad")
+		(lib_id "Mechanical:MountingHole")
 		(at 114.3 210.82 0)
 		(unit 1)
 		(body_style 1)
@@ -7858,7 +7517,7 @@
 				(justify left)
 			)
 		)
-		(property "Footprint" "scsi-spork:MountingHole_6-32_Pad"
+		(property "Footprint" "MountingHole:MountingHole_3.7mm"
 			(at 114.3 210.82 0)
 			(hide yes)
 			(show_name no)
@@ -7890,9 +7549,6 @@
 					(size 1.27 1.27)
 				)
 			)
-		)
-		(pin "1"
-			(uuid "993e3875-f338-550c-bb4c-47f0cc8aab00")
 		)
 		(instances
 			(project "scsi-spork-basic"

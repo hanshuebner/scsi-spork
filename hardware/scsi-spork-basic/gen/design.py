@@ -190,30 +190,6 @@ def power():
 
 
 # ---------------------------------------------------------------------------
-def termination():
-    d = Drawing(pr.sheet('scsi_term', 'SCSI termination', 'A3'))
-    d.block('Plug-in terminators (HWB-10)', 7, 8, 98, 42)
-    groups = (('DB0', 'DB1', 'DB2', 'DB3', 'DB4', 'DB5', 'DB6', 'DB7', 'DBP'),
-              ('ATN', 'BSY', 'ACK', 'RST', 'MSG', 'SEL', 'CD', 'REQ', 'IO'))
-    for k, lines in enumerate(groups):
-        pins = {1: '+2V85', **{i + 2: 'SCSI_' + n for i, n in enumerate(lines)}}
-        rn = d.add(Part(f'RN{k + 1}', 'Device:R_Network09', '9x110', pins,
-                        'Connector_PinSocket_2.54mm:PinSocket_1x10_P2.54mm_Vertical', 'C53202182', '254PM-1x10P-V',
-                        note='Socket 1x10 on the board; the network plugs in',
-                        extra={'Plugged': 'Resistor network SIP-10, nine 110 ohm to the common pin 1'}))
-        x = 27 + 40 * k
-        d.put(rn, x, 20, fields=(5.6, -0.8))
-        d.wire(rn.ref + '.1', (None, 15))
-        d.wire((x - 9, 15), (x - 4, 15))
-        d.power('+2V85', (x - 4, 15))
-        hang(d, C('100n', '+2V85'), x - 9, 15)
-        for i, n in enumerate(lines):
-            d.label('SCSI_' + n, f'{rn.ref}.{i + 2}', 'D', 'passive')
-    d.text('Both networks plugged in: the board terminates the bus. Both removed: no termination.', 11, 37)
-    d.text('Pin 1 is the common pin, marked on the board. 110 ohm to 2.85 V: SCSI-2 5.4.1.', 11, 38.2)
-
-
-# ---------------------------------------------------------------------------
 def inout():
     d = Drawing(pr.sheet('io', 'SD card, radio, headers', 'A3'))
     pr.boxed.update({'WL_ON'})
@@ -293,10 +269,9 @@ def inout():
 
     d.block('Mounting holes (HWB-60)', 7, 72, 60, 96)
     for k in range(4):
-        h = d.add(Part(f'H{k + 1}', 'Mechanical:MountingHole_Pad', '6-32', {1: 'GND'}, 'scsi-spork:MountingHole_6-32_Pad',
-                       in_bom=False, note='Bottom screw position of a 3.5 inch drive'))
+        h = d.add(Part(f'H{k + 1}', 'Mechanical:MountingHole', '6-32', {}, 'MountingHole:MountingHole_3.7mm', in_bom=False,
+                       note='Bottom screw position of a 3.5 inch drive'))
         d.put(h, 15 + 10 * k, 83, fields=(-1, -2.6))
-        d.gnd(f'H{k + 1}.1')
 
 
 pr.boxed.update({'LED_STATUS_N', 'LED_ACT_N', 'UART_TX'})
@@ -304,8 +279,8 @@ power()
 mcu.build(pr, GPIO, basic=True)
 scsi.data(pr, 'MCU')
 scsi.control(pr)
-termination()
 inout()
+scsi.termination(pr, firmware=False)
 for _s in pr.sheets:
     for _p in _s.parts:
         if _p.in_bom:

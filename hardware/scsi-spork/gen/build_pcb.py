@@ -7,11 +7,12 @@ import pcbnew
 from pcbnew import FromMM, VECTOR2I
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.join(HERE, '..')
+LUXUS = os.path.join(HERE, '..')
 LIB = os.environ.get('KICAD_FOOTPRINTS', '/Applications/KiCad/KiCad.app/Contents/SharedSupport/footprints')
 OX, OY = 50.0, 40.0  # board origin on the sheet
 data = json.load(open(sys.argv[1]))
-out = os.path.join(ROOT, 'scsi-spork.kicad_pcb')
+ROOT = os.path.join(HERE, '..', '..', data['name'])
+out = os.path.join(ROOT, data['name'] + '.kicad_pcb')
 if os.path.exists(out):
     os.remove(out)
 board = pcbnew.NewBoard(out)
@@ -69,7 +70,7 @@ for p in data['parts'].values():
             board.Add(nets[n])
 for ref, p in data['parts'].items():
     lib, name = p['footprint'].split(':')
-    fp = pcbnew.FootprintLoad(os.path.join(ROOT, 'scsi-spork.pretty') if lib == 'scsi-spork'
+    fp = pcbnew.FootprintLoad(os.path.join(LUXUS, 'scsi-spork.pretty') if lib == 'scsi-spork'
                               else os.path.join(LIB, lib + '.pretty'), name)
     fp.SetFPID(pcbnew.LIB_ID(lib, name))
     fp.SetReference(ref)
@@ -86,16 +87,17 @@ for ref, p in data['parts'].items():
             pad.SetNet(nets[n])
     fp.Reference().SetVisible(False)  # the silkscreen has the labels for the user, the fabrication layer the designators
     fp.Value().SetVisible(False)
-frame = pcbnew.FOOTPRINT(board)
-frame.SetReference('FRAME')
-frame.Reference().SetVisible(False)
-frame.Value().SetVisible(False)
-frame.SetAttributes(pcbnew.FP_BOARD_ONLY | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
-m = pcbnew.FP_3DMODEL()
-m.m_Filename = '${KIPRJMOD}/3dmodels/Frame_sketch.step'
-frame.Models().push_back(m)
-board.Add(frame)
-frame.SetPosition(at(0, 0))
+if data['frame']:
+    frame = pcbnew.FOOTPRINT(board)
+    frame.SetReference('FRAME')
+    frame.Reference().SetVisible(False)
+    frame.Value().SetVisible(False)
+    frame.SetAttributes(pcbnew.FP_BOARD_ONLY | pcbnew.FP_EXCLUDE_FROM_BOM | pcbnew.FP_EXCLUDE_FROM_POS_FILES)
+    m = pcbnew.FP_3DMODEL()
+    m.m_Filename = '${KIPRJMOD}/3dmodels/Frame_sketch.step'
+    frame.Models().push_back(m)
+    board.Add(frame)
+    frame.SetPosition(at(0, 0))
 labels = [text(t, x, y, pcbnew.F_SilkS, 0.9, align) for t, x, y, align in data['labels']]
 boxes = [(s.GetText(), s.GetBoundingBox()) for s in labels]
 for k, (name, box) in enumerate(boxes):
@@ -116,6 +118,6 @@ for k, (name, box) in enumerate(boxes):
         b = p['box']
         if x0 - ox < b[2] and x1 - ox > b[0] and y0 - oy < b[3] and y1 - oy > b[1]:
             print('label', name, 'reaches into the outline of', ref)
-text('scsi-spork rev A', 50, 60, pcbnew.B_SilkS, 1.2)
+text(data['name'] + ' rev A', 50, 60, pcbnew.B_SilkS, 1.2)
 pcbnew.SaveBoard(out, board)
 print(len(data['parts']), 'footprints,', len(nets), 'nets')

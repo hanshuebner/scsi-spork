@@ -12,10 +12,10 @@ rows = collections.OrderedDict()
 for s in design.pr.sheets:
     for p in s.parts:
         if p.in_bom and not p.dnp:
-            rows.setdefault((p.lcsc, p.mpn, p.value, p.footprint), []).append(p.ref)
+            rows.setdefault((p.lcsc, p.mpn, p.footprint), []).append(p)
 with open(os.path.join(OUT, 'scsi-spork-basic.csv'), 'w', newline='') as f:
     w = csv.writer(f)
     w.writerow(['Comment', 'Designator', 'Footprint', 'LCSC Part #', 'MPN', 'Quantity'])
-    for (lcsc, mpn, value, fp), refs in rows.items():
-        w.writerow([value, ','.join(refs), fp.split(':')[-1], lcsc, mpn, len(refs)])
+    for (lcsc, mpn, fp), ps in rows.items():
+        w.writerow([' / '.join(dict.fromkeys(p.value for p in ps)), ','.join(p.ref for p in ps), fp.split(':')[-1], lcsc, mpn, len(ps)])
 print(sum(map(len, rows.values())), 'parts,', len(rows), 'types')

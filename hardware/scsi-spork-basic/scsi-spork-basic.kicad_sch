@@ -46,7 +46,7 @@
 		(uuid "ce22d482-0cf8-56a2-b2b3-a9dee85d8ba2")
 	)
 	(sheet
-		(at 25.4 76.2)
+		(at 88.9 76.2)
 		(size 50.8 25.4)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -62,7 +62,7 @@
 		)
 		(uuid "0189d225-a714-5156-a13a-9660d2abf38e")
 		(property "Sheetname" "SCSI termination"
-			(at 25.4 75.4884 0)
+			(at 88.9 75.4884 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -73,7 +73,7 @@
 			)
 		)
 		(property "Sheetfile" "scsi_term.kicad_sch"
-			(at 25.4 102.2 0)
+			(at 88.9 102.2 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -86,7 +86,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042"
-					(page "6")
+					(page "7")
 				)
 			)
 		)
@@ -230,7 +230,7 @@
 		)
 	)
 	(sheet
-		(at 88.9 76.2)
+		(at 25.4 76.2)
 		(size 50.8 25.4)
 		(exclude_from_sim no)
 		(in_bom yes)
@@ -246,7 +246,7 @@
 		)
 		(uuid "d3704414-1922-598c-a324-cf6f66ccff45")
 		(property "Sheetname" "SD card, radio, headers"
-			(at 88.9 75.4884 0)
+			(at 25.4 75.4884 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -257,7 +257,7 @@
 			)
 		)
 		(property "Sheetfile" "io.kicad_sch"
-			(at 88.9 102.2 0)
+			(at 25.4 102.2 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -270,7 +270,7 @@
 		(instances
 			(project "scsi-spork-basic"
 				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042"
-					(page "7")
+					(page "6")
 				)
 			)
 		)

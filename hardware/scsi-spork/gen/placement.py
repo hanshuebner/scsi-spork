@@ -77,6 +77,9 @@ CENTRE = {
     'U46': (22.0, 119.4, None), 'U47': (28.6, 112.0, None), 'U48': (11.4, 122.6, None),
 }
 CELL = (24.6, 104.6, 270)
+# Chips between the bus and the processor: their long sides face both.
+BETWEEN = {'U17', 'U18', *(f'U{k}' for k in range(19, 31))}
+NAME, FRAME = 'scsi-spork', True  # project name; printed frame in the 3D model
 # Parts with a layout rule: (part, net, pin it must be next to), most critical first.
 RULES = """
 C113 AUD_CAPP U46.2|C115 AUD_VNEG U46.5|C114 AUD_LDO U46.18|C120 AUD_3V3 U46.1|C121 AUD_3V3 U46.8|C122 AUD_3V3 U46.20
@@ -274,8 +277,9 @@ def main():
     parts = {p.ref: (p, s.name) for s in design.pr.sheets for p in s.parts if not p.ref.startswith('#')}
     b = Board(parts)
     place = {r: (x, y, a) for r, (x, y, a) in FIXED.items()}
-    cell = next(r for r, (p, _) in parts.items() if p.value == '10F 2.7V')
-    CENTRE[cell] = CELL
+    for ref, (p, _) in parts.items():
+        if p.value == '10F 2.7V':
+            CENTRE[ref] = CELL
     for ref, (p, _) in parts.items():
         for n in p.nets.values():
             if n in LEDS and ref[0] == 'D':
@@ -292,7 +296,7 @@ def main():
                     for num, net, px, py in b.pins(r, *xy):
                         others.setdefault(net, []).append((px, py, r, num))
             w0, h0 = (lambda q: (q[2] - q[0], q[3] - q[1]))(b.shape(ref, 0)[0])
-            turns = (90, 270) if ref in {'U17', 'U18', *(f'U{k}' for k in range(19, 31))} else (0, 90, 180, 270)
+            turns = (90, 270) if ref in BETWEEN else (0, 90, 180, 270)
             rot[ref] = min(turns, key=lambda t: wires(b, ref, *b.centre(ref, cx, cy, t), t, others))
     for ref, (x, y, a) in place.items():
         b.put(ref, x, y, a)
@@ -338,6 +342,7 @@ def main():
         targets = []
         signal = [n for n in nets if n not in RAILS and b.pads.get(n)]
         sheet = [(o['x'], o['y']) for r, o in b.out.items() if parts[r][1] == parts[ref][1] and r[0] == 'U']
+        sheet = sheet or [(o['x'], o['y']) for r, o in b.out.items() if parts[r][1] == parts[ref][1]]
         mx, my = sum(q[0] for q in sheet) / len(sheet), sum(q[1] for q in sheet) / len(sheet)
         for n in signal:
             same = [q for q in b.pads[n] if parts[q[2]][1] == parts[ref][1]] or b.pads[n]
@@ -354,7 +359,7 @@ def main():
     print('rules:', len(report), ' median', sorted(r[4] for r in report)[len(report) // 2], 'mm; farthest:', far[:22])
     info = {r: dict(b.out[r], footprint=p.footprint, value=p.value, dnp=p.dnp, sheet=s,
                     nets={k: v for k, v in p.nets.items() if v}) for r, (p, s) in parts.items()}
-    json.dump(dict(width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, parts=info, rules=report),
+    json.dump(dict(name=NAME, frame=FRAME, width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, parts=info, rules=report),
               open(os.path.join(os.environ.get('TMPDIR', '/tmp'), 'placement.json'), 'w'), indent=1)
 
 

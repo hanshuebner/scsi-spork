@@ -2,7 +2,7 @@
 
 The project has two boards. **Luxus** is the full board of
 `new-board-requirements.md` (HW-n). **Basic** is the low-cost board described
-here: smaller, two layers, fewer functions. The HW requirements named in
+here: smaller, with fewer functions. The HW requirements named in
 the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 
 | Area | Applies from Luxus | Basic |
@@ -16,7 +16,7 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 | Network | HW-41 | WiFi footprint, not fitted (HWB-30) |
 | Power inputs | HW-50 to HW-52 | HWB-40, HWB-41 |
 | Headers | HW-64, HW-68 | HWB-50 |
-| Left out | HW-20 (switched by firmware), HW-42, HW-42a, HW-44 to HW-46, HW-53 to HW-56, HW-62, HW-63, HW-65, HW-67, HW-81 | |
+| Left out | control of HW-20 by firmware, HW-42, HW-42a, HW-44 to HW-46, HW-53 to HW-56, HW-62, HW-63, HW-65, HW-67, HW-81 | |
 
 ## Requirements
 
@@ -25,9 +25,8 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 - HWB-2: The footprint of the PSRAM (HW-2) is on the board and not
   fitted. The firmware works without it, with shorter traces and smaller
   buffers.
-- HWB-10: Termination by two plug-in resistor networks (nine 110 Ω
-  resistors each) on the 2.85 V regulator. Networks in their sockets:
-  terminated; removed: not terminated.
+- HWB-10: Termination as on Luxus, a switched driver and a resistor per
+  line from the 2.85 V regulator (HW-20). A jumper switches it on or off.
 - HWB-11: One jumper selects what TERMPWR does: the board supplies it from
   drive power or USB through diodes and a resettable fuse (default), it
   supplies the board (HWB-40), or neither. The MCU's ADC measures TERMPWR.
@@ -47,7 +46,8 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
   adapter's identification (HW-43) share one ADC input with a level for each.
 - HWB-51: A power LED, a status LED and an activity LED, a reset button and a BOOTSEL
   button.
-- HWB-60: Two layers, at most 100 x 100 mm, parts on the top side. Four
+- HWB-60: Four layers (decided 2026-12-16), ground on an inner layer, at
+  most 100 x 100 mm, parts on the top side. Four
   screw holes at the positions of a 3.5" drive's bottom holes (SFF-8301,
   41.28 and 85.73 mm from the connector end).
 
@@ -70,20 +70,15 @@ the table apply to it, with the changes given by HWB-n. Decided 2026-12-16.
 
 ## Cost per board
 
-Parts and JLCPCB part fees, without the bare board, the assembly and the
-resistor networks, as of 2026-12-16:
+Parts and JLCPCB part fees, without the bare board and the assembly, as of
+2026-12-16:
 
 | | 10 boards | 50 boards |
 |---|---|---|
 | Luxus, full | $53.53 | $39.81 |
-| Basic | $16.85 | $10.98 |
+| Basic | $17.32 | $11.65 |
 
 ## Open questions
 
-- Two layers leave no unbroken ground plane under the bus and the SD lines.
-  Whether Fast-20 works reliably is to be measured on the first boards; four
-  layers are the fallback.
-- A source for the 110 Ω networks (bussed, nine resistors); the JLCPCB
-  catalogue showed none on 2026-12-16.
 - The draw from TERMPWR without the current limiter of HW-53a, and whether
   WiFi may run from it.
