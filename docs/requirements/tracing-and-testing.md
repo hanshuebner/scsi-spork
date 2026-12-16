@@ -189,3 +189,12 @@ suite that checks the requirements.
   firmwares on both boards, with the versions and the date.
   Rationale: the users compare with the firmware they would otherwise
   run; measured on one rig with one method, the numbers compare.
+- TST-16: SD card survey. `tools/sdcard-survey.py` measures a card in a
+  computer's card reader (macOS or Linux) with the system cache
+  bypassed: sequential write and read with the data compared, and the
+  median and 95th percentile of 512-byte and 4 KiB reads and writes at
+  random positions. It touches only its own test file. The cards that
+  rank best go into the rig for the measurements of TST-14 and TST-15
+  (`docs/testing/sd-card-survey.md`).
+  Rationale: the card sets the pace of single requests; firmware
+  changes are judged on cards whose own access time does not hide them.

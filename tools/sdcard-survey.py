@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""SD card survey (TST-16): rank cards by the access times that matter to
+the firmware, on a computer with a card reader (macOS or Linux).
+
+Writes a test file into a directory on the mounted card, measures with the
+operating system's cache bypassed (F_NOCACHE on macOS, O_DIRECT on Linux):
+
+- sequential write and read of the file in 256 KiB requests (MB/s), with
+  the data compared;
+- 300 reads of 512 bytes and 300 of 4 KiB at random positions (median,
+  95th percentile, ms);
+- the same for writes into the file, which is already allocated, so only
+  data blocks change.
+
+Removes the file at the end (unless --keep) and appends one JSON line per
+card to --out. Needs only free space on the card; nothing else on it is
+touched. Standard library only.
+
+    python3 tools/sdcard-survey.py --label 07-sandisk-max-64 /Volumes/CARD
+"""
+
+import argparse
+import hashlib
+import json
+import mmap
+import os
+import random
+import statistics
+import sys
+import time
+
+DARWIN = sys.platform == "darwin"
+CHUNK = 256 * 1024
+NAME = "spork-survey.bin"
+
+
+def open_direct(path, flags):
+    if not DARWIN:
+        flags |= os.O_DIRECT
+    fd = os.open(path, flags, 0o644)
+    if DARWIN:
+        import fcntl
+
+        fcntl.fcntl(fd, getattr(fcntl, "F_NOCACHE", 48), 1)
+        fcntl.fcntl(fd, getattr(fcntl, "F_RDAHEAD", 45), 0)
+    return fd
+
+
+def full_sync(fd):
+    if DARWIN:
+        import fcntl
+
+        fcntl.fcntl(fd, getattr(fcntl, "F_FULLFSYNC", 51))
+    else:
+        os.fsync(fd)
+
+
+def ms_stats(times):
+    times = sorted(times)
+    return {
+        "median": round(statistics.median(times) * 1000, 3),
+        "p95": round(times[int(len(times) * 0.95) - 1] * 1000, 3),
+        "max": round(times[-1] * 1000, 3),
+    }
+
+
+def random_offsets(rng, size, length, count):
+    blocks = (size - length) // 512
+    return [rng.randrange(blocks) * 512 for _ in range(count)]
+
+
+def survey(directory, size_mb, count, seed):
+    path = os.path.join(directory, NAME)
+    size = size_mb * 1024 * 1024
+    buf = mmap.mmap(-1, CHUNK)  # page aligned, as O_DIRECT needs
+    view = memoryview(buf)
+    rng = random.Random(seed)
+    result = {}
+
+    # Sequential write of random data.
+    digest = hashlib.sha256()
+    fd = open_direct(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+    try:
+        start = time.perf_counter()
+        for off in range(0, size, CHUNK):
+            data = rng.randbytes(CHUNK)
+            digest.update(data)
+            buf[:] = data
+            os.pwrite(fd, view, off)
+        full_sync(fd)
+        result["seq-write-mbs"] = round(size / (time.perf_counter() - start) / 1e6, 2)
+    finally:
+        os.close(fd)
+
+    # Sequential read, compared with what was written.
+    check = hashlib.sha256()
+    fd = open_direct(path, os.O_RDONLY)
+    try:
+        start = time.perf_counter()
+        for off in range(0, size, CHUNK):
+            if os.preadv(fd, [view], off) != CHUNK:
+                raise SystemExit(f"short read at {off}")
+            check.update(view)
+        result["seq-read-mbs"] = round(size / (time.perf_counter() - start) / 1e6, 2)
+        result["data-equal"] = check.digest() == digest.digest()
+
+        for length in (512, 4096):
+            part = view[:length]
+            times = []
+            for off in random_offsets(rng, size, length, count):
+                t = time.perf_counter()
+                os.preadv(fd, [part], off)
+                times.append(time.perf_counter() - t)
+            result[f"read-{length}-ms"] = ms_stats(times)
+    finally:
+        os.close(fd)
+
+    # Random writes in place.
+    fd = open_direct(path, os.O_WRONLY)
+    try:
+        for length in (512, 4096):
+            part = view[:length]
+            times = []
+            for off in random_offsets(rng, size, length, count):
+                t = time.perf_counter()
+                os.pwrite(fd, part, off)
+                times.append(time.perf_counter() - t)
+            result[f"write-{length}-ms"] = ms_stats(times)
+        full_sync(fd)
+    finally:
+        os.close(fd)
+    return path, result
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("directory", help="a directory on the mounted card")
+    p.add_argument("--label", required=True, help="the card's label, e.g. 07-sandisk-max-64")
+    p.add_argument("--size-mb", type=int, default=128, help="test file size (default 128)")
+    p.add_argument("--count", type=int, default=300, help="random requests per size")
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--out", default="sdcard-survey.jsonl", help="JSON lines file to append to")
+    p.add_argument("--keep", action="store_true", help="leave the test file on the card")
+    args = p.parse_args()
+
+    path, result = survey(args.directory, args.size_mb, args.count, args.seed)
+    if not args.keep:
+        os.remove(path)
+
+    record = {"label": args.label, "platform": sys.platform, "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    record.update(result)
+    with open(args.out, "a") as f:
+        f.write(json.dumps(record) + "\n")
+
+    print(f"{args.label}: data {'equal' if result['data-equal'] else 'DIFFERENT'}")
+    print(f"  sequential  write {result['seq-write-mbs']:7.2f} MB/s   read {result['seq-read-mbs']:7.2f} MB/s")
+    for kind in ("read", "write"):
+        for length in (512, 4096):
+            s = result[f"{kind}-{length}-ms"]
+            print(f"  random {kind:5} {length:5} B  median {s['median']:7.3f} ms  p95 {s['p95']:7.3f}  max {s['max']:7.3f}")
+    if result["read-512-ms"]["median"] < 0.05:
+        print("  warning: reads under 50 µs come from a cache, not from the card")
+    if not result["data-equal"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

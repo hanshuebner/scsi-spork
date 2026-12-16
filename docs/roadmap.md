@@ -102,6 +102,11 @@ Ethernet features.
 
 ## Throughput against BlueSCSI (2026-12-15)
 
+First the SD card survey (TST-16, `docs/testing/sd-card-survey.md`,
+2026-12-16): the card sets the pace of single requests, so the cards are
+ranked on a Mac and the best go into the rig before the work below goes
+on.
+
 The comparison of TST-15 (`docs/manual/src/introduction.md`) leaves these
 gaps, in this order:
 
