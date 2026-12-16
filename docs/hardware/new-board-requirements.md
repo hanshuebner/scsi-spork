@@ -1,5 +1,8 @@
 # New board: requirements
 
+This is the full board, called **Luxus**. The low-cost board **Basic** is
+described in `basic-board-requirements.md` by its differences from this one.
+
 Requirements for the scsi-spork board, an open-hardware (CERN-OHL-S v2)
 single-ended SCSI board that emulates targets, acts as initiator on a bus with
 other initiators, traces the bus, and runs the SCSI exerciser
