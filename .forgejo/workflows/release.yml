@@ -61,8 +61,12 @@ jobs:
           done
           mkdir -p dist
           name="scsi-spork-$VERSION"
-          python3 tools/elf2uf2.py rp2040 target/thumbv6m-none-eabi/release/spork "dist/$name-rp2040.uf2"
-          python3 tools/elf2uf2.py rp2350 target/thumbv8m.main-none-eabihf/release/spork "dist/$name-rp2350.uf2"
+          # The UF2 files hold the release images; the next step replaces
+          # them with signed ones when the key is there (WEB-172e).
+          python3 tools/release-image.py rp2040 target/thumbv6m-none-eabi/release/spork /tmp/uf2-rp2040
+          python3 tools/release-image.py rp2350 target/thumbv8m.main-none-eabihf/release/spork /tmp/uf2-rp2350
+          cp /tmp/uf2-rp2040.uf2 "dist/$name-rp2040.uf2"
+          cp /tmp/uf2-rp2350.uf2 "dist/$name-rp2350.uf2"
           cp target/thumbv6m-none-eabi/release/spork "dist/$name-rp2040.elf"
           cp target/thumbv8m.main-none-eabihf/release/spork "dist/$name-rp2350.elf"
 
@@ -88,7 +92,9 @@ jobs:
             "/tmp/release-img/scsi-spork-$VERSION-rp2040" --key "$key" --key-number 1
           /tmp/release-venv/bin/python tools/release-image.py rp2350 target/thumbv8m.main-none-eabihf/release/spork \
             "/tmp/release-img/scsi-spork-$VERSION-rp2350" --key "$key" --key-number 1
-          cp /tmp/release-img/*.bin dist/
+          # The signed .uf2 takes the unsigned one's place, so a board
+          # with default settings installs it from the web page too.
+          cp /tmp/release-img/*.bin /tmp/release-img/*.uf2 dist/
 
       - name: Checksums
         run: (cd dist && sha256sum * > SHA256SUMS)

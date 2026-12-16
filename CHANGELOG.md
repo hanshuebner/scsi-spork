@@ -15,6 +15,9 @@ section `Unreleased` collects changes until the release renames it to
 - When the host stops responding for 5 seconds, the log names the phase, the bytes received before the stop and the levels of REQ, ACK, ATN and the data bus.
 - The Xebec profile ignores ATN, as the Xebec S1410 does: the Philips P2000C holds that line asserted, and the board took every command byte for a message.
 - "Get help" in the log view hands the logs and the configuration to a support service, where an AI assistant looks into the problem.
+- Editing spork.toml or the board configuration as text no longer drops the file's first character, and a refused save of spork.toml lists the errors.
+- A development build's .uf2 installs from the web page's Firmware view: the board refused it as too long.
+- A release's .uf2 file carries the release signature, so the web page installs it without allowing unsigned firmware.
 
 ## 0.1.8 (2026-12-15)
 

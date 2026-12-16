@@ -381,6 +381,41 @@ for (const sc of ["disks", "spork-toml"]) {
   });
 }
 
+// ---- Text view (WEB-120, WEB-115) ----
+
+// "Edit as text" and back changes nothing; an edit in the text saves the
+// file as typed, byte for byte, its first line a comment as in a
+// converted bluescsi.ini.
+test("web_120_web_115_text_view_keeps_the_file", {args: ["--scenario", "spork-toml"]}, async ({base, ctx}) => {
+  const before = (await api(base, "/api/config")).text;
+  assert.match(before, /^# /);
+  const {page, problems} = await open(ctx, base, "card/system");
+  await cardLoaded(page);
+  const settled = () => waitFor(page, () => !/checking/.test(document.getElementById("cState").textContent));
+  await page.click("#cText");
+  await waitFor(page, (t) => document.getElementById("cTextArea").value === t, before);
+  await page.waitForTimeout(600);
+  await settled();
+  await page.click("#cText");
+  await page.waitForTimeout(600);
+  await settled();
+  assert.doesNotMatch(await text(page, "#cState"), /change/);
+  assert.strictEqual(await page.evaluate("card.text"), before);
+  // An edit in the text, saved.
+  await page.click("#cText");
+  const edited = before.replace("debug = false", "debug = true");
+  assert.notStrictEqual(edited, before);
+  await page.fill("#cTextArea", edited);
+  await waitFor(page, () => /1 change/.test(document.getElementById("cState").textContent));
+  await page.click("#cSave");
+  await waitFor(page, () => /Saved the card configuration|Not saved/.test(document.getElementById("cResult").textContent) ||
+    !document.getElementById("ask").hidden, null, 10000);
+  if (await page.locator("#ask").isVisible()) await page.click('#ask button:has-text("Save")');
+  await waitFor(page, () => /Saved the card configuration/.test(document.getElementById("cResult").textContent), null, 10000);
+  assert.strictEqual((await api(base, "/api/config")).text, edited);
+  return problems;
+});
+
 // ---- Page notice (WEB-62a, WEB-75) ----
 
 // The restart notice floats at the top right under the tabs; the content
@@ -635,6 +670,41 @@ test("web_172e_web_172d_web_172a_install_from_a_file",
     await waitFor(page, () => /Firmware 0\.3\.0 installed/.test(document.getElementById("b-firmware").textContent), 40000);
     assert.doesNotMatch(await page.locator("#notice").textContent(), /restarted at about/);
     assert.ok(seen.length > 0);
+    return problems.filter((p) => p.startsWith("page error"));
+  });
+
+// A UF2 file of `img` as tools/elf2uf2.py writes one for the RP2040:
+// 256-byte blocks from the start of the flash, the last one padded.
+function uf2Of(img) {
+  const n = Math.ceil(img.length / 256), out = Buffer.alloc(512 * n);
+  for (let i = 0; i < n; i++) {
+    const o = 512 * i;
+    out.writeUInt32LE(0x0A324655, o); out.writeUInt32LE(0x9E5D5157, o + 4); out.writeUInt32LE(0x2000, o + 8);
+    out.writeUInt32LE(0x10000000 + 256 * i, o + 12); out.writeUInt32LE(256, o + 16);
+    out.writeUInt32LE(i, o + 20); out.writeUInt32LE(n, o + 24); out.writeUInt32LE(0xE48BFF56, o + 28);
+    img.copy(out, o + 32, 256 * i, Math.min(img.length, 256 * (i + 1)));
+    out.writeUInt32LE(0x0AB16F30, o + 508);
+  }
+  return out;
+}
+
+// WEB-172e: a build's .uf2 installs from a file. Its image has a length
+// that is no multiple of 256, so the file's last block carries padding
+// the board's size check does not take.
+test("web_172e_install_a_build_uf2_from_a_file",
+  {args: ["--chip", "rp2040", "--scenario", "disks", "--update-check", "off", "--board", unsignedBoard()], problems: false},
+  async ({base, ctx}) => {
+    const img = Buffer.from(await (await fetch(base + "/sim/firmware-image?version=0.3.1&len=16300")).arrayBuffer());
+    assert.strictEqual(img.length, 16300);
+    const {page, problems} = await open(ctx, base, "board/firmware");
+    await page.locator("#fwPick").waitFor({state: "visible"});
+    const chooser = page.waitForEvent("filechooser");
+    await page.click("#fwPick");
+    await (await chooser).setFiles({name: "scsi-spork-0.3.1-rp2040.uf2", mimeType: "application/octet-stream", buffer: uf2Of(img)});
+    await waitFor(page, () => /Install firmware 0\.3\.1\?/.test((document.querySelector("#ask p") || {}).textContent || ""), 20000);
+    await page.click('#ask button:has-text("Install")');
+    await waitFor(page, () => /Firmware 0\.3\.1 installed/.test(document.getElementById("b-firmware").textContent), 40000);
+    assert.strictEqual((await api(base, "/api/status")).firmware.version, "0.3.1");
     return problems.filter((p) => p.startsWith("page error"));
   });
 

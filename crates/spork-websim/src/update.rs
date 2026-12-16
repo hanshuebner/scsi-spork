@@ -234,16 +234,16 @@ impl Sim {
         }
     }
 
-    /// `GET /sim/firmware-image?version=V`: an unsigned image for the
-    /// simulated chip, for tests of the installation from a feed.
-    pub fn test_image(&self, version: &str) -> Vec<u8> {
-        const LEN: usize = 16384;
+    /// `GET /sim/firmware-image?version=V&len=N`: an unsigned image of
+    /// `len` bytes for the simulated chip, for tests of the installation
+    /// from a feed or a file.
+    pub fn test_image(&self, version: &str, len: usize) -> Vec<u8> {
         let e = self.expect();
-        let mut b = vec![0x5Au8; LEN];
+        let mut b = vec![0x5Au8; len];
         let at = if e.chip == "rp2040" { 0x100 } else { 0 };
         b[at..at + 4].copy_from_slice(&0x2003_EE00u32.to_le_bytes());
         b[at + 4..at + 8].copy_from_slice(&(e.region_start + at as u32 + 0xF7).to_le_bytes());
-        let r = spork_update::Record::bytes(e.chip, FAMILY, version, e.region_start, LEN as u32);
+        let r = spork_update::Record::bytes(e.chip, FAMILY, version, e.region_start, len as u32);
         b[0x1C0..0x1C0 + r.len()].copy_from_slice(&r);
         b
     }

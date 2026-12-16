@@ -57,6 +57,17 @@ async function cardModel(base) {
 const tests = [];
 const test = (name, args, f) => tests.push([name, args, f]);
 
+test("web_115_text_without_edits_comes_back_unchanged", ["--scenario", "spork-toml"], async (base) => {
+  // A file that starts with a comment, as a converted bluescsi.ini does:
+  // a check without operations leaves every byte of it.
+  const c = await cardModel(base);
+  const t = "# converted from bluescsi.ini\n" + c.text;
+  const j = await api(base, "/api/config/check", {method: "POST", body: page.opsRequest([], t)});
+  assert.ok(!j.error, j.error);
+  assert.strictEqual(page.applySplice(t, j.splice), t);
+  assert.strictEqual(j.errors, 0);
+});
+
 test("web_80_web_81_disks_by_name", ["--scenario", "disks"], async (base) => {
   const s = await api(base, "/api/status");
   const t = text(page.boardRows(s));
@@ -321,7 +332,7 @@ test("web_104c_web_145_native_card", ["--scenario", "native"], async (base) => {
   assert.match(page.convertDialogHtml(Object.assign({phase: "plan", plan: kept}, cv)), /data-keep="\/HD6\.img" checked/);
   // Use at ID (WEB-166) as edits of the working copy.
   const ops = page.useOps(c.model, 3, 0, "HD6.img", "image", false);
-  const j = await api(base, "/api/config/check", {method: "POST", body: ops.join("\n") + "\n\n" + c.text});
+  const j = await api(base, "/api/config/check", {method: "POST", body: page.opsRequest(ops, c.text)});
   assert.ok(j.model.set.some(([t, k, v]) => t === "device.3" && k === "image" && v === '"HD6.img"'), JSON.stringify(j.model.set));
   // The ROM drive's answer is shown as it comes (WEB-166).
   assert.match((await api(base, "/api/rom?path=HD6.img", {method: "POST"})).error, /ROM drive/);
@@ -422,7 +433,7 @@ test("web_104c_web_165_web_171_luns_marks_and_deletion", ["--scenario", "native"
   assert.match(text, /\[device\.2\.lun\.1\]\nimage = "discs\/extra\.iso"\n\n\[device\.2\.lun\.3\]\n/);
   // A use the working copy adds shows "after save" in the mapping column.
   const ops = page.useOps(c.model, 6, 0, "discs/extra.iso", "image", false);
-  const w = await api(base, "/api/config/check", {method: "POST", body: ops.join("\n") + "\n\n" + c.text});
+  const w = await api(base, "/api/config/check", {method: "POST", body: page.opsRequest(ops, c.text)});
   const list = await api(base, "/api/files?dir=discs&from=0");
   const pend = (p) => ({saved: page.configUses(c.model.set, p), work: page.configUses(w.model.set, p)});
   const h = words(page.filesHtml(Object.assign({}, list, {dir: "discs"}), {mode: "native", pend}));

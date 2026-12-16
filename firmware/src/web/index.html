@@ -872,6 +872,13 @@ function checkInput(f, raw, ids) {
 // Byte-wise change of a text (WEB-115): the firmware's splice is in UTF-8
 // bytes of the text it was sent.
 const enc = new TextEncoder(), dec = new TextDecoder();
+// A check or save request (WEB-115): one operation per line, an empty
+// line, then the text. Without operations the request starts with the
+// empty line, so the text the firmware checks is the page's text byte
+// for byte and the splice it answers applies to it.
+function opsRequest(ops, text) {
+  return ops.map((o) => o + "\n").join("") + "\n" + text;
+}
 function applySplice(text, sp) {
   if (!sp) return text;
   const b = enc.encode(text), r = enc.encode(sp[2]);
@@ -1330,7 +1337,11 @@ function fwPanel(s, f) {
   return html;
 }
 // The image in a UF2 file (WEB-172e): its blocks for `chip`'s family,
-// from the start of the flash; an error for another chip or no image.
+// from the start of the flash, up to the length its identification
+// record names (PLT-114a) and the release signature after it
+// (PLT-114b); an error for another chip or no image. A UF2 file made
+// from a build's ELF holds the image in whole 256-byte blocks and may
+// carry data after its end, which the board does not install.
 const UF2_FAMILY = {0xe48bff56: "rp2040", 0xe48bff59: "rp2350", 0xe48bff5a: "rp2350", 0xe48bff58: "rp2350"};
 function uf2Image(buf, chip) {
   const v = new DataView(buf), parts = [];
@@ -1349,7 +1360,20 @@ function uf2Image(buf, chip) {
   const end = Math.max(...parts.map(([a, d]) => a + d.length));
   const img = new Uint8Array(end).fill(0xff);
   for (const [a, d] of parts) img.set(d, a);
-  return {image: img};
+  return {image: img.subarray(0, imageLength(img))};
+}
+// The length of the image in `img` with its signature, from the
+// identification record in its first 4 KiB, at a 16-byte boundary
+// (PLT-114a); all of `img` without a record.
+const ascii = (img, at, s) => [...s].every((c, i) => img[at + i] === c.charCodeAt(0));
+function imageLength(img) {
+  for (let at = 0; at + 72 <= Math.min(img.length, 4096); at += 16) {
+    if (!ascii(img, at, "SPORKFW1")) continue;
+    const len = new DataView(img.buffer, img.byteOffset + at + 64, 8).getUint32(4, true);
+    if (len === 0 || len > img.length) return img.length;
+    return len + 80 <= img.length && ascii(img, len, "SPORKSIG") ? len + 80 : len;
+  }
+  return img.length;
 }
 // The board's verdict on the uploaded image (WEB-172f).
 async function fwChecked(t) {
@@ -2228,7 +2252,7 @@ async function boardCheck() {
   const ops = bOps.slice();
   const text = boardText ? $("bTextArea").value : board.text;
   try {
-    const j = await api("/api/board/check", {method: "POST", body: ops.concat(secretOps()).join("\n") + "\n\n" + text}, 10000);
+    const j = await api("/api/board/check", {method: "POST", body: opsRequest(ops.concat(secretOps()), text)}, 10000);
     bOps.splice(0, ops.length);
     if (j.error) { $("bState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
     j.text = applySplice(text, j.splice);
@@ -2280,7 +2304,7 @@ async function boardSave(res) {
   $("bSave").disabled = true;
   res.innerHTML = '<p class="note">Saving…</p>';
   try {
-    const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: secretOps().join("\n") + "\n\n" + board.text}, 15000);
+    const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: opsRequest(secretOps(), board.text)}, 15000);
     if (j.conflict) {
       res.innerHTML = '<p class="warn">The board configuration was changed meanwhile (console or another page). <button id="bReload">Load it</button> Your edits are discarded then.</p>';
       $("bReload").onclick = loadBoard; renderBoard(); return false;
@@ -2349,7 +2373,7 @@ async function connect() {
   const out = $("cResult");
   if (r.error) { out.innerHTML = `<p class="bad">${esc(r.error)}</p>`; return; }
   out.innerHTML = '<p class="note">Saving…</p>';
-  const body = r.ops.concat(secretOps()).join("\n") + "\n\n" + board.text;
+  const body = opsRequest(r.ops.concat(secretOps()), board.text);
   let j;
   try { j = await api("/api/board?rev=" + boardSaved.rev + "&join=1", {method: "PUT", body}, 20000); }
   catch (e) { out.innerHTML = '<p class="bad">Not connected; the settings may not be saved.</p>'; return; }
@@ -3684,7 +3708,7 @@ async function cardCheck() {
   const ops = cOps.slice();
   const text = cardTextView ? $("cTextArea").value : card.text;
   try {
-    const j = await api("/api/config/check", {method: "POST", body: ops.concat(cardSecretOps()).join("\n") + "\n\n" + text}, 10000);
+    const j = await api("/api/config/check", {method: "POST", body: opsRequest(ops.concat(cardSecretOps()), text)}, 10000);
     cOps.splice(0, ops.length);
     if (j.error) { $("cState").innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
     // A new object: cardSaved keeps the loaded state the count compares with (WEB-117).
@@ -3757,7 +3781,7 @@ async function cardSave(apply) {
   if (card.errors || card.readonly) return;
   const warnings = (card.messages || []).filter((m) => m.sev === "w");
   if (warnings.length && !await ask("Save with these warnings?\n\n" + warnings.map((m) => m.m).join("\n"), "Save")) return;
-  const body = enc.encode(cardSecretOps().join("\n") + "\n\n" + card.text);
+  const body = enc.encode(opsRequest(cardSecretOps(), card.text));
   const size = enc.encode(card.text).length;
   if (size > cardSaved.max) { $("cResult").innerHTML = `<p class="bad">${bytes(size)} is more than ${bytes(cardSaved.max)}.</p>`; return; }
   const keys = changedSet(cardSaved.model.set, card.model.set), g = cardGroups(keys);
@@ -3769,7 +3793,11 @@ async function cardSave(apply) {
       $("cResult").innerHTML = `<p class="warn">The card configuration changed meanwhile. <button id="cReapply">Load it and apply my ${plural(cOpsLog.length, "change")} again</button></p>`;
       $("cReapply").onclick = reapply; renderCard(); return;
     }
-    if (j.error) { $("cResult").innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; renderCard(); return; }
+    if (j.error) {
+      $("cResult").innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`;
+      if (j.messages) card = Object.assign({}, card, {messages: j.messages, errors: j.errors});
+      renderCard(); return;
+    }
     const out = [`Saved the card configuration (${bytes(j.bytes)}).`];
     if (apply) {
       if (g.apply.length) out.push('<span class="ok">Applied.</span>');
@@ -4380,14 +4408,14 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {helpAddress, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, feedUrl, fw, fwAvailable, linkIp, installQuestion,
+    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, imageLength, feedUrl, fw, fwAvailable, linkIp, installQuestion,
     browserZone, zonePosix, zoneHintHtml, imagingHtml, iniNameProblem, iniFreeName};
 } else {
   paletteChoice();

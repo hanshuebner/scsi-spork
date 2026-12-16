@@ -1508,8 +1508,10 @@ Hence:
   file.
 - WEB-172e: "Install from a file…" takes a release's `.uf2` or `.bin`
   file from the computer. The page converts a `.uf2` into the image
-  (its blocks for this chip's UF2 family; a file for another chip is
-  refused with "This file is for the <chip>"), sends it, and after the
+  (its blocks for this chip's UF2 family, up to the length the
+  identification record names and the signature block after it,
+  PLT-114a, PLT-114b; a file for another chip is refused with "This
+  file is for the <chip>"), sends it, and after the
   check (WEB-172f) asks WEB-172c with the version the image's record
   names (PLT-114a). Reinstalling the running version is allowed here.
   An image without a valid release signature (PLT-114b) is refused with

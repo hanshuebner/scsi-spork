@@ -725,7 +725,13 @@ fn control(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Reply {
     }
     if req.method == "GET" && req.path == "/sim/firmware-image" {
         let v = query_text(q, "version").unwrap_or_else(|| "0.0.1".into());
-        let img = shared.lock().test_image(&v);
+        // A length that is no multiple of 256, as a real build has,
+        // leaves padding in the last block of a UF2 made from the image.
+        let len = query(q, "len")
+            .and_then(|l| l.parse().ok())
+            .unwrap_or(16384usize)
+            .clamp(4096, 65536);
+        let img = shared.lock().test_image(&v, len);
         return Reply::text("200 OK", "application/octet-stream", img);
     }
     if req.method != "POST" {

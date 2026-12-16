@@ -82,7 +82,7 @@ not count against the workers.
 | Request | Effect |
 |---|---|
 | `POST /sim/scenario?name=N` | inserts the card of scenario N |
-| `GET /sim/firmware-image?version=V` | an unsigned firmware image of version V for the simulated chip, for a test feed (WEB-172c) |
+| `GET /sim/firmware-image?version=V&len=N` | an unsigned firmware image of version V and N bytes (default 16384) for the simulated chip, for a test feed or a file to install (WEB-172c, WEB-172e) |
 | `POST /sim/card?present=0\|1` | pulls the card; inserts it again |
 | `POST /sim/ramdisk?id=N[&size=64K]`, `?id=off` | sets or removes `[ramdisk] id` as the console's `:set` does |
 | `POST /sim/passthrough?on=1\|0` | `[passthrough] enabled` |

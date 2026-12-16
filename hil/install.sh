@@ -1,7 +1,9 @@
 #!/bin/bash
 # install.sh FW OUTDIR: the web installation suite (TST-13): the build in FW
-# (the ELF of the board's chip) made into an image and installed through
-# the web interface (hil/install.py).
+# (the ELF of the board's chip) made into a UF2 file as CI publishes it,
+# converted into the image by the web page's own code (WEB-172e,
+# tools/page-uf2-image.cjs) and installed through the web interface
+# (hil/install.py).
 #
 # Holds the board lock, saves the board configuration, runs hil/install.py,
 # then writes the configuration back. Skips (exit 0) when the board is not
@@ -72,7 +74,14 @@ trap finish EXIT
 # set over the console for the run).
 case $CHIP in RP2040) elf=$fw/thumbv6m-none-eabi/release/spork; chip=rp2040 ;; *) elf=$fw/thumbv8m.main-none-eabihf/release/spork; chip=rp2350 ;; esac
 python3 "$HIL_DIR/../tools/release-image.py" "$chip" "$elf" "$work/spork" >&2 || rig_fail "no image of $elf"
-python3 "$HIL_DIR/install.py" "$work/spork.bin" | tee -a "$summary"
+if node "$HIL_DIR/../tools/page-uf2-image.cjs" "$chip" "$work/spork.uf2" "$work/page.bin" "$work/spork.bin" >&2; then
+    echo "| page converts the UF2 file | PASS | the image the release tool makes |" >> "$summary"
+else
+    echo "| page converts the UF2 file | FAIL | see the job log |" >> "$summary"
+    cat "$summary"
+    exit 1
+fi
+python3 "$HIL_DIR/install.py" "$work/page.bin" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
 case $rc in
     0) verdict=PASS ;;

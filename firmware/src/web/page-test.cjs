@@ -441,6 +441,9 @@ test("web_115_values_and_splices", () => {
   assert.strictEqual(page.plain('"a\\"b"'), 'a"b');
   assert.strictEqual(page.applySplice("id = 3\nä = 1\n", [5, 6, "12"]), "id = 12\nä = 1\n");
   assert.strictEqual(page.applySplice("ä = 1\n", [5, 6, "2"]), "ä = 2\n");
+  // The request: one operation per line, an empty line, the text.
+  assert.strictEqual(page.opsRequest([], "# a\n"), "\n# a\n");
+  assert.strictEqual(page.opsRequest(["set a b 1", "unset c d"], "x"), "set a b 1\nunset c d\n\nx");
 });
 
 test("web_125_input_checks", () => {
@@ -1358,6 +1361,17 @@ test("web_172e_uf2_to_image_and_other_chip", () => {
   assert.strictEqual(r.image.length, 0x300);
   assert.deepStrictEqual([r.image[0], r.image[0x100], r.image[0x200]], [1, 0xff, 2]);
   assert.strictEqual(page.uf2Image(file([block(0x10000000, 0xe48bff59, 1)]), "rp2040").error, "This file is for the RP2350");
+  // The image ends where its identification record says, with the
+  // release signature after it when there is one (PLT-114a, PLT-114b):
+  // a build's UF2 carries whole blocks and data after the image.
+  const img = new Uint8Array(0x300).fill(0xee);
+  const put = (at, s) => [...s].forEach((c, i) => { img[at + i] = c.charCodeAt(0); });
+  put(0x40, "SPORKFW1");
+  new DataView(img.buffer).setUint32(0x40 + 68, 0x1a0, true);
+  assert.strictEqual(page.imageLength(img), 0x1a0);
+  put(0x1a0, "SPORKSIG");
+  assert.strictEqual(page.imageLength(img), 0x1a0 + 80);
+  assert.strictEqual(page.imageLength(new Uint8Array(0x100)), 0x100);
 });
 
 test("web_180_help_address_from_the_board_configuration", () => {

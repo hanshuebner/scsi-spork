@@ -77,8 +77,11 @@ jobs:
           python3 tools/stack-depth.py --check rp2040 target/thumbv6m-none-eabi/release/spork
           python3 tools/stack-depth.py --check rp2350 target/thumbv8m.main-none-eabihf/release/spork
 
-      # UF2 files to drag onto the board in BOOTSEL mode, named after the
-      # version and the commit the first log line reports.
+      # UF2 files to drag onto the board in BOOTSEL mode or to install
+      # from the web page, named after the version and the commit the
+      # first log line reports: the release images, unsigned. The web
+      # page's conversion of each (WEB-172e) gives the image byte for
+      # byte, so the board takes the file the run publishes.
       - name: UF2
         run: |
           set -eu
@@ -86,8 +89,10 @@ jobs:
             | python3 -c 'import json,sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "spork-firmware"))')
           name="scsi-spork-$version-$(git rev-parse --short=10 HEAD)"
           mkdir -p uf2
-          python3 tools/elf2uf2.py rp2040 target/thumbv6m-none-eabi/release/spork "uf2/$name-rp2040.uf2"
-          python3 tools/elf2uf2.py rp2350 target/thumbv8m.main-none-eabihf/release/spork "uf2/$name-rp2350.uf2"
+          for chip in rp2040 rp2350; do
+            cp "/tmp/check-$chip.uf2" "uf2/$name-$chip.uf2"
+            node tools/page-uf2-image.cjs "$chip" "uf2/$name-$chip.uf2" "/tmp/page-$chip.bin" "/tmp/check-$chip.bin"
+          done
 
       - uses: actions/upload-artifact@v3
         with:
