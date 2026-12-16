@@ -1126,7 +1126,8 @@ Hence:
   `spork-board.toml` the browser uploads: the board checks it by BCF-64
   and the page shows the report of BCF-65 (each key applied, each entry
   rejected with its message), and the import applies and is saved
-  after a confirmation; and "Reset to factory defaults" (BCF-70, BCF-71)
+  after a confirmation, the report and its buttons staying while the
+  tab is drawn anew; and "Reset to factory defaults" (BCF-70, BCF-71)
   after a confirmation that names what is lost: the old configuration
   goes to `spork-board.old` on a writable card, the board restarts and
   the page reconnects by itself (WEB-62). Export to and import from the
@@ -1505,7 +1506,10 @@ Hence:
   download and the sending run while the board serves the bus; the
   board is off the bus from "installing" until it restarts. Leaving the
   page before "installing" cancels the update and removes the partial
-  file.
+  file. Cancel during the download or the sending ends the upload on
+  the board: the page asks `GET /api/firmware/check` afterwards and
+  cancels again while a piece that was under way when the page gave up
+  on it has started the upload anew.
 - WEB-172e: "Install from a file…" takes a release's `.uf2` or `.bin`
   file from the computer. The page converts a `.uf2` into the image
   (its blocks for this chip's UF2 family, up to the length the

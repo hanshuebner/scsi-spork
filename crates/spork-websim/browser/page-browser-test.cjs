@@ -416,6 +416,89 @@ test("web_120_web_115_text_view_keeps_the_file", {args: ["--scenario", "spork-to
   return problems;
 });
 
+// The board configuration's text view: there and back changes nothing;
+// an edit in the text saves as typed (WEB-120, WEB-115).
+test("web_120_web_115_board_text_view_keeps_the_text", {args: ["--scenario", "disks"]}, async ({base, ctx}) => {
+  await sim(base, "/sim/board?key=time.from-browser&value=false");
+  const before = (await api(base, "/api/board")).text;
+  const {page, problems} = await open(ctx, base, "board/settings");
+  await waitFor(page, () => !!document.querySelector('#bForm [data-f]'));
+  await page.click("#bText");
+  await waitFor(page, (t) => document.getElementById("bTextArea").value === t, before);
+  await page.waitForTimeout(600);
+  await page.click("#bText");
+  await page.waitForTimeout(600);
+  assert.ok(await page.locator("#bSave").isDisabled(), "nothing to save");
+  await page.click("#bText");
+  const edited = before.replace("from-browser = false", "from-browser = true");
+  assert.notStrictEqual(edited, before);
+  await page.fill("#bTextArea", edited);
+  await waitFor(page, () => !document.getElementById("bSave").disabled);
+  await page.click("#bSave");
+  await waitFor(page, () => /Saved the board configuration/.test(document.getElementById("bResult").textContent), null, 10000);
+  assert.strictEqual((await api(base, "/api/board")).text, edited);
+  return problems;
+});
+
+// A downloaded board configuration imports: the report first, kept while
+// status changes draw the tab anew, then Import saves it (WEB-152).
+test("web_152_board_import", {args: ["--scenario", "disks"]}, async ({base, ctx}) => {
+  await sim(base, "/sim/board?key=time.from-browser&value=false");
+  const exported = (await api(base, "/api/board")).text;
+  await sim(base, "/sim/board?key=time.from-browser");
+  assert.doesNotMatch((await api(base, "/api/board")).text, /from-browser/);
+  const {page, problems} = await open(ctx, base, "board/backup");
+  await page.locator("#bImportFile").waitFor({state: "attached"});
+  await page.setInputFiles("#bImportFile", {name: "board.toml", mimeType: "text/plain", buffer: Buffer.from(exported)});
+  await page.locator("#bImportGo").waitFor({state: "visible", timeout: 10000});
+  await sim(base, "/sim/activity?on=1");
+  await page.waitForTimeout(3000);
+  await page.click("#bImportGo");
+  await waitFor(page, () => /Imported and saved/.test(document.getElementById("bImport").textContent), null, 10000);
+  assert.match((await api(base, "/api/board")).text, /from-browser = false/);
+  return problems;
+});
+
+// A bluescsi.ini converts into spork.toml, the form then editable (WEB-140).
+test("web_140_convert_bluescsi_ini", {args: ["--scenario", "ini"]}, async ({base, ctx}) => {
+  assert.strictEqual((await api(base, "/api/config")).file, "bluescsi.ini");
+  const {page, problems} = await open(ctx, base, "card/system");
+  await page.locator("#cConvert").waitFor({state: "visible", timeout: 10000});
+  await page.click("#cConvert");
+  await page.click('#ask button:has-text("Convert")');
+  await waitFor(page, () => /Card configuration written/.test(document.getElementById("cResult").textContent), null, 10000);
+  const j = await api(base, "/api/config");
+  assert.strictEqual(j.file, "spork.toml");
+  assert.match(j.text, /QUANTUM/);
+  await waitFor(page, () => !document.getElementById("cConvert"), null, 10000);
+  return problems;
+});
+
+// A blank image is created from the Images sub-tab with its size, then
+// deleted (WEB-163, WEB-171).
+test("web_163_web_171_blank_image_created_and_deleted", {args: ["--scenario", "disks"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/images");
+  await filesLoaded(page);
+  await page.click('button[data-fd="blank"]');
+  await page.locator("#nName").waitFor({state: "visible"});
+  await page.fill("#nName", "Blank.hda");
+  await page.fill("#nSize", "2");
+  await page.selectOption("#nUnit", "M");
+  await page.click("#nCreate");
+  await waitFor(page, () => /Blank\.hda: written/.test((document.getElementById("fDlg") || {}).textContent || ""), null, 20000);
+  let e = (await api(base, "/api/files?dir=&from=0")).entries.find((x) => x.n === "Blank.hda");
+  assert.ok(e, "Blank.hda is on the card");
+  assert.strictEqual(e.s, 2 * MIB);
+  await page.click('button[data-fd="close"]');
+  await waitFor(page, () => [...document.querySelectorAll("#cFiles table.files tr")].some((r) => /Blank\.hda/.test(r.textContent)));
+  await page.click('button[data-fa="delete"][data-p="Blank.hda"]');
+  await page.click('#ask button:has-text("Delete")');
+  await waitFor(page, () => /Deleted Blank\.hda/.test(document.getElementById("cFiles").textContent), null, 10000);
+  e = (await api(base, "/api/files?dir=&from=0")).entries.find((x) => x.n === "Blank.hda");
+  assert.ok(!e, "Blank.hda is gone");
+  return problems;
+});
+
 // ---- Page notice (WEB-62a, WEB-75) ----
 
 // The restart notice floats at the top right under the tabs; the content
@@ -708,6 +791,31 @@ test("web_172e_install_a_build_uf2_from_a_file",
     return problems.filter((p) => p.startsWith("page error"));
   });
 
+// WEB-172e: Cancel while the image is sent ends the upload on the board
+// and leaves the firmware as it was.
+test("web_172e_cancel_while_sending", {args: ["--chip", "rp2040", "--scenario", "disks", "--update-check", "off", "--board", unsignedBoard()], problems: false},
+  async ({base, ctx}) => {
+    const img = Buffer.from(await (await fetch(base + "/sim/firmware-image?version=0.3.2&len=65536")).arrayBuffer());
+    const running = (await api(base, "/api/status")).firmware.version;
+    const {page, problems} = await open(ctx, base, "board/firmware");
+    await page.locator("#fwPick").waitFor({state: "visible"});
+    await sim(base, "/sim/link?slow=700");
+    const chooser = page.waitForEvent("filechooser");
+    await page.click("#fwPick");
+    await (await chooser).setFiles({name: "spork-0.3.2.bin", mimeType: "application/octet-stream", buffer: img});
+    await page.locator("#fwCancel").waitFor({state: "visible", timeout: 10000});
+    await page.click("#fwCancel");
+    await waitFor(page, () => !document.getElementById("fwCancel") && !document.querySelector(".fwtask"), null, 15000);
+    await sim(base, "/sim/link?slow=0");
+    // The page's slowed requests hold the board's connections a moment
+    // longer (WEB-16); the check answers once one is free.
+    let chk;
+    for (let i = 0; i < 50 && !chk; i++) chk = await api(base, "/api/firmware/check").catch(() => sleep(100).then(() => null));
+    assert.strictEqual(chk.state, "none", JSON.stringify(chk));
+    assert.strictEqual((await api(base, "/api/status")).firmware.version, running);
+    return problems.filter((p) => p.startsWith("page error"));
+  });
+
 // WEB-172i: no asks nothing of the update server and stores no number.
 test("web_172i_no_keeps_the_page_off_the_update_server", {args: ["--scenario", "disks", "--update-check", "ask"]}, async ({base, ctx}) => {
   const seen = [];
@@ -803,7 +911,7 @@ async function run(browser, t) {
     return `ok   ${t.name} (${Date.now() - started} ms)`;
   } catch (e) {
     t.failed = true;
-    return `FAIL ${t.name}\n${e.stack || e}`;
+    return `FAIL ${t.name}\n${e.stack || e}${e.cause ? "\ncause: " + (e.cause.stack || e.cause) : ""}`;
   } finally {
     await ctx.close().catch(() => {});
     s.stop();

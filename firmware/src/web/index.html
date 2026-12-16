@@ -1206,7 +1206,7 @@ function renderBoardForm(schema, b, status, sub) {
   }
   if (want("backup")) {
     html.push(`<div id="b-backup">${group("Export", '<p><button id="bDownload">Download the board configuration</button> <span class="note">without passwords</span></p>')}` +
-      group("Import", '<p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a downloaded board configuration</label></p><div id="bImport"></div>') +
+      group("Import", '<p><label class="chk"><input type="file" id="bImportFile" accept=".toml,text/plain"> Import a downloaded board configuration</label></p><div id="bImport">' + importShown + '</div>') +
       group("Reset", '<p><button id="bReset">Reset to factory defaults…</button></p>') + "</div>");
   }
   return html.join("");
@@ -1440,11 +1440,22 @@ async function fwRun(t, body) {
   fw.task = t; renderFw();
   try { await body(); }
   catch (e) {
-    if (["download", "send", "check", "ask"].includes(t.step)) await api("/api/firmware/cancel", {method: "POST"}, 5000).catch(() => {});
+    if (["download", "send", "check", "ask"].includes(t.step)) await fwCancelled();
     if (t.cancel) { fw.task = null; renderFw(); return; }
     t.error = e.message || String(e); restarting = false; if (noticeKind === "fw") $("notice").hidden = true;
   }
   renderFw();
+}
+// Ends the upload on the board (WEB-172e). A piece the page gave up on
+// may still reach the board after the cancel and start the upload
+// again, so the page looks once more and cancels until none is left.
+async function fwCancelled() {
+  for (let i = 0; i < 4; i++) {
+    await api("/api/firmware/cancel", {method: "POST"}, 5000).catch(() => {});
+    await sleep(i ? 1000 : 300);
+    const c = await api("/api/firmware/check", null, 5000).catch(() => null);
+    if (c && c.state === "none") return;
+  }
 }
 // A release of the feed (WEB-172c, WEB-172d).
 async function fwInstallRelease(r) {
@@ -1496,7 +1507,7 @@ async function fwInstallFile(file) {
 async function fwSetCheck(on) {
   const b = await api("/api/board", null, 5000).catch(() => ({error: "not connected"}));
   if (b.error) { note("Not saved: " + b.error); return false; }
-  const j = await api("/api/board?rev=" + b.rev, {method: "PUT", body: `set web update-check ${on}\n\n` + b.text}, 15000).catch(() => ({error: "not connected"}));
+  const j = await api("/api/board?rev=" + b.rev, {method: "PUT", body: opsRequest([`set web update-check ${on}`], b.text)}, 15000).catch(() => ({error: "not connected"}));
   if (j.error) { note("Not saved: " + j.error); return false; }
   if (!boardDirty()) await loadBoard();
   await loadStatus().catch(() => {});
@@ -2181,7 +2192,6 @@ async function loadBoard() {
     const b = await viewApi("/api/board", null, 5000, () => !boardDirty());
     if (b.error) { $("bState").textContent = b.error; return; }
     board = b; boardSaved = b; bOps = []; bSecrets = {}; bEditing = {};
-    $("bResult").innerHTML = "";
     renderBoard();
     loadCardText(b);
   } catch (e) { fail(); }
@@ -2239,9 +2249,12 @@ function renderBoard() {
   }
 }
 // Sends the waiting operations, or the text alone, to be applied and
-// checked (WEB-115, WEB-126); at most every 400 ms while typing.
+// checked (WEB-115, WEB-126); at most every 400 ms while typing. The
+// last save's result stays until the next edit, also when the board
+// configuration is read again after the save.
 function boardEdit(op) {
   if (op) bOps.push(op);
+  $("bResult").innerHTML = "";
   clearTimeout(bTimer);
   bTimer = setTimeout(() => { bBusy = bBusy.then(boardCheck); }, op ? 50 : 400);
   $("bState").innerHTML = '<span class="dim">checking…</span>';
@@ -2307,7 +2320,7 @@ async function boardSave(res) {
     const j = await api("/api/board?rev=" + boardSaved.rev, {method: "PUT", body: opsRequest(secretOps(), board.text)}, 15000);
     if (j.conflict) {
       res.innerHTML = '<p class="warn">The board configuration was changed meanwhile (console or another page). <button id="bReload">Load it</button> Your edits are discarded then.</p>';
-      $("bReload").onclick = loadBoard; renderBoard(); return false;
+      $("bReload").onclick = () => { res.innerHTML = ""; loadBoard(); }; renderBoard(); return false;
     }
     if (j.error) { res.innerHTML = `<p class="bad">Not saved: ${esc(j.error)}</p>`; if (j.messages) { board.messages = j.messages; board.errors = j.errors; } renderBoard(); return false; }
     const out = [];
@@ -2403,22 +2416,23 @@ async function connect() {
   }
   out.innerHTML = '<p class="warn">No result yet; the WiFi section shows the state.</p>';
 }
-let importText = null;
+// The file to import and what the import shows (WEB-152); kept here, so
+// the board tab drawn anew keeps the report and its buttons.
+let importText = null, importShown = "";
+function showImport(h) { importShown = h; const out = $("bImport"); if (out) out.innerHTML = h; }
 async function boardImport(apply) {
-  const out = $("bImport");
-  out.innerHTML = '<p class="note">Checking…</p>';
+  showImport('<p class="note">Checking…</p>');
   try {
     const j = await api("/api/board/import" + (apply ? "?apply=1" : ""), {method: "POST", body: importText}, 15000);
-    if (j.error) { out.innerHTML = `<p class="bad">${esc(j.error)}</p>`; return; }
+    if (j.error) { showImport(`<p class="bad">${esc(j.error)}</p>`); return; }
     if (!apply) {
-      out.innerHTML = importReport(j) + '<p><button class="primary" id="bImportGo">Import</button> <button id="bImportNo">Cancel</button></p>';
-      $("bImportNo").onclick = () => { out.innerHTML = ""; importText = null; };
+      showImport(importReport(j) + '<p><button class="primary" id="bImportGo">Import</button> <button id="bImportNo">Cancel</button></p>');
       return;
     }
     importText = null;
     await loadBoard();
-    $("bImport").innerHTML = importReport(j) + `<p class="ok">Imported and saved.</p>`;
-  } catch (e) { fail(); out.innerHTML = '<p class="bad">Not connected.</p>'; }
+    showImport(importReport(j) + `<p class="ok">Imported and saved.</p>`);
+  } catch (e) { fail(); showImport('<p class="bad">Not connected.</p>'); }
 }
 async function boardReset() {
   if (!await ask("Reset the board configuration to factory defaults? The RAM disk, passthrough, network and WiFi settings and the web password are lost; a copy of the board configuration goes to the SD card when one is present. The board restarts.", "Reset", true)) return;
@@ -2465,6 +2479,7 @@ async function boardFormClick(e) {
   if (e.target.id === "bDownload") boardDownload();
   if (e.target.id === "bReset") boardReset();
   if (e.target.id === "bImportGo") boardImport(true);
+  if (e.target.id === "bImportNo") { importText = null; showImport(""); }
   if (e.target.id === "wifiFromCard") wifiFromCard();
   if (e.target.id === "wifiFind") findNetworks();
   if (e.target.id === "wifiOther") openConnect({ssid: "", protected: true});
@@ -2480,7 +2495,7 @@ function boardEvents() {
   form.addEventListener("change", async (e) => {
     if (e.target.id !== "bImportFile" || !e.target.files.length) return;
     const f = e.target.files[0];
-    if (f.size > 4064) { $("bImport").innerHTML = '<p class="bad">The file is longer than the board configuration holds (4064 bytes).</p>'; return; }
+    if (f.size > 4064) { showImport('<p class="bad">The file is longer than the board configuration holds (4064 bytes).</p>'); return; }
     importText = await f.text();
     boardImport(false);
   });
@@ -2501,7 +2516,7 @@ function boardEvents() {
     ta.focus(); ta.setSelectionRange(at, at);
   };
   $("bSave").onclick = () => boardSave();
-  $("bDiscard").onclick = async () => { if (await ask("Discard your board changes?", "Discard", true)) loadBoard(); };
+  $("bDiscard").onclick = async () => { if (await ask("Discard your board changes?", "Discard", true)) { $("bResult").innerHTML = ""; loadBoard(); } };
 }
 
 // Log (WEB-65): one read at a time, each from where the last ended.
@@ -3550,24 +3565,35 @@ function newFileText() {
   const v = status && status.firmware ? status.firmware.version : "";
   return `# spork.toml: scsi-spork configuration (SD card root), written by firmware ${v}.\n# With this file present, bluescsi.ini is ignored.\n`;
 }
+// The SD card tab's working copy, read with `get(path, opts, ms)`: the
+// card configuration's text (a bluescsi.ini as the firmware converts
+// it, a new file's header when there is none) and the firmware's check
+// of it (WEB-115); `{error}` when a request fails, `{gone: true}` when
+// `present()` turns false after the first.
+async function readCard(get, present = () => true) {
+  const j = await get("/api/config", null, 5000);
+  if (!present()) return {gone: true};
+  if (j.error) return {error: j.error};
+  let text = j.file === "spork.toml" ? j.text : "", readonly = j.file === "bluescsi.ini";
+  if (readonly) {
+    const k = await get("/api/config?file=converted", null, 5000);
+    text = k.error ? "" : k.text;
+  } else if (!j.toml) text = newFileText();
+  const c = await get("/api/config/check", {method: "POST", body: opsRequest([], text)}, 10000);
+  if (c.error) return {error: c.error};
+  c.text = text; c.rev = j.rev; c.max = j.max_bytes; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
+  c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
+  return c;
+}
 async function loadConfig() {
   if (!hasCard()) return;
   $("cState").textContent = "Reading from the card…";
   try {
     const wanted = () => hasCard() && !cardDirty();
     const waiting = () => { $("cState").textContent = "Not connected; trying again…"; };
-    const j = await viewApi("/api/config", null, 5000, wanted, waiting);
-    if (!hasCard()) { renderCard(); return; }
-    if (j.error) { $("cState").textContent = j.error; return; }
-    let text = j.file === "spork.toml" ? j.text : "", readonly = j.file === "bluescsi.ini";
-    if (readonly) {
-      const k = await viewApi("/api/config?file=converted", null, 5000, wanted, waiting);
-      text = k.error ? "" : k.text;
-    } else if (!j.toml) text = newFileText();
-    const c = await viewApi("/api/config/check", {method: "POST", body: "\n" + text}, 10000, wanted, waiting);
+    const c = await readCard((p, o, ms) => viewApi(p, o, ms, wanted, waiting), hasCard);
+    if (c.gone) { renderCard(); return; }
     if (c.error) { $("cState").textContent = c.error; return; }
-    c.text = text; c.rev = j.rev; c.max = j.max_bytes; c.readonly = readonly; c.ini = j.ini; c.toml = j.toml; c.source = j.source;
-    c.before = Object.fromEntries((c.model.devices || []).map((d) => [d.id, d]));
     card = c; cardSaved = c; cOps = []; cOpsLog = []; cfgLoaded = true; cSecrets = {}; cEditing = {}; imgList = null;
     for (const k of Object.keys(cLunsAdded)) delete cLunsAdded[k];
     renderCard();
@@ -4320,7 +4346,9 @@ function filesEvents() {
     if (d.fa) fileAction(d.fa, d.p);
     if (d.fd) dialogAction(d.fd);
     if (d.fx !== undefined) { const x = transfers[+d.fx]; if (x) { if (x.state === "queued") x.state = "cancelled"; else { x.cancel = true; if (x.xhr) x.xhr.abort(); } renderXfers(); } }
-    if (t.id === "nCreate") createBlank(files.dir, files.state, filesState);
+    // The list is read again when the image is written, also when that
+    // ends before the first look at its progress.
+    if (t.id === "nCreate") createBlank(files.dir, files.state, () => { files.wasWriting = true; filesState(); });
     if (t.id === "bCancel") api("/api/images/cancel", {method: "POST"}).then(filesState).catch(fail);
   });
   el.addEventListener("change", (e) => {
@@ -4415,7 +4443,7 @@ if (typeof module === "object" && module.exports) {
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
-    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, imageLength, feedUrl, fw, fwAvailable, linkIp, installQuestion,
+    tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, imageLength, readCard, feedUrl, fw, fwAvailable, linkIp, installQuestion,
     browserZone, zonePosix, zoneHintHtml, imagingHtml, iniNameProblem, iniFreeName};
 } else {
   paletteChoice();

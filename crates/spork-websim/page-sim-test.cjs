@@ -43,15 +43,11 @@ async function api(base, p, opts) {
   return t ? JSON.parse(t) : {};
 }
 
-// The SD card tab's working copy as loadConfig builds it.
+// The SD card tab's working copy, read by the page's own code; null
+// without a card.
 async function cardModel(base) {
-  const j = await api(base, "/api/config");
-  if (j.error) return null;
-  let t = j.file === "spork.toml" ? j.text : "", readonly = j.file === "bluescsi.ini";
-  if (readonly) t = (await api(base, "/api/config?file=converted")).text;
-  const c = await api(base, "/api/config/check", {method: "POST", body: "\n" + t});
-  assert.ok(!c.error, c.error);
-  return Object.assign(c, {text: t, rev: j.rev, readonly, ini: j.ini, toml: j.toml, source: j.source});
+  const c = await page.readCard((p, opts) => api(base, p, opts || undefined));
+  return c.error ? null : c;
 }
 
 const tests = [];
@@ -110,7 +106,7 @@ test("web_75_no_card", ["--scenario", "no-card"], async (base) => {
 test("web_100_web_150_board_form", ["--scenario", "disks"], async (base) => {
   const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
   const rev = (await api(base, "/api/board")).rev;
-  await api(base, `/api/board?rev=${rev}`, {method: "PUT", body: 'set ramdisk id 3\nset web password "webpw123"\n\n'});
+  await api(base, `/api/board?rev=${rev}`, {method: "PUT", body: page.opsRequest(["set ramdisk id 3", 'set web password "webpw123"'], "")});
   const b = await api(base, "/api/board");
   const h = page.renderBoardForm(schema, b, await api(base, "/api/status"));
   const t = text(h);
@@ -137,14 +133,14 @@ test("plt_191a_plt_197b_web_158_status_time_in_the_board_zone", ["--scenario", "
   assert.strictEqual(s.time.offset, 0);
   assert.match(s.time.local, /^2026-07-01 12:00:/);
   const rev = (await api(base, "/api/board")).rev;
-  await api(base, `/api/board?rev=${rev}`, {method: "PUT", body: 'set time timezone "CET-1CEST,M3.5.0,M10.5.0/3"\n\n'});
+  await api(base, `/api/board?rev=${rev}`, {method: "PUT", body: page.opsRequest(['set time timezone "CET-1CEST,M3.5.0,M10.5.0/3"'], "")});
   s = await api(base, "/api/status");
   assert.strictEqual(s.time.offset, 7200);
   assert.match(s.time.local, /^2026-07-01 14:00:/);
   assert.match(text(page.fwRows(s)), /Time2026-07-01 14:00:\d\d UTC\+2from the browser/);
   // [time] from-browser = false: the browser's time is not taken.
   const rev2 = (await api(base, "/api/board")).rev;
-  await api(base, `/api/board?rev=${rev2}`, {method: "PUT", body: "set time from-browser false\n\n"});
+  await api(base, `/api/board?rev=${rev2}`, {method: "PUT", body: page.opsRequest(["set time from-browser false"], "")});
   assert.deepStrictEqual(await api(base, `/api/time?ms=${ms}`, {method: "POST"}), {taken: false});
 });
 
@@ -356,7 +352,7 @@ test("dsk_44_dsk_45_plt_122_rom_drive_native", ["--scenario", "native"], async (
   assert.ok(list.entries.some((e) => e.n === "boot.rom"), JSON.stringify(list.entries.map((e) => e.n)));
   // image = "ROM:" at ID 6 presents it there, read-only (DSK-45, WEB-82).
   const c = await cardModel(base);
-  const saved = await api(base, `/api/config?rev=${c.rev}&apply=1`, {method: "PUT", body: 'set device.6 image "ROM:"\n\n' + c.text});
+  const saved = await api(base, `/api/config?rev=${c.rev}&apply=1`, {method: "PUT", body: page.opsRequest(['set device.6 image "ROM:"'], c.text)});
   assert.ok(!saved.error, saved.error);
   await sleep(300);
   s = await api(base, "/api/status");
@@ -427,7 +423,7 @@ test("web_164_web_170_web_171_images_sub_tab", ["--scenario", "disks"], async (b
 test("web_104c_web_165_web_171_luns_marks_and_deletion", ["--scenario", "native"], async (base) => {
   const c = await cardModel(base);
   // Add LUN writes the empty table; the model lists the LUN.
-  const added = await api(base, "/api/config/check", {method: "POST", body: "add device.2.lun.3\n\n" + c.text});
+  const added = await api(base, "/api/config/check", {method: "POST", body: page.opsRequest(["add device.2.lun.3"], c.text)});
   assert.deepStrictEqual([...added.model.devices.find((d) => d.id === 2).luns], [1, 3]);
   const text = page.applySplice(c.text, added.splice);
   assert.match(text, /\[device\.2\.lun\.1\]\nimage = "discs\/extra\.iso"\n\n\[device\.2\.lun\.3\]\n/);

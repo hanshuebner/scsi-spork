@@ -70,6 +70,18 @@ jobs:
           python3 tools/release-image.py rp2040 target/thumbv6m-none-eabi/release/spork /tmp/check-rp2040
           python3 tools/release-image.py rp2350 target/thumbv8m.main-none-eabihf/release/spork /tmp/check-rp2350
 
+      # A key made for the run signs both images as a release does, and
+      # the board's own check (spork-image-check) verifies them, the
+      # page's conversion of the signed UF2 too (PLT-114b, PLT-119).
+      - name: Release signing
+        run: |
+          set -eu
+          python3 -m venv /tmp/signing-venv
+          /tmp/signing-venv/bin/pip install -q cryptography
+          cargo build --locked -p spork-cli --bin spork-image-check
+          /tmp/signing-venv/bin/python tools/signing-check.py target/debug/spork-image-check rp2040 target/thumbv6m-none-eabi/release/spork
+          /tmp/signing-venv/bin/python tools/signing-check.py target/debug/spork-image-check rp2350 target/thumbv8m.main-none-eabihf/release/spork
+
       # The deepest stack paths of both builds against their budgets
       # (PLT-154).
       - name: Stack depth

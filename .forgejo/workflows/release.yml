@@ -95,6 +95,14 @@ jobs:
           # The signed .uf2 takes the unsigned one's place, so a board
           # with default settings installs it from the web page too.
           cp /tmp/release-img/*.bin /tmp/release-img/*.uf2 dist/
+          # Each published file passes the board's own check with the
+          # release keys the firmware embeds, the .uf2 as the web page
+          # converts it (WEB-172e).
+          cargo build --locked -p spork-cli --bin spork-image-check
+          for chip in rp2040 rp2350; do
+            target/debug/spork-image-check "$chip" "dist/scsi-spork-$VERSION-$chip.bin"
+            node tools/page-uf2-image.cjs "$chip" "dist/scsi-spork-$VERSION-$chip.uf2" "/tmp/page-$chip.bin" "dist/scsi-spork-$VERSION-$chip.bin"
+          done
 
       - name: Checksums
         run: (cd dist && sha256sum * > SHA256SUMS)

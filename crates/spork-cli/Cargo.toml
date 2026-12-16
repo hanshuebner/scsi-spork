@@ -1,6 +1,6 @@
 [package]
 name = "spork-cli"
-description = "Host tools for scsi-spork boards: board configuration flash images"
+description = "Host tools for scsi-spork boards: board configuration flash images, the card configuration and firmware images checked as a board does"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -17,5 +17,10 @@ path = "src/main.rs"
 name = "spork-config-check"
 path = "src/bin/spork-config-check.rs"
 
+[[bin]]
+name = "spork-image-check"
+path = "src/bin/spork-image-check.rs"
+
 [dependencies]
 spork-config.workspace = true
+spork-update.workspace = true
