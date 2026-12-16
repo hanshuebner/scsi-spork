@@ -462,6 +462,7 @@ impl<'d> V2TargetPhy<'d> {
     /// Logs the transfer that made no progress with the bus as it is now,
     /// before the engines stop (TGT-30a). GPIO 18 and 20 carry C/D and MSG
     /// during a connection, so SEL and BSY are not readable here.
+    #[inline(never)]
     fn log_stall(&self) {
         let Some((phase, done, length)) = self.xfer else {
             return;

@@ -105,19 +105,25 @@ SECTIONS {
         *(.text._R*9OutOfLine*4boot*)
         *(.text._R*9OutOfLine*8romdrive4step*)
         /* Set-up of the PIO programs at start-up, the CSD's capacity at
-         * card start, and the PHY's reports of a failed transfer. */
+         * card start, and the PHY's reports of a failed or stalled
+         * transfer (TGT-30a). */
         *(.text._R*5spork3phy9configure*)
         *(.text._R*5spork4sdio9configure*)
         *(.text._R*5spork4sdio*9set_clock*)
         /* Commands a host sends rarely, whose time goes to the card or the
-         * bus: VERIFY, READ CAPACITY, the mode pages of MODE SENSE. */
+         * bus: VERIFY, READ CAPACITY, MODE SENSE and its mode pages. */
         *(.text._R*10spork_disk4disk*6verify*)
         *(.text._R*10spork_disk4disk*13read_capacity*)
         *(.text._R*11scsi_target4mode*11common_page*)
+        *(.text._R*11scsi_target4mode10mode_sense*)
+        *(.text._R*5spork4unit*13mode_page_for*)
+        *(.text._R*5spork4unit*15mode_parameters*)
         *(.text._R*10embassy_rp3pio*12load_program*)
         *(.text._R*8spork_sd3reg11csd_sectors*)
         *(.text._R*5spork3phy12dump_engines*)
         *(.text._R*5spork3phy*11log_failure*)
+        *(.text._R*5spork3phy*9log_stall*)
+        *(.text._R*11scsi_target5stall*)
         /* The supply voltage reading every 10 ms (PLT-077). */
         *(.text._R*5spork6supply*)
         *(.text._R*5spork7profile*6report*)
@@ -131,6 +137,9 @@ SECTIONS {
         *(.text._R*4core3str*12trim_matches*)
         *(.text._R*4core3str19slice_error_fail_rt*)
         *(.text._R*12spork_config*)
+        /* Clones of arrays of heapless vectors: the strings of the board
+         * configuration (BCF-). */
+        *(.text._R*4core5array11try_from_fn*8heapless3vec*)
         *(.rodata.*12spork_config*)
         /* Strings of the configuration messages (`spork_config::flash!`). */
         *(.rodata.flash.*)
