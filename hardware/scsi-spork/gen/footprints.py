@@ -59,10 +59,16 @@ def th(name, num, x, y, size, drill):
 
 
 def te350211_vertical():
-    """TE 350211-1 upright, drawing 350211 rev U5."""
+    """TE 350211-1 upright, drawing 350211 rev U5. Its holes fit both ways round, so the silkscreen shows the body and
+    inside it the opening with the bevelled corners (towards -Y)."""
     name = 'TE_350211-1_1x04_P5.08mm_Vertical'
+    x, e, k, c = -7.62, 10.59, 3.3, 1.65
+    opening = [(x - e, k), (x + e, k), (x + e, c - k), (x + e - c, -k), (x - e + c, -k), (x - e, c - k), (x - e, k)]
+    body = [(x + s * 11.77, t * 4.28) for s, t in ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1))]
+    marks = [['fp_line', ['start', *(round(v, 2) for v in a)], ['end', *(round(v, 2) for v in b)], ['stroke', ['width', 0.15], ['type', 'solid']],
+              ['layer', Q('F.SilkS')], ['uuid', uid(name, 'silk', a, b)]] for line in (opening, body) for a, b in zip(line, line[1:])]
     return name, _fp(name, 'TE Commercial Mate-N-Lok header, 4 circuits, upright, drawing 350211',
-                     [th(name, str(k + 1), -5.08 * k, 0, 2.9, 1.78) for k in range(4)],
+                     [th(name, str(n + 1), -5.08 * n, 0, 2.9, 1.78) for n in range(4)] + marks,
                      (-19.24, -4.13, 4.0, 4.13), (-20.6, -4.4, 5.4, 5.8), through=True)
 
 

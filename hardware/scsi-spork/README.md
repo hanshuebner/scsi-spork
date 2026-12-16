@@ -272,8 +272,11 @@ connector (J42) is plugged from the top. Exceptions:
   top and its pin 1 is next to J10.
 - J11 sits behind the holes of J10, its face 4.3 mm inside the rear edge. Check
   with a real cable that its plug clears the board.
-- Check the circuit numbering of a real 641737-1, 350211-1 and 171826-4 against the
-  footprints before layout: reversing one swaps 5 V and 12 V.
+- Drive power polarity: with the bevelled corners up, a drive's power header has
+  5 V (red) on the left and 12 V (yellow) on the right, seen from outside. J10
+  sits the other way round, J51 has its corners towards the rear edge. The holes of
+  J51 fit both ways round: fit it as its outline on the silkscreen shows. Check on the first 641737-1 that its
+  corners point to the board.
 - J51 (switched drive power) is a male Mate-N-Lok header like the drive's own, so
   the cable to the drive needs female housings at both ends.
 - Bus capacitance per line (HW-17, at most 25 pF), typical datasheet values
