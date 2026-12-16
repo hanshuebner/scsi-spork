@@ -219,6 +219,7 @@ keys; `[system]` holds the board defaults listed above.
 | `[web]` | `update-feed` | URL of the release list, up to 64 | `"https://updates.netzhansa.com/scsi-spork/releases.json"` |
 | `[web]` | `update-id` | 16 hex digits, set by the opt-in; not exported or imported | unset |
 | `[web]` | `allow-unsigned-firmware` | boolean; not settable over WiFi | `false` |
+| `[web]` | `help-url` | URL of the support service, up to 64; empty hides [Get help](web-interface.md#log) | `"https://scsi-spork.classic-computing.de/"` |
 | `[wifi]` | `ssid`, `password`, `security`, `mac-address` | as on the card | none |
 | `[board]` | `reset-sensing` | `"shared"`, `"gpio17"`, `"off"` | `"shared"` |
 | `[board]` | `export-on-change` | boolean | `true` |

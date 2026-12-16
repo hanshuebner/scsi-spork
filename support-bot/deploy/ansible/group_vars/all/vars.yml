@@ -1,0 +1,27 @@
+spork_support_hostname: scsi-spork.classic-computing.de
+spork_support_user: spork-support
+spork_support_home: /var/lib/spork-support
+spork_support_etc: /etc/spork-support
+spork_support_opt: /opt/spork-support
+spork_support_port: 8895
+spork_support_certbot_webroot: /var/www/html
+
+# Days until a conversation is deleted, and the limits of the README.
+spork_support_retention_days: 90
+spork_support_budget_cents: 300
+spork_support_daily_chats: 30
+spork_support_daily_chats_per_user: 4
+
+spork_support_oidc_client_id: scsi-spork
+
+# Written by `ant apply` in the repository's root; committed.
+spork_support_lock: "{{ lookup('file', playbook_dir + '/../../../claude-lock.json') | from_json }}"
+spork_support_resources: "{{ spork_support_lock.resources | dict2items }}"
+spork_support_agent_id: "{{ (spork_support_resources | selectattr('key', 'search', 'support-bot/agents/support.md$') | first).value.id }}"
+spork_support_environment_id: "{{ (spork_support_resources | selectattr('key', 'search', 'support-bot/environments/support.yaml$') | first).value.id }}"
+
+# Local files that hold what the repository does not.
+spork_support_secrets: "{{ lookup('env', 'HOME') }}/.config/spork-support"
+spork_support_api_key_file: "{{ spork_support_secrets }}/anthropic-api-key"
+spork_support_oidc_secret_file: "{{ spork_support_secrets }}/oidc-client-secret"
+spork_support_oidc_passphrase: "{{ lookup('password', spork_support_secrets + '/oidc-crypto-passphrase chars=ascii_letters,digits length=40') }}"

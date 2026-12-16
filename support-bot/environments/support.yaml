@@ -1,0 +1,4 @@
+# The sandbox of a support session: no network access. The repository is
+# mounted by the API, and the report comes as uploaded files.
+name: scsi-spork-support
+config: {type: cloud, networking: {type: limited}}

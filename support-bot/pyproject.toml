@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "spork-support"
+description = "Support chat for owners of scsi-spork boards"
+version = "0.1.0"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["anthropic>=2.21,<3", "starlette>=1.0,<2", "uvicorn>=0.40,<1"]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+spork-support = "spork_support.app:main"
+
+[tool.setuptools]
+packages = ["spork_support"]
+
+[tool.setuptools.package-data]
+spork_support = ["static/*"]

@@ -1360,6 +1360,14 @@ test("web_172e_uf2_to_image_and_other_chip", () => {
   assert.strictEqual(page.uf2Image(file([block(0x10000000, 0xe48bff59, 1)]), "rp2040").error, "This file is for the RP2350");
 });
 
+test("web_180_help_address_from_the_board_configuration", () => {
+  const b = (e) => ({model: [{k: "web.help-url", v: null, e}]});
+  assert.strictEqual(page.helpAddress(b('"https://scsi-spork.classic-computing.de/"')).host, "scsi-spork.classic-computing.de");
+  assert.strictEqual(page.helpAddress(data("board.json")).protocol, "https:");
+  for (const bad of ['""', '"javascript:alert(1)"', '"nonsense"', null]) assert.strictEqual(page.helpAddress(b(bad)), null);
+  assert.strictEqual(page.helpAddress({error: "x"}), null);
+});
+
 test("web_172_update_keys_on_the_firmware_sub_tab", () => {
   assert.ok(page.BOARD_SUBS.some(([s, l]) => s === "firmware" && l === "Firmware"));
   const schema = data("schema.json"), b = data("board.json");

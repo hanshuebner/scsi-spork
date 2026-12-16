@@ -13,6 +13,7 @@ section `Unreleased` collects changes until the release renames it to
 - Blank images on FAT32 cards are written: a large one stayed at 0 % before.
 - A command received with bad parity ends with an error the host can read, and the log names the ID, the phase and the byte of each parity error.
 - When the host stops responding for 5 seconds, the log names the phase, the bytes received before the stop and the levels of REQ, ACK, ATN and the data bus.
+- "Get help" in the log view hands the logs and the configuration to a support service, where an AI assistant looks into the problem.
 
 ## 0.1.8 (2026-12-15)
 

@@ -7,10 +7,15 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 publish = false
+default-run = "spork-board"
 
 [[bin]]
 name = "spork-board"
 path = "src/main.rs"
+
+[[bin]]
+name = "spork-config-check"
+path = "src/bin/spork-config-check.rs"
 
 [dependencies]
 spork-config.workspace = true

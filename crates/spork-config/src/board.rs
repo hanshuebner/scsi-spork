@@ -143,6 +143,7 @@ keys! {
     WebUpdateFeed: "web" "update-feed" Kind::Str { max: 64, hostname: false }, false;
     WebUpdateId: "web" "update-id" Kind::Hex(16), false;
     WebAllowUnsignedFirmware: "web" "allow-unsigned-firmware" Kind::Bool, false;
+    WebHelpUrl: "web" "help-url" Kind::Str { max: 64, hostname: false }, false;
     WifiSsid: "wifi" "ssid" Kind::Str { max: 32, hostname: false }, false;
     WifiPassword: "wifi" "password" Kind::Str { max: 64, hostname: false }, true;
     WifiSecurity: "wifi" "security" Kind::Name(WIFI_SECURITY), false;
@@ -167,7 +168,7 @@ keys! {
 }
 
 impl Key {
-    pub const COUNT: usize = 40;
+    pub const COUNT: usize = 41;
 
     pub fn def(self) -> &'static KeyDef {
         &KEYS[self as usize]
@@ -198,6 +199,7 @@ impl Key {
             Key::WebUpdateFeed => 6,
             Key::WebUpdateId => 7,
             Key::TimeNtpServers => 8,
+            Key::WebHelpUrl => 9,
             _ => return None,
         })
     }
@@ -244,7 +246,7 @@ enum Small {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BoardConfig {
     vals: [Option<Small>; Key::COUNT],
-    strs: [Vec<u8, 64>; 9],
+    strs: [Vec<u8, 64>; 10],
 }
 
 impl Default for BoardConfig {
@@ -258,13 +260,16 @@ impl BoardConfig {
     pub const fn new() -> Self {
         BoardConfig {
             vals: [None; Key::COUNT],
-            strs: [const { Vec::new() }; 9],
+            strs: [const { Vec::new() }; 10],
         }
     }
 }
 
 /// The update feed of the project's releases (PLT-119, OQ-PLT-19).
 pub const UPDATE_FEED: &str = "https://updates.netzhansa.com/scsi-spork/releases.json";
+
+/// The support service "Get help" opens (WEB-180).
+pub const HELP_URL: &str = "https://scsi-spork.classic-computing.de/";
 
 /// The factory default of `k` (BCF-20, BCF-21); `None` for keys without
 /// one (the RAM disk ID, static addresses, the MAC address).
@@ -275,6 +280,7 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         // Unset until the opt-in question is answered (WEB-172i, WEB-172j).
         WebUpdateCheck | WebUpdateId => return None,
         WebUpdateFeed => Val::Str(UPDATE_FEED.as_bytes()),
+        WebHelpUrl => Val::Str(HELP_URL.as_bytes()),
         RamdiskSize => Val::Int(hw.ramdisk_max),
         RamdiskType | WifiSecurity | ResetSensing => Val::Name(0),
         RamdiskBlockSize => Val::Int(512),
@@ -1661,7 +1667,7 @@ mod tests {
              password = \"pw\"\nwifi-address = \"192.168.1.2\"\nwifi-netmask = \"255.255.255.0\"\n\
              wifi-gateway = \"192.168.1.1\"\nupdate-check = true\n\
              update-feed = \"https://example.org/releases.json\"\nupdate-id = \"0123456789abcdef\"\n\
-             allow-unsigned-firmware = true\n\
+             allow-unsigned-firmware = true\nhelp-url = \"https://example.org/help\"\n\
              [wifi]\nssid = \"lab\"\npassword = \"secret\"\nsecurity = \"WPA3\"\nmac-address = \"02:00:00:00:00:01\"\n\
              [board]\nreset-sensing = \"gpio17\"\nexport-on-change = false\n\
              [system]\ninvert-status-led = true\ndisable-status-led = true\nsca-model-led-enable = true\n\

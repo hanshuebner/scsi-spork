@@ -1,0 +1,229 @@
+# Installs the support chat on the club's web server, behind the forum login.
+#
+#   ansible-playbook site.yml
+#
+# Deploys the committed state (HEAD) of the repository, which has to hold
+# claude-lock.json (see ../../README.md). Needs, locally:
+#   ~/.config/spork-support/anthropic-api-key    the club's Anthropic API key
+#   ~/.config/spork-support/oidc-client-secret   secret of the forum OAuth client "scsi-spork"
+# and the Rust target x86_64-unknown-linux-musl.
+
+- name: Build
+  hosts: support_hosts
+  gather_facts: false
+  become: false
+  tasks:
+    - name: What the deployment needs is present
+      ansible.builtin.stat:
+        path: "{{ item }}"
+      loop:
+        - "{{ spork_support_api_key_file }}"
+        - "{{ spork_support_oidc_secret_file }}"
+        - "{{ playbook_dir }}/../../../claude-lock.json"
+      register: spork_support_files
+      delegate_to: localhost
+      run_once: true
+
+    - name: Stop when something is missing
+      ansible.builtin.fail:
+        msg: "Missing {{ item.item }}"
+      when: not item.stat.exists
+      loop: "{{ spork_support_files.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+      run_once: true
+
+    - name: Export the committed tree
+      ansible.builtin.shell:
+        cmd: >-
+          rm -rf .build/src && mkdir -p .build/src &&
+          git -C "$(git rev-parse --show-toplevel)" archive HEAD | tar -x -C .build/src
+        chdir: "{{ playbook_dir }}"
+      delegate_to: localhost
+      run_once: true
+      check_mode: false
+      changed_when: false
+
+    - name: Build the configuration checker for the server
+      ansible.builtin.command:
+        cmd: cargo build --release --locked --target x86_64-unknown-linux-musl -p spork-cli --bin spork-config-check
+        chdir: "{{ playbook_dir }}/.build/src"
+      environment:
+        CARGO_TARGET_DIR: "{{ playbook_dir }}/.build/target"
+        CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: rust-lld
+      delegate_to: localhost
+      run_once: true
+      check_mode: false
+      changed_when: false
+
+- name: Support chat on the web server
+  hosts: support_hosts
+  gather_facts: false
+  handlers:
+    - name: Restart the service
+      ansible.builtin.systemd:
+        name: spork-support
+        state: restarted
+        daemon_reload: true
+
+    - name: Reload Apache
+      ansible.builtin.systemd:
+        name: apache2
+        state: reloaded
+
+  tasks:
+    - name: System user
+      ansible.builtin.user:
+        name: "{{ spork_support_user }}"
+        system: true
+        home: "{{ spork_support_home }}"
+        create_home: false
+        shell: /usr/sbin/nologin
+
+    - name: Data directory, for the service user only
+      ansible.builtin.file:
+        path: "{{ spork_support_home }}"
+        state: directory
+        owner: "{{ spork_support_user }}"
+        group: "{{ spork_support_user }}"
+        mode: "0700"
+
+    - name: Program and configuration directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: ["{{ spork_support_opt }}", "{{ spork_support_opt }}/src", "{{ spork_support_etc }}"]
+
+    - name: Configuration checker
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/.build/target/x86_64-unknown-linux-musl/release/spork-config-check"
+        dest: "{{ spork_support_opt }}/spork-config-check"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Source of the service
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/.build/src/support-bot/{{ item }}"
+        dest: "{{ spork_support_opt }}/src/"
+        owner: root
+        group: root
+        mode: u=rwX,go=rX
+      loop: [pyproject.toml, spork_support]
+      register: spork_support_source
+
+    - name: Python packages for virtual environments
+      ansible.builtin.apt:
+        name: python3-venv
+        state: present
+
+    - name: Is the service installed
+      ansible.builtin.stat:
+        path: "{{ spork_support_opt }}/venv/bin/spork-support"
+      register: spork_support_installed
+
+    - name: Install the service into its virtual environment
+      ansible.builtin.shell:
+        cmd: |
+          set -e
+          test -x venv/bin/pip || python3 -m venv venv
+          venv/bin/pip install --quiet ./src
+          venv/bin/pip install --quiet --force-reinstall --no-deps ./src
+        chdir: "{{ spork_support_opt }}"
+      when: spork_support_source.changed or not spork_support_installed.stat.exists
+      notify: Restart the service
+
+    - name: Environment with the API key
+      ansible.builtin.template:
+        src: environment.j2
+        dest: "{{ spork_support_etc }}/environment"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Restart the service
+
+    - name: systemd unit
+      ansible.builtin.template:
+        src: spork-support.service.j2
+        dest: /etc/systemd/system/spork-support.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Restart the service
+
+    - name: Service enabled and running
+      ansible.builtin.systemd:
+        name: spork-support
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    - name: Apply a pending restart before Apache uses the service
+      ansible.builtin.meta: flush_handlers
+
+    - name: OIDC secrets for Apache
+      ansible.builtin.copy:
+        content: |
+          OIDCClientSecret {{ lookup('file', spork_support_oidc_secret_file) | trim }}
+          OIDCCryptoPassphrase {{ spork_support_oidc_passphrase }}
+        dest: /etc/apache2/oidc-scsi-spork-secrets.conf
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+      notify: Reload Apache
+
+    - name: Is there a certificate already
+      ansible.builtin.stat:
+        path: /etc/letsencrypt/live/{{ spork_support_hostname }}/fullchain.pem
+      register: spork_support_cert
+
+    - name: Virtual host
+      ansible.builtin.template: &vhost
+        src: apache.conf.j2
+        dest: /etc/apache2/sites-available/scsi-spork.conf
+        owner: root
+        group: root
+        mode: "0644"
+      notify: Reload Apache
+
+    - name: Virtual host enabled
+      ansible.builtin.command:
+        cmd: a2ensite scsi-spork
+        creates: /etc/apache2/sites-enabled/scsi-spork.conf
+      notify: Reload Apache
+
+    - name: Configuration test
+      ansible.builtin.command: apache2ctl configtest
+      changed_when: false
+
+    - name: Reload Apache before the certificate request
+      ansible.builtin.meta: flush_handlers
+
+    - name: Certificate
+      ansible.builtin.command:
+        cmd: >-
+          certbot certonly --webroot -w {{ spork_support_certbot_webroot }} -d {{ spork_support_hostname }}
+          --non-interactive --keep-until-expiring
+        creates: /etc/letsencrypt/live/{{ spork_support_hostname }}/fullchain.pem
+      register: spork_support_certbot
+
+    - name: Virtual host with TLS once the certificate exists
+      when: spork_support_certbot.changed
+      block:
+        - name: Is there a certificate now
+          ansible.builtin.stat:
+            path: /etc/letsencrypt/live/{{ spork_support_hostname }}/fullchain.pem
+          register: spork_support_cert
+
+        - name: Virtual host with TLS
+          ansible.builtin.template: *vhost
+          notify: Reload Apache
+
+        - name: Configuration test with TLS
+          ansible.builtin.command: apache2ctl configtest
+          changed_when: false

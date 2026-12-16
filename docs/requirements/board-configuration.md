@@ -120,6 +120,7 @@ devices and the host system.
   | `[web]` | `update-check` | bool | unset | The web page looks for new releases in the update feed (WEB-172a); unset until the user answers the opt-in question (WEB-172i) |
   | `[web]` | `update-feed` | URL | `https://updates.netzhansa.com/scsi-spork/releases.json` | Update feed the web page reads (PLT-119, OQ-PLT-19) |
   | `[web]` | `allow-unsigned-firmware` | bool | `false` | The web interface installs images without a release signature (PLT-114b); not settable over the WiFi link |
+  | `[web]` | `help-url` | URL | `https://scsi-spork.classic-computing.de/` | Support service "Get help" opens (WEB-180); empty hides the button |
   | `[web]` | `update-id` | 16 hex digits | unset | Anonymous board number sent with the feed request; set and removed by the opt-in (WEB-172j) |
   | `[time]` | `from-browser` | bool | `true` | Take the time from the browser showing the page until NTP succeeds (PLT-191a) |
   | `[log]` | `time-of-day` | bool | `false` | Prefix every log line with the time of day as well as the milliseconds since start-up (PLT-071) |

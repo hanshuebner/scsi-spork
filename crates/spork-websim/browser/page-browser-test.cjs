@@ -658,6 +658,46 @@ test("web_172i_no_keeps_the_page_off_the_update_server", {args: ["--scenario", "
   return problems;
 });
 
+// WEB-180, WEB-181: "Get help" asks first, opens the service and hands
+// its window the report; the service's page gets no password and the board
+// setting hides the button.
+test("web_180_web_181_get_help_hands_over_the_report", {args: ["--scenario", "spork-toml", "--update-check", "off"], problems: false}, async ({base, ctx}) => {
+  const urls = [];
+  await ctx.route(/scsi-spork\.classic-computing\.de/, (route) => {
+    urls.push(route.request().url());
+    route.fulfill({contentType: "text/html", body: `<script>
+      addEventListener("message", (e) => { window.got = e.data; });
+      opener.postMessage({type: "spork-help-ready"}, "*");</script>`});
+  });
+  const {page, problems} = await open(ctx, base, "log/ram");
+  await page.locator("#help").waitFor({state: "visible"});
+  await page.click("#help");
+  const asked = await text(page, "#ask p");
+  for (const part of [/scsi-spork\.classic-computing\.de/, /account/, /don't have to be a member/, /Anthropic/]) assert.match(asked, part);
+  await page.click('#ask button:has-text("Cancel")');
+  assert.strictEqual(urls.length, 0);
+  await page.click("#help");
+  const popup = page.waitForEvent("popup");
+  await page.click('#ask button:has-text("Open the form")');
+  const service = await popup;
+  await service.waitForFunction(() => window.got);
+  const {type, report} = await service.evaluate(() => window.got);
+  assert.strictEqual(type, "spork-report");
+  assert.deepStrictEqual(Object.keys(report).sort(), ["board", "config", "firmware", "lastlog", "log", "module", "settings"]);
+  assert.strictEqual(report.module, "Pico 2 W");
+  assert.match(report.log, /^scsi-spork /);
+  assert.match(report.config, /\[device\.0\]/);
+
+  const b = await api(base, "/api/board");
+  const r = await fetch(`${base}/api/board?rev=${b.rev}`, {method: "PUT", body: 'set web help-url ""\n\n' + b.text});
+  assert.ok(r.ok);
+  await page.reload();
+  await connected(page);
+  await sleep(1000);
+  assert.ok(await page.locator("#help").isHidden());
+  return problems.filter((p) => p.startsWith("page error"));
+});
+
 // WEB-158, WEB-158a, PLT-197b: the browser's zone is offered under the
 // Time zone field; "Use it" sets it, Save stores it, and the status
 // page's time shows its offset.

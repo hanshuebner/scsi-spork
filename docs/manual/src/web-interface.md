@@ -111,6 +111,16 @@ scrolling up stops that until "new lines ↓".
 
 ![Log](images/web-log.png)
 
+**Get help…** opens the support service of the
+[VzEkC](https://www.classic-computing.de/) computer club in a new window
+and fills in its form with this board's logs, configuration and settings,
+without passwords. You add your computer and the problem, and can change
+or remove anything before you send it. The service needs an account in the
+club's forum; you don't have to be a member of the club to create one. An
+AI model of Anthropic analyses the report and answers in a chat, after you
+have agreed to that on the form. The board setting `help-url` changes the
+address, or removes the button when it is empty.
+
 ## Restarts
 
 Some changes take effect only when the board reads the card at start-up:

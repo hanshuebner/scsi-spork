@@ -1604,7 +1604,28 @@ Hence:
   shows the automatic loop's state and the "Image" actions are absent
   while the loop images.
 
-## 22. Later
+## 22. Help
+
+- WEB-180: The Log tab has the button "Get help…", which hands a report to
+  the support service at `[web] help-url` (BCF-21); with an empty or
+  invalid URL the button is absent. It asks first (WEB-63e), naming the
+  service's host, what the report holds, that the service needs an
+  account in the VzEkC forum, which members and non-members of the club
+  can have, and that an AI model of Anthropic analyses the report after
+  the user agrees on the service. The service opens in a new window.
+- WEB-181: The report goes from this page to the service's window inside
+  the browser; the board makes no connection to the internet. When the
+  service's window sends `{type: "spork-help-ready"}`, the page answers
+  that window and origin, and no other, with
+  `{type: "spork-report", report}`. The report's members are texts, empty
+  where the board has none: `board`, `module`, `firmware`, `log`
+  (`log.txt`, or the RAM log without a card), `lastlog`
+  (`lastlog.txt`), `config` (the card's configuration) and `settings`
+  (the board configuration). Configurations have no passwords (WEB-111).
+  Of a log beyond 800 KiB the report has the first 64 KiB, a line that
+  names the bytes left out, and the end.
+
+## 23. Later
 
 These are planned after the configuration UI and are not part of it:
 

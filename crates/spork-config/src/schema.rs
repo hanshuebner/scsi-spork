@@ -262,7 +262,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 130] = [
+pub const FIELDS: [Field; 131] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -1317,6 +1317,16 @@ pub const FIELDS: [Field; 130] = [
     )
     .range(1, 64)
     .def("\"https://updates.netzhansa.com/scsi-spork/releases.json\"")
+    .adv(),
+    brd(
+        "web",
+        "help-url",
+        "Help service",
+        "Address that Get help in the log view opens; empty hides the button",
+        Ty::Str,
+    )
+    .range(0, 64)
+    .def("\"https://scsi-spork.classic-computing.de/\"")
     .adv(),
     brd(
         "web",

@@ -379,6 +379,7 @@ table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px
   <nav class="subtabs" id="lSubs"></nav>
   <div class="logwrap"><pre class="log" id="logText"></pre><button class="jump" id="logEnd" hidden>new lines ↓</button></div>
   <p class="note" id="logNote"></p>
+  <p><button id="help" hidden>Get help…</button></p>
 </section>
 </main>
 <script>
@@ -2124,6 +2125,7 @@ function show(hash) {
     logSub = subs.log = subs.log === "file" ? "file" : "ram";
     $("lSubs").innerHTML = subtabsHtml("log", [["ram", "RAM log"], ["file", "log.txt"]], logSub);
     loadLog(true);
+    loadHelp();
   }
   if (t === "board") { loadSchema().then(() => { if (!board || (!boardDirty() && !sub)) loadBoard(); else renderBoard(); }); }
   if (t === "card") loadSchema().then(() => {
@@ -2513,6 +2515,62 @@ function logScrolled() {
   const pre = $("logText");
   logFollow = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8;
   $("logEnd").hidden = logFollow;
+}
+
+// ---- Help (WEB-180, WEB-181) ----
+let helpUrl = null, helpEnd = null;
+// The service's URL in the answer of /api/board; `null` without one.
+function helpAddress(b) {
+  const m = ((b && b.model) || []).find((f) => f.k === "web.help-url");
+  try { const u = new URL(JSON.parse(m.e)); return /^https?:$/.test(u.protocol) ? u : null; } catch (e) { return null; }
+}
+async function loadHelp() {
+  const b = await api("/api/board").catch(() => null);
+  if (!b || b.error) return;
+  helpUrl = helpAddress(b);
+  $("help").hidden = !helpUrl;
+}
+// A log file of the card as text: whole up to `most` bytes, else its
+// first 64 KiB and its end with a line between; empty without the file.
+async function logFile(name, most) {
+  const get = (range) => fetch(`${base}/api/files/download?path=${encodeURIComponent("/" + name)}`,
+    {cache: "no-store", headers: {Range: `bytes=${range}`}});
+  const head = 65536, r = await get(`0-${head - 1}`);
+  if (!r.ok) return "";
+  const size = +((r.headers.get("Content-Range") || "").split("/")[1] || 0), first = await r.text();
+  // Through the fallback address of WEB-62 the browser hides the size.
+  if (r.status === 206 && !size) return (await get("0-")).text();
+  if (r.status !== 206 || size <= head) return first;
+  const from = Math.max(head, size - (most - head)), rest = await get(`${from}-`);
+  if (!rest.ok) return first;
+  return first + (from > head ? `\n[… ${from - head} bytes left out …]\n` : "") + await rest.text();
+}
+async function helpReport() {
+  const text = (p) => api(p, null, 15000).then((j) => j.text || "", () => "");
+  const s = status || {}, r = {board: ((s.update || {}).family || "") === "v2" ? "v2 Desktop 50-pin" : (s.update || {}).family || "",
+    module: (s.chip === "RP2040" ? "Pico" : "Pico 2") + ((s.wifi || {}).module ? " W" : ""), firmware: (s.firmware || {}).version || ""};
+  r.log = hasCard() ? await logFile("log.txt", 819200).catch(() => "") : "";
+  if (!r.log) r.log = await text("/api/log?from=0");
+  r.lastlog = hasCard() ? await logFile("lastlog.txt", 262144).catch(() => "") : "";
+  r.config = hasCard() ? await text("/api/config") : "";
+  r.settings = await text("/api/board");
+  return r;
+}
+async function getHelp() {
+  const u = helpUrl;
+  if (!u || !await ask(`Get help with this board? This opens ${u.host} in a new window and fills in its form with this board's logs, configuration and settings, without passwords.\n\n` +
+    "You need an account in the forum of the VzEkC computer club. You don't have to be a member of the club: anyone can create an account there first.\n\n" +
+    "An AI model of the company Anthropic analyses the report. Nothing is sent to it before you have checked the report and agreed on the form.", "Open the form")) return;
+  if (helpEnd) helpEnd();
+  const w = window.open(u.href, "_blank");
+  if (!w) { note("The browser blocked the new window. Allow it for this page and try again."); return; }
+  const report = helpReport();
+  const ready = async (e) => {
+    if (e.source !== w || e.origin !== u.origin || !e.data || e.data.type !== "spork-help-ready") return;
+    w.postMessage({type: "spork-report", report: await report}, u.origin);
+  };
+  addEventListener("message", ready);
+  helpEnd = () => removeEventListener("message", ready);
 }
 
 // ---- SD card tab (WEB-103 to WEB-143) ----
@@ -4294,6 +4352,7 @@ function start() {
   // Selecting the sub-tab already shown reads its log again (WEB-65).
   $("lSubs").addEventListener("click", (e) => { if (e.target.dataset.sub && location.hash === "#log/" + e.target.dataset.sub) loadLog(true); });
   $("logText").addEventListener("scroll", logScrolled);
+  $("help").onclick = getHelp;
   $("logEnd").onclick = () => { const pre = $("logText"); pre.scrollTop = pre.scrollHeight; logFollow = true; $("logEnd").hidden = true; };
   // The help button of a field shows its help text (WEB-107).
   cardEvents();
@@ -4321,7 +4380,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {helpAddress, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

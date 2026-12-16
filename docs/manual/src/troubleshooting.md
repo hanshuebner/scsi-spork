@@ -53,6 +53,11 @@ the card. The old settings are saved to `spork-board.old` on the card.
 
 ## Reporting a problem
 
+The quickest way is [Get help](web-interface.md#log) in the web
+interface's log view, or <https://scsi-spork.classic-computing.de/> for a
+board without it: an AI assistant looks into the report. It needs an
+account in the VzEkC forum, open to non-members of the club.
+
 Problems and questions go to the
 [issue tracker](https://github.com/hanshuebner/scsi-spork/issues). A
 report that can be acted on holds:
