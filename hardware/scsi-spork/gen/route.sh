@@ -24,7 +24,7 @@ autoroute() { # name, passes, seed of the order of the nets
 
 cp ../scsi-spork.kicad_pro "$tmp/laid.kicad_pro"
 step prepare "$board" "$tmp/laid.kicad_pcb"
-for n in fast all merged raw closed routed; do cp "$tmp/laid.kicad_pro" "$tmp/$n.kicad_pro"; done
+for n in fast all merged raw open closed routed; do cp "$tmp/laid.kicad_pro" "$tmp/$n.kicad_pro"; done
 step dsn "$tmp/laid.kicad_pcb" "$tmp/fast" fast
 if [ -n "$jar" ]; then
     autoroute fast 30
@@ -36,7 +36,8 @@ if [ -n "$jar" ]; then
     autoroute all 40 3
     step merge "$tmp/merged.kicad_pcb" "$tmp/all.kicad_pcb" "$tmp/all.ses" "$tmp/raw.kicad_pcb" , nolock
     c++ -O2 -std=c++17 -o "$tmp/gaps" gaps.cpp
-    step gaps "$tmp/raw.kicad_pcb" "$tmp/closed.kicad_pcb" "$tmp/gaps"
+    step gaps "$tmp/raw.kicad_pcb" "$tmp/open.kicad_pcb" "$tmp/gaps"
+    step sense "$tmp/open.kicad_pcb" "$tmp/closed.kicad_pcb" "$tmp/gaps"
     step store "$tmp/closed.kicad_pcb" routing/tracks.txt
 fi
 step finish "$tmp/merged.kicad_pcb" routing/tracks.txt "$tmp/routed.kicad_pcb"

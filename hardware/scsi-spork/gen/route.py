@@ -166,6 +166,8 @@ VIAS += [(net, x, y, 1, 1, 0) for net, x, y in (('DUT12_EN', 27.65, 44.3), ('GND
 VIAS += [(net, 59.1, y, 1, 1, 0) for _, net, y in U38_ROW] + [('USB_DP', 59.9, 70.55, 1, 1, 0), ('GND', 51.62, 110.5, 1, 1, 0), ('GND', 43.575, 118, 1, 1, 0), ('BOOTSEL_SW', 65.25, 66.6, 1, 1, 0), ('GND', 62.97, 67.43, 1, 1, 0), ('GND', 36.875, 118, 1, 1, 0),
          ('GND', 61.4, 94.3, 1, 1, 0),
                                                                     ('+3V3', 63.95, 69.6, 1, 1, 0)]
+# Sense lines of the current monitor: from the inner edge of the shunt's pad to a point between the pads, see SENSE
+PATHS += [('DUT_12V_SW', F, [(0.15, ['R142.1', (26.0, 37.8)])]), ('VSYS_IN', F, [(0.15, ['R10.1', (24.2, 61.6)])]), ('VSYS', F, [(0.15, ['R10.2', (25.0, 62.4)])])]
 # Areas on In2, cut out of the +3V3 plane
 AREAS = [
     ('+2V85', [(34.2, 21.2), (95, 21.2), (95, 31.6), (41.6, 31.6), (41.6, 77), (28.6, 77), (28.6, 69.2), (36, 69.2), (36, 31.6), (34.2, 31.6)]),
@@ -601,6 +603,10 @@ def gaps(src, dst, program, rounds='60'):
             poly = pcbnew.SHAPE_POLY_SET()
             p.TransformShapeToPolygon(poly, F if layers & 1 else B, 0, 5000, pcbnew.ERROR_OUTSIDE)
             lines.append(f'pad -1 {code[p.GetNetname()]} {layers} {outline(poly)} {xy(p.GetPosition())}')
+    for k, (_, _, (x, y)) in enumerate(SENSE):  # the start of a sense line is a place to connect to
+        if f'SENSE_{k}' in code:
+            corners = ' '.join(f'{x + u:.4f} {y + v:.4f}' for u, v in ((-0.07, -0.07), (0.07, -0.07), (0.07, 0.07), (-0.07, 0.07)))
+            lines.append(f'pad -1 {code[f"SENSE_{k}"]} 1 4 {corners} {x:.4f} {y:.4f}')
     edge = pcbnew.SHAPE_POLY_SET()
     b.GetBoardPolygonOutlines(edge, False)
     o = edge.COutline(0)
@@ -629,6 +635,57 @@ def gaps(src, dst, program, rounds='60'):
             b.Add(c)
     pcbnew.SaveBoard(dst, b)
     print(cut, 'tracks moved; still open:', still or 'none')
+
+
+# Lines of the current monitor that start between the pads of the shunt: pin, shunt pad, end of the short track from PATHS
+SENSE = [('U43.12', 'R142.1', (26.0, 37.8)), ('U43.2', 'R10.1', (24.2, 61.6)), ('U43.1', 'R10.2', (25.0, 62.4))]
+
+
+def sense(src, dst, program):
+    """Give every sense pin its own line from the pad of the shunt. The line is a net of its own while it is routed."""
+    app = wx.App(False)  # noqa: F841
+    b = pcbnew.LoadBoard(src)
+    pads = {f'{f.GetReference()}.{p.GetNumber()}': p for f in b.GetFootprints() for p in f.Pads()}
+    real = {}
+    for k, (pin, shunt, start) in enumerate(SENSE):
+        pad, net = pads[pin], pads[pin].GetNetname()
+        assert net == pads[shunt].GetNetname()
+        # the branch from the pin to the first junction or pad
+        ends, here, cut = [(pad.GetPosition(), F)], [pad], 0
+        while len(ends) == 1:
+            q, la = ends.pop()
+            near = [t for t in b.GetTracks() if t.GetNetname() == net and t.IsOnLayer(la) and t.HitTest(q)]
+            others = [p for n, p in pads.items() if n != pin and p.GetNetname() == net and p.IsOnLayer(la) and p.HitTest(q)]
+            if len(near) != 1 and here != [pad] or others or not near or any(t.IsLocked() for t in near):
+                break
+            for t in near:
+                if t.Type() == pcbnew.PCB_VIA_T:
+                    ends.append((VECTOR2I(t.GetPosition()), B if la == F else F))
+                else:
+                    far = t.GetEnd() if (t.GetStart() - q).EuclideanNorm() < (t.GetEnd() - q).EuclideanNorm() else t.GetStart()
+                    ends.append((VECTOR2I(far), la))
+                b.Delete(t)
+                cut += 1
+            here = []
+        own = pcbnew.NETINFO_ITEM(b, f'SENSE_{k}')
+        b.Add(own)
+        real[f'SENSE_{k}'] = net, pin
+        pad.SetNet(own)
+        for t in list(b.GetTracks()):
+            if t.GetNetname() == net and t.IsLocked() and t.Type() != pcbnew.PCB_VIA_T and min((at(*start) - e).EuclideanNorm() for e in (t.GetStart(), t.GetEnd())) < 1000:
+                b.Delete(t)  # finish lays it again
+        print(pin, cut, 'tracks and vias removed')
+    pcbnew.SaveBoard(dst, b)
+    gaps(dst, dst, program)
+    b = pcbnew.LoadBoard(dst)
+    for t in b.GetTracks():
+        if t.GetNetname() in real:
+            t.SetNet(b.FindNet(real[t.GetNetname()][0]))
+    for f in b.GetFootprints():
+        for p in f.Pads():
+            if p.GetNetname() in real:
+                p.SetNet(b.FindNet(real[p.GetNetname()][0]))
+    pcbnew.SaveBoard(dst, b)
 
 
 if __name__ == '__main__':
