@@ -1852,3 +1852,49 @@ fn tgt_112_report_luns_lists_the_served_luns() {
     let ini = select(&mut a, Initiator::default().send(Phase::Command, &short));
     assert_eq!(ini.sent(Phase::DataIn).concat().len(), 20);
 }
+
+/// Holds ATN asserted for the whole connection, as the Philips P2000C
+/// does with the S1410's spare pin 32.
+struct AtnHeld(Initiator);
+
+impl TargetPhy for AtnHeld {
+    async fn receive(&mut self, p: Phase, b: &mut [u8]) -> Result<(), BusError> {
+        self.0.receive(p, b).await
+    }
+    async fn send(&mut self, p: Phase, d: &[u8]) -> Result<(), BusError> {
+        TargetPhy::send(&mut self.0, p, d).await
+    }
+    fn atn(&self) -> bool {
+        true
+    }
+    fn set_transfer_mode(&mut self, p: u8, o: u8, w: u8) {
+        self.0.set_transfer_mode(p, o, w)
+    }
+    fn set_delays(&mut self, d: BusDelays) {
+        self.0.set_delays(d)
+    }
+    async fn release(&mut self) {
+        self.0.release().await
+    }
+}
+
+#[test]
+fn qrk_103_tgt_122a_xebec_no_atn_ignores_atn() {
+    let quirks = CoreQuirks {
+        xebec_no_atn: true,
+        ..CoreQuirks::default()
+    };
+    let mut t = quirk_target(quirks);
+    // The command bytes arrive in COMMAND, and no MESSAGE OUT is asked
+    // for; the initiator would fail a MESSAGE OUT request.
+    let mut phy = AtnHeld(Initiator::default().send(Phase::Command, &TUR));
+    let sel = Selection {
+        target: 3,
+        initiator: None,
+        atn: true,
+    };
+    assert_eq!(block_on(t.run(&mut phy, sel)), Ok(()));
+    assert!(phy.0.released);
+    assert_eq!(phy.0.status(), [0x00]);
+    assert_eq!(phy.0.sent(Phase::MessageIn), [[0x00]]);
+}

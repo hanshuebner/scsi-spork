@@ -945,6 +945,13 @@ section 1 lists each mode with its quirks (QRK-101 to QRK-108).
   manual 4.3.4 and Figure 4-6 (next-to-last status byte: bits 6-5 the
   LUN, bit 1 the error; last byte zero).
 - TGT-122: Xebec REQUEST SENSE format (TGT-84) and vendor commands (TGT-111).
+- TGT-122a: With the quirk `xebec-no-atn` (QRK-103) the target shall
+  ignore ATN: a selection counts as one without ATN (TGT-15, TGT-18), and
+  ATN during the connection never leads to MESSAGE OUT (TGT-49, TGT-51a).
+  Source: Xebec S1410 manual 104524C Table 2-7, which lists pin 32 of the
+  host connector, ATN in SASI Rev F and SCSI, as a spare. Hosts built for
+  the S1410 may hold the line at either level; the Philips P2000C holds
+  it asserted.
 
 ### VMS (8)
 

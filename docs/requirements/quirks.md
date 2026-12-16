@@ -99,11 +99,15 @@ by one (SCF-21).
     linked commands, FLAG and LINK as head-step options (TGT-69,
     TGT-121);
     `xebec-sense`: the S1410/S1420 sense format (TGT-84, TGT-122);
+    `xebec-no-atn`: ATN is ignored, at selection and during the
+    connection (TGT-122a);
     `xebec-commands`: 0Ch, 0Fh, E0h, E4h, with E0h/E4h always on LUN 0
     (TGT-67, TGT-111).
   - Standard: X3.131-1986 5.1.3 (selection abort time), 6.2.6 (link and
-    flag bits), Table 14-1 (status byte codes), 7.1.2 (sense data); the
-    Xebec S1410/S1420 manuals define the replacements.
+    flag bits), Table 14-1 (status byte codes), 7.1.2 (sense data), the
+    ATN signal and the attention condition; the Xebec
+    S1410/S1420 manuals define the replacements, and the S1410 host
+    connector has no ATN (pin 32 spare).
   - Needed by: Philips P2000C and other hosts built for Xebec S1410
     controllers.
   - Original defaults: no.

@@ -79,6 +79,9 @@ pub struct CoreQuirks {
     /// QRK-103 `xebec-status`: the Xebec completion status byte, no linked
     /// commands (TGT-121).
     pub xebec_status: bool,
+    /// QRK-103 `xebec-no-atn`: ATN is ignored, at selection and during
+    /// the connection (TGT-122a).
+    pub xebec_no_atn: bool,
     /// QRK-105 `x68000-tur`: TEST UNIT READY with CDB byte 1 = 28h or 03h
     /// (TGT-124).
     pub x68000_tur: bool,
@@ -493,6 +496,7 @@ impl<L: LogicalUnit> Target<L> {
     /// [`BusError::Reset`] this target has already been reset and the caller
     /// resets the other targets (TGT-32).
     pub async fn run<P: TargetPhy>(&mut self, phy: &mut P, sel: Selection) -> Result<(), BusError> {
+        let sel = self.seen(sel);
         let a = self.agreements[slot_of(sel.initiator)];
         phy.set_transfer_mode(a.period, a.offset, a.width);
         self.last_in = None;
@@ -518,6 +522,7 @@ impl<L: LogicalUnit> Target<L> {
         sel: Selection,
         h: Handoff,
     ) -> Result<(), BusError> {
+        let sel = self.seen(sel);
         self.last_in = None;
         self.sdtr_in_connection = false;
         self.handoff = None;
@@ -530,6 +535,20 @@ impl<L: LogicalUnit> Target<L> {
             Ok(()) | Err(_) => phy.release().await,
         }
         result
+    }
+
+    /// The selection as this target takes it: under `xebec-no-atn`
+    /// without ATN (TGT-122a).
+    fn seen(&self, sel: Selection) -> Selection {
+        Selection {
+            atn: sel.atn && !self.quirks.xebec_no_atn,
+            ..sel
+        }
+    }
+
+    /// ATN as this target takes it (TGT-122a).
+    fn atn<P: TargetPhy>(&self, phy: &P) -> bool {
+        !self.quirks.xebec_no_atn && phy.atn()
     }
 
     async fn connected<P: TargetPhy>(
@@ -605,7 +624,7 @@ impl<L: LogicalUnit> Target<L> {
                     }
                     r => r?,
                 };
-                if phy.atn() {
+                if self.atn(phy) {
                     if let Flow::BusFree = self.message_out(phy, &mut lun).await? {
                         return Ok(());
                     }
@@ -876,7 +895,7 @@ impl<L: LogicalUnit> Target<L> {
         phy: &mut P,
         lun: &mut Option<u8>,
     ) -> Result<Flow, BusError> {
-        if phy.atn() {
+        if self.atn(phy) {
             self.message_out(phy, lun).await
         } else {
             Ok(Flow::Continue)

@@ -722,7 +722,7 @@ writes it.
 |---|---|
 | `apple` | `apple-identity` (TGT-114), `apple-mode-page` (TGT-115), `apple-cd-audio` (TGT-116), `apple-image-check` (DSK-47) |
 | `omti` | `omti-status-id` (TGT-117), `omti-link` (TGT-118), `omti-sense` (TGT-119) |
-| `xebec` | `xebec-selection` (TGT-120), `xebec-status` (TGT-121), `xebec-sense` (TGT-122) |
+| `xebec` | `xebec-selection` (TGT-120), `xebec-status` (TGT-121), `xebec-sense` (TGT-122), `xebec-no-atn` (TGT-122a) |
 | `vms` | `inquiry-254` (TGT-123) |
 | `x68000` | `x68000-tur` (TGT-124) |
 | `ewsd` | `ewsd-status-delay` (TGT-125), `ewsd-unit-attention` (TGT-126), `sense-22` (TGT-127) |

@@ -54,7 +54,8 @@ board that does SCSI target emulation does SASI with firmware support alone.
   making them quirks of the target (QRK-1). The SA1400, DTC 510 and
   WD1002-SHD status bytes carry the error bit in bit 1 and the drive in
   the bits above it, as the Xebec one does; none of these controllers
-  links commands. The DTC 520, the Emulex MD21 and the Emulex MT02 (tape)
+  links commands. The Xebec personalities ignore ATN as `xebec-no-atn`
+  does (TGT-122a): the S1410 host connector has no ATN. The DTC 520, the Emulex MD21 and the Emulex MT02 (tape)
   are open question OQ-SAS-3.
 - SAS-8: The device preset `device = "<name>"` in `[device.<id>]` or
   `[defaults]` of `spork.toml`, with a name of SAS-2, selects the

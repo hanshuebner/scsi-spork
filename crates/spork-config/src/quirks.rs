@@ -85,10 +85,12 @@ pub enum Quirk {
     /// the same connection keeps the synchronous agreement (TGT-44); on
     /// by default (QRK-1b).
     WdtrKeepsSync,
+    /// TGT-122a: ATN is ignored.
+    XebecNoAtn,
 }
 
 /// Every quirk with its name, in bit order of [`QuirkSet`].
-pub static QUIRKS: [(Quirk, &str); 33] = [
+pub static QUIRKS: [(Quirk, &str); 34] = [
     (Quirk::AppleIdentity, "apple-identity"),
     (Quirk::AppleModePage, "apple-mode-page"),
     (Quirk::AppleCdAudio, "apple-cd-audio"),
@@ -122,6 +124,7 @@ pub static QUIRKS: [(Quirk, &str); 33] = [
     (Quirk::IcdPrefix, "icd-prefix"),
     (Quirk::OmtiCommands, "omti-commands"),
     (Quirk::WdtrKeepsSync, "wdtr-keeps-sync"),
+    (Quirk::XebecNoAtn, "xebec-no-atn"),
 ];
 
 /// A set of quirks.
@@ -164,7 +167,12 @@ pub static PROFILES: [(&str, QuirkSet, Quirks); 8] = [
     ),
     (
         "xebec",
-        bits(&[Quirk::XebecSelection, Quirk::XebecStatus, Quirk::XebecSense]),
+        bits(&[
+            Quirk::XebecSelection,
+            Quirk::XebecStatus,
+            Quirk::XebecSense,
+            Quirk::XebecNoAtn,
+        ]),
         Quirks::Xebec,
     ),
     ("vms", bits(&[Quirk::Inquiry254]), Quirks::Vms),

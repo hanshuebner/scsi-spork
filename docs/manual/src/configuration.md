@@ -272,7 +272,7 @@ a preset it is [`apple` in compatible mode](../../requirements/configuration-fil
 |---|---|
 | `apple` | `apple-identity`, `apple-mode-page`, `apple-cd-audio`, `apple-image-check` |
 | `omti` | `omti-status-id`, `omti-link`, `omti-sense`, `omti-commands` |
-| `xebec` | `xebec-selection`, `xebec-status`, `xebec-sense` |
+| `xebec` | `xebec-selection`, `xebec-status`, `xebec-sense`, `xebec-no-atn` |
 | `vms` | `inquiry-254` |
 | `x68000` | `x68000-tur` |
 | `ewsd` | `ewsd-status-delay`, `ewsd-unit-attention`, `sense-22` |
@@ -309,17 +309,22 @@ image = "xt-10mb.img"
 
 ### Philips P2000C
 
-The P2000C expects 256-byte blocks and addresses its second drive as
-LUN 1 of ID 0, which `map-luns-to-ids` serves from ID 1. Its SASI
-interface needs the parity check off; with the check on, the log shows
-`Parity error at ID 0 …` and the machine keeps asking for a system disk. In a `spork.toml`:
+The P2000C was built for the Xebec S1410 controller. It expects 256-byte
+blocks and addresses its second drive as LUN 1 of ID 0, which
+`map-luns-to-ids` serves from ID 1. Its SASI interface has no parity, and
+it holds the S1410's spare pin 32, ATN on SCSI, asserted, so it needs the
+parity check off and [the Xebec profile](../../requirements/quirks.md#qrk-103),
+which ignores ATN. Without the profile the board takes every command
+byte for a message and the connection stalls; with the parity check on
+the log shows `Parity error at ID 0 …`. Either way the machine keeps
+asking for a system disk. In a `spork.toml`:
 
 ```toml
 [system]
+quirks = ["xebec"]
 enable-parity = false
 map-luns-to-ids = true
 enable-sel-latch = true
-selection-delay = 0
 enable-scsi2 = false
 enable-unit-attention = false
 max-sync-speed = 0

@@ -104,6 +104,7 @@ pub fn core_quirks(q: QuirkSet) -> CoreQuirks {
         omti_status_id: q.contains(Quirk::OmtiStatusId),
         omti_link: q.contains(Quirk::OmtiLink),
         xebec_status: q.contains(Quirk::XebecStatus),
+        xebec_no_atn: q.contains(Quirk::XebecNoAtn),
         x68000_tur: q.contains(Quirk::X68000Tur),
         ewsd_status_delay: q.contains(Quirk::EwsdStatusDelay),
         ewsd_unit_attention: q.contains(Quirk::EwsdUnitAttention),

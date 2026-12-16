@@ -112,6 +112,7 @@ pub fn core_quirks(c: SasiController, mut q: CoreQuirks) -> CoreQuirks {
     let omti = c == Omti5000;
     q.xebec_status = xebec || matches!(c, Dtc510 | Sa1400 | Wd1002Shd);
     q.xebec_sense = xebec;
+    q.xebec_no_atn = xebec;
     q.omti_status_id = omti;
     q.omti_link = omti;
     q.omti_sense = omti;
