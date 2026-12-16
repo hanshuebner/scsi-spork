@@ -109,9 +109,11 @@ in `mixed-initiator-target.md`.
   machine; the module's power enable (`WL_ON`) on an expander output
   (HW-62). Assembly-optional.
 - HW-42: I²S stereo DAC on the board for CD audio (CDR-41) and drive
-  sounds (SND-1), with a line-level output jack at the front. The DAC derives its
-  clock from BCLK (PCM5102A class), so I²S takes three GPIOs and no
-  master clock.
+  sounds (SND-1). Its line-level output goes to an upright 4-pin CD audio
+  header (2.54 mm, keyed, pins left, ground, ground, right), the connector
+  of a CD-ROM drive, so the cable to the CD input of a PC sound card fits.
+  The DAC derives its clock from BCLK (PCM5102A class), so I²S takes three
+  GPIOs and no master clock.
 - HW-42a: Speaker amplifier (class D) on the DAC output with an upright
   connector inside the board area for an internal speaker; its shutdown input on an expander output (HW-62, SND-24).
 - HW-43: Atari ACSI through an adapter on the SCSI header: ACSI D0–D7 on the
@@ -363,7 +365,7 @@ pin table.
   are right-angle through-hole parts on the top side with their faces at the
   rear edge; the power plug goes in turned by 180 degrees against the figure
   in SFF-8302 (decided 2026-12-16). The switched drive power output (HW-81) is
-  upright behind them; line out, the reset button, the SD card, USB, the network
+  upright behind them; the CD audio header, the reset button, the SD card, USB, the network
   and the LEDs are at the front. The bottom and side screw holes are those of SFF-8301, with a
   printed frame under the board. Parts are on the top side only.
 - Connectors (decided 2026-12-15): 50-pin IDC only in the first batch.

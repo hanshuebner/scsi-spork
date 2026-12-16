@@ -104,6 +104,24 @@ def power_berg_molex():
                      (-12.7, my - 0.4, 12.7, 16.637 + BERG_SHIFT), (-13.0, my - 1.7, 13.0, 16.887 + BERG_SHIFT), through=True)
 
 
+def cd_audio_header():
+    """CD audio output, Molex 70543-0003 (C-Grid SL, 4 circuits, upright), dimensions after the CJT A2547WV-4P drawing:
+    body 12.70 x 5.09 mm with the pin row 2.55 mm from its back, polarizing ramp 1.55 mm deep in front of pins 1 to 4,
+    holes 1.09 mm. Pin 1 at the origin, pins towards +X, ramp towards +Y. Pins 1 to 4: left, ground, ground, right, the
+    order of the CD audio input of PC sound cards."""
+    name = 'Molex_70543-0003_1x04_P2.54mm_Vertical'
+    x0, x1, yb, yf, yr = -2.54, 10.16, -2.55, 2.54, 4.09
+    pads = [th(name, str(k + 1), round(2.54 * k, 2), 0, 1.7, 1.1) for k in range(4)]
+    g = 0.12
+    c = [(x0 - g, yb - g), (x1 + g, yb - g), (x1 + g, yf + g), (7.62 + g, yf + g), (7.62 + g, yr + g), (-g, yr + g),
+         (-g, yf + g), (x0 - g, yf + g), (x0 - g, yb - g)]
+    c = [tuple(round(v, 2) for v in p) for p in c]
+    silk = [['fp_line', ['start', *a], ['end', *b], ['stroke', ['width', 0.15], ['type', 'solid']], ['layer', Q('F.SilkS')],
+             ['uuid', uid(name, 'silk', a, b)]] for a, b in zip(c, c[1:])]
+    return name, _fp(name, 'Molex 70543-0003 C-Grid SL header, 4 circuits, upright, CD audio', pads + silk,
+                     (x0, yb, x1, yr), (x0 - 0.3, yb - 0.3, x1 + 0.3, yr + 0.3), through=True)
+
+
 def edlc_horizontal():
     name = 'EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal'
     pads = [th(name, '1', -2.5, 0, 1.8, 0.8), th(name, '2', 2.5, 0, 1.8, 0.8)]
@@ -168,13 +186,13 @@ MODELLED = {
     'Package_SON:WSON-12-1EP_3x2mm_P0.5mm_EP1x2.65': 'WSON-12_3x2mm',
     'RF_Module:RMC20452T': 'RM2',
     'Button_Switch_SMD:SW_Push_1P1T-MP_NO_Horizontal_Alps_SKRTLAE010': 'SKRTLAE010',
-    'Connector_Audio:Jack_3.5mm_PJ320D_Horizontal': 'PJ-320D',
 }
 OWN_MODELS = {
     'Texas_RPW0010A_VQFN-HR-10_2x2mm': 'VQFN-HR-10_2x2mm', 'Hanbo_SD-111_SD_PushPush': 'SD-111',
     'TE_350211-1_1x04_P5.08mm_Vertical': 'TE_350211-1_Vertical', 'TE_641737-1_1x04_P5.08mm_Horizontal': 'TE_641737-1',
     'EDLC_D10.0mm_L30.0mm_P5.00mm_Horizontal': 'EDLC_D10_L30_Horizontal',
     'BergFloppy_RightAngle': 'TE_171826-4', 'Kinghelm_KH-CR1220-2_TopLoad': 'KH-CR1220-2',
+    'Molex_70543-0003_1x04_P2.54mm_Vertical': 'Molex_70543-0003',
 }
 
 
@@ -203,7 +221,7 @@ def shared_rj45(node):
 def write(pretty):
     for old in os.listdir(pretty):
         os.remove(os.path.join(pretty, old))
-    nodes = dict([rpw0010a(), sd_push(), te350211_vertical(), te641737(), power_berg_molex(), edlc_horizontal(),
+    nodes = dict([rpw0010a(), sd_push(), te350211_vertical(), te641737(), power_berg_molex(), cd_audio_header(), edlc_horizontal(),
                   hole_6_32(), cr1220_top()])
     berg = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'bluescsi-v2-desktop-50', 'Library.pretty',
                         'BergFloppy_RightAngle.kicad_mod')

@@ -1,0 +1,228 @@
+(footprint "Molex_70543-0003_1x04_P2.54mm_Vertical"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "Molex 70543-0003 C-Grid SL header, 4 circuits, upright, CD audio")
+	(property "Reference" "REF**"
+		(at 3.81 -3.85 0)
+		(layer "F.SilkS")
+		(uuid "46e52952-0b04-5d30-be65-4c16b36d7699")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "Molex_70543-0003_1x04_P2.54mm_Vertical"
+		(at 3.81 5.39 0)
+		(layer "F.Fab")
+		(uuid "abd89e47-3c7e-53a5-8f81-4b2a8c54ae89")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr through_hole)
+	(fp_line
+		(start -2.54 -2.55)
+		(end 10.16 -2.55)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "cace8efe-2cce-58be-9dba-319913ab6999")
+	)
+	(fp_line
+		(start 10.16 -2.55)
+		(end 10.16 4.09)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "df6bfe4e-f93c-50dd-bf85-edd01661a622")
+	)
+	(fp_line
+		(start 10.16 4.09)
+		(end -2.54 4.09)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "6fb87359-4f66-5fc0-939d-57e76685a644")
+	)
+	(fp_line
+		(start -2.54 4.09)
+		(end -2.54 -2.55)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "a30beefb-9ef2-5d3b-a577-333c930c4cf3")
+	)
+	(fp_line
+		(start -2.84 -2.85)
+		(end 10.46 -2.85)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "b8afa061-c33c-5e46-bb6f-63976cbb757a")
+	)
+	(fp_line
+		(start 10.46 -2.85)
+		(end 10.46 4.39)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "a958fe2a-1345-5b1a-b6e7-c4db0ceb08ad")
+	)
+	(fp_line
+		(start 10.46 4.39)
+		(end -2.84 4.39)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "4ede3617-3b15-5cd1-b4a0-fe4f9ea5f7fb")
+	)
+	(fp_line
+		(start -2.84 4.39)
+		(end -2.84 -2.85)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "6d4f4b38-cfb7-50a8-9d76-de6c17b97176")
+	)
+	(pad "1" thru_hole rect
+		(at 0 0)
+		(size 1.7 1.7)
+		(drill 1.1)
+		(layers "*.Cu" "*.Mask")
+		(uuid "2b263b42-8d7e-5ba0-b9f6-9a159cbad009")
+	)
+	(pad "2" thru_hole circle
+		(at 2.54 0)
+		(size 1.7 1.7)
+		(drill 1.1)
+		(layers "*.Cu" "*.Mask")
+		(uuid "fbf6438c-4ff2-5ccb-be9a-991bc48959fc")
+	)
+	(pad "3" thru_hole circle
+		(at 5.08 0)
+		(size 1.7 1.7)
+		(drill 1.1)
+		(layers "*.Cu" "*.Mask")
+		(uuid "aabe956d-c07b-5657-9c4f-d19b52ff5aa5")
+	)
+	(pad "4" thru_hole circle
+		(at 7.62 0)
+		(size 1.7 1.7)
+		(drill 1.1)
+		(layers "*.Cu" "*.Mask")
+		(uuid "67d51086-6bc3-5887-a385-17a881758151")
+	)
+	(fp_line
+		(start -2.66 -2.67)
+		(end 10.28 -2.67)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a6c5bb99-219a-5b68-ad22-e6989de876d4")
+	)
+	(fp_line
+		(start 10.28 -2.67)
+		(end 10.28 2.66)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "98744af3-f13f-5306-98bb-e848478e7975")
+	)
+	(fp_line
+		(start 10.28 2.66)
+		(end 7.74 2.66)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "cb2b9809-2943-5f4e-8e0b-06217e57ada5")
+	)
+	(fp_line
+		(start 7.74 2.66)
+		(end 7.74 4.21)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "a754715b-0022-5390-a985-7f0457572989")
+	)
+	(fp_line
+		(start 7.74 4.21)
+		(end -0.12 4.21)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "596ab09c-5698-5be5-af17-f8ac5b296fc3")
+	)
+	(fp_line
+		(start -0.12 4.21)
+		(end -0.12 2.66)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "1cf36f6a-283f-5a4a-868d-715a9f621c45")
+	)
+	(fp_line
+		(start -0.12 2.66)
+		(end -2.66 2.66)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "3f80766a-2d3b-5248-9516-94b21490cb39")
+	)
+	(fp_line
+		(start -2.66 2.66)
+		(end -2.66 -2.67)
+		(stroke
+			(width 0.15)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "56dcd4bf-9ca4-58ba-905b-aec54764a923")
+	)
+	(model "${KIPRJMOD}/3dmodels/Molex_70543-0003.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

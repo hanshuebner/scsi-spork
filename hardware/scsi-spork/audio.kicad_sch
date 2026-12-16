@@ -715,235 +715,6 @@
 			)
 			(embedded_fonts no)
 		)
-		(symbol "Connector_Audio:AudioJack4"
-			(exclude_from_sim no)
-			(in_bom yes)
-			(on_board yes)
-			(in_pos_files yes)
-			(duplicate_pin_numbers_are_jumpers no)
-			(property "Reference" "J"
-				(at 0 8.89 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Value" "AudioJack4"
-				(at 0 6.35 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Footprint" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Datasheet" ""
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "Description" "Audio Jack, 4 Poles (TRRS)"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_keywords" "audio jack receptacle stereo headphones TRRS connector"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(property "ki_fp_filters" "Jack*"
-				(at 0 0 0)
-				(show_name no)
-				(do_not_autoplace no)
-				(hide yes)
-				(effects
-					(font
-						(size 1.27 1.27)
-					)
-				)
-			)
-			(symbol "AudioJack4_0_1"
-				(rectangle
-					(start -6.35 -5.08)
-					(end -7.62 -7.62)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type outline)
-					)
-				)
-				(polyline
-					(pts
-						(xy -5.715 -5.08) (xy -5.08 -5.715) (xy -4.445 -5.08) (xy -4.445 2.54) (xy 2.54 2.54)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy -1.905 -5.08) (xy -1.27 -5.715) (xy -0.635 -5.08) (xy -0.635 -2.54) (xy 2.54 -2.54)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(polyline
-					(pts
-						(xy 0 -5.08) (xy 0.635 -5.715) (xy 1.27 -5.08) (xy 2.54 -5.08)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-				(rectangle
-					(start 2.54 3.81)
-					(end -6.35 -7.62)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type background)
-					)
-				)
-				(polyline
-					(pts
-						(xy 2.54 0) (xy -2.54 0) (xy -2.54 -5.08) (xy -3.175 -5.715) (xy -3.81 -5.08)
-					)
-					(stroke
-						(width 0.254)
-						(type default)
-					)
-					(fill
-						(type none)
-					)
-				)
-			)
-			(symbol "AudioJack4_1_1"
-				(pin passive line
-					(at 5.08 -2.54 180)
-					(length 2.54)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "R1"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 5.08 0 180)
-					(length 2.54)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "R2"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 5.08 2.54 180)
-					(length 2.54)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "S"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-				(pin passive line
-					(at 5.08 -5.08 180)
-					(length 2.54)
-					(name ""
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-					(number "T"
-						(effects
-							(font
-								(size 1.27 1.27)
-							)
-						)
-					)
-				)
-			)
-			(embedded_fonts no)
-		)
 		(symbol "Connector_Generic:Conn_01x02"
 			(pin_names
 				(offset 1.016)
@@ -1092,6 +863,222 @@
 						)
 					)
 					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+			)
+			(embedded_fonts no)
+		)
+		(symbol "Connector_Generic:Conn_01x04"
+			(pin_names
+				(offset 1.016)
+				(hide yes)
+			)
+			(exclude_from_sim no)
+			(in_bom yes)
+			(on_board yes)
+			(in_pos_files yes)
+			(duplicate_pin_numbers_are_jumpers no)
+			(property "Reference" "J"
+				(at 0 5.08 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Value" "Conn_01x04"
+				(at 0 -7.62 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Footprint" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Datasheet" ""
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "Description" "Generic connector, single row, 01x04, script generated (kicad-library-utils/schlib/autogen/connector/)"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_keywords" "connector"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(property "ki_fp_filters" "Connector*:*_1x??_*"
+				(at 0 0 0)
+				(show_name no)
+				(do_not_autoplace no)
+				(hide yes)
+				(effects
+					(font
+						(size 1.27 1.27)
+					)
+				)
+			)
+			(symbol "Conn_01x04_1_1"
+				(rectangle
+					(start -1.27 3.81)
+					(end 1.27 -6.35)
+					(stroke
+						(width 0.254)
+						(type default)
+					)
+					(fill
+						(type background)
+					)
+				)
+				(rectangle
+					(start -1.27 2.667)
+					(end 0 2.413)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(rectangle
+					(start -1.27 0.127)
+					(end 0 -0.127)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(rectangle
+					(start -1.27 -2.413)
+					(end 0 -2.667)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(rectangle
+					(start -1.27 -4.953)
+					(end 0 -5.207)
+					(stroke
+						(width 0.1524)
+						(type default)
+					)
+					(fill
+						(type none)
+					)
+				)
+				(pin passive line
+					(at -5.08 2.54 0)
+					(length 3.81)
+					(name "Pin_1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "1"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at -5.08 0 0)
+					(length 3.81)
+					(name "Pin_2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "2"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at -5.08 -2.54 0)
+					(length 3.81)
+					(name "Pin_3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "3"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+				)
+				(pin passive line
+					(at -5.08 -5.08 0)
+					(length 3.81)
+					(name "Pin_4"
+						(effects
+							(font
+								(size 1.27 1.27)
+							)
+						)
+					)
+					(number "4"
 						(effects
 							(font
 								(size 1.27 1.27)
@@ -2082,7 +2069,7 @@
 		(fill
 			(type none)
 		)
-		(uuid "6daefca5-798c-5cfe-922c-9bbacd44cd23")
+		(uuid "71679f50-936d-56c6-920c-3c802c71070d")
 	)
 	(rectangle
 		(start 304.8 20.32)
@@ -2110,6 +2097,17 @@
 		)
 		(uuid "dbce1093-24b1-5ca9-a540-3ee2ab82bb16")
 	)
+	(text "2.1 V rms full scale, line level for the CD input of a sound card."
+		(exclude_from_sim no)
+		(at 193.04 101.6 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "007a5d13-3736-5405-9e61-59481a67a6d5")
+	)
 	(text "Speaker amplifier (HW-42a)"
 		(exclude_from_sim no)
 		(at 19.558 121.666 0)
@@ -2133,16 +2131,17 @@
 		)
 		(uuid "411c206e-0c73-59e4-acc8-c8271bfb0618")
 	)
-	(text "2.1 V rms full scale."
+	(text "Stereo DAC with CD audio output (HW-42)"
 		(exclude_from_sim no)
-		(at 193.04 101.6 0)
+		(at 19.558 25.146 0)
 		(effects
 			(font
-				(size 1.27 1.27)
+				(size 2 2)
+				(bold yes)
 			)
 			(justify left bottom)
 		)
-		(uuid "435bbe74-55e8-5a8e-b1bd-8558e2c06cb4")
+		(uuid "8b5becca-d578-5fc8-bfc0-bec8a0476288")
 	)
 	(text "Off while AMP_SD_N is low (default)."
 		(exclude_from_sim no)
@@ -2166,18 +2165,6 @@
 			(justify left bottom)
 		)
 		(uuid "e0844289-9681-5b7c-a116-79d12812b18e")
-	)
-	(text "Stereo DAC with line output (HW-42)"
-		(exclude_from_sim no)
-		(at 19.558 25.146 0)
-		(effects
-			(font
-				(size 2 2)
-				(bold yes)
-			)
-			(justify left bottom)
-		)
-		(uuid "f290dee2-d751-5ebd-be07-3a7f29bf0103")
 	)
 	(text "At CPVDD, AVDD and DVDD."
 		(exclude_from_sim no)
@@ -2354,6 +2341,16 @@
 	)
 	(wire
 		(pts
+			(xy 254 55.88) (xy 269.24 55.88)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "1ad3bcf2-b383-5156-98ef-2b07807661c5")
+	)
+	(wire
+		(pts
 			(xy 129.54 50.8) (xy 129.54 55.88)
 		)
 		(stroke
@@ -2384,16 +2381,6 @@
 	)
 	(wire
 		(pts
-			(xy 259.08 50.8) (xy 259.08 63.5)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "35a79eaa-282d-5c23-b115-0fe44a50ffa9")
-	)
-	(wire
-		(pts
 			(xy 124.46 50.8) (xy 124.46 55.88)
 		)
 		(stroke
@@ -2404,13 +2391,23 @@
 	)
 	(wire
 		(pts
-			(xy 259.08 43.18) (xy 259.08 48.26)
+			(xy 254 53.34) (xy 254 55.88)
 		)
 		(stroke
 			(width 0)
 			(type default)
 		)
-		(uuid "38099237-fe87-5456-a34d-86814bb112d6")
+		(uuid "3a11e1df-a6f9-5c18-91d8-8c2f67ef0137")
+	)
+	(wire
+		(pts
+			(xy 254 53.34) (xy 269.24 53.34)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "3f193dfd-46a7-5c4b-878c-397dd53429a0")
 	)
 	(wire
 		(pts
@@ -2474,6 +2471,16 @@
 	)
 	(wire
 		(pts
+			(xy 259.08 43.18) (xy 259.08 50.8)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "545070fc-2527-57e0-82b3-7de011480b47")
+	)
+	(wire
+		(pts
 			(xy 347.98 76.2) (xy 360.68 76.2)
 		)
 		(stroke
@@ -2491,16 +2498,6 @@
 			(type default)
 		)
 		(uuid "5a00e08e-cc70-58ea-a22e-7100181bd2f3")
-	)
-	(wire
-		(pts
-			(xy 264.16 55.88) (xy 269.24 55.88)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "6201a2e9-aefc-57ad-8d91-865a0c16b941")
 	)
 	(wire
 		(pts
@@ -2594,16 +2591,6 @@
 	)
 	(wire
 		(pts
-			(xy 264.16 53.34) (xy 264.16 55.88)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "7766f072-46e4-595c-bac7-4bc5f9f7a2ea")
-	)
-	(wire
-		(pts
 			(xy 139.7 81.28) (xy 154.94 81.28)
 		)
 		(stroke
@@ -2621,16 +2608,6 @@
 			(type default)
 		)
 		(uuid "7cea9b98-597a-5732-8003-94a79da043c6")
-	)
-	(wire
-		(pts
-			(xy 259.08 50.8) (xy 269.24 50.8)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "86a8b0c4-92e0-5abc-8526-c5317afda88f")
 	)
 	(wire
 		(pts
@@ -2784,6 +2761,16 @@
 	)
 	(wire
 		(pts
+			(xy 259.08 58.42) (xy 259.08 63.5)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "aec8f21a-ca9c-5f5a-8ff4-73abf40a8f02")
+	)
+	(wire
+		(pts
 			(xy 177.8 43.18) (xy 177.8 60.96)
 		)
 		(stroke
@@ -2804,6 +2791,16 @@
 	)
 	(wire
 		(pts
+			(xy 259.08 58.42) (xy 269.24 58.42)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "ba61989a-0e30-5696-a5e2-29ebdc23f871")
+	)
+	(wire
+		(pts
 			(xy 139.7 60.96) (xy 177.8 60.96)
 		)
 		(stroke
@@ -2821,16 +2818,6 @@
 			(type default)
 		)
 		(uuid "be9d7f2a-e979-52cc-b6a7-b7f934b4b9e9")
-	)
-	(wire
-		(pts
-			(xy 264.16 53.34) (xy 269.24 53.34)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "beae586e-b2b1-570e-a396-83a4e2584e69")
 	)
 	(wire
 		(pts
@@ -2901,16 +2888,6 @@
 			(type default)
 		)
 		(uuid "cf000e51-453e-5a97-9b50-fc9d5ef60adc")
-	)
-	(wire
-		(pts
-			(xy 259.08 48.26) (xy 269.24 48.26)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "d0d80120-a6ff-5b12-92e3-233dcc5af63b")
 	)
 	(wire
 		(pts
@@ -3091,6 +3068,16 @@
 			(type default)
 		)
 		(uuid "f3155124-d5df-5b56-a792-01cca797c00d")
+	)
+	(wire
+		(pts
+			(xy 259.08 50.8) (xy 269.24 50.8)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "f631417d-af28-56a3-8ff3-8831806e4d32")
 	)
 	(wire
 		(pts
@@ -5492,7 +5479,7 @@
 	)
 	(symbol
 		(lib_id "scsi-spork:PWR_GND")
-		(at 264.16 55.88 0)
+		(at 254 55.88 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -5502,7 +5489,7 @@
 		(dnp no)
 		(uuid "6621cd26-ffb3-5c2c-8a0e-41497d0efcce")
 		(property "Reference" "#PWR0369"
-			(at 264.16 55.88 0)
+			(at 254 55.88 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5513,7 +5500,7 @@
 			)
 		)
 		(property "Value" "GND"
-			(at 264.16 60.2 0)
+			(at 254 60.2 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
@@ -5523,7 +5510,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 264.16 55.88 0)
+			(at 254 55.88 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5534,7 +5521,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 264.16 55.88 0)
+			(at 254 55.88 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -5545,7 +5532,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 264.16 55.88 0)
+			(at 254 55.88 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -6253,8 +6240,8 @@
 		)
 	)
 	(symbol
-		(lib_id "Connector_Audio:AudioJack4")
-		(at 274.32 53.34 180)
+		(lib_id "Connector_Generic:Conn_01x04")
+		(at 274.32 53.34 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -6264,28 +6251,28 @@
 		(dnp no)
 		(uuid "83d15657-06b3-5f1c-8031-30e7b6c72ef3")
 		(property "Reference" "J40"
-			(at 280.416 52.324 0)
+			(at 277.368 52.324 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 			)
 		)
-		(property "Value" "Line out"
-			(at 280.416 54.356 0)
+		(property "Value" "CD audio"
+			(at 277.368 54.356 0)
 			(show_name no)
 			(do_not_autoplace no)
 			(effects
 				(font
 					(size 1.27 1.27)
 				)
-				(justify right)
+				(justify left)
 			)
 		)
-		(property "Footprint" "scsi-spork:Jack_3.5mm_PJ320D_Horizontal"
+		(property "Footprint" "scsi-spork:Molex_70543-0003_1x04_P2.54mm_Vertical"
 			(at 274.32 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -6307,7 +6294,7 @@
 				)
 			)
 		)
-		(property "Description" "3.5 mm stereo jack at the front"
+		(property "Description" "MPC CD audio header: L, G, G, R"
 			(at 274.32 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -6318,7 +6305,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C431535"
+		(property "LCSC" "C293663"
 			(at 274.32 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -6329,7 +6316,7 @@
 				)
 			)
 		)
-		(property "MPN" "PJ-320D"
+		(property "MPN" "70543-0003"
 			(at 274.32 53.34 0)
 			(hide yes)
 			(show_name no)
@@ -6351,17 +6338,17 @@
 				)
 			)
 		)
-		(pin "R1"
-			(uuid "52f40d2d-d351-5fc2-a6c1-b47e3670be9d")
+		(pin "1"
+			(uuid "bc144ed9-5666-5fdf-86ab-dabd95d4e353")
 		)
-		(pin "R2"
-			(uuid "04f7f296-29c0-5f6b-921d-8faa770daf0e")
+		(pin "2"
+			(uuid "a7155b60-fae1-5b90-981b-14b8381c3083")
 		)
-		(pin "S"
-			(uuid "bb718a11-74d6-556f-b62b-c9e024c2a7ea")
+		(pin "3"
+			(uuid "3be7fb95-bb41-5b5c-b28e-415125fa6972")
 		)
-		(pin "T"
-			(uuid "e2eab201-5ebd-53d5-ac4c-1a6fb2be3d91")
+		(pin "4"
+			(uuid "ce37925f-a6c9-59ff-8dd4-6cbcb60aa4d4")
 		)
 		(instances
 			(project "scsi-spork"

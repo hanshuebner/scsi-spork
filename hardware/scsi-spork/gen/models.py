@@ -123,10 +123,11 @@ def main():
     foot = cut(box(-7.25, -7.2, 0, 7.25, -3.6, 4, BLACK), cyl(0, 0.6, 2.9, 6.4, 4))
     save('KH-CR1220-2', ring, foot, cyl(0, 0.6, 2.1, 6.25, 2.0, color=STEEL),
          box(-0.9, -9.75, 0, 0.9, -7.2, 0.2, TIN), box(-0.9, 8.1, 0, 0.9, 9.75, 0.2, TIN))
-    tube = cyl(-7.2, 0, 2.5, 2.5, 2.05, 'x', BLACK)
-    save('PJ-320D', cut(box(-6.2, -2.9, 0, 5.575, 2.9, 5.0, BLACK), cyl(-3, 0, 2.5, 1.8, 9, 'x')),
-         cut(tube, cyl(-7, 0, 2.5, 1.8, 4, 'x')),
-         *[box(x - 0.5, y - 1.0, 0, x + 0.5, y + 1.0, 0.2, TIN) for x, y in ((-0.175, 3.2), (-3.175, 3.2), (3.825, 3.2), (4.925, -3.2))])
+    # Molex 70543-0003 after the CJT A2547WV-4P drawing: body 12.70 x 5.09 x 11.43 mm, walls 0.8 mm, ramp in front.
+    shell = cut(box(-2.54, -2.54, 0, 10.16, 2.55, 11.43, BLACK), box(-1.74, -1.74, 1.6, 9.36, 1.75, 11.5),
+                box(0.0, -2.6, 4.0, 7.62, -1.7, 11.5))
+    save('Molex_70543-0003', shell, box(0.0, -4.09, 0, 7.62, -2.54, 3.3, BLACK),
+         *[box(2.54 * k - 0.32, -0.32, -3.3, 2.54 * k + 0.32, 0.32, 9.8, GOLD) for k in range(4)])
     mate_n_lok()
     # Printed spacer rails between the board and the drive bay, in board coordinates: X from the left edge,
     # Y negative towards the front. Threads for the 6-32 bay screws go into the rails.

@@ -78,7 +78,7 @@ Parts and JLCPCB part fees, without the bare board and the assembly, as of
 
 | | 10 boards | 50 boards |
 |---|---|---|
-| Luxus, full | $54.61 | $40.31 |
+| Luxus, full | $55.32 | $40.96 |
 | Basic | $16.96 | $11.75 |
 
 ## Open questions

@@ -26,7 +26,7 @@ Sources:
 | `scsi_term.kicad_sch` | Switched terminators and termination control |
 | `sd.kicad_sch` | SD card socket with card power switch and 1.8/3.3 V level shifting |
 | `io.kicad_sch` | I/O expanders, revision straps, direct mode jumper, RTC, RM2, expansion and Qwiic headers |
-| `audio.kicad_sch` | I²S DAC with line output, speaker amplifier |
+| `audio.kicad_sch` | I²S DAC with CD audio output, speaker amplifier |
 | `ethernet.kicad_sch` | W5500 controller and RJ45 jack |
 | `dut_power.kicad_sch` | Switched drive power for the device under test, power monitor |
 | `scsi-spork.kicad_sym`, `scsi-spork.pretty/`, `3dmodels/` | Project symbols, footprints and 3D models |
@@ -136,9 +136,10 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   (C62) is optional.
 - **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
   and either drive power or USB, so it never runs from bus TERMPWR.
-- **Audio (HW-42, HW-42a):** a PCM5102A drives the line output; a PAM8302A
-  drives a 4 or 8 Ω speaker with both channels mixed. Both run from the
-  unbacked rail. The amplifier is off by default.
+- **Audio (HW-42, HW-42a):** a PCM5102A drives the CD audio header J40
+  (Molex 70543-0003, pins L, G, G, R, for the CD input of a sound card);
+  a PAM8302A drives a 4 or 8 Ω speaker with both channels mixed. Both run
+  from the unbacked rail. The amplifier is off by default.
 - **Data bus:** 74LVTH16245 (U17), eight channels for DB0–7 and one for DBP,
   one direction GPIO, outputs always enabled. 330 Ω series resistors to the
   GPIOs limit the current while the transceiver and a GPIO both drive the
@@ -219,10 +220,10 @@ Every part except RM2 and the hold-up cell has an LCSC number in the `LCSC` fiel
 `MPN`. The numbers were checked against LCSC and JLCPCB stock on 2026-12-14
 and 2026-12-15.
 JLCPCB charges a setup fee for an extended part unless it is marked
-preferred. The full build has 38 part types with a fee. Seven of them are
+preferred. The full build has 38 part types with a fee. Eight of them are
 through-hole and can be fitted by hand: the two kinds of Molex power
-connector, the SCSI connector, three kinds of pin header and the speaker
-connector. The battery holder takes the cell from the top. Resistors and diodes use basic or preferred parts, and one type
+connector, the SCSI connector, three kinds of pin header, the speaker
+connector and the CD audio header. The battery holder takes the cell from the top. Resistors and diodes use basic or preferred parts, and one type
 does several jobs where it can. The debug headers (SWD, UART) are 2.54 mm
 pin headers in the pin order of the Raspberry Pi debug connector; the Qwiic
 connector (J42) is plugged from the top. Exceptions:

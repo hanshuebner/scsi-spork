@@ -1,4 +1,4 @@
-"""Audio sheet: I2S DAC with line output, and speaker amplifier (HW-42, HW-42a)."""
+"""Audio sheet: I2S DAC with a CD audio output, and speaker amplifier (HW-42, HW-42a)."""
 from draw import Drawing
 from parts import C, R, ref
 from sch import Part
@@ -18,7 +18,7 @@ def build(pr):
         d.put(part, x, y + 1.5, **kw)
         d.gnd((x, y + 3))
 
-    d.block('Stereo DAC with line output (HW-42)', 7, 8, 118, 44)
+    d.block('Stereo DAC with CD audio output (HW-42)', 7, 8, 118, 44)
     u = d.add(Part(ref('U'), 'Audio:PCM5102A', 'PCM5102A',
                    {'CPVDD': 'AUD_3V3', 'AVDD': 'AUD_3V3', 'DVDD': 'AUD_3V3', 'CPGND': 'GND', 'AGND': 'GND', 'DGND': 'GND',
                     'CAPP': 'AUD_CAPP', 'CAPM': 'AUD_CAPM', 'VNEG': 'AUD_VNEG', 'LDOO': 'AUD_LDO', 'OUTL': 'AUD_L',
@@ -57,11 +57,11 @@ def build(pr):
     d.wire(u.ref + '.VNEG', (60, None))
     hang(C('2.2u', 'AUD_VNEG'), 60, 33)
     d.label('AUD_VNEG', (55.5, 33))
-    # line output filter
-    j = d.add(Part('J40', 'Connector_Audio:AudioJack4', 'Line out', {'T': 'AUD_LINE_L', 'R1': 'AUD_LINE_R', 'R2': 'GND',
-                                                                     'S': 'GND'},
-                   'scsi-spork:Jack_3.5mm_PJ320D_Horizontal', 'C431535', 'PJ-320D', note='3.5 mm stereo jack at the front'))
-    d.put(j, 108, 21, 180, fields=(2.4, -0.4))
+    # line output filter and the CD audio connector of PC sound cards
+    j = d.add(Part('J40', 'Connector_Generic:Conn_01x04', 'CD audio', {1: 'AUD_LINE_L', 2: 'GND', 3: 'GND', 4: 'AUD_LINE_R'},
+                   'scsi-spork:Molex_70543-0003_1x04_P2.54mm_Vertical', 'C293663', '70543-0003',
+                   note='MPC CD audio header: L, G, G, R'))
+    d.put(j, 108, 21, fields=(1.2, -0.4))
     d.wire(u.ref + '.OUTL', (70, None), (None, 17))
     d.wire(u.ref + '.OUTR', (72, None))
     for net, line, x, y in (('AUD_L', 'AUD_LINE_L', 70, 17), ('AUD_R', 'AUD_LINE_R', 72, 25)):
@@ -72,12 +72,11 @@ def build(pr):
         hang(C('2.2n', line), 90, y)
         d.label(line, (92, y))
         d.label(net, (73, y))
-    d.wire((102, 17), (102, 19), 'J40.T')
-    d.wire((102, 25), (102, 20), 'J40.R1')
-    d.wire('J40.R2', (104, None), (None, 22))
-    d.wire('J40.S', (104, None))
-    d.gnd((104, 22))
-    d.text('2.1 V rms full scale.', 76, 40)
+    d.wire((102, 17), (102, d.pin('J40.1')[1]), 'J40.1')
+    d.wire((102, 25), (102, d.pin('J40.4')[1]), 'J40.4')
+    d.wire('J40.2', (100, None), (None, d.pin('J40.3')[1]), 'J40.3')
+    d.gnd((100, d.pin('J40.3')[1]))
+    d.text('2.1 V rms full scale, line level for the CD input of a sound card.', 76, 40)
 
     d.block('3.3 V for the DAC (HW-55: not backed)', 120, 8, 158, 44)
     reg = d.add(Part(ref('U'), 'Regulator_Linear:XC6206PxxxMR', 'XC6206P332MR', {'VI': 'VSYS', 'VO': 'AUD_3V3', 'GND': 'GND'},

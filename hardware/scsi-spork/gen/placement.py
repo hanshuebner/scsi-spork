@@ -20,13 +20,13 @@ GAP = 0.25
 PRETTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scsi-spork.pretty')
 
 # ---------------------------------------------------------------------------------------------------
-# Front edge, left to right: line out, reset, SD card, USB, network; in the order in which the RP2350B
+# Front edge, left to right: CD audio, reset, SD card, USB, network; in the order in which the RP2350B
 # brings the signals out, so the buses do not cross.
 # ref: (x, y, rotation) of the footprint origin
 FIXED = {
     'J1': (32.72, REAR + 13.28, 90), 'J10': (21.65, REAR + 12.65, 0), 'J11': (14.4, 20.9, 180),
     **{f'H{k + 1}': (3.175 if k % 2 == 0 else 98.425, (41.28, 85.73, 117.48)[k // 2], 0) for k in range(6)},
-    'J40': (10.8, FRONT - 5.5, 90), 'J43': (10.0, 113.0, 0),
+    'J40': (4.54, FRONT - 7.0, 0), 'J43': (10.0, 113.0, 0),
     'SW2': (21.3, FRONT - 1.9, 0), 'J30': (42.5, FRONT - 5.5, 0), 'J22': (64.2, FRONT - 3.2, 0),
     # jumpers and headers in one block, each with room for its labels
     'JP1': (80.2, 57.6, 0), 'J3': (91.2, 57.6, 0), 'JP2': (80.2, 68.3, 0), 'J20': (91.2, 68.3, 0),
@@ -106,7 +106,7 @@ C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
 LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('LINE OUT', 10.8, 133.4, 'C'), ('ACT', 19.0, 139.2, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
+          ('L', 4.54, 135.0, 'C'), ('R', 12.16, 135.0, 'C'), ('CD AUDIO', 8.35, 144.7, 'C'), ('ACT', 19.0, 139.2, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
           ('5V', 4.2, 15.3, 'C'), ('12V', 24.6, 15.3, 'C'),
           ('5V', 11.4, 22.6, 'C'), ('12V', 26.6, 22.6, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
