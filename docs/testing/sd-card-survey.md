@@ -38,19 +38,25 @@ It removes the file and appends one JSON line to `--out`. Nothing else
 on the card is touched; the card needs 128 MB free and a file system
 macOS mounts (FAT32 or exFAT).
 
-Per card:
+A series of cards, numbered by the tool:
 
-1. Label the card with a number and note brand, model, capacity and
-   the speed marks (class, U1/U3, V30, A1/A2).
-2. Insert it, find its volume (`diskutil list`, `/Volumes/…`).
-3. Run, with the label as number plus brand:
+```
+python3 tools/sdcard-survey.py --batch --out ~/sdcard-survey.jsonl
+```
 
-   ```
-   python3 tools/sdcard-survey.py --label 07-sandisk-max-64 \
-       --out ~/sdcard-survey.jsonl /Volumes/CARD
-   ```
+It asks for card 01 (or one more than the highest number already in
+`--out`; `--start N` sets it), measures the card as soon as its volume
+mounts, ejects it and asks for the next. Write the number on each card
+when asked, and note per number brand, model, capacity and the speed
+marks (class, U1/U3, V30, A1/A2). Ctrl-C ends the series; a later run
+with the same `--out` continues the numbering.
 
-4. Eject it (`diskutil eject /Volumes/CARD`).
+One card by hand:
+
+```
+python3 tools/sdcard-survey.py --label 07-sandisk-max-64 \
+    --out ~/sdcard-survey.jsonl /Volumes/CARD
+```
 
 Calibration: also run the cards whose board values are known, the
 SH64G (now in the Pico) and, when the rig cards are out anyway, the

@@ -17,6 +17,13 @@ card to --out. Needs only free space on the card; nothing else on it is
 touched. Standard library only.
 
     python3 tools/sdcard-survey.py --label 07-sandisk-max-64 /Volumes/CARD
+
+--batch numbers the cards itself (one more than the highest number in
+--out) and asks for one card after the other: insert the card, it is
+measured as soon as its volume mounts, ejected, and the next number is
+asked for. Ctrl-C ends the series.
+
+    python3 tools/sdcard-survey.py --batch
 """
 
 import argparse
@@ -26,6 +33,7 @@ import mmap
 import os
 import random
 import statistics
+import subprocess
 import sys
 import time
 
@@ -132,27 +140,8 @@ def survey(directory, size_mb, count, seed):
     return path, result
 
 
-def main():
-    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("directory", help="a directory on the mounted card")
-    p.add_argument("--label", required=True, help="the card's label, e.g. 07-sandisk-max-64")
-    p.add_argument("--size-mb", type=int, default=128, help="test file size (default 128)")
-    p.add_argument("--count", type=int, default=300, help="random requests per size")
-    p.add_argument("--seed", type=int, default=1)
-    p.add_argument("--out", default="sdcard-survey.jsonl", help="JSON lines file to append to")
-    p.add_argument("--keep", action="store_true", help="leave the test file on the card")
-    args = p.parse_args()
-
-    path, result = survey(args.directory, args.size_mb, args.count, args.seed)
-    if not args.keep:
-        os.remove(path)
-
-    record = {"label": args.label, "platform": sys.platform, "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
-    record.update(result)
-    with open(args.out, "a") as f:
-        f.write(json.dumps(record) + "\n")
-
-    print(f"{args.label}: data {'equal' if result['data-equal'] else 'DIFFERENT'}")
+def report(label, result):
+    print(f"{label}: data {'equal' if result['data-equal'] else 'DIFFERENT'}")
     print(f"  sequential  write {result['seq-write-mbs']:7.2f} MB/s   read {result['seq-read-mbs']:7.2f} MB/s")
     for kind in ("read", "write"):
         for length in (512, 4096):
@@ -160,8 +149,107 @@ def main():
             print(f"  random {kind:5} {length:5} B  median {s['median']:7.3f} ms  p95 {s['p95']:7.3f}  max {s['max']:7.3f}")
     if result["read-512-ms"]["median"] < 0.05:
         print("  warning: reads under 50 µs come from a cache, not from the card")
-    if not result["data-equal"]:
-        sys.exit(1)
+
+
+def measure(args, directory, label, extra=None):
+    """Survey one card, append its record; True when the data compared equal."""
+    path, result = survey(directory, args.size_mb, args.count, args.seed)
+    if not args.keep:
+        os.remove(path)
+    record = {"label": label, "platform": sys.platform, "time": time.strftime("%Y-%m-%dT%H:%M:%S")}
+    record.update(extra or {})
+    record.update(result)
+    with open(args.out, "a") as f:
+        f.write(json.dumps(record) + "\n")
+    report(label, result)
+    return result["data-equal"]
+
+
+def volumes():
+    """Mount points of removable volumes."""
+    if DARWIN:
+        return {os.path.join("/Volumes", v) for v in os.listdir("/Volumes")
+                if not os.path.islink(os.path.join("/Volumes", v))}
+    found = set()
+    with open("/proc/mounts") as f:
+        for line in f:
+            mnt = line.split()[1].replace("\\040", " ")
+            if mnt.startswith(("/media/", "/run/media/")):
+                found.add(mnt)
+    return found
+
+
+def eject(volume):
+    cmd = ["diskutil", "eject", volume] if DARWIN else ["umount", volume]
+    if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode:
+        print(f"  could not eject {volume}; eject it by hand")
+
+
+def next_number(out):
+    highest = 0
+    try:
+        with open(out) as f:
+            for line in f:
+                label = json.loads(line).get("label", "")
+                head = label.split("-")[0]
+                if head.isdigit():
+                    highest = max(highest, int(head))
+    except FileNotFoundError:
+        pass
+    return highest + 1
+
+
+def batch(args):
+    number = args.start or next_number(args.out)
+    known = volumes()
+    print(f"Results go to {args.out}. Ctrl-C ends the series.")
+    try:
+        while True:
+            print(f"\nInsert card {number:02d} (write {number:02d} on it).")
+            while True:
+                new = volumes() - known
+                if new:
+                    break
+                time.sleep(0.5)
+                known &= volumes()  # a volume removed and inserted again counts as new
+            volume = sorted(new)[0]
+            time.sleep(1)  # let the mount settle
+            label = f"{number:02d}"
+            print(f"Card {label} is {volume}; measuring…")
+            try:
+                measure(args, volume, label, {"volume": os.path.basename(volume)})
+            except (OSError, SystemExit) as e:
+                print(f"  card {label} failed: {e}")
+            eject(volume)
+            print(f"Remove card {label}.")
+            while volume in volumes():
+                time.sleep(0.5)
+            known = volumes()
+            number += 1
+    except KeyboardInterrupt:
+        print("\nSeries ended.")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("directory", nargs="?", help="a directory on the mounted card")
+    p.add_argument("--label", help="the card's label, e.g. 07-sandisk-max-64")
+    p.add_argument("--batch", action="store_true", help="number the cards and ask for one after the other")
+    p.add_argument("--start", type=int, help="with --batch: the first card's number")
+    p.add_argument("--size-mb", type=int, default=128, help="test file size (default 128)")
+    p.add_argument("--count", type=int, default=300, help="random requests per size")
+    p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--out", default="sdcard-survey.jsonl", help="JSON lines file to append to")
+    p.add_argument("--keep", action="store_true", help="leave the test file on the card")
+    args = p.parse_args()
+
+    if args.batch:
+        batch(args)
+    elif args.directory and args.label:
+        if not measure(args, args.directory, args.label):
+            sys.exit(1)
+    else:
+        p.error("give DIRECTORY and --label, or --batch")
 
 
 if __name__ == "__main__":
