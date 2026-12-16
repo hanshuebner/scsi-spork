@@ -207,6 +207,19 @@ Conventions:
   bus reset procedure (TGT-32). If the transfer engine is found busy when a
   phase change is requested, the target shall likewise force the bus reset
   procedure.
+- TGT-30a: A transfer in any information phase that makes no progress for
+  5 s shall end the connection like TGT-30, and the target logs a warning
+  with the selected ID, the phase, the bytes of the phase handshaken
+  before the stop (or, where the PHY does not count them, the length), and the levels
+  of REQ, ACK and ATN as the board reads them; in COMMAND, DATA OUT and
+  MESSAGE OUT also the byte on the data bus:
+  `No progress for 5 s at ID <n>: <phase>, after <k> of <length> bytes;
+  REQ <level>, ACK <level>, ATN <level>, data bus <xx>h`, each level
+  `asserted` or `released`; without the count the part after the phase
+  reads `<length>-byte transfer`. The line is written whether debug logging is
+  on or not. A host that stops in the middle of a command, holds ACK or
+  asserts ATN where the target does not expect it shows which of these
+  it did without a logic analyzer.
 
 ## 6. Bus reset and watchdog
 

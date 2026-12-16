@@ -68,6 +68,7 @@ pub mod mock;
 pub mod mode;
 mod parity;
 mod phy;
+mod stall;
 mod unit;
 
 pub use engine::{
@@ -79,4 +80,5 @@ pub use phy::{
     BusDelays, BusError, Phase, SELECTION_DELAY_AUTO, Selection, TargetPhy, XEBEC_SEL_HOLD_MS,
     XEBEC_SELECTION_DELAY_US, selection_delay_us, selection_valid,
 };
+pub use stall::Stall;
 pub use unit::{CommandError, CommandSet, Context, DataPhase, LogicalUnit, SENSE_DATA_MAX};

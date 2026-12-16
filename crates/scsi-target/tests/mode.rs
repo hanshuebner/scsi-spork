@@ -844,3 +844,39 @@ fn tgt_147a_log_line() {
         "Parity error at ID 0 from an unknown initiator: DataOut, command 0Ah block 96, byte 700 of 1024"
     );
 }
+
+#[test]
+fn tgt_30a_stall_line_while_receiving_shows_the_data_bus() {
+    let s = scsi_target::Stall {
+        id: 0,
+        phase: Phase::Command,
+        done: Some(2),
+        length: 6,
+        req: true,
+        ack: false,
+        atn: false,
+        data: Some(0x08),
+    };
+    assert_eq!(
+        s.to_string(),
+        "No progress for 5 s at ID 0: Command, after 2 of 6 bytes; REQ asserted, ACK released, ATN released, data bus 08h"
+    );
+}
+
+#[test]
+fn tgt_30a_stall_line_without_byte_count() {
+    let s = scsi_target::Stall {
+        id: 1,
+        phase: Phase::DataIn,
+        done: None,
+        length: 4096,
+        req: false,
+        ack: true,
+        atn: true,
+        data: None,
+    };
+    assert_eq!(
+        s.to_string(),
+        "No progress for 5 s at ID 1: DataIn, 4096-byte transfer; REQ released, ACK asserted, ATN asserted"
+    );
+}

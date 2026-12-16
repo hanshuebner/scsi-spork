@@ -168,10 +168,9 @@ gaps, in this order:
      speed runs at 20.8 MHz (6 cycles per clock), raw reads 8.1 MB/s.
    - Deferred: logic-analyzer measurements (selection response, data
      setup before REQ, sampling after ACK, the RP2040 floors of TGT-38).
-   - Open: the TGT-30 log line (CDB, phase, byte count); a logic-analyzer
-     check of the Xebec selection timings (TGT-120: 1 ms delay, SEL held
-     up to 10 ms), which the PHY applies from `[system]
-     quirks`; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
+   - Open: a logic-analyzer check of the Xebec selection timings
+     (TGT-120: 1 ms delay, SEL held up to 10 ms), which the PHY applies
+     from `[system] quirks`; the Fast-10 and Fast-5 floors of `MaxSyncSpeed` below
      20 (TGT-37), which come with the configuration.
 2. **SD card and configuration.** SDIO driver, FAT access, `spork.toml`
    (SCF-) and `bluescsi.ini` (CFG-), image discovery and naming (CFG-060 to

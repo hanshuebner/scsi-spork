@@ -871,6 +871,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             continue;
         };
         spork_log::select(Some(sel.target));
+        phy.set_target(sel.target);
         let mut result = target.run(phy, sel).await;
         agreements::save(sel.target, &target.agreements());
         let handoff = target.take_handoff();

@@ -254,6 +254,15 @@ pub struct V2TargetPhy<'d> {
     moved: (u32, u32, bool),
     /// The SDTR agreement in force: period factor and offset.
     agreement: (u8, u8),
+    /// The selected target ID, for the stall report (TGT-30a).
+    target: u8,
+    /// The current transfer, counted from the start of its phase: the
+    /// phase, bytes handshaken (`None` where they are not counted) and the
+    /// length up to the end of the transfer. The engine receives a CDB in
+    /// parts, so the count of a COMMAND phase spans them.
+    xfer: Option<(Phase, Option<usize>, usize)>,
+    /// Bytes the transfers of the current phase completed.
+    phase_done: usize,
 }
 
 impl<'d> V2TargetPhy<'d> {
@@ -402,6 +411,9 @@ impl<'d> V2TargetPhy<'d> {
             rx_ready: [(0, 0, 0); BUFFERS],
             rx_count: 0,
             moved: (0, 0, true),
+            target: 0,
+            xfer: None,
+            phase_done: 0,
             agreement: (0, 0),
         }
     }
@@ -436,6 +448,41 @@ impl<'d> V2TargetPhy<'d> {
                 period, offset
             );
         }
+    }
+
+    /// Bytes already transferred in `phase` when the bus is in it.
+    fn done_in(&self, phase: Phase) -> usize {
+        if self.phase == Some(phase) {
+            self.phase_done
+        } else {
+            0
+        }
+    }
+
+    /// Logs the transfer that made no progress with the bus as it is now,
+    /// before the engines stop (TGT-30a). GPIO 18 and 20 carry C/D and MSG
+    /// during a connection, so SEL and BSY are not readable here.
+    fn log_stall(&self) {
+        let Some((phase, done, length)) = self.xfer else {
+            return;
+        };
+        let levels = embassy_rp::pac::SIO.gpio_in(0).read();
+        let low = |pin: u8| levels & (1 << pin) == 0;
+        // The initiator drives the data bus once the bus is in a phase
+        // towards the target; a transfer that stopped in `enter_phase`
+        // still has the previous phase on the bus.
+        let receiving = !to_initiator(phase) && self.phase == Some(phase);
+        let stall = scsi_target::Stall {
+            id: self.target,
+            phase,
+            done,
+            length,
+            req: low(pins::OREQ_IREQ),
+            ack: low(pins::OACK_IACK),
+            atn: low(pins::IATN_IMSG),
+            data: receiving.then(|| bus::byte_of(levels as u16)),
+        };
+        crate::textlog::log_warn!("{}", stall);
     }
 
     /// Checks `decode` against the reference for all bytes, every alignment
@@ -612,6 +659,11 @@ impl<'d> V2TargetPhy<'d> {
     /// selection end and tries again.
     pub fn release_bus(&mut self) {
         self.release_signals();
+    }
+
+    /// The target ID the following transfers belong to (TGT-30a).
+    pub fn set_target(&mut self, id: u8) {
+        self.target = id;
     }
 
     /// The rest of `respond` after the interrupt asserted BSY: SEL
@@ -847,6 +899,9 @@ impl<'d> V2TargetPhy<'d> {
         pio.txf(1).write_value((buf.len() - 1) as u32);
         let mut parity_ok = true;
         for (i, b) in buf.iter_mut().enumerate() {
+            if let Some((_, done, _)) = &mut self.xfer {
+                *done = Some(self.phase_done + i);
+            }
             self.spin_until(|| pio.fstat().read().rxempty() & 2 == 0)?;
             let levels = pio.rxf(1).read() as u16;
             *b = bus::byte_of(levels);
@@ -1253,6 +1308,9 @@ impl<'d> V2TargetPhy<'d> {
     /// releases the bus at once (TGT-32).
     fn fail<T>(&mut self, e: BusError) -> Result<T, BusError> {
         debug!("bus error {} in {}", e, self.phase);
+        if e == BusError::Timeout {
+            self.log_stall();
+        }
         let burst =
             self.sync.is_some() && matches!(self.phase, Some(Phase::DataIn | Phase::DataOut));
         if e == BusError::Timeout && !burst {
@@ -1275,8 +1333,15 @@ impl TargetPhy for V2TargetPhy<'_> {
             self.moved = (0, 0, false);
         }
         self.parity_bad = None;
+        // `receive_short` counts the bytes of the transfers it takes.
+        let counted = buf.len() <= SHORT && !(phase == Phase::DataOut && self.sync.is_some());
+        let before = self.done_in(phase);
+        self.xfer = Some((phase, counted.then_some(before), before + buf.len()));
         self.prof.op_start(phase);
         let r = self.receive_phase(phase, buf).await;
+        if r.is_ok() {
+            self.phase_done = before + buf.len();
+        }
         match r {
             Ok(()) if phase == Phase::DataOut => self.moved.1 += buf.len() as u32,
             Err(e) if phase == Phase::DataOut => self.log_failure(phase, buf.len(), e),
@@ -1299,8 +1364,13 @@ impl TargetPhy for V2TargetPhy<'_> {
     }
 
     async fn send(&mut self, phase: Phase, data: &[u8]) -> Result<(), BusError> {
+        let before = self.done_in(phase);
+        self.xfer = Some((phase, None, before + data.len()));
         self.prof.op_start(phase);
         let r = self.send_phase(phase, data).await;
+        if r.is_ok() {
+            self.phase_done = before + data.len();
+        }
         match r {
             Ok(()) if phase == Phase::DataIn => self.moved.0 += data.len() as u32,
             Ok(()) if phase == Phase::Status => {
