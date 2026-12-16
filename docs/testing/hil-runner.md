@@ -313,6 +313,14 @@ HIL_BOARD=rp2350 hil/refbench.sh ~/BlueSCSI_V2_Universal_<date>_<sha>.uf2 \
     target/thumbv8m.main-none-eabihf/release/spork /tmp/refbench-rp2350
 ```
 
+`hil/perfround.sh [REF_UF2] [OUTDIR]` is the full round: it builds both
+release firmwares from the working tree, records each board's SD card,
+creates `HD4.hda` where a card lacks it (`hil/boardweb.py`, with the web
+password file), runs `hil/refbench.sh` on the Pico and then on the
+Pico 2, and writes `summary.md` with both tables (default
+`~/spork-perf/<date>-<commit>`, the reference the newest
+`~/BlueSCSI_V2_Universal_*.uf2`).
+
 Both boards' suites run at the same time in CI, and their throughput
 measurements take turns (`bench_lock` in `hil/lib.sh`,
 `/run/lock/spork-bench.lock`): two measurements at once compete for the

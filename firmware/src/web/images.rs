@@ -407,7 +407,11 @@ async fn zero_piece(vol: &Volume, dev: &mut SdHandle, buf: &mut [u8], start: Ins
             return;
         }
     };
-    while c.done < c.size && start.elapsed() < SLICE {
+    // At least one write per piece: on FAT the map of a large file takes
+    // longer than the slice, and a slice that only maps never ends.
+    let mut first = true;
+    while c.done < c.size && (first || start.elapsed() < SLICE) {
+        first = false;
         let sector = c.done / 512;
         let Some(e) = file
             .extents()
