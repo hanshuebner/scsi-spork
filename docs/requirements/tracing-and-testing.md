@@ -94,8 +94,12 @@ suite that checks the requirements.
   security setting and a missing network log their reason (NET-7, NET-7a,
   NET-13). DHCP: the host name option and the gateway, lease renewal, an
   address change at renewal, a server that starts late, a static address
-  (WEB-30). The board's configuration is saved before and written back
-  after the suite. CI runs it after the smoke suite. Rationale: the house
+  (WEB-30). Scan: "Find networks" lists the test network while the
+  board is joined, and with no network set, asked over the USB network
+  link, when the scan starts the chip or an RP2040 answers with its
+  start-up scan (WEB-155, WEB-155a). The board's configuration is saved
+  before and written back after the suite. CI runs it after the smoke
+  suite. Rationale: the house
   access point limited the board's throughput to a tenth of what the lab
   access point gives on the same table, and hid a WPA-only join failure.
 - TST-10: A CD-ROM suite (`hil/cdrom.sh`, `hil/cdrom.py`) puts CD images

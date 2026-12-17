@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""wifi.py [auth|dhcp|all] [CASE...]: the boards' WiFi client against test
+"""wifi.py [auth|dhcp|scan|all] [CASE...]: the boards' WiFi client against test
 networks on the lab access point (spork-lab-ap.service; TST-9).
 
 Each case starts a network on the lab adapter through the privileged
@@ -7,7 +7,8 @@ helper (ap-case, dhcp-case), with a random network name and password made
 for the run, sets every board over its USB console, restarts them and
 checks the outcome on each at the same time: joined and answering at its
 address, or the expected log line (NET-7, NET-7a, NET-11 to NET-13,
-WEB-30). The boards come from WIFI_BOARDS (`name,TTY,IP;…`), or the one
+WEB-30); the scan cases check that "Find networks" lists the test network
+while joined and with no network set (WEB-155, WEB-155a). The boards come from WIFI_BOARDS (`name,TTY,IP;…`), or the one
 board of TTY and BOARD_IP. Prints one Markdown table row per case and
 board. Called by hil/wifi.sh, which holds the boards' locks and restores
 their configurations afterwards; this script restores the lab access
@@ -17,6 +18,7 @@ The other suites use console(), board_set() and the rest for the board of
 TTY and BOARD_IP.
 """
 import glob
+import json
 import os
 import re
 import secrets
@@ -470,6 +472,90 @@ def dhcp_cases(boards):
     return out
 
 
+# ---- network scan (WEB-155, WEB-155a) -----------------------------------
+
+def serial(b):
+    """The board's USB serial number, from its console's device name."""
+    m = re.search(r'scsi-spork_([0-9A-F]+)-', b.tty)
+    if not m:
+        raise RigFailure(f'no USB serial number in {b.tty}')
+    return m.group(1)
+
+
+def scan_json(args, timeout=55):
+    """GET /api/wifi/scan with curl's ARGS: the JSON answer, or None."""
+    r = sh('curl', '-s', '-m', str(timeout), *args)
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        return None
+
+
+def scan_result(j):
+    """(the case network is listed, detail) for a scan's answer."""
+    if j is None:
+        return False, 'no JSON answer'
+    if 'error' in j:
+        return False, f'error: {j["error"]}'
+    nets = j.get('networks', [])
+    ours = [n for n in nets if n.get('ssid') == NAME]
+    what = f'{len(nets)} networks' + (' (start-up scan)' if j.get('boot') else '')
+    if not ours:
+        return False, f'{what}, the test network not among them'
+    n = ours[0]
+    return True, f'{what}; the test network on channel {n.get("ch")}, {n.get("rssi")} dBm, {n.get("security")}'
+
+
+def scan_cases(boards):
+    """The scans on every board at once: [(case, [(ok, detail)])]. The
+    test network runs throughout; each board must list it."""
+    password = secrets.token_urlsafe(15)
+    web = 'w' + secrets.token_urlsafe(15)
+    dhcp_case(boards, 86400)
+    priv('ap-case', stdin=f'ssid={NAME}\n{WPA2}\nwpa_passphrase={password}\n')
+    time.sleep(2)
+    out = []
+
+    def joined(b):
+        b.set(('wifi.ssid', NAME), ('wifi.password', password), ('wifi.security', 'wpa2'),
+              ('web.password', web))
+        t0 = b.restart()
+        if not answers(b.ip, 45):
+            return False, 'no answer in 45 s: ' + wifi_lines(b.console(1), 4)
+        ok, detail = scan_result(scan_json(['-u', f'admin:{web}', f'http://{b.ip}/api/wifi/scan']))
+        return ok, f'{detail}; asked {time.time() - t0:.0f} s after the restart'
+
+    out.append(('while joined', each(boards, joined)))
+
+    # No network set: the chip is off until the scan starts it (WEB-155);
+    # an RP2040 answers with its start-up scan (WEB-155a). The board's web
+    # interface is on its USB network link.
+    def no_network(b):
+        b.unset('wifi.ssid')
+        b.restart()
+        end = time.time() + 30
+        iface = None
+        while iface is None:
+            try:
+                iface = priv('usb-link', serial(b)).strip()
+            except RigFailure:
+                if time.time() > end:
+                    raise
+                time.sleep(1)
+        end = time.time() + 20
+        while sh('curl', '-s', '-m', '2', '--interface', iface, '-o', '/dev/null',
+                 'http://10.83.0.1/api/status').returncode != 0:
+            if time.time() > end:
+                return False, f'no web interface on the USB link ({iface}) in 20 s'
+            time.sleep(1)
+        ok, detail = scan_result(scan_json(['--interface', iface, 'http://10.83.0.1/api/wifi/scan']))
+        line = [l for l in b.console(1).splitlines() if 'scan found' in l or 'scan without' in l][-1:]
+        return ok, detail + (f'; log: {line[0].split("] ")[-1].strip()}' if line else '')
+
+    out.append(('no network set', each(boards, no_network)))
+    return out
+
+
 def main():
     what = sys.argv[1] if len(sys.argv) > 1 else 'all'
     pick = sys.argv[2:]
@@ -496,6 +582,11 @@ def main():
                 if pick and not any(p in name for p in pick):
                     continue
                 rows('DHCP', name, results)
+        if what in ('scan', 'all'):
+            for name, results in scan_cases(boards):
+                if pick and not any(p in name for p in pick):
+                    continue
+                rows('Scan', name, results)
     except RigFailure as e:
         print(f'| WiFi rig | **RIG FAILURE** | {e} |', flush=True)
         return 2

@@ -1180,6 +1180,10 @@ Hence:
   the network announces), and channel, the configured network marked. "Other network…" takes a typed
   name for a network that hides it. The scan runs on a module with WiFi
   whose buffer is free; it powers the chip when no network is set yet.
+  Every scan, this one and the start-up scan of WEB-155a, is passive:
+  the chip listens for beacons on each channel. On the CYW43439 of the
+  Pico W and the Pico 2 W an active scan ends after about 1 ms with
+  status 0 and no results.
 - WEB-155a: On an RP2040 module with WiFi whose region goes to the USB
   network link (no `[wifi] ssid`, WEB-25), core 1 starts the WiFi chip
   at boot in that region before the USB link takes it, scans once,

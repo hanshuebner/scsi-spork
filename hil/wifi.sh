@@ -1,5 +1,5 @@
 #!/bin/bash
-# wifi.sh OUTDIR [auth|dhcp|all [CASE...]]: the WiFi suite (TST-9) against
+# wifi.sh OUTDIR [auth|dhcp|scan|all [CASE...]]: the WiFi suite (TST-9) against
 # test networks on the lab access point, with the firmware the boards run.
 #
 # The boards are WIFI_BOARDS (`rp2040 rp2350`), or HIL_BOARD alone. Every
@@ -16,7 +16,7 @@
 # Exit code: 0 all checks pass or skipped, 1 a check failed, 2 rig failure.
 set -u
 . "$(dirname "$0")/lib.sh"
-out=${1:?usage: wifi.sh OUTDIR [auth|dhcp|all [CASE...]]}
+out=${1:?usage: wifi.sh OUTDIR [auth|dhcp|scan|all [CASE...]]}
 shift
 mkdir -p "$out"
 summary=$(cd "$out" && pwd)/summary.md

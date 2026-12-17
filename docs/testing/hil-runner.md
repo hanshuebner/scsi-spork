@@ -174,7 +174,7 @@ Exit codes of all `hil/` scripts: 0 pass, 1 test failure, 2 rig failure.
 
 ## WiFi suite (TST-9)
 
-`hil/wifi.sh OUTDIR [auth|dhcp|all [CASE...]]` runs in CI after the board
+`hil/wifi.sh OUTDIR [auth|dhcp|scan|all [CASE...]]` runs in CI after the board
 jobs, with the firmware they left on the boards, on the boards of
 `WIFI_BOARDS` (`rp2040 rp2350`; HIL_BOARD alone without it). It needs the
 boards on the lab access point: an RT5370 USB adapter on the lab PC, run
@@ -191,7 +191,12 @@ with a fixed address for each board's MAC, `ap-off`, `dhcp-off`,
 (`:set wifi.ssid …`), restarts them and checks them at the same time;
 each case gives one row per board. The address change moves each board
 to its address + 1 (10.99.0.3, 10.99.0.5), the static address case uses
-10.99.0.50 and 10.99.0.51. `wifi.sh` saves each board's configuration
+10.99.0.50 and 10.99.0.51. The scan cases ask `/api/wifi/scan` and
+look for the test network: over WiFi while joined, with a web password
+the case sets, and with no network set over the board's USB network link,
+which `spork-hil-priv usb-link SERIAL` brings up at 10.83.0.2/24 and
+`curl --interface` binds to, since every board answers at 10.83.0.1.
+`wifi.sh` saves each board's configuration
 before and writes it back after, and `ap-restore` starts the lab access
 point again, so the boards return to the lab network. Network names of
 the lab access point and its password never appear in the output. The
