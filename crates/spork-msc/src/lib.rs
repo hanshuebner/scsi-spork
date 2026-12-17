@@ -257,6 +257,13 @@ impl Msc {
             .unwrap_or(Sense::NONE)
     }
 
+    /// Fails the command at `lun` with `s`, which REQUEST SENSE then
+    /// reports: the launch drive's change cycle (USB-32) and sectors that
+    /// did not arrive in time (USB-50).
+    pub fn reject(&mut self, lun: u8, s: Sense) -> Plan {
+        self.fail(lun, s)
+    }
+
     fn fail(&mut self, lun: u8, s: Sense) -> Plan {
         if let Some(x) = self.sense.get_mut(usize::from(lun)) {
             *x = s;

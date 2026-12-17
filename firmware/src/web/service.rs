@@ -518,6 +518,10 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
     let _ = s.push_str(&l.card);
     let _ = s.push_str(",");
     board_part(s);
+    // The launch drive's state (USB-31): this part and the one from the
+    // load on, without the bus counters and the image creation's
+    // progress.
+    let board_end = s.len();
     for t in targets.targets.iter() {
         l.hosts |= t.activity().initiators;
     }
@@ -623,8 +627,23 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
             n += 1;
         }
     }
+    let create_at = s.len();
     let _ = s.push_str("],\"create\":");
     super::images::progress_json(s);
+    #[cfg(feature = "rp2350")]
+    {
+        let load_at = s[board_end..]
+            .find(",\"load\":")
+            .map_or(create_at, |i| board_end + i);
+        let b = s.as_bytes();
+        super::drive_files::STATE.store(
+            spork_web::events::fnv1a(&b[..board_end])
+                ^ spork_web::events::fnv1a(&b[load_at..create_at]).rotate_left(1),
+            Ordering::Relaxed,
+        );
+    }
+    #[cfg(feature = "rp2040")]
+    let _ = (board_end, create_at);
     let generation = l.generation.observe(s.as_bytes());
     let now = Instant::now().as_millis();
     let _ = s.push_str(",\"activity\":[");
@@ -703,7 +722,15 @@ pub fn background(card: &Card) -> bool {
 
 /// A job or a log line from core 1 waits.
 pub fn pending() -> bool {
-    !JOBS.is_empty() || !NOTES.is_empty()
+    !JOBS.is_empty() || !NOTES.is_empty() || launch_pending()
+}
+
+/// A sector or a snapshot of the launch drive waits (USB-50).
+fn launch_pending() -> bool {
+    #[cfg(feature = "rp2350")]
+    return super::drive_files::pending();
+    #[cfg(feature = "rp2040")]
+    false
 }
 
 /// Resolves when a job or a log line from core 1 arrives.
@@ -711,6 +738,11 @@ pub async fn wait() {
     poll_fn(|cx| {
         let job = JOBS.poll_ready_to_receive(cx).is_ready();
         let note = NOTES.poll_ready_to_receive(cx).is_ready();
+        #[cfg(feature = "rp2350")]
+        let job = job
+            | super::drive_files::JOBS
+                .poll_ready_to_receive(cx)
+                .is_ready();
         if job || note {
             Poll::Ready(())
         } else {
@@ -742,6 +774,8 @@ fn serve_with(card: &mut Card, targets: &mut Targets, convert: bool) -> bool {
     while let Ok(line) = NOTES.try_receive() {
         log_info!("{}", line.as_str());
     }
+    #[cfg(feature = "rp2350")]
+    super::drive_files::serve(card.shared());
     let Ok(job) = JOBS.try_receive() else {
         return false;
     };

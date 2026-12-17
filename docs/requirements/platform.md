@@ -959,8 +959,9 @@ absent is left out of the snapshot.
     identity, medium in the words of WEB-82 with its origin, capacity,
     transfer per initiator, and the activity counters;
   - the IDs not used and the notice of WEB-85;
-  - the messages of the last card and board configuration load (SCF-10,
-    BCF-91), at most 32 lines, then the number left out;
+  - the number of messages of the last card and board configuration
+    load (SCF-10, BCF-91), and where to read them: the web interface's
+    SD card and Board tabs, and the log of the load;
   - the details of WEB-86, and on boards with a network link the URLs
     (WEB-42).
   Values that change without a snapshot (the activity counters, the
@@ -1033,10 +1034,12 @@ absent is left out of the snapshot.
 
 - USB-50: Core 1 runs the drive with the USB device (PLT-101): the
   bulk-only transport, the command set of USB-2 and the sectors that come
-  from the snapshot layout (boot sector, FATs, directory, `README.TXT`).
-  Core 0 renders the sectors whose source is the card, the status, the
-  board configuration or the log ring, into the drive's sector buffer
-  between SCSI commands, as it serves the web interface (WEB-3). A sector
+  from the snapshot layout (boot sector, FATs, directory, `README.TXT`,
+  `OPEN-SPORK.html`), and `LOG-TAIL.TXT`, whose bytes it copies from the
+  log ring under a critical section, as the console does (PLT-102).
+  Core 0 renders the sectors whose source is the card, the status or
+  the board configuration into the drive's sector buffer between SCSI
+  commands, as it serves the web interface (WEB-3). A sector
   core 0 has not delivered within 5 s fails with NOT READY, ASC 04h/01
   LOGICAL UNIT IS IN PROCESS OF BECOMING READY, which hosts retry.
 - USB-51: RP2040 budget: the drive's code at most 15 KiB of flash

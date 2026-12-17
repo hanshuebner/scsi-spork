@@ -75,12 +75,16 @@ actions, USB card-reader mode (OQ-PLT-26), the launch drive's
 
 Checked against what the firmware reads, in this order:
 
-1. Keys the firmware acts on but the web form still leaves to the text
-   view (WEB-100a): `map-luns-to-ids` and the USB mass-storage keys.
-2. Start-up delays `init-pre-delay` / `init-post-delay` (TGT-34; the
-   `MPC3000` preset sets 700 ms) and `use-fat-alloc-size` (DSK-25).
+1. Done: keys the firmware acts on but the web form still left to the
+   text view (WEB-100a): `map-luns-to-ids` and the USB mass-storage keys.
+2. Done: start-up delays `init-pre-delay` / `init-post-delay` (TGT-34;
+   the `MPC3000` preset sets 700 ms) and `use-fat-alloc-size` (DSK-25),
+   measured on the Pico 2.
 3. The launch drive's status and configuration files (USB-11 to USB-51),
-   for boards without a web interface.
+   for boards without a web interface. On the RP2350: snapshots and
+   change cycles (`spork-launch`), `README.TXT`, `STATUS.TXT`,
+   `spork-board.toml`, the card configuration and `LOG-TAIL.TXT`. Next:
+   the offline page (USB-12), then the drive on the RP2040.
 4. DaynaPORT (NET-), RP2350 first: its receive queue does not fit beside
    WiFi in the RP2040's region.
 5. `SpeedGrade` and the custom timing file (CFG-140 to CFG-143), after a

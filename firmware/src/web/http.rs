@@ -991,7 +991,7 @@ impl core::fmt::Write for SliceWriter<'_> {
 
 /// The status JSON into `buf`: what core 1 knows and core 0's snapshot.
 /// `via` is the link the request came over (WEB-134a).
-fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
+pub(crate) fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
     let mut w = SliceWriter { buf, len: 0 };
     let leased = core::net::Ipv4Addr::from(DHCP_LEASED.load(Ordering::Relaxed));
     let _ = write!(

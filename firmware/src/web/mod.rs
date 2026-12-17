@@ -26,6 +26,8 @@
 
 pub(crate) mod console;
 mod dhcp;
+#[cfg(feature = "rp2350")]
+pub(crate) mod drive_files;
 mod files;
 pub(crate) mod form;
 pub(crate) mod http;

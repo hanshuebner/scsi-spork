@@ -11,6 +11,7 @@ members = [
     "crates/spork-fs",
     "crates/spork-fuzz",
     "crates/spork-initiator",
+    "crates/spork-launch",
     "crates/spork-led",
     "crates/spork-log",
     "crates/spork-msc",
@@ -37,6 +38,7 @@ default-members = [
     "crates/spork-fs",
     "crates/spork-fuzz",
     "crates/spork-initiator",
+    "crates/spork-launch",
     "crates/spork-led",
     "crates/spork-log",
     "crates/spork-msc",
@@ -61,6 +63,7 @@ rust-version = "1.85"
 [workspace.dependencies]
 scsi-core = { path = "crates/scsi-core" }
 spork-msc = { path = "crates/spork-msc" }
+spork-launch = { path = "crates/spork-launch" }
 scsi-target = { path = "crates/scsi-target" }
 spork-cdrom = { path = "crates/spork-cdrom" }
 spork-config = { path = "crates/spork-config" }

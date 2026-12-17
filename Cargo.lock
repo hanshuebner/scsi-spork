@@ -1800,6 +1800,7 @@ dependencies = [
  "spork-fs",
  "spork-inflate",
  "spork-initiator",
+ "spork-launch",
  "spork-led",
  "spork-log",
  "spork-msc",
@@ -1852,6 +1853,15 @@ dependencies = [
  "spork-config",
  "spork-disk",
  "spork-tape",
+]
+
+[[package]]
+name = "spork-launch"
+version = "0.1.8"
+dependencies = [
+ "embassy-futures",
+ "spork-fs",
+ "spork-msc",
 ]
 
 [[package]]

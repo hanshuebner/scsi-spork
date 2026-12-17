@@ -1,266 +1,61 @@
-//! Launch drive: a small read-only USB mass-storage volume labelled `SPORK`
-//! (WEB-45).
+//! The launch drive (USB-1 to USB-51): a small read-only USB mass-storage
+//! volume labelled `SPORK`, generated sector by sector from snapshots of
+//! the board's state (`spork_launch`).
 //!
-//! The volume is generated from the device identity at start-up and holds
-//! `OPEN-SPORK.html`, which forwards the browser to the device's `http://`
-//! address, and `README.TXT` with the URLs. It is a FAT12 volume without a
-//! partition table, served through the USB bulk-only transport with the
-//! SCSI commands that macOS, Linux and Windows send to a removable disk.
-//! Writes are refused with DATA PROTECT, and MODE SENSE reports the medium
-//! as write-protected, so hosts mount it read-only.
+//! Core 1 runs the bulk-only transport with the command set of
+//! `spork_msc`, the change cycles of USB-32 and the sectors of the
+//! snapshot layout, `README.TXT`, `OPEN-SPORK.html` and `LOG-TAIL.TXT`;
+//! the log ring is copied under a critical section, as the console does.
+//! Core 0 renders the files whose source it owns (`drive_files`), between
+//! SCSI commands.
 
-use core::fmt::Write as _;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::Ordering;
 
 use embassy_rp::peripherals::USB;
 use embassy_rp::usb::Driver;
+use embassy_time::{Duration, Instant, with_deadline};
 use embassy_usb::control::{InResponse, OutResponse, Recipient, Request, RequestType};
 use embassy_usb::driver::{Endpoint, EndpointError, EndpointIn, EndpointOut};
 use embassy_usb::types::{InterfaceNumber, StringIndex};
 use embassy_usb::{Builder, Handler};
-use heapless::String;
+use heapless::Vec;
+use spork_launch::{
+    BECOMING_READY, Fresh, Gate, Kind, Layout, MAX_FILES, SECTOR, Sector, Sink, Spec, Stamp,
+    Stamps, TOTAL_SECTORS, idle_stamp, pad, serial,
+};
+use spork_msc::{
+    Blocks, Cbw, Identity as MscIdentity, Lun, Msc, Plan, REPLY_MAX, Status, Transfer, csw,
+    transfer,
+};
 use static_cell::StaticCell;
 
-use super::Identity;
+use super::drive_files::{self, Cut, Done, Job, Measured};
+use super::{Identity, MAILBOX_LOCK};
 use crate::say;
 
 type UsbDriver = Driver<'static, USB>;
 type EpIn = <UsbDriver as embassy_usb::driver::Driver<'static>>::EndpointIn;
 type EpOut = <UsbDriver as embassy_usb::driver::Driver<'static>>::EndpointOut;
 
-/// Sectors read by the host.
-pub static SECTORS_READ: AtomicU32 = AtomicU32::new(0);
-
 const PACKET: usize = 64;
-const SECTOR: usize = 512;
 
-// Volume layout: boot sector, two FATs, one root directory sector, data.
-const TOTAL_SECTORS: u32 = 2048;
-const FAT_SECTORS: u32 = 6;
-const FAT_START: u32 = 1;
-const ROOT_LBA: u32 = FAT_START + 2 * FAT_SECTORS;
-const DATA_LBA: u32 = ROOT_LBA + 1;
-const FIRST_CLUSTER: u16 = 2;
+/// Most bytes of `LOG-TAIL.TXT` (USB-16).
+#[cfg(feature = "rp2350")]
+const LOG_TAIL: u64 = 16 * 1024;
+#[cfg(feature = "rp2040")]
+const LOG_TAIL: u64 = 4 * 1024;
 
-/// 2026-01-01 12:00 in FAT date and time format.
-const FAT_DATE: u16 = ((2026 - 1980) << 9) | (1 << 5) | 1;
-const FAT_TIME: u16 = 12 << 11;
+/// Headroom of `STATUS.TXT` over its length at the snapshot (USB-30).
+const STATUS_HEADROOM: u32 = 256;
 
-const HTML_LONG_NAME: &str = "OPEN-SPORK.html";
-const HTML_SHORT_NAME: &[u8; 11] = b"OPEN-S~1HTM";
-const README_SHORT_NAME: &[u8; 11] = b"README  TXT";
+/// Time core 0 has for a job before the command fails (USB-50).
+const CORE0_WAIT: Duration = Duration::from_secs(5);
+/// How often the transport looks for changes of the board's state.
+const WATCH: Duration = Duration::from_millis(250);
 
-struct File {
-    data: &'static [u8],
-    first_cluster: u16,
-}
-
-impl File {
-    fn clusters(&self) -> u16 {
-        self.data.len().div_ceil(SECTOR).max(1) as u16
-    }
-}
-
-/// The generated volume.
-pub struct Volume {
-    id: &'static Identity,
-    volume_id: u32,
-    root: [u8; SECTOR],
-    files: [File; 2],
-}
-
-fn put16(b: &mut [u8], at: usize, v: u16) {
-    b[at..at + 2].copy_from_slice(&v.to_le_bytes());
-}
-
-fn put32(b: &mut [u8], at: usize, v: u32) {
-    b[at..at + 4].copy_from_slice(&v.to_le_bytes());
-}
-
-fn fat12_set(fat: &mut [u8], n: usize, v: u16) {
-    let at = n * 3 / 2;
-    if n % 2 == 0 {
-        fat[at] = v as u8;
-        fat[at + 1] = (fat[at + 1] & 0xf0) | ((v >> 8) as u8 & 0x0f);
-    } else {
-        fat[at] = (fat[at] & 0x0f) | ((v as u8 & 0x0f) << 4);
-        fat[at + 1] = (v >> 4) as u8;
-    }
-}
-
-fn short_entry(e: &mut [u8], name: &[u8; 11], attr: u8, cluster: u16, size: u32) {
-    e[..11].copy_from_slice(name);
-    e[11] = attr;
-    put16(e, 14, FAT_TIME);
-    put16(e, 16, FAT_DATE);
-    put16(e, 18, FAT_DATE);
-    put16(e, 22, FAT_TIME);
-    put16(e, 24, FAT_DATE);
-    put16(e, 26, cluster);
-    put32(e, 28, size);
-}
-
-fn lfn_checksum(name: &[u8; 11]) -> u8 {
-    name.iter().fold(0u8, |sum, &c| {
-        (sum >> 1).wrapping_add(sum << 7).wrapping_add(c)
-    })
-}
-
-/// Writes the long-name entries for `long` into `dir`, last part first as
-/// FAT requires, and returns the number of entries written.
-fn lfn_entries(dir: &mut [u8], long: &str, short: &[u8; 11]) -> usize {
-    const POS: [usize; 13] = [1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30];
-    let chars = long.as_bytes();
-    let count = chars.len().div_ceil(13);
-    let sum = lfn_checksum(short);
-    for part in 0..count {
-        let e = &mut dir[(count - 1 - part) * 32..][..32];
-        e[0] = (part as u8 + 1) | if part == count - 1 { 0x40 } else { 0 };
-        e[11] = 0x0f;
-        e[13] = sum;
-        for (k, &pos) in POS.iter().enumerate() {
-            let i = part * 13 + k;
-            let c: u16 = match i.cmp(&chars.len()) {
-                core::cmp::Ordering::Less => chars[i] as u16,
-                core::cmp::Ordering::Equal => 0,
-                core::cmp::Ordering::Greater => 0xffff,
-            };
-            put16(e, pos, c);
-        }
-    }
-    count
-}
-
-impl Volume {
-    fn new(id: &'static Identity, html: &'static [u8], readme: &'static [u8]) -> Self {
-        let html_file = File {
-            data: html,
-            first_cluster: FIRST_CLUSTER,
-        };
-        let readme_file = File {
-            data: readme,
-            first_cluster: FIRST_CLUSTER + html_file.clusters(),
-        };
-        let mut v = Volume {
-            id,
-            volume_id: id.chip_id as u32,
-            root: [0; SECTOR],
-            files: [html_file, readme_file],
-        };
-
-        let mut label = [b' '; 11];
-        label[..5].copy_from_slice(b"SPORK");
-        short_entry(&mut v.root[0..32], &label, 0x08, 0, 0);
-        let n = lfn_entries(&mut v.root[32..], HTML_LONG_NAME, HTML_SHORT_NAME);
-        let at = 32 * (1 + n);
-        short_entry(
-            &mut v.root[at..at + 32],
-            HTML_SHORT_NAME,
-            0x01,
-            v.files[0].first_cluster,
-            html.len() as u32,
-        );
-        short_entry(
-            &mut v.root[at + 32..at + 64],
-            README_SHORT_NAME,
-            0x01,
-            v.files[1].first_cluster,
-            readme.len() as u32,
-        );
-        v
-    }
-
-    fn boot_sector(&self, b: &mut [u8; SECTOR]) {
-        b[0..3].copy_from_slice(&[0xeb, 0x3c, 0x90]);
-        b[3..11].copy_from_slice(b"MSDOS5.0");
-        put16(b, 11, SECTOR as u16);
-        b[13] = 1; // sectors per cluster
-        put16(b, 14, FAT_START as u16); // reserved sectors
-        b[16] = 2; // FATs
-        put16(b, 17, 16); // root directory entries: one sector
-        put16(b, 19, TOTAL_SECTORS as u16);
-        b[21] = 0xf8;
-        put16(b, 22, FAT_SECTORS as u16);
-        put16(b, 24, 32); // sectors per track
-        put16(b, 26, 2); // heads
-        b[36] = 0x80;
-        b[38] = 0x29;
-        put32(b, 39, self.volume_id);
-        b[43..54].copy_from_slice(b"SPORK      ");
-        b[54..62].copy_from_slice(b"FAT12   ");
-        b[510] = 0x55;
-        b[511] = 0xaa;
-    }
-
-    /// The FAT entry of cluster `c`: the next cluster of a file, or the
-    /// end mark of its last cluster.
-    fn fat_entry(&self, c: usize) -> u16 {
-        if c < 2 {
-            return [0xff8, 0xfff][c];
-        }
-        for f in &self.files {
-            let first = f.first_cluster as usize;
-            let last = first + f.clusters() as usize - 1;
-            if (first..last).contains(&c) {
-                return c as u16 + 1;
-            }
-            if c == last {
-                return 0xfff;
-            }
-        }
-        0
-    }
-
-    /// The first FAT sector (341 entries); the rest are zero.
-    fn fat_sector(&self, b: &mut [u8; SECTOR]) {
-        let last = self
-            .files
-            .iter()
-            .map(|f| f.first_cluster + f.clusters())
-            .max();
-        for c in 0..usize::from(last.unwrap_or(2)) {
-            fat12_set(b, c, self.fat_entry(c));
-        }
-    }
-
-    fn read_sector(&self, lba: u32, b: &mut [u8; SECTOR]) {
-        b.fill(0);
-        match lba {
-            0 => self.boot_sector(b),
-            l if l < ROOT_LBA => {
-                // The files' chains fit in the first FAT sector.
-                if (l - FAT_START) % FAT_SECTORS == 0 {
-                    self.fat_sector(b);
-                }
-            }
-            ROOT_LBA => b.copy_from_slice(&self.root),
-            l => {
-                let cluster = (l - DATA_LBA) as usize + FIRST_CLUSTER as usize;
-                for (i, f) in self.files.iter().enumerate() {
-                    let first = f.first_cluster as usize;
-                    if (first..first + f.clusters() as usize).contains(&cluster) {
-                        // README is written when it is read, so it lists
-                        // the WiFi URLs once the link has an address.
-                        let readme;
-                        let data = if i == 1 {
-                            readme = readme_text(self.id);
-                            &readme.as_bytes()[(cluster - first) * SECTOR..]
-                        } else {
-                            &f.data[(cluster - first) * SECTOR..]
-                        };
-                        let n = data.len().min(SECTOR);
-                        b[..n].copy_from_slice(&data[..n]);
-                    }
-                }
-            }
-        }
-    }
-}
-
-fn html_text(id: &Identity) -> String<1024> {
-    let mut s = String::new();
+fn open_page(w: &mut impl core::fmt::Write, id: &Identity) {
     let _ = write!(
-        s,
+        w,
         "<!doctype html>\r\n<html lang=\"en\"><head><meta charset=\"utf-8\">\r\n\
          <title>spork</title>\r\n\
          <meta http-equiv=\"refresh\" content=\"0; url=http://{ip}/\">\r\n\
@@ -271,38 +66,275 @@ fn html_text(id: &Identity) -> String<1024> {
         ip = id.device_ip,
         name = id.unique_name.as_str(),
     );
-    s
 }
 
-/// Bytes of `README.TXT`: the text, padded with blank lines, so its size
-/// stays when the WiFi URLs appear (USB-10).
-const README_BYTES: usize = 1024;
+fn describe(k: Kind) -> &'static str {
+    match k {
+        Kind::Readme => "this text",
+        Kind::Open => "opens the web interface in the browser",
+        Kind::Status => "the board's status",
+        Kind::Board => "the board configuration, secrets left out",
+        Kind::CardToml | Kind::CardIni => "the SD card's configuration",
+        Kind::LogTail => "the newest lines of the log",
+    }
+}
 
-fn readme_text(id: &Identity) -> String<README_BYTES> {
-    let mut s = String::new();
+/// `README.TXT` (USB-10) for a snapshot of `files`.
+fn readme(w: &mut impl core::fmt::Write, id: &Identity, files: &[Kind]) {
     let _ = write!(
-        s,
-        "spork web interface\r\n\r\n\
-         Open OPEN-SPORK.html from this drive, or one of these addresses\r\n\
-         in a web browser, typed with http:// in front:\r\n\r\n\
-         \x20 http://{}/\r\n\
-         \x20 http://{}.local/\r\n\
-         \x20 http://{}.local/\r\n",
+        w,
+        "scsi-spork, a SCSI device emulator\r\n\
+         Firmware {}, board {}\r\n\r\n\
+         Reaching the board\r\n\r\n\
+         \x20 Web interface over USB: http://{}/\r\n\
+         \x20   or http://{}.local/ or http://{}.local/\r\n",
+        env!("SPORK_VERSION"),
+        id.unique_name.as_str(),
         id.device_ip,
         id.unique_name.as_str(),
         id.hostname,
     );
-    let mut wifi = String::<160>::new();
-    if crate::wifi::report::urls(&mut wifi, id.unique_name.as_str(), "\r\n  ") {
-        let _ = write!(s, "\r\nOver WiFi:\r\n\r\n  {}\r\n", wifi.as_str());
+    let _ = w.write_str("  Web interface over WiFi: ");
+    if !crate::wifi::report::urls(w, id.unique_name.as_str(), "\r\n    or ") {
+        let _ = w.write_str("not connected");
     }
-    while s.len() + 2 <= README_BYTES {
-        let _ = s.push_str("\r\n");
+    let _ = w.write_str(
+        "\r\n\
+         \x20 OPEN-SPORK.html on this drive opens the web interface.\r\n\
+         \x20 Serial console: /dev/cu.usbmodem... on macOS, COMn on Windows,\r\n\
+         \x20   /dev/ttyACMn on Linux. The key h lists the keys; the line\r\n\
+         \x20   commands :help, :board and :set show and change the board\r\n\
+         \x20   configuration.\r\n\r\n\
+         Files on this drive\r\n\r\n",
+    );
+    for &k in files {
+        let _ = write!(w, "  {:<17} {}\r\n", k.name(), describe(k));
     }
-    if s.len() < README_BYTES {
-        let _ = s.push(' ');
+    let _ = w.write_str(
+        "\r\nThe files are a snapshot. The board refreshes them after changes:\r\n\
+         the drive is away for two seconds and comes back with the new files.\r\n\r\n\
+         This drive is read-only. Change the configuration through the web\r\n\
+         interface, the console `:` commands, or by putting\r\n\
+         `spork-board-import.toml` or `spork.toml` on the SD card.\r\n",
+    );
+}
+
+/// The kinds of the files of `layout`.
+fn kinds(layout: &Layout) -> Vec<Kind, MAX_FILES> {
+    layout.files().map(|e| e.kind).collect()
+}
+
+/// The size and hash of a text.
+fn measure(f: impl FnOnce(&mut Sink<'static>)) -> (u32, u32) {
+    let mut s = Sink::measure();
+    f(&mut s);
+    (s.len(), s.hash())
+}
+
+/// Runs `job` on core 0; `None` when it is not done in time (USB-50).
+async fn ask(job: Job) -> Option<Done> {
+    let n = drive_files::next_job();
+    let deadline = Instant::now() + CORE0_WAIT;
+    with_deadline(deadline, drive_files::JOBS.send((n, job)))
+        .await
+        .ok()?;
+    loop {
+        match with_deadline(deadline, drive_files::DONE.wait()).await {
+            Ok((m, d)) if m == n => return Some(d),
+            // The answer to a job given up on.
+            Ok(_) => {}
+            Err(_) => return None,
+        }
     }
-    s
+}
+
+/// A snapshot (USB-30) with what its rendering needs.
+#[derive(Clone, Copy)]
+struct Snap {
+    layout: Layout,
+    /// The log ring's range of `LOG-TAIL.TXT`.
+    log: (u64, u64),
+    /// The uptime at the snapshot, in `STATUS.TXT`.
+    uptime_ms: u64,
+    cut: Option<Cut>,
+}
+
+struct State {
+    id: &'static Identity,
+    snap: Option<Snap>,
+    snapshots: u32,
+    stamps: Stamps,
+    fresh: Fresh,
+    /// The board's state at the last look, and when to look again.
+    seen: Option<u32>,
+    next_watch: Instant,
+}
+
+impl State {
+    /// The board's state: core 0's part and the WiFi URLs (USB-31).
+    fn board_state(&self) -> u32 {
+        let (_, urls) = measure(|s| {
+            crate::wifi::report::urls(s, self.id.unique_name.as_str(), " ");
+        });
+        drive_files::STATE.load(Ordering::Relaxed) ^ urls.rotate_left(7)
+    }
+
+    /// Writes `STATUS.TXT` (USB-13) from the current status.
+    /// The status JSON goes into the web interface's mailbox, under its
+    /// lock, as for `GET /api/status`; `false` when the lock stays taken.
+    async fn status(&self, w: &mut impl core::fmt::Write, uptime_ms: u64) -> bool {
+        let Ok(_lock) = with_deadline(Instant::now() + CORE0_WAIT, MAILBOX_LOCK.lock()).await
+        else {
+            return false;
+        };
+        // SAFETY: the lock is held and no job is in flight.
+        let mb = unsafe { super::mailbox() };
+        let n = super::http::status_json(self.id, mb, "usb");
+        let text = core::str::from_utf8(&mb[..n]).unwrap_or("{}");
+        spork_web::status_text::write(w, spork_web::jread::J(text), uptime_ms);
+        true
+    }
+
+    /// Makes a change cycle due when the board's state changed.
+    fn watch(&mut self) {
+        let now = Instant::now();
+        if now < self.next_watch {
+            return;
+        }
+        self.next_watch = now + WATCH;
+        let h = self.board_state();
+        if self.seen != Some(h) {
+            self.seen = Some(h);
+            self.fresh.mark_due();
+        }
+    }
+
+    async fn snapshot(&mut self) {
+        self.snapshots = self.snapshots.wrapping_add(1);
+        self.seen = Some(self.board_state());
+        let measured = match ask(Job::Measure).await {
+            Some(Done::Measured(m)) => Some(m),
+            _ => None,
+        };
+        if measured.is_none() {
+            // Core 0 was busy: the next cycle fills in its files.
+            self.fresh.mark_due();
+        }
+        let card = measured.and_then(|m: Measured| m.card);
+        let log = crate::textlog::tail_range(LOG_TAIL);
+        let mut files: Vec<Kind, MAX_FILES> = Vec::new();
+        let _ = files.push(Kind::Readme);
+        let _ = files.push(Kind::Open);
+        let uptime_ms = Instant::now().as_millis();
+        let mut s = Sink::measure();
+        let status = self
+            .status(&mut s, uptime_ms)
+            .await
+            .then(|| (s.len() + STATUS_HEADROOM, s.hash()));
+        if status.is_some() {
+            let _ = files.push(Kind::Status);
+        } else {
+            self.fresh.mark_due();
+        }
+        if measured.is_some() {
+            let _ = files.push(Kind::Board);
+        }
+        if let Some(c) = card {
+            let _ = files.push(c.kind);
+        }
+        let _ = files.push(Kind::LogTail);
+
+        let now = crate::clock::stamp().map(|s| Stamp {
+            date: s.date,
+            time: s.time,
+        });
+        let build =
+            crate::clock::commit_stamp().map_or((2026 - 1980) << 9 | 1 << 5 | 1, |s| s.date);
+        let idle = idle_stamp(build, self.snapshots);
+        let mut specs: Vec<Spec, MAX_FILES> = Vec::new();
+        for &k in files.iter() {
+            let (size, hash) = match k {
+                Kind::Readme => measure(|s| readme(s, self.id, &files)),
+                Kind::Open => measure(|s| open_page(s, self.id)),
+                Kind::Board => measured.map_or((0, 0), |m| m.board),
+                Kind::CardToml | Kind::CardIni => card.map_or((0, 0), |c| (c.size, c.hash)),
+                Kind::LogTail => ((log.1 - log.0) as u32, log.1 as u32),
+                Kind::Status => status.unwrap_or((0, 0)),
+            };
+            let stamp = self.stamps.stamp(k, size, hash, now, idle);
+            let _ = specs.push(Spec {
+                kind: k,
+                size,
+                stamp,
+            });
+        }
+        let layout = Layout::new(
+            serial(self.id.chip_id as u16, self.snapshots),
+            now.unwrap_or(idle),
+            &specs,
+        );
+        self.snap = Some(Snap {
+            layout,
+            log,
+            uptime_ms,
+            cut: card.and_then(|c| c.cut),
+        });
+        say!("launch drive: snapshot {}", self.snapshots);
+    }
+
+    /// Sector `lba` of the current snapshot; `false` when core 0 did not
+    /// deliver it in time.
+    async fn sector(&mut self, lba: u32, b: &mut [u8; SECTOR]) -> bool {
+        let Some(snap) = self.snap else {
+            b.fill(0);
+            return true;
+        };
+        let Sector::File { kind, offset, size } = snap.layout.sector(lba, b) else {
+            return true;
+        };
+        let rendered = match kind {
+            Kind::Readme => {
+                let files = kinds(&snap.layout);
+                let mut s = Sink::window(b, offset);
+                readme(&mut s, self.id, &files);
+                s.len()
+            }
+            Kind::Open => {
+                let mut s = Sink::window(b, offset);
+                open_page(&mut s, self.id);
+                s.len()
+            }
+            Kind::Status => {
+                let mut s = Sink::window(b, offset);
+                if !self.status(&mut s, snap.uptime_ms).await {
+                    return false;
+                }
+                s.len()
+            }
+            Kind::LogTail => {
+                let (start, end) = snap.log;
+                let from = start + u64::from(offset);
+                let n = end.saturating_sub(from).min(SECTOR as u64) as usize;
+                crate::textlog::copy_at(from, &mut b[..n]);
+                offset + n as u32
+            }
+            kind => match ask(Job::Render {
+                kind,
+                offset,
+                cut: snap.cut,
+            })
+            .await
+            {
+                Some(Done::Rendered(n)) => {
+                    drive_files::SECTOR.with(|x| *b = *x);
+                    n
+                }
+                _ => return false,
+            },
+        };
+        pad(b, offset, rendered, size);
+        true
+    }
 }
 
 /// Answers the bulk-only transport's class requests on the control pipe.
@@ -360,21 +392,13 @@ impl Handler for Control {
 pub struct LaunchDrive {
     ep_in: EpIn,
     ep_out: EpOut,
-    volume: &'static Volume,
+    id: &'static Identity,
 }
 
 impl LaunchDrive {
-    /// Adds the mass-storage interface to the composite device and builds
-    /// the volume for `id`.
+    /// Adds the mass-storage interface to the composite device.
     pub fn new(builder: &mut Builder<'static, UsbDriver>, id: &'static Identity) -> Self {
-        static HTML: StaticCell<String<1024>> = StaticCell::new();
-        static README: StaticCell<String<README_BYTES>> = StaticCell::new();
-        static VOLUME: StaticCell<Volume> = StaticCell::new();
         static CONTROL: StaticCell<Control> = StaticCell::new();
-
-        let html = HTML.init(html_text(id));
-        let readme = README.init(readme_text(id));
-        let volume = VOLUME.init(Volume::new(id, html.as_bytes(), readme.as_bytes()));
 
         // Mass storage, SCSI transparent command set, bulk-only transport.
         let mut func = builder.function(0x08, 0x06, 0x50);
@@ -390,286 +414,135 @@ impl LaunchDrive {
             name,
         }));
 
-        LaunchDrive {
-            ep_in,
-            ep_out,
-            volume,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Sense {
-    key: u8,
-    asc: u8,
-    ascq: u8,
-}
-
-const NO_SENSE: Sense = Sense {
-    key: 0,
-    asc: 0,
-    ascq: 0,
-};
-const INVALID_OPCODE: Sense = Sense {
-    key: 0x05,
-    asc: 0x20,
-    ascq: 0,
-};
-const INVALID_FIELD: Sense = Sense {
-    key: 0x05,
-    asc: 0x24,
-    ascq: 0,
-};
-const LBA_OUT_OF_RANGE: Sense = Sense {
-    key: 0x05,
-    asc: 0x21,
-    ascq: 0,
-};
-const WRITE_PROTECTED: Sense = Sense {
-    key: 0x07,
-    asc: 0x27,
-    ascq: 0,
-};
-
-/// Data-in phase: packs bytes into packets and stops at the length the
-/// host asked for.
-struct DataIn {
-    limit: u32,
-    sent: u32,
-    buf: [u8; PACKET],
-    fill: usize,
-}
-
-impl DataIn {
-    fn new(limit: u32) -> Self {
-        DataIn {
-            limit,
-            sent: 0,
-            buf: [0; PACKET],
-            fill: 0,
-        }
+        LaunchDrive { ep_in, ep_out, id }
     }
 
-    async fn push(&mut self, ep: &mut EpIn, mut data: &[u8]) -> Result<(), EndpointError> {
-        while !data.is_empty() && self.sent + (self.fill as u32) < self.limit {
-            let room = (PACKET - self.fill)
-                .min(data.len())
-                .min((self.limit - self.sent) as usize - self.fill);
-            self.buf[self.fill..self.fill + room].copy_from_slice(&data[..room]);
-            self.fill += room;
-            data = &data[room..];
-            if self.fill == PACKET {
-                ep.write(&self.buf).await?;
-                self.sent += PACKET as u32;
-                self.fill = 0;
+    /// Ends a data-in phase of `sent` bytes short of `host`: a
+    /// zero-length packet when the last one was full.
+    async fn end_in(&mut self, sent: u32, host: u32) -> Result<(), EndpointError> {
+        if sent < host && sent % PACKET as u32 == 0 {
+            self.ep_in.write(&[]).await?;
+        }
+        Ok(())
+    }
+
+    /// Reads and drops `len` bytes of host data.
+    async fn discard(&mut self, mut len: u32) -> Result<(), EndpointError> {
+        let mut pkt = [0u8; PACKET];
+        while len > 0 {
+            let n = self.ep_out.read(&mut pkt).await?;
+            len = len.saturating_sub(n as u32);
+            if n < PACKET {
+                break;
             }
         }
         Ok(())
     }
 
-    /// Sends the last partial packet, or a zero-length packet when the
-    /// data ends short on a packet boundary, and returns the residue.
-    async fn finish(mut self, ep: &mut EpIn) -> Result<u32, EndpointError> {
-        if self.fill > 0 {
-            ep.write(&self.buf[..self.fill]).await?;
-            self.sent += self.fill as u32;
-            self.fill = 0;
-        } else if self.sent < self.limit {
-            ep.write(&[]).await?;
-        }
-        Ok(self.limit - self.sent)
-    }
-}
-
-/// Result of one command: the bytes of a short data-in phase or a read
-/// of sectors, and the sense to report.
-enum Reply {
-    NoData,
-    Data([u8; 36], usize),
-    Read { lba: u32, count: u32 },
-    Write,
-}
-
-fn be32(b: &[u8]) -> u32 {
-    u32::from_be_bytes([b[0], b[1], b[2], b[3]])
-}
-
-fn command(cb: &[u8; 16], sense: &Sense) -> Result<Reply, Sense> {
-    let mut d = [0u8; 36];
-    match cb[0] {
-        // TEST UNIT READY, PREVENT ALLOW MEDIUM REMOVAL, START STOP UNIT,
-        // VERIFY(10), SYNCHRONIZE CACHE(10)
-        0x00 | 0x1e | 0x1b | 0x2f | 0x35 => Ok(Reply::NoData),
-        // REQUEST SENSE
-        0x03 => {
-            d[0] = 0x70;
-            d[2] = sense.key;
-            d[7] = 10;
-            d[12] = sense.asc;
-            d[13] = sense.ascq;
-            Ok(Reply::Data(d, 18.min(cb[4] as usize)))
-        }
-        // INQUIRY
-        0x12 => {
-            if cb[1] & 0x01 != 0 {
-                return Err(INVALID_FIELD);
+    /// The sectors of `b`: the bytes sent and whether every sector came.
+    async fn read(&mut self, b: Blocks, st: &mut State) -> Result<(u32, bool), EndpointError> {
+        let mut sector = [0u8; SECTOR];
+        for i in 0..b.count {
+            if !st.sector(b.lba as u32 + i, &mut sector).await {
+                return Ok((i * SECTOR as u32, false));
             }
-            d[1] = 0x80; // removable
-            d[2] = 0x04;
-            d[3] = 0x02;
-            d[4] = 31;
-            d[8..16].copy_from_slice(b"SPORK   ");
-            d[16..32].copy_from_slice(b"Launch drive    ");
-            d[32..36].copy_from_slice(b"0.1 ");
-            let alloc = u16::from_be_bytes([cb[3], cb[4]]) as usize;
-            Ok(Reply::Data(d, 36.min(alloc)))
-        }
-        // MODE SENSE(6): header only, write-protected
-        0x1a => {
-            d[0] = 3;
-            d[2] = 0x80;
-            Ok(Reply::Data(d, 4.min(cb[4] as usize)))
-        }
-        // MODE SENSE(10): header only, write-protected
-        0x5a => {
-            d[1] = 6;
-            d[3] = 0x80;
-            let alloc = u16::from_be_bytes([cb[7], cb[8]]) as usize;
-            Ok(Reply::Data(d, 8.min(alloc)))
-        }
-        // READ FORMAT CAPACITIES
-        0x23 => {
-            d[3] = 8;
-            d[4..8].copy_from_slice(&TOTAL_SECTORS.to_be_bytes());
-            d[8] = 0x02; // formatted media
-            d[9..12].copy_from_slice(&(SECTOR as u32).to_be_bytes()[1..]);
-            let alloc = u16::from_be_bytes([cb[7], cb[8]]) as usize;
-            Ok(Reply::Data(d, 12.min(alloc)))
-        }
-        // READ CAPACITY(10)
-        0x25 => {
-            d[0..4].copy_from_slice(&(TOTAL_SECTORS - 1).to_be_bytes());
-            d[4..8].copy_from_slice(&(SECTOR as u32).to_be_bytes());
-            Ok(Reply::Data(d, 8))
-        }
-        // READ(10)
-        0x28 => {
-            let lba = be32(&cb[2..6]);
-            let count = u16::from_be_bytes([cb[7], cb[8]]) as u32;
-            if lba + count > TOTAL_SECTORS {
-                return Err(LBA_OUT_OF_RANGE);
+            for p in sector.chunks(PACKET) {
+                self.ep_in.write(p).await?;
             }
-            Ok(Reply::Read { lba, count })
         }
-        // WRITE(10), WRITE(12), WRITE AND VERIFY(10)
-        0x2a | 0xaa | 0x2e => Ok(Reply::Write),
-        _ => Err(INVALID_OPCODE),
+        Ok((b.count * SECTOR as u32, true))
     }
-}
 
-async fn discard(ep: &mut EpOut, mut len: u32) -> Result<(), EndpointError> {
-    let mut pkt = [0u8; PACKET];
-    while len > 0 {
-        let n = ep.read(&mut pkt).await?;
-        len = len.saturating_sub(n as u32);
-        if n < PACKET {
-            break;
-        }
-    }
-    Ok(())
-}
-
-impl LaunchDrive {
-    async fn transaction(&mut self, sense: &mut Sense) -> Result<(), EndpointError> {
-        let mut cbw = [0u8; PACKET];
-        let n = self.ep_out.read(&mut cbw).await?;
-        if n != 31 || cbw[0..4] != *b"USBC" {
+    async fn transaction(&mut self, msc: &mut Msc, st: &mut State) -> Result<(), EndpointError> {
+        let mut pkt = [0u8; PACKET];
+        let n = self.ep_out.read(&mut pkt).await?;
+        let Some(cbw) = Cbw::parse(&pkt[..n]) else {
             return Ok(());
+        };
+        if st.snap.is_none() {
+            // The first snapshot, at USB start (USB-31).
+            st.snapshot().await;
         }
-        let tag = [cbw[4], cbw[5], cbw[6], cbw[7]];
-        let dlen = u32::from_le_bytes([cbw[8], cbw[9], cbw[10], cbw[11]]);
-        let dir_in = cbw[12] & 0x80 != 0;
-        let mut cb = [0u8; 16];
-        cb.copy_from_slice(&cbw[15..31]);
-
-        let reply = command(&cb, sense);
-        let mut residue = dlen;
-        let mut data_done = false;
-        let mut failed = None;
-        match reply {
-            Ok(Reply::Data(d, len)) => {
-                if cb[0] == 0x03 {
-                    *sense = NO_SENSE;
-                }
-                if dir_in && dlen > 0 {
-                    let mut out = DataIn::new(dlen);
-                    out.push(&mut self.ep_in, &d[..len]).await?;
-                    residue = out.finish(&mut self.ep_in).await?;
-                    data_done = true;
-                }
-                if cb[0] == 0x12 || cb[0] == 0x25 {
-                    say!("launch drive: SCSI {:02x}", cb[0]);
-                }
-            }
-            Ok(Reply::Read { lba, count }) if dir_in => {
-                let mut out = DataIn::new(dlen);
-                let mut sector = [0u8; SECTOR];
-                for l in lba..lba + count {
-                    self.volume.read_sector(l, &mut sector);
-                    out.push(&mut self.ep_in, &sector).await?;
-                }
-                residue = out.finish(&mut self.ep_in).await?;
-                data_done = true;
-                SECTORS_READ.fetch_add(count, Ordering::Relaxed);
-            }
-            Ok(Reply::Read { .. }) => failed = Some(INVALID_FIELD),
-            Ok(Reply::NoData) => {}
-            Ok(Reply::Write) => {
-                say!("launch drive: write refused (write-protected)");
-                failed = Some(WRITE_PROTECTED);
-            }
-            Err(s) => {
-                say!("launch drive: SCSI {:02x} rejected", cb[0]);
-                failed = Some(s);
-            }
+        st.watch();
+        let now = Instant::now().as_millis();
+        let mut gate = st.fresh.gate(&cbw.cb, now);
+        if gate == Gate::Snapshot {
+            st.snapshot().await;
+            st.fresh.snapped();
+            gate = st.fresh.gate(&cbw.cb, now);
         }
-        // Data the host sends to a command that takes none is read and dropped;
-        // a data-in phase the command leaves empty ends with a short packet.
-        if !data_done && dlen > 0 {
-            if dir_in {
-                DataIn::new(dlen).finish(&mut self.ep_in).await?;
-            } else {
-                discard(&mut self.ep_out, dlen).await?;
-            }
-        }
-        let status = match failed {
-            Some(s) => {
-                *sense = s;
-                1
-            }
-            None => {
-                if cb[0] != 0x03 {
-                    *sense = NO_SENSE;
+        let mut reply = [0u8; REPLY_MAX];
+        let plan = match gate {
+            Gate::Pass => msc.command(&cbw, &mut reply),
+            Gate::Fail(s) => msc.reject(cbw.lun, s),
+            Gate::Snapshot => msc.reject(cbw.lun, BECOMING_READY),
+        };
+        let host = cbw.length;
+        let (residue, status) = match transfer(&cbw, &plan) {
+            Transfer::Phase { pad } => {
+                if cbw.to_host {
+                    self.end_in(0, pad).await?;
+                } else {
+                    self.discard(pad).await?;
                 }
-                0
+                (pad, Status::PhaseError)
+            }
+            Transfer::Move { .. } => {
+                let (moved, ok) = match plan {
+                    Plan::DataIn(len) => {
+                        self.ep_in.write(&reply[..len]).await?;
+                        (len as u32, true)
+                    }
+                    Plan::Read(b) => self.read(b, st).await?,
+                    // The LUN is read-only: Msc fails every write.
+                    Plan::Write(_) | Plan::NoData | Plan::Fail => (0, true),
+                };
+                if cbw.to_host {
+                    self.end_in(moved, host).await?;
+                } else if moved < host {
+                    self.discard(host - moved).await?;
+                }
+                let status = msc.finish(cbw.lun, &plan, ok);
+                if !ok {
+                    // Hosts retry a unit becoming ready (USB-50).
+                    msc.reject(cbw.lun, BECOMING_READY);
+                }
+                (host - moved, status)
             }
         };
-
-        let mut csw = [0u8; 13];
-        csw[0..4].copy_from_slice(b"USBS");
-        csw[4..8].copy_from_slice(&tag);
-        csw[8..12].copy_from_slice(&residue.to_le_bytes());
-        csw[12] = status;
-        self.ep_in.write(&csw).await
+        self.ep_in.write(&csw(cbw.tag, residue, status)).await
     }
 }
 
 #[embassy_executor::task]
 pub async fn launch_task(mut drive: LaunchDrive) -> ! {
-    let mut sense = NO_SENSE;
+    let mut st = State {
+        id: drive.id,
+        snap: None,
+        snapshots: 0,
+        stamps: Stamps::new(),
+        fresh: Fresh::new(),
+        seen: None,
+        next_watch: Instant::now(),
+    };
     loop {
         drive.ep_out.wait_enabled().await;
+        // A reset or reconnect brings an ejected medium back (USB-33).
+        st.fresh.reset();
+        let mut msc = Msc::new(
+            &[Lun {
+                block_size: SECTOR as u32,
+                blocks: u64::from(TOTAL_SECTORS),
+                read_only: true,
+            }],
+            MscIdentity {
+                vendor: b"SPORK",
+                product: b"scsi-spork drive",
+                revision: env!("SPORK_VERSION").as_bytes(),
+                removable: true,
+            },
+        );
         say!("launch drive: ready");
-        while drive.transaction(&mut sense).await.is_ok() {}
+        while drive.transaction(&mut msc, &mut st).await.is_ok() {}
     }
 }

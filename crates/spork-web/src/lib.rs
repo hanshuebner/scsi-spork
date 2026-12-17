@@ -8,10 +8,12 @@
 pub mod auth;
 pub mod events;
 pub mod head;
+pub mod jread;
 pub mod json;
 pub mod net;
 pub mod page;
 pub mod query;
 pub mod status;
+pub mod status_text;
 pub mod upload;
 pub mod wifi;

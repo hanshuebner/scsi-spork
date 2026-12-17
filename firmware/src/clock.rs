@@ -134,6 +134,13 @@ pub fn stamp() -> Option<FatStamp> {
     FatStamp::of(&zone(), now()?.0)
 }
 
+/// The firmware's commit time as a stamp: the launch drive's dates
+/// while the time is not valid (USB-7).
+#[cfg(feature = "rp2350")]
+pub fn commit_stamp() -> Option<FatStamp> {
+    FatStamp::of(&zone(), COMMIT_SECONDS * 1000)
+}
+
 /// Estimates the time from the newest modification time in the card's
 /// root directory, at least the firmware's commit time (PLT-191b). It
 /// applies only to a clock without a time.

@@ -128,6 +128,46 @@ pub fn console_read(from: u64, out: &mut [u8]) -> (u64, usize) {
     })
 }
 
+/// The newest lines of the ring, at most `limit` bytes, for the launch
+/// drive's `LOG-TAIL.TXT` (USB-16): the position of the first line start
+/// in them and the end.
+#[cfg(feature = "rp2350")]
+pub fn tail_range(limit: u64) -> (u64, u64) {
+    critical_section::with(|_| {
+        let r = ring();
+        let end = r.end();
+        let from = end.saturating_sub(limit.min(RING_BYTES as u64));
+        if from == 0 {
+            return (0, end);
+        }
+        let u = r.since(from - 1);
+        let start = u
+            .first
+            .iter()
+            .chain(u.second)
+            .position(|&b| b == b'\n')
+            .map_or(end, |i| u.start + i as u64 + 1);
+        (start, end)
+    })
+}
+
+/// Copies the ring from position `from` into `out`; bytes the ring no
+/// longer holds read as spaces (USB-30).
+#[cfg(feature = "rp2350")]
+pub fn copy_at(from: u64, out: &mut [u8]) {
+    critical_section::with(|_| {
+        let u = ring().since(from);
+        let lost = ((u.start - from) as usize).min(out.len());
+        out[..lost].fill(b' ');
+        let mut at = lost;
+        for part in [u.first, u.second] {
+            let n = part.len().min(out.len() - at);
+            out[at..at + n].copy_from_slice(&part[..n]);
+            at += n;
+        }
+    })
+}
+
 /// The ring's end position, for the web interface on core 1 (WEB-71).
 pub fn shared_end() -> u64 {
     critical_section::with(|_| ring_end())

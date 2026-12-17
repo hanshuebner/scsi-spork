@@ -25,6 +25,7 @@ rp2350 = [
     "embassy-rp/binary-info",
     "dep:embassy-usb",
     "dep:edge-dhcp",
+    "dep:spork-launch",
     "net",
 ]
 # The flash cache counts and zones of `:profile cache` (BCF-84); off in
@@ -61,6 +62,7 @@ spork-tape = { workspace = true, features = ["defmt"] }
 spork-initiator = { workspace = true, features = ["defmt"] }
 spork-printer = { workspace = true, features = ["defmt"] }
 spork-msc = { workspace = true, features = ["defmt"] }
+spork-launch = { workspace = true, optional = true }
 spork-time = { workspace = true, features = ["defmt"] }
 spork-update = { workspace = true, features = ["defmt"] }
 spork-inflate.workspace = true
