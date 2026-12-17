@@ -9,9 +9,9 @@
     "./support-bot/agents/support.md": {
       "kind": "agent",
       "id": "agent_01NVwEFmBAVEoYyAf7DHXPiQ",
-      "version": "1",
-      "hash": "9b2af42ac2f866955f978f0aa556ff55",
-      "stamp": "1"
+      "version": "2",
+      "hash": "67b4832347ca4ba84781f4a8766bfd92",
+      "stamp": "2"
     },
     "./support-bot/environments/support.yaml": {
       "kind": "environment",
