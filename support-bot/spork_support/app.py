@@ -1,6 +1,6 @@
 """The web service: the public entry page, the form and the chat behind the
 forum login, and their API. The web server in front does the login and names
-the account in a header; see deploy/ansible/templates/apache.conf.j2."""
+the account in a header; see site-scsi-spork.yaml in vzekc/ansible_classic_computing."""
 
 import asyncio
 import contextlib

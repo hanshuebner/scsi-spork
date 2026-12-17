@@ -1,4 +1,3 @@
 *.egg-info/
 .venv/
 *.sqlite3
-/deploy/ansible/.build/

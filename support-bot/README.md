@@ -57,8 +57,12 @@ export SPORK_CHECKER=../target/release/spork-config-check
 
 ## Deployment
 
-`deploy/ansible` installs the service, its Apache virtual host and the
-certificate on the club's web server. Before the first run:
+The playbook `site-scsi-spork.yaml` in the club's repository
+[vzekc/ansible_classic_computing](https://github.com/vzekc/ansible_classic_computing)
+installs the service, its Apache virtual host with `mod_auth_openidc` and the
+certificate on the club's web server (vm03). It builds a commit of this
+repository, by default `main` of the GitHub mirror, which has to hold
+`claude-lock.json`. Before the first run:
 
 1. Register an OAuth client `scsi-spork` in the forum's ACP, open to every
    account, with the redirect URI
@@ -67,9 +71,9 @@ certificate on the club's web server. Before the first run:
 2. Create an API key in the club's Anthropic organization, in the workspace
    in which `ant apply` created the agent, with a monthly spend limit. It
    goes to `~/.config/spork-support/anthropic-api-key`.
-3. Commit `claude-lock.json`.
+3. Commit and push `claude-lock.json`.
 
-Then `cd support-bot/deploy/ansible && ansible-playbook site.yml`.
+Then, in that repository, `ansible-playbook -i hosts site-scsi-spork.yaml`.
 
 ## Settings
 
