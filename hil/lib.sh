@@ -224,10 +224,35 @@ restore_board() {
             # The reset request takes effect while probe-rs still talks to
             # the chip, which it may report as an error.
             timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
-            rm -f "$PENDING_BOARD"
-            return 0
+            if board_back; then
+                rm -f "$PENDING_BOARD"
+                return 0
+            fi
+            # CI run 589: both boards stayed off USB after a restore, core 0
+            # in a fault inside the probe's flash loader. A reset brings the
+            # firmware back; the write runs again, as the loader may have
+            # stopped part way.
+            log "the board did not come back on USB after the restore (attempt $attempt); resetting"
+            timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+            board_back || log "the board did not come back on USB after a second reset"
+            continue
         fi
         sleep 1
     done
     log "restoring the board configuration failed"
+    timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+    board_back || log "the board did not come back on USB after the failed restore"
+}
+
+# The board's USB device is back within 20 s after a reset (its serial
+# number in sysfs; the device leaves the bus at the reset, so the first
+# second does not count).
+board_back() {
+    local i
+    sleep 2
+    for i in $(seq 1 20); do
+        grep -qs "$BOARD_SERIAL" /sys/bus/usb/devices/*/serial && return 0
+        sleep 1
+    done
+    return 1
 }

@@ -51,7 +51,10 @@ the board jobs in a job of its own (`wifi`), with both boards in every
 case at once, so neither board waits for the other's WiFi cases. Every
 script takes its board locks first (`rp2040` before `rp2350`) and the
 access point's last. The checks of the host's kernel log count the
-lines of their own adapter only (`hil/kernlog.py`).
+lines of their own adapter only (`hil/kernlog.py`). A device name
+belongs to the host that attached it last before the line: the boards'
+USB drives and the emulated disks take turns with the same `sdX` names
+as the boards restart.
 
 ## Rig power
 
@@ -100,7 +103,11 @@ stopped in between leaves the board with the test configuration (no
 WiFi network, no web password); the next run finds the copy, restores
 that instead of what the board holds, and so puts the board back on the
 lab network. INT, TERM and HUP end a suite through its restore; a
-killed shell (SIGKILL) leaves the copy for the next run.
+killed shell (SIGKILL) leaves the copy for the next run. The restore
+writes over the probe into the running firmware and resets the board;
+when the board's USB device is not back within 20 s, it resets it again
+and writes once more (CI run 589 left both boards in the probe's flash
+loader, off USB and WiFi, for the suites after).
 
 `hil/console.sh ELF LINE` runs a console line command (`:set …`,
 `:board`, BCF-80) over the probe: it writes the text into the firmware's

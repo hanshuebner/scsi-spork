@@ -4,9 +4,10 @@
 The rig's two boards run their suites at the same time, each on its own
 adapter; an error check of one must not count the other's lines. A line
 belongs to host H when it names H (`H:0:<id>:<lun>`, `scsiH`, `hostH`),
-or a block or generic device (`sdX`, `srN`, `sgN`, `stN`) that a line of
-the same log, or the earlier lines given as history, attached to host H,
-or that sysfs places on host H when no line attached it. Lines that name another host or its
+or a block or generic device (`sdX`, `srN`, `sgN`, `stN`) that the last
+line before it naming a host and the device, in the log or the earlier
+lines given as history, attached to host H, or that sysfs places on host
+H when no line attached it. Lines that name another host or its
 devices are dropped. A line that names no host or device belongs to the
 host of the line before it when it follows within 50 ms (the adapter's
 card-state dumps span many lines); other such lines are kept.
@@ -35,7 +36,7 @@ def sysfs_host(dev):
 def own(lines, host, history=()):
     host = str(host)
     owner = {}
-    for line in list(history) + list(lines):
+    for line in history:
         m = ADDR.search(line)
         if m:
             h = next(g for g in m.groups() if g)
@@ -50,6 +51,11 @@ def own(lines, host, history=()):
         devs = DEV.findall(line)
         if m:
             h = next(g for g in m.groups() if g)
+            # A name belongs to the host that attached it last before
+            # this line: names come back for other devices (run 589: a
+            # board's USB drive as sdb, later a SCSI disk of host 0).
+            for d in devs:
+                owner[d] = h
         elif devs:
             hs = {owner.get(d) or owner.setdefault(d, sysfs_host(d)) for d in devs}
             h = hs.pop() if len(hs) == 1 and None not in hs else None
