@@ -101,14 +101,14 @@
     </label>
   </fieldset>
 
-  <fieldset>
+  <fieldset id="consents">
     <legend>Before you send</legend>
     <label class="check" id="consent-anthropic"><input type="checkbox" name="consent_anthropic" required>
       <span><b>I agree that my report, its files and everything I write in the chat are sent to
       Anthropic in the USA and analysed there by an AI model.</b> I can take this back at any
       time by deleting the conversation
       (<a href="/privacy" target="_blank">privacy statement</a>).</span></label>
-    <label class="check"><input type="checkbox" name="consent_checked" required>
+    <label class="check" id="consent-checked"><input type="checkbox" name="consent_checked" required>
       <span>I have checked the report and removed personal details I don't want to share. Passwords
       of known settings are removed automatically, network names are not.</span></label>
   </fieldset>
@@ -135,6 +135,6 @@
   </form>
 </section>
 </main>
-<footer><a href="/privacy">Privacy statement</a></footer>
+<footer><a href="https://forum.classic-computing.de/index.php?legal-notice/">Legal notice</a> · <a href="/privacy">Privacy statement</a></footer>
 </body>
 </html>

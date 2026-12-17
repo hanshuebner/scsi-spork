@@ -459,6 +459,8 @@ def test_pages_are_in_one_language(run, lang, other, days):
         # The consent comes before the login; the form asks only those who skipped it.
         assert 'id="consent"' in pages["/"] and "entry.js" in pages["/"]
         assert 'id="consent-anthropic"' in pages["/help"]
+        assert 'id="checked"' in pages["/"] and 'id="consent-checked"' in pages["/help"]
+        assert all("index.php?legal-notice/" in text for text in pages.values())
         assert (await browser.get("/static/texts.js")).status_code == 200
 
     run(lambda e: [], test)

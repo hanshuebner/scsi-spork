@@ -74,17 +74,21 @@ function fillIn(given) {
   $("#filled").hidden = false;
 }
 
-// The consent given on the entry page in this tab (entry.js) counts here.
-const consented = () => sessionStorage.getItem("consent") === "anthropic";
-if (consented()) {
-  $("#consent-anthropic").hidden = true;
-  report.elements.consent_anthropic.required = false;
+// What was ticked on the entry page in this tab (entry.js) counts here; the
+// form asks only for what is missing.
+const onEntry = { consent_anthropic: "consent", consent_checked: "checked" };
+const ticked = (name) => sessionStorage.getItem(onEntry[name]) === "yes";
+for (const name of Object.keys(onEntry)) {
+  if (!ticked(name)) continue;
+  $(`#${name.replace("_", "-")}`).hidden = true;
+  report.elements[name].required = false;
 }
+$("#consents").hidden = Object.keys(onEntry).every(ticked);
 
 onSubmit(report, async () => {
   const data = Object.fromEntries(new FormData(report));
   for (const name of ["consent_anthropic", "consent_checked"]) data[name] = report.elements[name].checked;
-  data.consent_anthropic ||= consented();
+  for (const name of Object.keys(onEntry)) data[name] ||= ticked(name);
   const answer = await request("POST", "/api/chats", data);
   sessionStorage.removeItem("report");
   location.href = `/help?chat=${answer.chat}`;

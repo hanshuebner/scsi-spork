@@ -99,9 +99,10 @@ Then, in that repository, `ansible-playbook spork-support.yml`.
 
 ## Privacy and safety
 
-- The entry page says that Anthropic analyses the report, and has a checkbox
-  for that consent alone next to the login; it holds for that browser tab,
-  and the form asks for it when it is missing. The service sends nothing
+- The entry page says that Anthropic analyses the report. Next to the login
+  it has a checkbox for that consent alone, and one for checking the report
+  for personal details; both hold for that browser tab, and the form asks
+  for what is missing. The service sends nothing
   without it. Users withdraw it by deleting the conversation.
 - The notices about Anthropic, AI and data protection carry an "I
   understand" checkbox that hides them in that browser until "Show notices"

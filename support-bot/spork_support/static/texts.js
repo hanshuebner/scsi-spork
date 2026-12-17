@@ -25,7 +25,7 @@ const TEXTS = {
     deleting: "Deleting…",
     confirmDelete: (title) => `Delete the conversation “${title}” here and at Anthropic?`,
     connectionLost: "Connection lost, trying again…",
-    consentFirst: "Please agree first that Anthropic analyses your report. Without that the assistant cannot help.",
+    consentFirst: "Please tick both boxes first. Without them the assistant cannot help.",
     handover: {
       reading: "Reading the logs and the configuration from your board. Keep the board's page open…",
       ready: "Your board's logs and configuration are ready and will be in the form after you log in here, in this tab. They have not been sent anywhere.",
@@ -56,7 +56,7 @@ const TEXTS = {
     deleting: "Wird gelöscht…",
     confirmDelete: (title) => `Die Unterhaltung „${title}“ hier und bei Anthropic löschen?`,
     connectionLost: "Verbindung unterbrochen, neuer Versuch…",
-    consentFirst: "Bitte willige zuerst ein, dass Anthropic deinen Bericht auswertet. Ohne das kann der Assistent nicht helfen.",
+    consentFirst: "Bitte kreuze zuerst beide Kästchen an. Ohne sie kann der Assistent nicht helfen.",
     handover: {
       reading: "Die Logs und die Konfiguration werden von deinem Board gelesen. Lass die Seite des Boards offen…",
       ready: "Die Logs und die Konfiguration deines Boards liegen bereit und stehen nach der Anmeldung hier, in diesem Tab, im Formular. Sie wurden nirgendwohin gesendet.",
