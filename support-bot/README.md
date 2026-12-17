@@ -57,11 +57,11 @@ export SPORK_CHECKER=../target/release/spork-config-check
 
 ## Deployment
 
-The playbook `site-scsi-spork.yaml` in the club's repository
-[vzekc/ansible_classic_computing](https://github.com/vzekc/ansible_classic_computing)
-installs the service, its Apache virtual host with `mod_auth_openidc` and the
-certificate on the club's web server (vm03). It builds a commit of this
-repository, by default `main` of the GitHub mirror, which has to hold
+The playbook `spork-support.yml` in the club's repository
+[vzekc/vm03-ops](https://github.com/vzekc/vm03-ops) installs the service,
+its Apache virtual host with `mod_auth_openidc` and the certificate on the
+club's web server (vm03). It builds `main` of the GitHub mirror of this
+repository, or the commit `spork_support_ref` names, which has to hold
 `claude-lock.json`. Before the first run:
 
 1. Register an OAuth client `scsi-spork` in the forum's ACP, open to every
@@ -73,7 +73,7 @@ repository, by default `main` of the GitHub mirror, which has to hold
    goes to `~/.config/spork-support/anthropic-api-key`.
 3. Commit and push `claude-lock.json`.
 
-Then, in that repository, `ansible-playbook -i hosts site-scsi-spork.yaml`.
+Then, in that repository, `ansible-playbook spork-support.yml`.
 
 ## Settings
 
