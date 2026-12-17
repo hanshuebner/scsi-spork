@@ -110,6 +110,28 @@ fn main() {
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
         gz.write_all(schema.as_bytes()).unwrap();
         fs::write(out.join("schema.json.gz"), gz.finish().unwrap()).unwrap();
+
+        // The launch drive's offline page (USB-12): the board keys from
+        // the schema, then two halves around the board export that the
+        // firmware puts in when the host reads the page.
+        let source = fs::read_to_string("src/web/offline.html").unwrap();
+        let page = source.replace("\"@@KEYS@@\"", &offline_keys(&schema));
+        let mut compact = String::new();
+        spork_web::page::compact(&page, &mut compact).unwrap();
+        let (head, tail) = compact
+            .split_once("\"@@BOARD@@\"")
+            .expect("the board marker of offline.html");
+        let head = format!("{head}\"");
+        let tail = format!("\"{tail}");
+        // USB-12: at most 16 KiB with the board export.
+        assert!(
+            head.len() + tail.len() <= 13 * 1024,
+            "offline.html takes {} bytes",
+            head.len() + tail.len()
+        );
+        fs::write(out.join("offline-head.html"), head).unwrap();
+        fs::write(out.join("offline-tail.html"), tail).unwrap();
+        println!("cargo:rerun-if-changed=src/web/offline.html");
     }
 
     // The WiFi chip's firmware, packed in blocks (PLT-120): 231 KB raw,
@@ -125,4 +147,48 @@ fn main() {
         fs::write(out.join("43439A0.pack"), packed).unwrap();
         println!("cargo:rerun-if-changed=cyw43/43439A0.bin");
     }
+}
+
+/// The board keys of the offline page (USB-12) as a JavaScript array:
+/// `[table, key, label, type, min, max, names, secret]` for each key of
+/// the board configuration the forms show (WEB-100a).
+fn offline_keys(schema: &str) -> String {
+    use spork_config::schema::{FIELDS, Store, board_table};
+    // Set in the text view alone, or kept by the board itself (BCF-62a).
+    const LEFT_OUT: [&str; 3] = ["speed-grade", "enable-front-panel", "update-id"];
+    let list = |name: &str| -> Option<&str> {
+        let at = schema.find(&format!("\"{name}\":["))? + name.len() + 3;
+        let end = schema[at..].find(']')? + at;
+        Some(&schema[at..=end])
+    };
+    let mut out = String::from("[");
+    for f in FIELDS
+        .iter()
+        .filter(|f| matches!(f.store, Store::Board | Store::BoardDefault))
+        .filter(|f| !LEFT_OUT.contains(&f.key))
+    {
+        if out.len() > 1 {
+            out.push(',');
+        }
+        let ty = format!("{:?}", f.ty).to_lowercase();
+        let (min, max) = if f.max > f.min {
+            (f.min.to_string(), f.max.to_string())
+        } else {
+            ("null".into(), "null".into())
+        };
+        let names = if f.list.is_empty() {
+            "null"
+        } else {
+            list(f.list).unwrap_or("null")
+        };
+        out += &format!(
+            "[\"{}\",\"{}\",\"{}\",\"{ty}\",{min},{max},{names},{}]",
+            board_table(f).unwrap_or(f.table),
+            f.key,
+            f.label.replace('"', "\\\""),
+            u8::from(f.secret)
+        );
+    }
+    out.push(']');
+    out
 }

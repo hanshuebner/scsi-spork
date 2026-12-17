@@ -860,8 +860,7 @@ one (WEB-45).
   - RP2040: interfaces 0/1 CDC-NCM network while the USB network link
     holds the region (WEB-25), then the CDC ACM console (interfaces 2/3,
     or 0/1 without the network), then the drive (MSC bulk-only, string
-    `scsi-spork drive`). The RP2040 build carries the drive once USB-5
-    to USB-51 are implemented there.
+    `scsi-spork drive`).
   - RP2350: interfaces 0/1 CDC-NCM network (WEB-20), interfaces 2/3 CDC
     ACM console, interface 4 the drive.
   In card-reader mode (PLT-103) the MSC interface serves the card's LUNs
@@ -1042,14 +1041,16 @@ absent is left out of the snapshot.
   commands, as it serves the web interface (WEB-3). A sector
   core 0 has not delivered within 5 s fails with NOT READY, ASC 04h/01
   LOGICAL UNIT IS IN PROCESS OF BECOMING READY, which hosts retry.
-- USB-51: RP2040 budget: the drive's code at most 15 KiB of flash
-  (estimate 10 to 15 KiB) plus the offline page (USB-12, at most
-  16 KiB); RAM about 1 KiB: one 512-byte sector buffer, the snapshot
-  layout, the log range and the sense data. It runs within core 1's
-  4 KiB stack beside the USB device and the console; rendering on core 0
-  uses core 0's stack between commands and no buffer beyond the sector
-  buffer. The RP2350 uses the same design and may render from the web
-  interface's status snapshot.
+- USB-51: RP2040 budget: the drive's code at most 15 KiB of flash,
+  `STATUS.TXT` at most 16 KiB more (measured 2026-12-17: 14 KiB and
+  15 KiB, built for size), plus the offline page (USB-12, at most
+  16 KiB with the board export); RAM at most 1.5 KiB: one 512-byte
+  sector buffer, which also takes the command packet and the short
+  replies, the snapshot layout, the log range, the time stamps and the
+  sense data (measured: 832 bytes of task state, 512 of buffer, 136 of
+  queues). Rendering on core 0 runs between commands on its idle stack
+  and writes the status JSON into the disks' transfer buffer, idle then.
+  The RP2350 uses the same design.
 
 ## 10. Firmware update (PLT-FW)
 

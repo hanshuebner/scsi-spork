@@ -131,7 +131,6 @@ pub fn console_read(from: u64, out: &mut [u8]) -> (u64, usize) {
 /// The newest lines of the ring, at most `limit` bytes, for the launch
 /// drive's `LOG-TAIL.TXT` (USB-16): the position of the first line start
 /// in them and the end.
-#[cfg(feature = "rp2350")]
 pub fn tail_range(limit: u64) -> (u64, u64) {
     critical_section::with(|_| {
         let r = ring();
@@ -153,7 +152,6 @@ pub fn tail_range(limit: u64) -> (u64, u64) {
 
 /// Copies the ring from position `from` into `out`; bytes the ring no
 /// longer holds read as spaces (USB-30).
-#[cfg(feature = "rp2350")]
 pub fn copy_at(from: u64, out: &mut [u8]) {
     critical_section::with(|_| {
         let u = ring().since(from);

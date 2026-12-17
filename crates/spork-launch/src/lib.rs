@@ -135,12 +135,16 @@ pub struct Entry {
     pub size: u32,
     pub stamp: Stamp,
     /// First cluster; 0 for an empty file.
-    first: u32,
+    first: u16,
 }
 
 impl Entry {
     fn clusters(&self) -> u32 {
         self.size.div_ceil(SECTOR as u32)
+    }
+
+    fn first(&self) -> u32 {
+        u32::from(self.first)
     }
 }
 
@@ -196,7 +200,7 @@ impl Layout {
                 first: 0,
             };
             if e.size > 0 {
-                e.first = next;
+                e.first = next as u16;
                 next += e.clusters();
             }
             *slot = Some(e);
@@ -229,11 +233,11 @@ impl Layout {
                 let c = l - DATA_LBA + FIRST_CLUSTER;
                 if let Some(e) = self
                     .files()
-                    .find(|e| e.first != 0 && (e.first..e.first + e.clusters()).contains(&c))
+                    .find(|e| e.first != 0 && (e.first()..e.first() + e.clusters()).contains(&c))
                 {
                     return Sector::File {
                         kind: e.kind,
-                        offset: (c - e.first) * SECTOR as u32,
+                        offset: (c - e.first()) * SECTOR as u32,
                         size: e.size,
                     };
                 }
@@ -271,8 +275,8 @@ impl Layout {
             return [0xFF8, 0xFFF][c as usize];
         }
         for e in self.files().filter(|e| e.first != 0) {
-            let last = e.first + e.clusters() - 1;
-            if (e.first..last).contains(&c) {
+            let last = e.first() + e.clusters() - 1;
+            if (e.first()..last).contains(&c) {
                 return c as u16 + 1;
             }
             if c == last {
@@ -324,7 +328,7 @@ impl Layout {
             n += parts;
             if let Some(e) = slot(b, &range, n) {
                 // Read-only (USB-6).
-                self.short_entry(e, short, 0x01, f.first, f.size, f.stamp);
+                self.short_entry(e, short, 0x01, f.first(), f.size, f.stamp);
             }
             n += 1;
         }
@@ -470,6 +474,46 @@ impl fmt::Write for Sink<'_> {
     }
 }
 
+/// Writes text with CRLF line ends (USB-8): each `\n` the text has goes
+/// out as `\r\n`.
+pub struct Crlf<'w, W: fmt::Write + ?Sized>(pub &'w mut W);
+
+impl<W: fmt::Write + ?Sized> fmt::Write for Crlf<'_, W> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        let mut parts = s.split('\n');
+        if let Some(first) = parts.next() {
+            self.0.write_str(first)?;
+        }
+        for p in parts {
+            self.0.write_str("\r\n")?;
+            self.0.write_str(p)?;
+        }
+        Ok(())
+    }
+}
+
+/// Writes text as the inside of a JavaScript string literal in an HTML
+/// `<script>`: quotes, backslashes and line ends escaped, `<` as `\x3c`,
+/// so no text closes the script (USB-12).
+pub struct JsStr<'w, W: fmt::Write + ?Sized>(pub &'w mut W);
+
+impl<W: fmt::Write + ?Sized> fmt::Write for JsStr<'_, W> {
+    fn write_str(&mut self, s: &str) -> fmt::Result {
+        for c in s.chars() {
+            match c {
+                '"' => self.0.write_str("\\\""),
+                '\\' => self.0.write_str("\\\\"),
+                '\n' => self.0.write_str("\\n"),
+                '\r' => self.0.write_str("\\r"),
+                '<' => self.0.write_str("\\x3c"),
+                c if (c as u32) < 0x20 => write!(self.0, "\\x{:02x}", c as u32),
+                c => self.0.write_char(c),
+            }?;
+        }
+        Ok(())
+    }
+}
+
 /// Completes sector `out` of a file at `offset` whose source rendered
 /// `rendered` bytes, for a snapshot size `size` (USB-8, USB-30): bytes
 /// past the rendered ones are spaces, with CRLF as the file's last two
@@ -530,7 +574,8 @@ pub fn cut_at(tail: &[u8], tail_start: u32) -> u32 {
 /// time, a file keeps the stamp of the snapshot that last changed it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stamps {
-    seen: [Option<(u32, u32, Stamp)>; 7],
+    /// Per file: the hash of its size and content, and its stamp.
+    seen: [Option<(u32, Stamp)>; 7],
 }
 
 impl Stamps {
@@ -553,10 +598,11 @@ impl Stamps {
             *seen = None;
             return idle;
         };
+        let id = hash ^ size.rotate_left(16);
         match *seen {
-            Some((s, h, stamp)) if (s, h) == (size, hash) => stamp,
+            Some((h, stamp)) if h == id => stamp,
             _ => {
-                *seen = Some((size, hash, now));
+                *seen = Some((id, now));
                 now
             }
         }

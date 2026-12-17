@@ -44,6 +44,7 @@ jobs:
         run: |
           if command -v node >/dev/null 2>&1; then
             node firmware/src/web/page-test.cjs
+            node firmware/src/web/offline-test.cjs
             node crates/spork-websim/page-sim-test.cjs
           else
             echo "node is not installed on this runner; the page check is skipped"

@@ -54,7 +54,6 @@ fn export_text(buf: &mut [u8], c: &BoardConfig, secrets: bool) -> Result<usize, 
 /// Writes the export of the board configuration without the values of
 /// its secrets, as the automatic export does (BCF-60, BCF-62): the launch
 /// drive's `spork-board.toml` (USB-14).
-#[cfg(feature = "rp2350")]
 pub fn export_to(out: &mut impl core::fmt::Write) -> core::fmt::Result {
     let info = ExportInfo {
         firmware: env!("SPORK_VERSION"),

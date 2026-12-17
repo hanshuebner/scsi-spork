@@ -174,8 +174,10 @@ not count against the workers.
 shapes and rules above. `node crates/spork-websim/page-sim-test.cjs`
 starts the simulator for several scenarios and renders the page's views
 from its answers with the page's own functions, as
-`firmware/src/web/page-test.cjs` does with the recorded JSON. CI runs
-both.
+`firmware/src/web/page-test.cjs` does with the recorded JSON.
+`firmware/src/web/offline-test.cjs` checks the launch drive's offline
+page (USB-12): reading the board export, the checks of each key and the
+import file it writes. CI runs all three.
 
 `crates/spork-websim/browser/page-browser-test.cjs` drives the real page
 in a headless Chromium against the simulator (TST-8): the page loads on

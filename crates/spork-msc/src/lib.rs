@@ -201,11 +201,13 @@ pub struct Identity {
 }
 
 /// The LUNs of a device and their state.
-pub struct Msc {
-    luns: [Lun; MAX_LUNS],
+/// `N`: the most LUNs, [`MAX_LUNS`] for a card reader, 1 for the launch
+/// drive (USB-51).
+pub struct Msc<const N: usize = MAX_LUNS> {
+    luns: [Lun; N],
     count: u8,
     ejected: u8,
-    sense: [Sense; MAX_LUNS],
+    sense: [Sense; N],
     identity: Identity,
 }
 
@@ -219,22 +221,22 @@ fn padded(out: &mut [u8], text: &[u8]) {
     out[..n].copy_from_slice(&text[..n]);
 }
 
-impl Msc {
-    /// A device with `luns` (at most [`MAX_LUNS`]).
+impl<const N: usize> Msc<N> {
+    /// A device with `luns` (at most `N`).
     pub fn new(luns: &[Lun], identity: Identity) -> Self {
         let none = Lun {
             block_size: 512,
             blocks: 0,
             read_only: true,
         };
-        let mut l = [none; MAX_LUNS];
-        let count = luns.len().min(MAX_LUNS);
+        let mut l = [none; N];
+        let count = luns.len().min(N);
         l[..count].copy_from_slice(&luns[..count]);
         Msc {
             luns: l,
             count: count as u8,
             ejected: 0,
-            sense: [Sense::NONE; MAX_LUNS],
+            sense: [Sense::NONE; N],
             identity,
         }
     }

@@ -401,3 +401,20 @@ fn usb_33_eject_keeps_the_medium_absent_until_reset() {
     assert_eq!(f.gate(&TUR, 32_002), Gate::Fail(MEDIUM_CHANGED));
     assert_eq!(f.gate(&TUR, 32_003), Gate::Pass);
 }
+
+#[test]
+fn usb_8_crlf_line_ends() {
+    use core::fmt::Write as _;
+    let mut s = String::new();
+    write!(Crlf(&mut s), "a\nb\n").unwrap();
+    Crlf(&mut s).write_str("c").unwrap();
+    assert_eq!(s, "a\r\nb\r\nc");
+}
+
+#[test]
+fn usb_12_js_strings_cannot_close_the_script() {
+    use core::fmt::Write as _;
+    let mut s = String::new();
+    write!(JsStr(&mut s), "a \"b\" \\ </script>\r\n\u{1}é").unwrap();
+    assert_eq!(s, "a \\\"b\\\" \\\\ \\x3c/script>\\r\\n\\x01é");
+}

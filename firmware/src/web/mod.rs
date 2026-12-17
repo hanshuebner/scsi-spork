@@ -26,14 +26,12 @@
 
 pub(crate) mod console;
 mod dhcp;
-#[cfg(feature = "rp2350")]
 pub(crate) mod drive_files;
 mod files;
 pub(crate) mod form;
 pub(crate) mod http;
 mod images;
-#[cfg(feature = "rp2350")]
-mod launch;
+pub(crate) mod launch;
 pub(crate) mod mdns;
 #[cfg(feature = "rp2350")]
 pub(crate) mod net;

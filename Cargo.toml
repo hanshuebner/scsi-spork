@@ -107,6 +107,15 @@ opt-level = "s"
 [profile.release.package.spork-update]
 opt-level = "s"
 
+# The web interface's texts and the launch drive's files (USB-51) run on
+# core 1 or between commands; built for size, they leave room in the
+# RP2040's main firmware region.
+[profile.release.package.spork-web]
+opt-level = "s"
+
+[profile.release.package.spork-launch]
+opt-level = "s"
+
 [profile.release.package.edge-mdns]
 opt-level = "s"
 

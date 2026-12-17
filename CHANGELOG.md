@@ -9,7 +9,8 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
-- The SPORK drive on the Pico 2 holds STATUS.TXT, spork-board.toml, the SD card's spork.toml or bluescsi.ini and LOG-TAIL.TXT, and its README lists how to reach the board; the board refreshes the files after changes.
+- The SPORK drive holds STATUS.TXT, spork-board.toml, the SD card's spork.toml or bluescsi.ini and LOG-TAIL.TXT, and its README lists how to reach the board; the board refreshes the files after changes.
+- The Pico (RP2040) has the SPORK drive too; without a network link its OPEN-SPORK.html explains the serial console and writes a spork-board-import.toml for the SD card.
 - init-pre-delay and init-post-delay (InitPreDelay, InitPostDelay) hold back the first answer on the bus, as the MPC3000 preset needs; before, they had no effect.
 - use-fat-alloc-size (UseFATAllocSize) makes a contiguous disk image report the size its clusters hold; before, it had no effect.
 - LUN mapping (Map LUNs to IDs) and card reader mode with its wait and image settings are in the web forms; before, they were set in the text view alone.

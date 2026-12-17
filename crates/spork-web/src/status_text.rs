@@ -23,7 +23,7 @@ impl fmt::Display for Bytes {
         const UNITS: [&str; 5] = ["bytes", "KiB", "MiB", "GiB", "TiB"];
         let mut i = 0;
         // Hundredths of the unit.
-        let mut v = u128::from(self.0) * 100;
+        let mut v = self.0.saturating_mul(100);
         while v >= 1024 * 100 && i < UNITS.len() - 1 {
             v /= 1024;
             i += 1;
@@ -228,8 +228,8 @@ impl<const N: usize> Write for Field<N> {
     }
 }
 
-/// One `label  value` line of a group; the value comes from `f`.
-fn row(w: &mut impl Write, indent: usize, label: &str, f: impl FnOnce(&mut dyn Write)) {
+/// The label of a `label  value` line of a group.
+fn label(w: &mut dyn Write, indent: usize, label: &str) {
     let _ = write!(
         w,
         "{:indent$}{:<width$} ",
@@ -237,17 +237,11 @@ fn row(w: &mut impl Write, indent: usize, label: &str, f: impl FnOnce(&mut dyn W
         label,
         width = LABEL - indent
     );
-    let mut adapter = Adapter(w);
-    f(&mut adapter);
-    let _ = w.write_str("\r\n");
 }
 
-struct Adapter<'w, W: Write>(&'w mut W);
-
-impl<W: Write> Write for Adapter<'_, W> {
-    fn write_str(&mut self, s: &str) -> fmt::Result {
-        self.0.write_str(s)
-    }
+/// The end of a line.
+fn eol(w: &mut dyn Write) {
+    let _ = w.write_str("\r\n");
 }
 
 fn u(j: Option<J<'_>>) -> u64 {
@@ -396,7 +390,7 @@ fn transfer(w: &mut dyn Write, s: J<'_>) {
 
 /// The status of `s` (`GET /api/status`) as `STATUS.TXT`, with the
 /// uptime `uptime_ms` of the snapshot.
-pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
+pub fn write(w: &mut dyn Write, s: J<'_>, uptime_ms: u64) {
     let net = s.get("network");
     let mut name = Field::<32>::new();
     if let Some(n) = net.and_then(|n| n.get("unique_name")) {
@@ -422,13 +416,15 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
 
     // WEB-80.
     let _ = w.write_str("This board\r\n");
-    row(w, 2, "Role", |w| {
+    label(w, 2, "Role");
+    {
         let _ = w.write_str(if initiator {
             "initiator, copies the devices on the bus to the SD card"
         } else {
             "target, emulates SCSI devices"
         });
-    });
+    }
+    eol(w);
     let targets = s.get("targets");
     let mut answered = 0u64;
     for t in targets.into_iter().flat_map(J::items) {
@@ -437,7 +433,8 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
     let unserved = s.at("load.unserved");
     let off_bus = s.at("load.off");
     if !initiator {
-        row(w, 2, "SCSI IDs", |w| {
+        label(w, 2, "SCSI IDs");
+        {
             if !list(w, ids(answered), "") {
                 let _ = w.write_str("none");
             }
@@ -459,20 +456,26 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 list(w, ids(m), "");
                 let _ = w.write_str(" off the bus");
             }
-        });
+        }
+        eol(w);
     }
     let hosts = u(s.at("bus.hosts"));
-    row(w, 2, "Hosts seen", |w| {
+    label(w, 2, "Hosts seen");
+    {
         if !list(w, ids(hosts), "ID ") {
             let _ = w.write_str("none");
         }
-    });
-    row(w, 2, "Bus resets", |w| {
+    }
+    eol(w);
+    label(w, 2, "Bus resets");
+    {
         let _ = write!(w, "{:>10}", u(s.at("bus.resets")));
-    });
+    }
+    eol(w);
     let card_present = flag(s.at("card.present"));
     if card_present {
-        row(w, 2, "Card configuration", |w| {
+        label(w, 2, "Card configuration");
+        {
             let _ = w.write_str(match source {
                 "spork.toml" => "on the SD card",
                 "bluescsi.ini" => "converted from bluescsi.ini",
@@ -489,7 +492,8 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
             } else {
                 let _ = w.write_str(", no problems");
             }
-        });
+        }
+        eol(w);
     }
     if let Some(b) = s.get("board") {
         let set_by_card = |w: &mut dyn Write, src: Option<J<'_>>| {
@@ -497,7 +501,8 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 let _ = w.write_str(", set by the card configuration");
             }
         };
-        row(w, 2, "RAM disk", |w| {
+        label(w, 2, "RAM disk");
+        {
             match b.get("ramdisk").filter(|r| !r.is_null()) {
                 Some(r) => {
                     let _ = write!(w, "on, ID {}, {}", u(r.get("id")), Bytes(u(r.get("bytes"))));
@@ -507,8 +512,10 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 }
             }
             set_by_card(w, b.get("ramdisk_src"));
-        });
-        row(w, 2, "Passthrough", |w| {
+        }
+        eol(w);
+        label(w, 2, "Passthrough");
+        {
             if flag(b.at("passthrough.on")) {
                 let _ = write!(w, "on, ID {}", u(b.at("passthrough.id")));
                 if flag(b.at("passthrough.ro")) {
@@ -518,9 +525,11 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 let _ = w.write_str("off");
             }
             set_by_card(w, b.get("passthrough_src"));
-        });
+        }
+        eol(w);
         if let Some(r) = s.get("rom").filter(|r| u(r.get("capacity")) > 0) {
-            row(w, 2, "ROM drive", |w| {
+            label(w, 2, "ROM drive");
+            {
                 match r.get("content").filter(|c| !c.is_null()) {
                     Some(c) => {
                         let _ = write!(
@@ -539,9 +548,11 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                     }
                 }
                 let _ = write!(w, ", holds up to {}", Bytes(u(r.get("capacity"))));
-            });
+            }
+            eol(w);
         }
-        row(w, 2, "Board settings", |w| {
+        label(w, 2, "Board settings");
+        {
             let _ = w.write_str(if flag(b.get("loaded")) {
                 "stored on the board"
             } else {
@@ -552,20 +563,24 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 let _ = w.write_str(", ");
                 plural(w, m, "problem", "problems");
             }
-        });
+        }
+        eol(w);
     }
 
     // The card.
     let _ = w.write_str("\r\nSD card\r\n");
     match s.get("card").filter(|_| card_present) {
         Some(c) => {
-            row(w, 2, "Card", |w| {
+            label(w, 2, "Card");
+            {
                 if let Some(n) = c.get("name") {
                     n.text(w);
                 }
                 let _ = write!(w, ", {}", Bytes(u(c.get("bytes"))));
-            });
-            row(w, 2, "File system", |w| {
+            }
+            eol(w);
+            label(w, 2, "File system");
+            {
                 match c.get("fs").filter(|f| !f.is_null()) {
                     Some(f) => {
                         f.text(w);
@@ -575,8 +590,10 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                         let _ = w.write_str("no file system the board can read");
                     }
                 }
-            });
-            row(w, 2, "Speed", |w| {
+            }
+            eol(w);
+            label(w, 2, "Speed");
+            {
                 let khz = u(c.get("clock_khz"));
                 let _ = write!(
                     w,
@@ -591,7 +608,8 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                         ""
                     }
                 );
-            });
+            }
+            eol(w);
         }
         None => {
             let _ = w.write_str("  No SD card\r\n");
@@ -611,7 +629,8 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
             shown |= 1 << id;
             let device = t.get("device").and_then(J::raw).unwrap_or("");
             let _ = write!(w, "  ID {id}: {}\r\n", device_words(device));
-            row(w, 4, "Reports as", |w| {
+            label(w, 4, "Reports as");
+            {
                 // Inner runs of spaces kept, trailing spaces dropped.
                 let mut f = Field::<48>::new();
                 for (i, k) in ["vendor", "product", "revision"].into_iter().enumerate() {
@@ -623,11 +642,15 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                     }
                 }
                 let _ = w.write_str(f.as_str().trim_end());
-            });
-            if let Some(m) = t.get("medium") {
-                row(w, 4, "Medium", |w| medium(w, m, source));
             }
-            row(w, 4, "Capacity", |w| {
+            eol(w);
+            if let Some(m) = t.get("medium") {
+                label(w, 4, "Medium");
+                medium(w, m, source);
+                eol(w);
+            }
+            label(w, 4, "Capacity");
+            {
                 if let Some(blocks) = t.get("blocks").and_then(J::u64) {
                     let bs = u(t.get("block_size"));
                     let _ = write!(
@@ -657,9 +680,12 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 } else {
                     let _ = w.write_str("–");
                 }
-            });
+            }
+            eol(w);
             if let Some(sync) = t.get("sync") {
-                row(w, 4, "Transfer", |w| transfer(w, sync));
+                label(w, 4, "Transfer");
+                transfer(w, sync);
+                eol(w);
             }
             let a = activity
                 .into_iter()
@@ -669,28 +695,34 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 let n = u(a.get("n"));
                 let chk = u(a.get("chk"));
                 let flt = u(a.get("flt"));
-                row(w, 4, "Last command", |w| {
+                label(w, 4, "Last command");
+                {
                     if n == 0 {
                         let _ = write!(w, "{:<16}", "none yet");
                     } else {
                         op_field(w, u(a.get("op")) as u8, device == "tape");
                     }
-                });
-                row(w, 4, "Commands", |w| {
+                }
+                eol(w);
+                label(w, 4, "Commands");
+                {
                     let _ = write!(
                         w,
                         "{n:>10}, faults {flt:>10}, other CHECK CONDITIONs {:>10}",
                         chk - flt.min(chk)
                     );
-                });
-                row(w, 4, "Bytes", |w| {
+                }
+                eol(w);
+                label(w, 4, "Bytes");
+                {
                     let _ = write!(
                         w,
                         "{:>10} read, {:>10} written",
                         u(a.get("rd")),
                         u(a.get("wr"))
                     );
-                });
+                }
+                eol(w);
             }
         }
         for l in s
@@ -756,8 +788,7 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
     let bus_ids = s.at("bus.ids").and_then(J::u64).unwrap_or(8).min(16);
     let _ = w.write_str("  IDs not used: ");
     let free = (0..bus_ids).filter(|i| shown & (1 << i) == 0);
-    let mut sink = Adapter(w);
-    if !list(&mut sink, free, "") {
+    if !list(w, free, "") {
         let _ = w.write_str("none");
     }
     let _ = w.write_str("\r\n");
@@ -777,12 +808,16 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
     let card_msgs = u(s.at("load.messages"));
     let board_msgs = s.at("board.messages").and_then(J::u64).unwrap_or(0);
     let _ = w.write_str("\r\nConfiguration messages\r\n");
-    row(w, 2, "Card configuration", |w| {
+    label(w, 2, "Card configuration");
+    {
         plural(w, card_msgs, "message", "messages")
-    });
-    row(w, 2, "Board configuration", |w| {
+    }
+    eol(w);
+    label(w, 2, "Board configuration");
+    {
         plural(w, board_msgs, "message", "messages")
-    });
+    }
+    eol(w);
     if card_msgs + board_msgs > 0 {
         let _ = w.write_str(
             "  The web interface's SD card and Board tabs show each at its setting;\r\n  \
@@ -792,30 +827,37 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
 
     // WEB-86.
     let _ = w.write_str("\r\nHardware\r\n");
-    row(w, 2, "Chip", |w| {
+    label(w, 2, "Chip");
+    {
         if let Some(c) = s.get("chip") {
             c.text(w);
         }
         let khz = u(s.get("clock_khz"));
         let _ = write!(w, ", {}.{} MHz", khz / 1000, khz % 1000 / 100);
-    });
+    }
+    eol(w);
     if let Some(wifi) = s.get("wifi") {
-        row(w, 2, "WiFi chip", |w| {
+        label(w, 2, "WiFi chip");
+        {
             let _ = w.write_str(if flag(wifi.get("module")) {
                 "CYW43439"
             } else {
                 "none"
             });
-        });
+        }
+        eol(w);
     }
     if let Some(b) = s.get("board") {
-        row(w, 2, "SCA connector", |w| {
+        label(w, 2, "SCA connector");
+        {
             let _ = w.write_str(if flag(b.get("sca")) { "yes" } else { "none" });
-        });
+        }
+        eol(w);
     }
 
     let _ = w.write_str("\r\nFirmware\r\n");
-    row(w, 2, "Version", |w| {
+    label(w, 2, "Version");
+    {
         if let Some(v) = s.at("firmware.version") {
             v.text(w);
         }
@@ -823,16 +865,19 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
         if let Some(v) = s.at("firmware.commit") {
             v.text(w);
         }
-    });
+    }
+    eol(w);
     if let Some(b) = s.get("board") {
-        row(w, 2, "Board settings", |w| {
+        label(w, 2, "Board settings");
+        {
             plural(w, u(b.get("saves")), "save", "saves");
             let _ = w.write_str(if flag(b.get("pending")) {
                 ", a change waits to be saved"
             } else {
                 ", nothing waits to be saved"
             });
-        });
+        }
+        eol(w);
     }
 
     let _ = w.write_str("\r\nNetwork\r\n");
@@ -842,7 +887,8 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
         why.text(w);
         let _ = w.write_str(")");
     };
-    row(w, 2, "USB", |w| {
+    label(w, 2, "USB");
+    {
         match region
             .and_then(|r| r.get("usb_off"))
             .filter(|x| !x.is_null())
@@ -856,8 +902,10 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 }
             }
         }
-    });
-    row(w, 2, "WiFi", |w| {
+    }
+    eol(w);
+    label(w, 2, "WiFi");
+    {
         match region
             .and_then(|r| r.get("wifi_off"))
             .filter(|x| !x.is_null())
@@ -879,9 +927,11 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 }
             },
         }
-    });
+    }
+    eol(w);
     if let Some(n) = net {
-        row(w, 2, "Names", |w| {
+        label(w, 2, "Names");
+        {
             if let Some(h) = n.get("hostname") {
                 h.text(w);
             }
@@ -890,13 +940,18 @@ pub fn write(w: &mut impl Write, s: J<'_>, uptime_ms: u64) {
                 h.text(w);
             }
             let _ = w.write_str(".local");
-        });
-        row(w, 2, "HTTP requests", |w| {
+        }
+        eol(w);
+        label(w, 2, "HTTP requests");
+        {
             let _ = write!(w, "{:>10}", u(n.get("http_requests")));
-        });
-        row(w, 2, "mDNS answers", |w| {
+        }
+        eol(w);
+        label(w, 2, "mDNS answers");
+        {
             let _ = write!(w, "{:>10}", u(n.get("mdns_answers")));
-        });
+        }
+        eol(w);
     }
 }
 

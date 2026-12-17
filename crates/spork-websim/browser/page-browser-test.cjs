@@ -919,6 +919,38 @@ test("web_158_web_158a_plt_197b_time_zone_from_the_browser", {args: ["--scenario
   return problems.concat(s.problems);
 });
 
+// USB-12: the launch drive's offline page, with the simulator's schema:
+// the form holds the board export, a value out of range is refused, and
+// Save downloads spork-board-import.toml with the keys that have a value.
+test("usb_12_offline_page_writes_the_import_file", {}, async ({base, ctx}) => {
+  const offline = require(path.join(root, "firmware/src/web/offline-test.cjs"));
+  const schema = await api(base, "/api/config/schema");
+  const page = await ctx.newPage();
+  const problems = [];
+  page.on("pageerror", (e) => problems.push(`page error: ${e.message}`));
+  page.on("console", (m) => { if (m.type() === "error") problems.push(`console: ${m.text()}`); });
+  await page.setContent(offline.buildPage(schema, offline.BOARD));
+  assert.strictEqual(await page.textContent("#title"), "scsi-spork spork-1a2b");
+  assert.strictEqual(await page.inputValue('[name="ramdisk.id"]'), "5");
+  assert.strictEqual(await page.inputValue('[name="wifi.ssid"]'), "</script>");
+  assert.strictEqual(await page.inputValue('[name="web.password"]'), "");
+  assert.strictEqual(await page.getAttribute('[name="web.password"]', "placeholder"), "set; empty keeps it");
+  assert.strictEqual(await page.getAttribute('[name="ramdisk.size"]', "placeholder"), "default 256K");
+  await page.fill('[name="log.keep"]', "30");
+  await page.click("#save");
+  assert.match(await page.textContent("#errors"), /Older logs kept: from 1 to 20/);
+  await page.fill('[name="log.keep"]', "7");
+  await page.fill('[name="wifi.ssid"]', "");
+  const [download] = await Promise.all([page.waitForEvent("download"), page.click("#save")]);
+  assert.strictEqual(download.suggestedFilename(), "spork-board-import.toml");
+  const text = fs.readFileSync(await download.path(), "utf8");
+  assert.match(text, /\[ramdisk\]\nid = 5\n/);
+  assert.match(text, /\[log\]\nkeep = 7\n/);
+  assert.match(text, /hostname = "lab-spork"/);
+  assert.doesNotMatch(text, /ssid|password/);
+  return problems;
+});
+
 // ---- Runner ----
 
 async function run(browser, t) {

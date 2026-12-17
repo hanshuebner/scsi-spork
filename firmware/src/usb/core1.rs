@@ -169,7 +169,8 @@ async fn main_task(
     #[cfg(feature = "diag-bootsel")]
     spawner.spawn(heartbeat_task().unwrap());
     // The configuration descriptor takes 75 bytes with the CDC ACM
-    // function alone, 163 with the CDC-NCM function beside it.
+    // function alone, 163 with the CDC-NCM function beside it, and 23
+    // more with the launch drive (USB-1).
     static CONFIG_DESC: StaticCell<[u8; 192]> = StaticCell::new();
     static BOS_DESC: StaticCell<[u8; 32]> = StaticCell::new();
     static CONTROL_BUF: StaticCell<[u8; 64]> = StaticCell::new();
@@ -212,9 +213,12 @@ async fn main_task(
         )
     });
     let acm = CdcAcmClass::new(&mut builder, ACM_STATE.init(cdc_acm::State::new()), 64);
+    // The launch drive follows the console (USB-1).
+    let drive = crate::web::launch::LaunchDrive::new(&mut builder, id);
     interrupt::SWI_IRQ_0.set_priority(Priority::P3);
     let usb_spawner = USB_EXECUTOR.start(interrupt::SWI_IRQ_0);
     usb_spawner.spawn(usb_task(OnCore1(builder.build())).unwrap());
+    spawner.spawn(crate::web::launch::launch_task(drive).unwrap());
     // On a W module the start-up WiFi scan runs before the USB link
     // takes the region (WEB-155a).
     if region == Use::Usb && crate::wifi::MODULE.load(Ordering::Relaxed) {

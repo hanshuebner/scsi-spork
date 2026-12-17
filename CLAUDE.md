@@ -36,8 +36,9 @@ from the BlueSCSI hardware (see `hardware/README.md`).
   for the host crates; `cargo fw-rp2040` / `cargo fw-rp2350` for firmware.
   CI (`.forgejo/workflows/ci.yml`) runs all of them.
 - Web page tests, after `cargo build -p spork-websim`:
-  `node firmware/src/web/page-test.cjs` and
-  `node crates/spork-websim/page-sim-test.cjs` render the page's views
+  `node firmware/src/web/page-test.cjs`,
+  `node firmware/src/web/offline-test.cjs` (the launch drive's offline
+  page) and `node crates/spork-websim/page-sim-test.cjs` render the page's views
   without a browser; `npm ci --prefix crates/spork-websim/browser` once,
   then `node crates/spork-websim/browser/page-browser-test.cjs` runs the
   page in a headless Chromium against the simulator

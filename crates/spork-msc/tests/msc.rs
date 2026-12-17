@@ -20,7 +20,7 @@ fn cbw(lun: u8, to_host: bool, length: u32, cb: &[u8]) -> Cbw {
 }
 
 fn card() -> Msc {
-    Msc::new(
+    Msc::<8>::new(
         &[Lun {
             block_size: 512,
             blocks: 1000,
@@ -135,7 +135,7 @@ fn plt_105_reads_and_writes_name_their_blocks() {
 
 #[test]
 fn usb_3_a_read_only_lun_refuses_writes_and_shows_protection() {
-    let mut m = Msc::new(
+    let mut m = Msc::<8>::new(
         &[Lun {
             block_size: 512,
             blocks: 2048,
@@ -187,7 +187,7 @@ fn plt_106_unknown_commands_fail_with_illegal_request_20() {
 
 #[test]
 fn plt_106_eject_makes_a_lun_not_ready_and_all_ejected_ends_the_mode() {
-    let mut m = Msc::new(
+    let mut m = Msc::<8>::new(
         &[
             Lun {
                 block_size: 512,

@@ -136,7 +136,6 @@ pub fn stamp() -> Option<FatStamp> {
 
 /// The firmware's commit time as a stamp: the launch drive's dates
 /// while the time is not valid (USB-7).
-#[cfg(feature = "rp2350")]
 pub fn commit_stamp() -> Option<FatStamp> {
     FatStamp::of(&zone(), COMMIT_SECONDS * 1000)
 }

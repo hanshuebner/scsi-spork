@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scsi-spork</title>
+<style>
+body{font:15px/1.45 system-ui,sans-serif;max-width:46em;margin:1em auto;padding:0 1em;color:#222}
+h1{font-size:1.4em}h2{font-size:1.15em;margin-top:1.6em}h3{font-size:1em;margin:1.2em 0 .3em}
+code,pre{font-family:ui-monospace,monospace;background:#f2f2f2;padding:0 .2em}
+table{border-collapse:collapse}td{padding:.15em .5em;vertical-align:top}
+label{display:grid;grid-template-columns:14em 1fr;gap:.5em;margin:.25em 0;align-items:center}
+input,select{font:inherit;padding:.1em .3em}input[type=checkbox]{justify-self:start}
+.err{color:#b00}.dim{color:#777;font-size:.9em}button{font:inherit;padding:.3em 1em;margin-top:1em}
+</style></head><body>
+<h1 id="title">scsi-spork</h1>
+<p>This page works without a network: it explains the serial console and
+writes a board configuration file to put on the SD card.</p>
+
+<h2>Serial console</h2>
+<p>The board's USB connection carries a serial console. Open it with a terminal program:</p>
+<table>
+<tr><td>macOS</td><td><code>screen /dev/cu.usbmodem*</code> in Terminal (quit with Ctrl-A, then K)</td></tr>
+<tr><td>Windows</td><td>PuTTY or the Windows Terminal on the port <code>COMn</code> that the Device Manager lists under "Ports"</td></tr>
+<tr><td>Linux</td><td><code>screen /dev/ttyACM0</code> or <code>picocom /dev/ttyACM0</code></td></tr>
+</table>
+<p>Keys: <code>h</code> lists the keys, <code>i</code> shows the network status,
+<code>d</code> turns debug logging on and off, <code>r</code> then <code>y</code> restarts the board,
+<code>c</code> converts <code>bluescsi.ini</code> to <code>spork.toml</code>.
+<code>:</code> starts a line command:</p>
+<table>
+<tr><td><code>:help</code></td><td>lists the line commands</td></tr>
+<tr><td><code>:board</code></td><td>shows the board configuration</td></tr>
+<tr><td><code>:set wifi.ssid my lab</code></td><td>sets a board key; <code>:unset</code> returns it to its default</td></tr>
+<tr><td><code>:export</code>, <code>:import</code></td><td>write <code>spork-board.toml</code> to the SD card, or load <code>spork-board-import.toml</code></td></tr>
+</table>
+
+<h2>Board configuration</h2>
+<p>The fields hold the board's configuration at the moment this page was
+made. A field left empty is left out of the file, so the board keeps its value;
+password fields start empty.</p>
+<form id="form"></form>
+<p id="errors" class="err"></p>
+<button id="save" type="button">Save spork-board-import.toml</button>
+<p>Copy the saved <code>spork-board-import.toml</code> to the root of the SD card.
+The board imports it when the card is inserted or the board restarts, and writes
+its report to <code>spork-board-import.txt</code> on the card.</p>
+<script>
+"use strict";
+// [table, key, label, type, min, max, names, secret]
+const KEYS = "@@KEYS@@";
+const BOARD = "@@BOARD@@";
+
+// The board export: values of keys that are set, and the defaults in
+// comments (`# key = value`).
+function parseExport(text) {
+  const set = {}, def = {};
+  let table = "", m;
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.trim();
+    if ((m = /^\[([\w-]+)\]$/.exec(l))) { table = m[1]; continue; }
+    if ((m = /^(#\s*)?([\w-]+)\s*=\s*(.*)$/.exec(l))) (m[1] ? def : set)[table + "." + m[2]] = m[3];
+  }
+  return {set, def};
+}
+// A TOML value as the form shows it.
+function shown(v) {
+  if (v == null || v[0] === "(") return "";
+  if (v[0] === '"') { try { return JSON.parse(v); } catch (e) { return v.slice(1, -1); } }
+  if (v[0] === "[") return (v.match(/"[^"]*"/g) || []).map((s) => s.slice(1, -1)).join(", ");
+  return v;
+}
+const SIZE = /^(\d+)\s*([KMG]?)B?$/i;
+function sizeBytes(s) {
+  const m = SIZE.exec(s);
+  return m ? Number(m[1]) * {"": 1, k: 1024, m: 1 << 20, g: 1 << 30}[m[2].toLowerCase()] : NaN;
+}
+const IPV4 = /^(25[0-5]|2[0-4]\d|1?\d?\d)(\.(25[0-5]|2[0-4]\d|1?\d?\d)){3}$/;
+// The TOML text of value `s` of key `k`, or an error message.
+function toml(k, s) {
+  const [, , label, ty, min, max, names] = k;
+  const bad = (why) => ({error: `${label}: ${why}`});
+  switch (ty) {
+    case "bool": return {v: s};
+    case "id": case "int": {
+      if (!/^\d+$/.test(s)) return bad("a whole number");
+      const n = Number(s);
+      if (min != null && (n < min || n > max)) return bad(`from ${min} to ${max}`);
+      return {v: s};
+    }
+    case "size": {
+      const n = sizeBytes(s);
+      if (isNaN(n)) return bad("a size such as 512K or 16M");
+      if (min != null && (n < min || n > max)) return bad(`from ${min} to ${max} bytes`);
+      return {v: JSON.stringify(s)};
+    }
+    case "name": return names && names.includes(s) ? {v: JSON.stringify(s)} : bad("one of " + (names || []).join(", "));
+    case "ip": return IPV4.test(s) ? {v: JSON.stringify(s)} : bad("an IPv4 address such as 10.0.0.5");
+    case "mac": return /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(s) ? {v: JSON.stringify(s)} : bad("six hex pairs such as 02:00:00:12:34:56");
+    case "host": return /^[A-Za-z0-9-]+$/.test(s) && s.length <= (max || 32) ? {v: JSON.stringify(s)} : bad("letters, digits and -");
+    case "hosts": {
+      const l = s.split(/[\s,]+/).filter(Boolean);
+      return l.every((h) => /^[A-Za-z0-9.-]{1,63}$/.test(h)) && l.length <= 4
+        ? {v: "[" + l.map((h) => JSON.stringify(h)).join(", ") + "]"} : bad("up to 4 host names or addresses");
+    }
+    default: {
+      const n = new TextEncoder().encode(s).length;
+      if (max != null && n > max) return bad(`at most ${max} bytes`);
+      return {v: JSON.stringify(s)};
+    }
+  }
+}
+// The import file of the form's values: each key that has a value.
+function importText(values) {
+  const errors = [], tables = {};
+  for (const k of KEYS) {
+    const s = values[k[0] + "." + k[1]];
+    if (s == null || s === "") continue;
+    const r = toml(k, s);
+    if (r.error) { errors.push(r.error); continue; }
+    (tables[k[0]] = tables[k[0]] || []).push(`${k[1]} = ${r.v}`);
+  }
+  const text = "# spork-board-import.toml, written by OPEN-SPORK.html\n" +
+    Object.entries(tables).map(([t, l]) => `\n[${t}]\n${l.join("\n")}\n`).join("");
+  return {errors, text};
+}
+if (typeof module !== "undefined") {
+  module.exports = {parseExport, shown, toml, importText, sizeBytes};
+} else {
+  const {set, def} = parseExport(BOARD);
+  const name = /board configuration of (\S+)/.exec(BOARD);
+  if (name) document.getElementById("title").textContent = "scsi-spork " + name[1];
+  const form = document.getElementById("form");
+  let table = "";
+  for (const k of KEYS) {
+    const id = k[0] + "." + k[1];
+    if (k[0] !== table) {
+      table = k[0];
+      const h = document.createElement("h3");
+      h.textContent = "[" + table + "]";
+      form.append(h);
+    }
+    const label = document.createElement("label");
+    const span = document.createElement("span");
+    span.textContent = k[2];
+    span.title = id;
+    let input;
+    if (k[3] === "bool" || k[6]) {
+      input = document.createElement("select");
+      for (const o of ["", ...(k[3] === "bool" ? ["true", "false"] : k[6])]) {
+        const e = document.createElement("option");
+        e.value = o;
+        e.textContent = o || "(keep: " + (shown(set[id]) || shown(def[id]) || "not set") + ")";
+        input.append(e);
+      }
+    } else {
+      input = document.createElement("input");
+      input.type = k[7] ? "password" : "text";
+      input.placeholder = k[7] ? (def[id] || "").startsWith("(set") ? "set; empty keeps it" : "not set"
+        : shown(def[id]) ? "default " + shown(def[id]) : "";
+    }
+    if (!k[7]) input.value = shown(set[id]);
+    input.name = id;
+    label.append(span, input);
+    form.append(label);
+  }
+  document.getElementById("save").onclick = () => {
+    const values = {};
+    for (const e of form.elements) values[e.name] = e.value.trim();
+    const {errors, text} = importText(values);
+    document.getElementById("errors").textContent = errors.join("; ");
+    if (errors.length) return;
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], {type: "application/toml"}));
+    a.download = "spork-board-import.toml";
+    a.click();
+  };
+}
+</script>
+</body></html>

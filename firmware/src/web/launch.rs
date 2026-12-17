@@ -29,8 +29,8 @@ use spork_msc::{
 };
 use static_cell::StaticCell;
 
-use super::drive_files::{self, Cut, Done, Job, Measured};
-use super::{Identity, MAILBOX_LOCK};
+use super::Identity;
+use super::drive_files::{self, Context, Done, Job, Measured};
 use crate::say;
 
 type UsbDriver = Driver<'static, USB>;
@@ -45,15 +45,31 @@ const LOG_TAIL: u64 = 16 * 1024;
 #[cfg(feature = "rp2040")]
 const LOG_TAIL: u64 = 4 * 1024;
 
-/// Headroom of `STATUS.TXT` over its length at the snapshot (USB-30).
-const STATUS_HEADROOM: u32 = 256;
-
 /// Time core 0 has for a job before the command fails (USB-50).
 const CORE0_WAIT: Duration = Duration::from_secs(5);
 /// How often the transport looks for changes of the board's state.
 const WATCH: Duration = Duration::from_millis(250);
 
-fn open_page(w: &mut impl core::fmt::Write, id: &Identity) {
+/// The USB network link serves the web interface (WEB-20, WEB-25).
+fn usb_link() -> bool {
+    #[cfg(feature = "rp2350")]
+    return true;
+    #[cfg(feature = "rp2040")]
+    return crate::region::now() == crate::region::Use::Usb;
+}
+
+/// The address `OPEN-SPORK.html` opens (USB-11): the USB link's, else
+/// the WiFi address of a joined network; `None` for the offline page.
+fn web_address(id: &Identity) -> Option<core::net::Ipv4Addr> {
+    if usb_link() {
+        Some(id.device_ip)
+    } else {
+        crate::wifi::report::address()
+    }
+}
+
+/// `OPEN-SPORK.html` that forwards the browser to `ip` (USB-11, WEB-45).
+fn open_page(w: &mut impl core::fmt::Write, id: &Identity, ip: core::net::Ipv4Addr) {
     let _ = write!(
         w,
         "<!doctype html>\r\n<html lang=\"en\"><head><meta charset=\"utf-8\">\r\n\
@@ -63,7 +79,6 @@ fn open_page(w: &mut impl core::fmt::Write, id: &Identity) {
          <p>Opening the spork web interface at <a href=\"http://{ip}/\">http://{ip}/</a>.</p>\r\n\
          <p>The device also answers at <a href=\"http://{name}.local/\">http://{name}.local/</a>.</p>\r\n\
          </body></html>\r\n",
-        ip = id.device_ip,
         name = id.unique_name.as_str(),
     );
 }
@@ -71,7 +86,7 @@ fn open_page(w: &mut impl core::fmt::Write, id: &Identity) {
 fn describe(k: Kind) -> &'static str {
     match k {
         Kind::Readme => "this text",
-        Kind::Open => "opens the web interface in the browser",
+        Kind::Open => "opens the web interface, or explains the console",
         Kind::Status => "the board's status",
         Kind::Board => "the board configuration, secrets left out",
         Kind::CardToml | Kind::CardIni => "the SD card's configuration",
@@ -85,22 +100,32 @@ fn readme(w: &mut impl core::fmt::Write, id: &Identity, files: &[Kind]) {
         w,
         "scsi-spork, a SCSI device emulator\r\n\
          Firmware {}, board {}\r\n\r\n\
-         Reaching the board\r\n\r\n\
-         \x20 Web interface over USB: http://{}/\r\n\
-         \x20   or http://{}.local/ or http://{}.local/\r\n",
+         Reaching the board\r\n\r\n",
         env!("SPORK_VERSION"),
         id.unique_name.as_str(),
-        id.device_ip,
-        id.unique_name.as_str(),
-        id.hostname,
     );
+    if usb_link() {
+        let _ = write!(
+            w,
+            "  Web interface over USB: http://{}/\r\n\
+             \x20   or http://{}.local/ or http://{}.local/\r\n",
+            id.device_ip,
+            id.unique_name.as_str(),
+            id.hostname,
+        );
+    }
     let _ = w.write_str("  Web interface over WiFi: ");
     if !crate::wifi::report::urls(w, id.unique_name.as_str(), "\r\n    or ") {
         let _ = w.write_str("not connected");
     }
+    let _ = w.write_str(if web_address(id).is_some() {
+        "\r\n  OPEN-SPORK.html on this drive opens the web interface.\r\n"
+    } else {
+        "\r\n  OPEN-SPORK.html on this drive explains the console and writes a\r\n\
+         \x20   board configuration file for the SD card.\r\n"
+    });
     let _ = w.write_str(
-        "\r\n\
-         \x20 OPEN-SPORK.html on this drive opens the web interface.\r\n\
+        "\
          \x20 Serial console: /dev/cu.usbmodem... on macOS, COMn on Windows,\r\n\
          \x20   /dev/ttyACMn on Linux. The key h lists the keys; the line\r\n\
          \x20   commands :help, :board and :set show and change the board\r\n\
@@ -135,17 +160,23 @@ fn measure(f: impl FnOnce(&mut Sink<'static>)) -> (u32, u32) {
 async fn ask(job: Job) -> Option<Done> {
     let n = drive_files::next_job();
     let deadline = Instant::now() + CORE0_WAIT;
-    with_deadline(deadline, drive_files::JOBS.send((n, job)))
-        .await
-        .ok()?;
-    loop {
-        match with_deadline(deadline, drive_files::DONE.wait()).await {
-            Ok((m, d)) if m == n => return Some(d),
-            // The answer to a job given up on.
-            Ok(_) => {}
-            Err(_) => return None,
+    drive_files::lend(n);
+    let done = async {
+        with_deadline(deadline, drive_files::JOBS.send((n, job)))
+            .await
+            .ok()?;
+        loop {
+            match with_deadline(deadline, drive_files::DONE.wait()).await {
+                Ok((m, d)) if m == n => return Some(d),
+                // The answer to a job given up on.
+                Ok(_) => {}
+                Err(_) => return None,
+            }
         }
     }
+    .await;
+    drive_files::take_back();
+    done
 }
 
 /// A snapshot (USB-30) with what its rendering needs.
@@ -154,9 +185,12 @@ struct Snap {
     layout: Layout,
     /// The log ring's range of `LOG-TAIL.TXT`.
     log: (u64, u64),
-    /// The uptime at the snapshot, in `STATUS.TXT`.
-    uptime_ms: u64,
-    cut: Option<Cut>,
+    /// What core 0 renders with: the uptime in `STATUS.TXT`, the cut of
+    /// the card file.
+    cx: Context,
+    /// The address `OPEN-SPORK.html` forwards to; `None` for the offline
+    /// page.
+    open: Option<core::net::Ipv4Addr>,
 }
 
 struct State {
@@ -179,22 +213,6 @@ impl State {
         drive_files::STATE.load(Ordering::Relaxed) ^ urls.rotate_left(7)
     }
 
-    /// Writes `STATUS.TXT` (USB-13) from the current status.
-    /// The status JSON goes into the web interface's mailbox, under its
-    /// lock, as for `GET /api/status`; `false` when the lock stays taken.
-    async fn status(&self, w: &mut impl core::fmt::Write, uptime_ms: u64) -> bool {
-        let Ok(_lock) = with_deadline(Instant::now() + CORE0_WAIT, MAILBOX_LOCK.lock()).await
-        else {
-            return false;
-        };
-        // SAFETY: the lock is held and no job is in flight.
-        let mb = unsafe { super::mailbox() };
-        let n = super::http::status_json(self.id, mb, "usb");
-        let text = core::str::from_utf8(&mb[..n]).unwrap_or("{}");
-        spork_web::status_text::write(w, spork_web::jread::J(text), uptime_ms);
-        true
-    }
-
     /// Makes a change cycle due when the board's state changed.
     fn watch(&mut self) {
         let now = Instant::now();
@@ -212,7 +230,14 @@ impl State {
     async fn snapshot(&mut self) {
         self.snapshots = self.snapshots.wrapping_add(1);
         self.seen = Some(self.board_state());
-        let measured = match ask(Job::Measure).await {
+        let uptime_ms = Instant::now().as_millis();
+        let open = web_address(self.id);
+        let measured = match ask(Job::Measure {
+            uptime_ms,
+            offline: open.is_none(),
+        })
+        .await
+        {
             Some(Done::Measured(m)) => Some(m),
             _ => None,
         };
@@ -224,19 +249,11 @@ impl State {
         let log = crate::textlog::tail_range(LOG_TAIL);
         let mut files: Vec<Kind, MAX_FILES> = Vec::new();
         let _ = files.push(Kind::Readme);
-        let _ = files.push(Kind::Open);
-        let uptime_ms = Instant::now().as_millis();
-        let mut s = Sink::measure();
-        let status = self
-            .status(&mut s, uptime_ms)
-            .await
-            .then(|| (s.len() + STATUS_HEADROOM, s.hash()));
-        if status.is_some() {
-            let _ = files.push(Kind::Status);
-        } else {
-            self.fresh.mark_due();
+        if open.is_some() || measured.is_some_and(|m| m.offline.is_some()) {
+            let _ = files.push(Kind::Open);
         }
         if measured.is_some() {
+            let _ = files.push(Kind::Status);
             let _ = files.push(Kind::Board);
         }
         if let Some(c) = card {
@@ -253,13 +270,23 @@ impl State {
         let idle = idle_stamp(build, self.snapshots);
         let mut specs: Vec<Spec, MAX_FILES> = Vec::new();
         for &k in files.iter() {
-            let (size, hash) = match k {
-                Kind::Readme => measure(|s| readme(s, self.id, &files)),
-                Kind::Open => measure(|s| open_page(s, self.id)),
-                Kind::Board => measured.map_or((0, 0), |m| m.board),
-                Kind::CardToml | Kind::CardIni => card.map_or((0, 0), |c| (c.size, c.hash)),
-                Kind::LogTail => ((log.1 - log.0) as u32, log.1 as u32),
-                Kind::Status => status.unwrap_or((0, 0)),
+            let (size, hash) = match (k, measured) {
+                (Kind::Readme, _) => measure(|s| readme(s, self.id, &files)),
+                (
+                    Kind::Open,
+                    Some(Measured {
+                        offline: Some(o), ..
+                    }),
+                ) if open.is_none() => o,
+                (Kind::Open, _) => match open {
+                    Some(ip) => measure(|s| open_page(s, self.id, ip)),
+                    None => (0, 0),
+                },
+                (Kind::Status, Some(m)) => m.status,
+                (Kind::Board, Some(m)) => m.board,
+                (Kind::CardToml | Kind::CardIni, _) => card.map_or((0, 0), |c| (c.size, c.hash)),
+                (Kind::LogTail, _) => ((log.1 - log.0) as u32, log.1 as u32),
+                _ => (0, 0),
             };
             let stamp = self.stamps.stamp(k, size, hash, now, idle);
             let _ = specs.push(Spec {
@@ -276,63 +303,59 @@ impl State {
         self.snap = Some(Snap {
             layout,
             log,
-            uptime_ms,
-            cut: card.and_then(|c| c.cut),
+            cx: Context {
+                uptime_ms,
+                cut: card.and_then(|c| c.cut),
+            },
+            open,
         });
         say!("launch drive: snapshot {}", self.snapshots);
     }
 
-    /// Sector `lba` of the current snapshot; `false` when core 0 did not
-    /// deliver it in time.
-    async fn sector(&mut self, lba: u32, b: &mut [u8; SECTOR]) -> bool {
-        let Some(snap) = self.snap else {
-            b.fill(0);
+    /// Sector `lba` of the current snapshot into the drive's sector
+    /// buffer; `false` when core 0 did not deliver it in time.
+    async fn sector(&self, lba: u32) -> bool {
+        // SAFETY: core 1 owns the buffer outside `ask`, and the
+        // references end before it.
+        let buf = || unsafe { drive_files::SECTOR.core1() };
+        let Some(snap) = self.snap.as_ref() else {
+            buf().fill(0);
             return true;
         };
-        let Sector::File { kind, offset, size } = snap.layout.sector(lba, b) else {
+        let Sector::File { kind, offset, size } = snap.layout.sector(lba, buf()) else {
             return true;
         };
-        let rendered = match kind {
-            Kind::Readme => {
+        let rendered = match (kind, snap.open) {
+            (Kind::Readme, _) => {
                 let files = kinds(&snap.layout);
-                let mut s = Sink::window(b, offset);
+                let mut s = Sink::window(buf(), offset);
                 readme(&mut s, self.id, &files);
                 s.len()
             }
-            Kind::Open => {
-                let mut s = Sink::window(b, offset);
-                open_page(&mut s, self.id);
+            (Kind::Open, Some(ip)) => {
+                let mut s = Sink::window(buf(), offset);
+                open_page(&mut s, self.id, ip);
                 s.len()
             }
-            Kind::Status => {
-                let mut s = Sink::window(b, offset);
-                if !self.status(&mut s, snap.uptime_ms).await {
-                    return false;
-                }
-                s.len()
-            }
-            Kind::LogTail => {
+            (Kind::LogTail, _) => {
                 let (start, end) = snap.log;
                 let from = start + u64::from(offset);
                 let n = end.saturating_sub(from).min(SECTOR as u64) as usize;
-                crate::textlog::copy_at(from, &mut b[..n]);
+                crate::textlog::copy_at(from, &mut buf()[..n]);
                 offset + n as u32
             }
-            kind => match ask(Job::Render {
+            (kind, _) => match ask(Job::Render {
                 kind,
                 offset,
-                cut: snap.cut,
+                cx: snap.cx,
             })
             .await
             {
-                Some(Done::Rendered(n)) => {
-                    drive_files::SECTOR.with(|x| *b = *x);
-                    n
-                }
+                Some(Done::Rendered(n)) => n,
                 _ => return false,
             },
         };
-        pad(b, offset, rendered, size);
+        pad(buf(), offset, rendered, size);
         true
     }
 }
@@ -414,6 +437,7 @@ impl LaunchDrive {
             name,
         }));
 
+        drive_files::IDENTITY.store(core::ptr::from_ref(id).cast_mut(), Ordering::Relaxed);
         LaunchDrive { ep_in, ep_out, id }
     }
 
@@ -441,11 +465,12 @@ impl LaunchDrive {
 
     /// The sectors of `b`: the bytes sent and whether every sector came.
     async fn read(&mut self, b: Blocks, st: &mut State) -> Result<(u32, bool), EndpointError> {
-        let mut sector = [0u8; SECTOR];
         for i in 0..b.count {
-            if !st.sector(b.lba as u32 + i, &mut sector).await {
+            if !st.sector(b.lba as u32 + i).await {
                 return Ok((i * SECTOR as u32, false));
             }
+            // SAFETY: core 1 owns the buffer until its next `ask`.
+            let sector = unsafe { drive_files::SECTOR.core1() };
             for p in sector.chunks(PACKET) {
                 self.ep_in.write(p).await?;
             }
@@ -453,9 +478,12 @@ impl LaunchDrive {
         Ok((b.count * SECTOR as u32, true))
     }
 
-    async fn transaction(&mut self, msc: &mut Msc, st: &mut State) -> Result<(), EndpointError> {
-        let mut pkt = [0u8; PACKET];
-        let n = self.ep_out.read(&mut pkt).await?;
+    async fn transaction(&mut self, msc: &mut Msc<1>, st: &mut State) -> Result<(), EndpointError> {
+        // The packet and the reply go into the sector buffer, which core
+        // 1 owns between its jobs (USB-51).
+        // SAFETY: no job of core 0 is out; the reference ends before one.
+        let pkt = unsafe { drive_files::SECTOR.core1() };
+        let n = self.ep_out.read(&mut pkt[..PACKET]).await?;
         let Some(cbw) = Cbw::parse(&pkt[..n]) else {
             return Ok(());
         };
@@ -471,9 +499,11 @@ impl LaunchDrive {
             st.fresh.snapped();
             gate = st.fresh.gate(&cbw.cb, now);
         }
-        let mut reply = [0u8; REPLY_MAX];
+        // SAFETY: as above; a read renders its sectors after the reply
+        // is no longer used.
+        let reply = unsafe { &mut drive_files::SECTOR.core1()[..REPLY_MAX] };
         let plan = match gate {
-            Gate::Pass => msc.command(&cbw, &mut reply),
+            Gate::Pass => msc.command(&cbw, reply),
             Gate::Fail(s) => msc.reject(cbw.lun, s),
             Gate::Snapshot => msc.reject(cbw.lun, BECOMING_READY),
         };
@@ -529,7 +559,7 @@ pub async fn launch_task(mut drive: LaunchDrive) -> ! {
         drive.ep_out.wait_enabled().await;
         // A reset or reconnect brings an ejected medium back (USB-33).
         st.fresh.reset();
-        let mut msc = Msc::new(
+        let mut msc = Msc::<1>::new(
             &[Lun {
                 block_size: SECTOR as u32,
                 blocks: u64::from(TOTAL_SECTORS),

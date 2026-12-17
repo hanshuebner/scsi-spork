@@ -630,7 +630,6 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
     let create_at = s.len();
     let _ = s.push_str("],\"create\":");
     super::images::progress_json(s);
-    #[cfg(feature = "rp2350")]
     {
         let load_at = s[board_end..]
             .find(",\"load\":")
@@ -642,8 +641,6 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
             Ordering::Relaxed,
         );
     }
-    #[cfg(feature = "rp2040")]
-    let _ = (board_end, create_at);
     let generation = l.generation.observe(s.as_bytes());
     let now = Instant::now().as_millis();
     let _ = s.push_str(",\"activity\":[");
@@ -727,10 +724,7 @@ pub fn pending() -> bool {
 
 /// A sector or a snapshot of the launch drive waits (USB-50).
 fn launch_pending() -> bool {
-    #[cfg(feature = "rp2350")]
-    return super::drive_files::pending();
-    #[cfg(feature = "rp2040")]
-    false
+    super::drive_files::pending()
 }
 
 /// Resolves when a job or a log line from core 1 arrives.
@@ -738,7 +732,6 @@ pub async fn wait() {
     poll_fn(|cx| {
         let job = JOBS.poll_ready_to_receive(cx).is_ready();
         let note = NOTES.poll_ready_to_receive(cx).is_ready();
-        #[cfg(feature = "rp2350")]
         let job = job
             | super::drive_files::JOBS
                 .poll_ready_to_receive(cx)
@@ -774,7 +767,6 @@ fn serve_with(card: &mut Card, targets: &mut Targets, convert: bool) -> bool {
     while let Ok(line) = NOTES.try_receive() {
         log_info!("{}", line.as_str());
     }
-    #[cfg(feature = "rp2350")]
     super::drive_files::serve(card.shared());
     let Ok(job) = JOBS.try_receive() else {
         return false;
