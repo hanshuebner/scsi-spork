@@ -62,43 +62,46 @@ and engine work outside the card read at 4 KiB, where code in RAM can
 help.
 
 Done since 2026-12-12: initiator mode (INI-001 to INI-106, waiting for
-its hardware test), NTP (PLT-191, PLT-192), kiosk restore (CFG-105), the
-printer (PRN-1 to PRN-13), supply voltage monitoring (PLT-077), the
-console `c` key (SCF-4, PLT-102), card conversion and card loading as
-start-up run modes (PLT-057b), the bus path profile (BCF-84); since
-2026-12-13 items 1 to 4 below: NTP servers, tape density, the SASI
-geometry file, dynamic VHD images, the LUN pool, copy-on-write overlays
-with their web actions, and USB card-reader mode (OQ-PLT-26).
+its hardware test) with its web sub-tab (WEB-106c), NTP (PLT-191,
+PLT-192), kiosk restore (CFG-105), the printer (PRN-1 to PRN-13), supply
+voltage monitoring (PLT-077), the console `c` key (SCF-4, PLT-102), card
+conversion and card loading as start-up run modes (PLT-057b), the bus
+path profile (BCF-84), NTP servers, tape density, the SASI geometry file,
+dynamic VHD images, the LUN pool, copy-on-write overlays with their web
+actions, USB card-reader mode (OQ-PLT-26), the launch drive's
+`OPEN-SPORK.html` and `README.TXT` (WEB-45).
 
-Fits on the Pico boards:
+### Toward feature completeness (2026-12-17)
 
-1. NTP servers from the configuration and from DHCP, the initiator's
-   tape density, the SASI geometry file in the firmware (SAS-3a).
-2. Dynamic VHD images (DSK-36b), with one cached lookup sector per
-   image.
-3. Several LUNs per ID (SAS-4, `MapLunsToIDs`) as a small shared pool of
-   LUN slots, and copy-on-write overlays (DSK-100 to DSK-112) for one or
-   two IDs; their bookkeeping stays small or lives on the card.
-4. USB card-reader mode (PLT-103 to PLT-107), an exclusive mode with a
-   restart on the target buffers.
-5. Log over UART (PLT-075a), for boards before 2023_09a.
+Checked against what the firmware reads, in this order:
 
-Needs a measurement first: the custom timing file and `SpeedGrade`
-(CFG-140 to CFG-143), which change the PIO timing against the 2940; the
-generated USB drive (USB-1 to USB-51), now that the flash has room.
+1. Keys the firmware acts on but the web form still leaves to the text
+   view (WEB-100a): `map-luns-to-ids` and the USB mass-storage keys.
+2. Start-up delays `init-pre-delay` / `init-post-delay` (TGT-34; the
+   `MPC3000` preset sets 700 ms) and `use-fat-alloc-size` (DSK-25).
+3. The launch drive's status and configuration files (USB-11 to USB-51),
+   for boards without a web interface.
+4. DaynaPORT (NET-), RP2350 first: its receive queue does not fit beside
+   WiFi in the RP2040's region.
+5. `SpeedGrade` and the custom timing file (CFG-140 to CFG-143), after a
+   measurement against the 2940.
+6. Log over UART (PLT-075a), for boards before 2023_09a.
+7. WiFi access-point mode for first-time setup (WEB-31), RP2350: its DHCP
+   server does not fit beside WiFi on the Pico W.
+8. CD audio output (CDR-50, PLT-140 to PLT-144, `max-volume`), RP2350:
+   203.2 MHz and a state machine.
+9. Sector-format cards (SCF-95 to SCF-98; `RAW:` ranges are read,
+   `sector-sd-begin` / `sector-sd-end` and the SCSI2SD layout are not).
 
-Does not fit on the Pico W: WiFi access-point mode (WEB-31, OQ-WEB-13),
-whose DHCP server does not fit beside WiFi in the full region;
-DaynaPORT (below); the front panel (PNL-002).
+Hardware tests of features that exist: initiator mode on a bus without
+another host, Atari ACSI through an ICD adapter (ACS-1), the Linux USB
+network link.
 
-RP2350 or new board: DaynaPORT (NET-15 to NET-41; its receive queue does
-not fit beside WiFi in the RP2040's region); the front panel on wireless
-RP2040 builds is excluded (PNL-002); CD audio output (CDR-50, PLT-140 to
-PLT-144: 203.2 MHz and a state machine); bus tracing and diagnostics
-beyond a small SRAM ring (TRC-, DIA-); mixed initiator/target (MIX-),
-native ACSI (ACS-), the exerciser (EXR-), the drive library (DRV-),
-mechanics and sound (MEC-, SND-), and the new board's power, RTC and
-Ethernet features.
+New board only: native ACSI (ACS-), mixed initiator/target (MIX-), bus
+tracing and diagnostics beyond a small SRAM ring (TRC-, DIA-), the
+exerciser (EXR-), the drive library (DRV-), mechanics and sound (MEC-,
+SND-), Ethernet, power and RTC features, network backup (BAK-). The front
+panel (PNL-002) is excluded on wireless RP2040 builds.
 
 ## Throughput against BlueSCSI (2026-12-15)
 

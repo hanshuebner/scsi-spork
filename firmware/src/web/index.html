@@ -2173,7 +2173,7 @@ function show(hash) {
 }
 // Keys the firmware does not act on yet, and the card's WiFi, are set
 // in the text view alone (WEB-100a).
-const FILE_ONLY = /^(system\.(speed-grade|enable-usb-mass-storage|usb-mass-storage-.*|enable-front-panel|max-volume|use-fat-alloc-size|init-p(re|ost)-delay|map-luns-to-ids|max-bus-width|debug-ignore-busy-free|phy-mode)|device\.(disable-mac-sanity-check|sector-sd-.*)|timing\..*|initiator\.(bus-width|msc(-.*)?))$/;
+const FILE_ONLY = /^(system\.(speed-grade|enable-front-panel|max-volume|use-fat-alloc-size|init-p(re|ost)-delay|max-bus-width|debug-ignore-busy-free|phy-mode)|device\.(disable-mac-sanity-check|sector-sd-.*)|timing\..*|initiator\.(bus-width|msc(-.*)?))$/;
 async function loadSchema() {
   if (schema) return;
   const j = await viewApi("/api/config/schema");

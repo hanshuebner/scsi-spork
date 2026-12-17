@@ -682,7 +682,8 @@ test("web_110_web_100a_quirk_checkbox_and_file_only_keys", {args: ["--scenario",
   assert.strictEqual(await page.locator('[data-k$=".initiator-start-sector"]').count(), 1);
   await page.goto(base + "/#card/system");
   await waitFor(page, () => !!document.querySelector('[data-k="system.debug"]'));
-  assert.strictEqual(await page.locator('[data-k="system.speed-grade"], [data-k="system.max-volume"], [data-k="system.map-luns-to-ids"]').count(), 0);
+  assert.strictEqual(await page.locator('[data-k="system.speed-grade"], [data-k="system.max-volume"]').count(), 0);
+  assert.strictEqual(await page.locator('[data-k="system.map-luns-to-ids"], [data-k="system.enable-usb-mass-storage"]').count(), 2);
   assert.strictEqual(await page.locator('#cSubs a[data-sub="wifi"], #cSubs a[data-sub="timing"]').count(), 0);
   return problems;
 });
