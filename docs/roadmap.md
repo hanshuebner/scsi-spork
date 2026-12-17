@@ -131,7 +131,11 @@ gaps, in this order:
    like DSK-99a's but behaving as before read 512-byte blocks 5 % slower
    than the build before it (1.53 against 1.44 ms per command, the
    synchronous burst 123 against 81 µs). Grouping the hot code so its
-   place stays the same keeps the floors of TST-14 meaningful.
+   place stays the same keeps the floors of TST-14 meaningful. The
+   launch drive's commits moved 512-byte writes in the smoke suite from
+   0.34 to 0.31 MB/s in most runs (0.34 in others, the same build), while
+   a plain benchmark gives 0.334 MB/s before and after; the floor went to
+   0.30 MB/s until the hot code is grouped.
 4. Large writes on the RP2350: 6.3 MB/s against BlueSCSI's 7.2 MB/s.
 
 ## Milestones
