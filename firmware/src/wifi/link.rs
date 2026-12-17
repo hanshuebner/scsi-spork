@@ -602,8 +602,11 @@ async fn scan(control: &mut Control<'static>) {
     let started = Instant::now();
     let unparsed = cyw43::SCAN_UNPARSED.load(Ordering::Relaxed);
     let (mut results, mut hidden) = (0u32, 0u32);
+    // The chip listens for beacons on each channel: an active scan ends
+    // at once with status 0 and no results on a Pico W and a Pico 2 W
+    // (measured), the passive scan lists the networks.
     let mut opts = ScanOptions::default();
-    opts.scan_type = ScanType::Active;
+    opts.scan_type = ScanType::Passive;
     let mut scanner = control.scan(opts).await;
     while let Some((b, ies)) = scanner.next_with_summary().await {
         results += 1;
