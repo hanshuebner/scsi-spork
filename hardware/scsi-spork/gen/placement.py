@@ -39,9 +39,13 @@ FIXED = {
 # Body outlines that replace the courtyard: RM2 (its courtyard includes the antenna keep-out) and the socket
 # (its courtyard includes the card).
 BODY = {'M1': (-8, -8.3, 8, 9), 'J30': (-15.75, -25.3, 15.8, 5.5)}
-# One row of LEDs. The pitch leaves 1.3 mm of front panel between 3 mm light pipes.
-LEDS = ['LED_PWR_A', 'LED_TPWR_A', 'LED_TERM_A', 'LED_STATUS_A', 'LED_ACT_A']
-LED_X, LED_Y, LED_PITCH = 2.1, FRONT - 1.5, 4.3
+# Front row at the edge next to the reset button: power, status, activity. Behind power and status, the
+# termination power and terminator LEDs. The pitch leaves 1.3 mm of front panel between 3 mm light pipes.
+# Anode net: (label, x, y).
+LED_X, LED_Y, LED_PITCH, LED_BACK = 10.7, FRONT - 1.5, 4.3, 6.1
+LEDS = {'LED_PWR_A': ('PWR', LED_X, LED_Y), 'LED_STATUS_A': ('STAT', LED_X + LED_PITCH, LED_Y),
+        'LED_ACT_A': ('ACT', LED_X + 2 * LED_PITCH, LED_Y),
+        'LED_TPWR_A': ('TPWR', LED_X, LED_Y - LED_BACK), 'LED_TERM_A': ('TERM', LED_X + LED_PITCH, LED_Y - LED_BACK)}
 # Chips and large parts by the centre of their outline: ref: (x, y, rotation or None to let the nets decide)
 CENTRE = {
     'J51': (19.0, 28.6, 0),
@@ -58,7 +62,7 @@ CENTRE = {
     'F1': (11.0, 55.2, 0), 'D1': (19.0, 55.2, 0), 'U2': (17.0, 62.0, None), 'R10': (24.6, 62.0, 0),
     'C8': (34.75, 69.75, 180),
     # external activity LED below the LEDs
-    'J23': (19.0, 137.0, 270), 'R200': (16.6, 132.4, 0), 'Q20': (19.7, 133.0, 0), 'Q21': (24.1, 134.2, 0), 'R201': (24.6, 137.6, 0),
+    'J23': (19.0, 132.5, 270), 'R200': (16.6, 127.9, 0), 'Q20': (19.7, 128.5, 0), 'Q21': (24.1, 129.7, 0), 'R201': (24.6, 133.1, 0),
     'F3': (73.4, 57.2, 90), 'D3': (9.4, 66.0, 0), 'U3': (15.8, 70.6, None),
     'U4': (33.6, 56.6, None), 'D4': (33.6, 61.6, 0), 'F4': (33.6, 66.8, 0), 'U6': (33.8, 74.6, 0),
     'U31': (17.4, 78.4, None), 'Q4': (24.6, 83.6, None), 'U32': (18.0, 89.0, None), 'L2': (12.4, 92.0, None), 'U34': (9.4, 81.0, None),
@@ -108,8 +112,8 @@ C81 +3V3 U38.24|C82 +3V3 U39.24|C83 RTC_OSCI Y2.1|C84 RTC_VDD U40.8|C85 +3V3 M1.
 C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
-LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('CD AUDIO', 19.6, 22.6, 'R'), ('ACT LED', 19.0, 139.3, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 23.85, 141.1, 'C'),
+LABELS = [*[(t, x, y - 1.6, 'C') for t, x, y in LEDS.values()],
+          ('CD AUDIO', 19.6, 22.6, 'R'), ('ACT LED', 19.0, 134.8, 'C'), ('+', 22.6, 132.5, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 23.85, 141.1, 'C'),
           ('5V', 4.2, 15.15, 'C'), ('12V', 24.6, 15.15, 'C'),
           ('5V', 11.9, 34.5, 'C'), ('12V', 26.6, 34.5, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
@@ -125,7 +129,8 @@ LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate((
 # Exits of the high-current copper: above and below the eFuses, around the input selector and the main shunt.
 KEEPOUT = [(x + a, y0, x + b, y1, 'F') for x in (12.0, 26.0) for a, y0, b, y1 in ((-1.1, 39.9, 1.1, 42.0), (-0.7, 45.0, 2.9, 49.0), (1.3, 42.0, 2.15, 45.0))]
 # the LED labels and the label of the activity LED header
-KEEPOUT += [(0.3, LED_Y - 2.5, LED_X + 4 * LED_PITCH + 1.5, LED_Y - 0.8, 'F'), (15.9, 138.8, 22.1, 140.0, 'F')]
+KEEPOUT += [(LED_X - 1.6, y - 2.5, LED_X + 2 * LED_PITCH + 1.5, y - 0.8, 'F') for y in (LED_Y, LED_Y - LED_BACK)]
+KEEPOUT += [(15.9, 134.3, 22.1, 135.5, 'F')]
 KEEPOUT += [(16.2, 56.9, 19.3, 60.4, 'F'), (18.5, 60.4, 19.3, 63.0, 'F'), (15.0, 63.6, 16.7, 67.0, 'F'), (22.2, 58.6, 24.2, 60.7, 'F'), (25.0, 63.0, 28.0, 65.3, 'F')]
 # The crystal's lines to the processor, and the SD card lines leaving it.
 KEEPOUT += [(48.9, 68.1, 50.6, 84.0, 'F'), (47.0, 82.0, 49.0, 84.6, 'F'), (49.0, 66.6, 50.3, 68.1, 'F')]
@@ -291,7 +296,7 @@ def main():
     for ref, (p, _) in parts.items():
         for n in p.nets.values():
             if n in LEDS and ref[0] == 'D':
-                place[ref] = (LED_X + LEDS.index(n) * LED_PITCH, LED_Y, 0)
+                place[ref] = (*LEDS[n][1:], 0)
     rot = {r: 0 if c[2] is None else c[2] for r, c in CENTRE.items()}
     for _ in range(4):  # turn the chips so that their signals point at each other
         for ref, (cx, cy, a) in CENTRE.items():
