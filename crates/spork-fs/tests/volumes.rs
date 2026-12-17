@@ -288,6 +288,36 @@ fn cfg_081_fragmented_file_reports_its_extents() {
 }
 
 #[test]
+fn dsk_25_contiguous_file_extends_to_its_cluster_allocation() {
+    for (name, _) in FIXTURES {
+        let (mut card, vol) = mount(name);
+        let mut file: File<1> = block_on(vol.open_file(&mut card, b"HD10_512.hda")).unwrap();
+        let cluster = vol.cluster_bytes();
+        let alloc = 70000u64.div_ceil(cluster) * cluster;
+        assert_eq!(
+            file.extend_to_allocation(u64::from(vol.cluster_sectors())),
+            Some(alloc),
+            "{name}"
+        );
+        assert_eq!(file.size(), alloc);
+        let (first, last) = file.sector_range().unwrap();
+        assert_eq!((last - first + 1) * 512, alloc);
+        // The file's own data reads as before; the rest of the cluster reads.
+        let mut buf = vec![0u8; alloc as usize];
+        block_on(file.read(&mut card, 0, &mut buf)).unwrap();
+        let plain: File<1> = block_on(vol.open_file(&mut card, b"HD10_512.hda")).unwrap();
+        assert_eq!(buf[..70000], read_all(&mut card, &plain)[..]);
+        // Fragmented files keep their size.
+        let mut frag: File<16> = block_on(vol.open_file(&mut card, b"frag.img")).unwrap();
+        assert_eq!(
+            frag.extend_to_allocation(u64::from(vol.cluster_sectors())),
+            None
+        );
+        assert_eq!(frag.size(), 141072);
+    }
+}
+
+#[test]
 fn cfg_081_contiguous_file_reports_its_sector_range() {
     for (name, fs_type) in FIXTURES {
         let (mut card, vol) = mount(name);

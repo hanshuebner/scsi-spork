@@ -680,9 +680,10 @@ test("web_100a_card_form_without_wifi_timing_and_unused_initiator_keys", () => {
 test("web_100a_lun_mapping_and_usb_mass_storage_keys_are_in_the_forms", () => {
   const schema = page.formSchema(data("schema.json")), c = JSON.parse(JSON.stringify(data("card.json")));
   const html = page.renderCardForm(schema, c, data("status.json"), "system");
-  for (const k of ["map-luns-to-ids", "enable-usb-mass-storage", "usb-mass-storage-wait-period", "usb-mass-storage-present-images"])
+  for (const k of ["map-luns-to-ids", "enable-usb-mass-storage", "usb-mass-storage-wait-period", "usb-mass-storage-present-images",
+    "init-pre-delay", "init-post-delay", "use-fat-alloc-size"])
     assert.match(html, new RegExp(`data-k="system\\.${k}"`));
-  for (const k of ["speed-grade", "max-volume", "init-pre-delay", "use-fat-alloc-size"])
+  for (const k of ["speed-grade", "max-volume", "enable-front-panel"])
     assert.doesNotMatch(html, new RegExp(`data-k="system\\.${k}"`));
   // The board default of card reader mode is on the Board tab as well (BCF-22).
   assert.match(page.renderBoardForm(schema, data("board.json"), data("status.json"), "settings"), /data-k="system\.enable-usb-mass-storage"/);

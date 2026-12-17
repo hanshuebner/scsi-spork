@@ -461,6 +461,8 @@ async fn startup() -> &'static mut Running {
         holder == region::Use::RamDisk,
     ))
     .await;
+    // TGT-34: the card is mounted; the targets start after this.
+    boot::start_delay(false).await;
     // The RAM region goes to the use decided above (BCF-48, WEB-25).
     // With the USB network link, core 1's stack is its end (WEB-26), and on
     // a W module the WiFi scan takes the part after the first eighth while
@@ -537,6 +539,8 @@ async fn startup() -> &'static mut Running {
         "Stack: {} bytes never used during start-up",
         stack::unused()
     );
+    // TGT-34: the targets are set up and answer after this.
+    boot::start_delay(true).await;
     // PLT-057a: the time from reset.
     log_info!(
         "{} targets ready at {} ms",

@@ -727,6 +727,37 @@ pub fn restart_to_load(what: &str) {
     }
 }
 
+/// `init-pre-delay` and `init-post-delay` of the loaded settings, in ms
+/// (TGT-34).
+static START_DELAYS: [core::sync::atomic::AtomicU32; 2] = [
+    core::sync::atomic::AtomicU32::new(0),
+    core::sync::atomic::AtomicU32::new(0),
+];
+
+/// TGT-34: waits `init-pre-delay` (`post` false) or `init-post-delay`
+/// (`post` true) of the loaded settings; no target answers before both
+/// have passed.
+pub async fn start_delay(post: bool) {
+    let ms = START_DELAYS[usize::from(post)].load(core::sync::atomic::Ordering::Relaxed);
+    if ms > 0 {
+        log_info!(
+            "Waiting {} ms {} SCSI initialization ({})",
+            ms,
+            if post { "after" } else { "before" },
+            if post {
+                "init-post-delay"
+            } else {
+                "init-pre-delay"
+            }
+        );
+        embassy_time::Timer::after_millis(ms.into()).await;
+    }
+}
+
+/// `use-fat-alloc-size` of the loaded settings (DSK-25).
+static USE_FAT_ALLOC_SIZE: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
 static RESTART_PENDING: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
 
 /// A restart [`restart_to_load`] asked for.
@@ -1317,6 +1348,18 @@ fn plan(
     // fallback; the imaging loop takes the bus instead of the targets.
     let initiator = system.initiator.mode && crate::initiator::request(settings);
     crate::cardreader::note_settings(system);
+    START_DELAYS[0].store(
+        system.init_pre_delay_ms,
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    START_DELAYS[1].store(
+        system.init_post_delay_ms,
+        core::sync::atomic::Ordering::Relaxed,
+    );
+    USE_FAT_ALLOC_SIZE.store(
+        system.use_fat_alloc_size,
+        core::sync::atomic::Ordering::Relaxed,
+    );
     match vol.filter(|_| !initiator) {
         Some(vol) => {
             let opts = discovery::Options {
@@ -2052,7 +2095,22 @@ async fn open_any(vol: Option<&Volume>, mut card: SdHandle, slot: &Slot) -> Opti
     }
     let vol = vol?;
     match vol.open_file::<_, EXTENTS>(&mut card, &slot.path).await {
-        Ok(file) => {
+        Ok(mut file) => {
+            // DSK-25: a contiguous disk image reports the size the FAT
+            // allocated; a VHD keeps its footer at the file's end.
+            if USE_FAT_ALLOC_SIZE.load(core::sync::atomic::Ordering::Relaxed)
+                && is_disk(slot.device_type)
+                && !is_vhd(&slot.path)
+                && let before = file.size()
+                && let Some(size) = file.extend_to_allocation(u64::from(vol.cluster_sectors()))
+                && size > before
+            {
+                log_info!(
+                    "---- Size from the FAT allocation: {} bytes, the file holds {}",
+                    size,
+                    before
+                );
+            }
             if file.is_contiguous() {
                 let (first, last) = file.sector_range().unwrap_or((0, 0));
                 log_info!("---- Image is contiguous, SD sectors {} to {}", first, last);

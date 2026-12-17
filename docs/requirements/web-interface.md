@@ -602,7 +602,6 @@ Hence:
   text view alone until the firmware implements them; their messages
   appear in the tab's message list (WEB-127):
   - `[system]`: `speed-grade`, `enable-front-panel`, `max-volume`,
-    `use-fat-alloc-size`, `init-pre-delay`, `init-post-delay`,
     `max-bus-width`, `debug-ignore-busy-free`, `phy-mode` (accepted for old
     files, without effect);
   - device keys: `disable-mac-sanity-check` (the quirk

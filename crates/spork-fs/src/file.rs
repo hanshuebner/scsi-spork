@@ -209,6 +209,24 @@ impl<const N: usize> File<N> {
         self.extents.len()
     }
 
+    /// DSK-25: a contiguous file whose data is all valid grows to the end
+    /// of its last cluster (`cluster_sectors` sectors per cluster): its
+    /// size becomes the size the FAT allocated. The new size, or `None`
+    /// for a fragmented or empty file and for exFAT data beyond the valid
+    /// length, which keep their size.
+    pub fn extend_to_allocation(&mut self, cluster_sectors: u64) -> Option<u64> {
+        if self.valid_size != self.size || cluster_sectors == 0 {
+            return None;
+        }
+        let [e] = self.extents.as_mut_slice() else {
+            return None;
+        };
+        e.sectors = e.sectors.div_ceil(cluster_sectors) * cluster_sectors;
+        self.size = e.sectors * 512;
+        self.valid_size = self.size;
+        Some(self.size)
+    }
+
     /// The data lies in one run of device sectors.
     pub fn is_contiguous(&self) -> bool {
         self.extents.len() <= 1

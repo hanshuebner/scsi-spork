@@ -9,6 +9,8 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+- init-pre-delay and init-post-delay (InitPreDelay, InitPostDelay) hold back the first answer on the bus, as the MPC3000 preset needs; before, they had no effect.
+- use-fat-alloc-size (UseFATAllocSize) makes a contiguous disk image report the size its clusters hold; before, it had no effect.
 - LUN mapping (Map LUNs to IDs) and card reader mode with its wait and image settings are in the web forms; before, they were set in the text view alone.
 - Initiator mode and its settings are on the SD card tab's new Initiator sub-tab; before, they were set in the text view alone.
 - Short reads go to the host while the card still delivers them: a random 4 KiB read takes 0.96 instead of 1.31 ms on the Pico 2.
