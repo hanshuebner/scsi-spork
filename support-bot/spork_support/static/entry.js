@@ -1,6 +1,6 @@
 // The entry page: the consent to the analysis by Anthropic and the promise
-// to check the report come before the login, and hold for this tab (the form
-// in help.html reads them).
+// to check the report come before the login. The browser keeps them until
+// they are unticked here; the form in help.html reads them.
 
 import { T } from "./texts.js";
 
@@ -8,10 +8,10 @@ const boxes = ["consent", "checked"].map((id) => document.querySelector(`#${id}`
 const error = document.querySelector("#consent-error");
 
 for (const box of boxes) {
-  box.checked = sessionStorage.getItem(box.id) === "yes";
+  box.checked = localStorage.getItem(box.id) === "yes";
   box.addEventListener("change", () => {
-    if (box.checked) sessionStorage.setItem(box.id, "yes");
-    else sessionStorage.removeItem(box.id);
+    if (box.checked) localStorage.setItem(box.id, "yes");
+    else localStorage.removeItem(box.id);
     error.textContent = "";
   });
 }

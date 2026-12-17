@@ -74,10 +74,10 @@ function fillIn(given) {
   $("#filled").hidden = false;
 }
 
-// What was ticked on the entry page in this tab (entry.js) counts here; the
+// What was ticked on the entry page in this browser (entry.js) counts here; the
 // form asks only for what is missing.
 const onEntry = { consent_anthropic: "consent", consent_checked: "checked" };
-const ticked = (name) => sessionStorage.getItem(onEntry[name]) === "yes";
+const ticked = (name) => localStorage.getItem(onEntry[name]) === "yes";
 for (const name of Object.keys(onEntry)) {
   if (!ticked(name)) continue;
   $(`#${name.replace("_", "-")}`).hidden = true;
