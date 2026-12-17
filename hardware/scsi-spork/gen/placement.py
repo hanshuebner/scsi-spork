@@ -20,7 +20,7 @@ GAP = 0.25
 PRETTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scsi-spork.pretty')
 
 # ---------------------------------------------------------------------------------------------------
-# Front edge, left to right: reset, SD card, USB, network; in the order in which the RP2350B
+# Front edge, left to right: LEDs, reset, SD card, USB, network; in the order in which the RP2350B
 # brings the signals out, so the buses do not cross.
 # ref: (x, y, rotation) of the footprint origin
 FIXED = {
@@ -29,7 +29,7 @@ FIXED = {
     'J40': (22.6, 19.0, 0),
     **{f'H{k + 1}': (3.175 if k % 2 == 0 else 98.425, (41.28, 85.73, 117.48)[k // 2], 0) for k in range(6)},
     'J43': (10.0, 113.0, 0),
-    'SW2': (21.3, FRONT - 1.9, 0), 'J30': (42.5, FRONT - 5.5, 0), 'J22': (64.2, FRONT - 3.2, 0),
+    'SW2': (23.85, FRONT - 1.9, 0), 'J30': (42.5, FRONT - 5.5, 0), 'J22': (64.2, FRONT - 3.2, 0),
     # jumpers and headers in one block, each with room for its labels
     'JP1': (80.2, 57.6, 0), 'J3': (91.2, 57.6, 0), 'JP2': (80.2, 68.3, 0), 'J20': (91.2, 68.3, 0),
     'J21': (93.2, 79.0, 0), 'J41': (83.0, 79.0, 0),
@@ -41,7 +41,7 @@ FIXED = {
 BODY = {'M1': (-8, -8.3, 8, 9), 'J30': (-15.75, -25.3, 15.8, 5.5)}
 # One row of LEDs. The pitch leaves 1.3 mm of front panel between 3 mm light pipes.
 LEDS = ['LED_PWR_A', 'LED_TPWR_A', 'LED_TERM_A', 'LED_STATUS_A', 'LED_ACT_A']
-LED_X, LED_Y, LED_PITCH = 8.0, FRONT - 16.4, 4.3
+LED_X, LED_Y, LED_PITCH = 2.1, FRONT - 1.5, 4.3
 # Chips and large parts by the centre of their outline: ref: (x, y, rotation or None to let the nets decide)
 CENTRE = {
     'J51': (19.0, 28.6, 0),
@@ -109,7 +109,7 @@ C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
 LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('CD AUDIO', 19.6, 22.6, 'R'), ('ACT LED', 19.0, 139.3, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
+          ('CD AUDIO', 19.6, 22.6, 'R'), ('ACT LED', 19.0, 139.3, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 23.85, 141.1, 'C'),
           ('5V', 4.2, 15.15, 'C'), ('12V', 24.6, 15.15, 'C'),
           ('5V', 11.9, 34.5, 'C'), ('12V', 26.6, 34.5, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
@@ -124,6 +124,8 @@ LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate((
           *[(t, 87.5, 79.0 + 2.54 * k, 'L') for k, t in enumerate(('VSYS', 'SCL', 'TX', 'SP1', 'SP3', 'GND'))]]
 # Exits of the high-current copper: above and below the eFuses, around the input selector and the main shunt.
 KEEPOUT = [(x + a, y0, x + b, y1, 'F') for x in (12.0, 26.0) for a, y0, b, y1 in ((-1.1, 39.9, 1.1, 42.0), (-0.7, 45.0, 2.9, 49.0), (1.3, 42.0, 2.15, 45.0))]
+# the LED labels and the label of the activity LED header
+KEEPOUT += [(0.3, LED_Y - 2.5, LED_X + 4 * LED_PITCH + 1.5, LED_Y - 0.8, 'F'), (15.9, 138.8, 22.1, 140.0, 'F')]
 KEEPOUT += [(16.2, 56.9, 19.3, 60.4, 'F'), (18.5, 60.4, 19.3, 63.0, 'F'), (15.0, 63.6, 16.7, 67.0, 'F'), (22.2, 58.6, 24.2, 60.7, 'F'), (25.0, 63.0, 28.0, 65.3, 'F')]
 # The crystal's lines to the processor, and the SD card lines leaving it.
 KEEPOUT += [(48.9, 68.1, 50.6, 84.0, 'F'), (47.0, 82.0, 49.0, 84.6, 'F'), (49.0, 66.6, 50.3, 68.1, 'F')]
