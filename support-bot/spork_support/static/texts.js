@@ -65,4 +65,4 @@ const TEXTS = {
   },
 };
 
-export const T = TEXTS[document.documentElement.lang] ?? TEXTS.en;
+export const T = TEXTS[document.documentElement.lang] ?? TEXTS.de;

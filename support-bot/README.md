@@ -23,7 +23,7 @@ conversation is open to the account that started it.
 
 Each page is in one language, German or English: the one chosen with the
 link in the page's header (kept in a cookie), or else the first of the
-browser's languages the service has, or else English. The pages are in
+browser's languages the service has, or else German. The pages are in
 `spork_support/pages/<language>/`, the scripts' texts in `static/texts.js`,
 the server's messages in `texts.py`.
 

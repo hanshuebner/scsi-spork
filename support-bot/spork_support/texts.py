@@ -2,7 +2,7 @@
 
 Each page is in one language: the one the visitor chose (cookie `lang`, set
 by the link `?lang=` on every page), or else the first of the browser's
-languages that the service has, or else English."""
+languages that the service has, or else German."""
 
 from starlette.requests import Request
 
@@ -124,4 +124,4 @@ def language(request: Request) -> str:
     for tag in _accepted(request.headers.get("accept-language", "")):
         if tag in LANGUAGES:
             return tag
-    return "en"
+    return "de"

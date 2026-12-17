@@ -364,7 +364,7 @@ def test_limits_per_account_count_deleted_conversations(run):
         chat = await start(browser)
         assert (await browser.delete(f"/api/chats/{chat}")).status_code == 200
         answer = await browser.post("/api/chats", json=FORM)
-        assert answer.status_code == 429 and "several" in answer.json()["error"]
+        assert answer.status_code == 429 and "mehrere" in answer.json()["error"]
         assert (await browser.post("/api/chats", json=FORM, headers=BERT)).status_code == 201
 
     run(lambda e: [idle()], test, daily_chats_per_user=2)
@@ -374,7 +374,7 @@ def test_daily_limit_for_everyone(run):
     async def test(browser, fake):
         await start(browser)
         answer = await browser.post("/api/chats", json=FORM, headers=BERT)
-        assert answer.status_code == 429 and "today" in answer.json()["error"]
+        assert answer.status_code == 429 and "heute" in answer.json()["error"]
 
     run(lambda e: [idle()], test, daily_chats=1)
 
@@ -485,9 +485,9 @@ def test_language_choice_is_kept_and_the_switch_keeps_the_page(run):
         ("de-DE,de;q=0.9,en;q=0.8", "de"),
         ("en-US,en;q=0.9,de;q=0.8", "en"),
         ("fr-FR,fr;q=0.9,de;q=0.5", "de"),
-        ("fr", "en"),
+        ("fr", "de"),
         ("de;q=0,en", "en"),
-        ("", "en"),
+        ("", "de"),
     ],
 )
 def test_language_from_the_browser(header, expected):
