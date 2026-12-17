@@ -365,7 +365,8 @@ pin table.
   are right-angle through-hole parts on the top side with their faces at the
   rear edge; the power plug goes in turned by 180 degrees against the figure
   in SFF-8302 (decided 2026-12-16). The switched drive power output (HW-81) is
-  upright behind them; the CD audio header, the reset button, the SD card, USB, the network
+  upright behind them, the CD audio header upright between the power input and the
+  SCSI connector; the reset button, the SD card, USB, the network
   and the LEDs are at the front. The bottom and side screw holes are those of SFF-8301, with a
   printed frame under the board. Parts are on the top side only.
 - Connectors (decided 2026-12-15): 50-pin IDC only in the first batch.

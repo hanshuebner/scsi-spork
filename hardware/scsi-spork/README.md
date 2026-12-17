@@ -137,7 +137,8 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
 - **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
   and either drive power or USB, so it never runs from bus TERMPWR.
 - **Audio (HW-42, HW-42a):** a PCM5102A drives the CD audio header J40
-  (Molex 70543-0003, pins L, G, G, R, for the CD input of a sound card);
+  (Molex 70543-0003, pins L, G, G, R, for the CD input of a sound card,
+  at the rear between the drive power input and the SCSI connector);
   a PAM8302A drives a 4 or 8 Ω speaker with both channels mixed. Both run
   from the unbacked rail. The amplifier is off by default.
 - **Data bus:** 74LVTH16245 (U17), eight channels for DB0–7 and one for DBP,

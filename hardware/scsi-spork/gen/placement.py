@@ -20,13 +20,15 @@ GAP = 0.25
 PRETTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scsi-spork.pretty')
 
 # ---------------------------------------------------------------------------------------------------
-# Front edge, left to right: CD audio, reset, SD card, USB, network; in the order in which the RP2350B
+# Front edge, left to right: reset, SD card, USB, network; in the order in which the RP2350B
 # brings the signals out, so the buses do not cross.
 # ref: (x, y, rotation) of the footprint origin
 FIXED = {
     'J1': (32.72, REAR + 13.28, 90), 'J10': (21.65, REAR + 12.65, 0), 'J11': (14.4, 20.9, 180),
+    # CD audio between the drive power input and the SCSI connector, for the cable from the sound card
+    'J40': (22.6, 19.0, 0),
     **{f'H{k + 1}': (3.175 if k % 2 == 0 else 98.425, (41.28, 85.73, 117.48)[k // 2], 0) for k in range(6)},
-    'J40': (4.54, FRONT - 7.0, 0), 'J43': (10.0, 113.0, 0),
+    'J43': (10.0, 113.0, 0),
     'SW2': (21.3, FRONT - 1.9, 0), 'J30': (42.5, FRONT - 5.5, 0), 'J22': (64.2, FRONT - 3.2, 0),
     # jumpers and headers in one block, each with room for its labels
     'JP1': (80.2, 57.6, 0), 'J3': (91.2, 57.6, 0), 'JP2': (80.2, 68.3, 0), 'J20': (91.2, 68.3, 0),
@@ -86,6 +88,7 @@ NAME, FRAME = 'scsi-spork', True  # project name; printed frame in the 3D model
 # Parts with a layout rule: (part, net, pin it must be next to), most critical first.
 RULES = """
 C113 AUD_CAPP U46.2|C115 AUD_VNEG U46.5|C114 AUD_LDO U46.18|C120 AUD_3V3 U46.1|C121 AUD_3V3 U46.8|C122 AUD_3V3 U46.20
+R163 AUD_L U46.6|R164 AUD_R U46.7|C116 AUD_LINE_L R163.2|C117 AUD_LINE_R R164.2
 C11 VBK U5.4|C13 +3V3 L1.2|C14 +3V3 L1.2|R19 BUCK_FB U5.5|R18 BUCK_FB U5.5|C12 BUCK_FB U5.5
 C61 VLIM U32.4|C64 VBK U32.9|C63 VCAP U32.6|C65 VBK U32.10|C66 VBK U32.9|R94 HOLD_OSEL U32.1|R95 HOLD_VCHG U32.12|R96 HOLD_ICHG U32.11
 C60 VSYS U31.1|R90 LIM_SET U31.5|R91 LIM_SET U31.5|R11 TPWR_LIM U4.5|C7 TPWR_SW U4.6
@@ -106,9 +109,9 @@ C67 PFAIL_IN U33.3|C68 +3V3 U33.6|C69 RESERVE_IN U34.3|C70 +3V3 U34.6
 """
 # Labels on the silkscreen: (text, x, y, alignment). The areas below are kept free for them.
 LABELS = [*[(t, LED_X + k * LED_PITCH, LED_Y - 1.6, 'C') for k, t in enumerate(('PWR', 'TPWR', 'TERM', 'STAT', 'ACT'))],
-          ('L', 4.54, 135.0, 'C'), ('R', 12.16, 135.0, 'C'), ('CD AUDIO', 8.35, 144.7, 'C'), ('ACT', 19.0, 139.2, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
-          ('5V', 4.2, 15.3, 'C'), ('12V', 24.6, 15.3, 'C'),
-          ('5V', 11.4, 22.6, 'C'), ('12V', 26.6, 22.6, 'C'),
+          ('CD AUDIO', 19.6, 22.6, 'R'), ('ACT LED', 19.0, 139.3, 'C'), ('+', 22.6, 137.0, 'C'), ('SPEAKER', 15.1, 113.4, 'L'), ('RESET', 21.3, 141.1, 'C'),
+          ('5V', 4.2, 15.15, 'C'), ('12V', 24.6, 15.15, 'C'),
+          ('5V', 11.9, 34.5, 'C'), ('12V', 26.6, 34.5, 'C'),
           ('CR1220', 75.6, 99.4, 'L'),
           ('TERMPWR', 78.6, 55.0, 'L'), ('ON', 82.4, 58.87, 'L'), ('OFF', 82.4, 61.41, 'L'),
           ('TERMINATOR', 89.6, 55.0, 'L'), ('ON', 93.4, 58.87, 'L'), ('OFF', 93.4, 61.41, 'L'), ('open: AUTO', 93.4, 63.8, 'L'),
