@@ -985,6 +985,7 @@ where
                     let event_payload = match event_type {
                         Event::ESCAN_RESULT if status == EStatus::PARTIAL => {
                             let Some((_, bss_info)) = ScanResults::parse(evt_data) else {
+                                crate::SCAN_UNPARSED.store(crate::SCAN_UNPARSED.load(Relaxed) + 1, Relaxed);
                                 return;
                             };
                             let ies = BssInfo::parse(bss_info).and_then(|b| {
@@ -996,6 +997,7 @@ where
                                 .and_then(|r| bss_info.get(r))
                                 .map_or(0, crate::ie_summary);
                             let Some(bss_info) = BssInfo::parse(bss_info) else {
+                                crate::SCAN_UNPARSED.store(crate::SCAN_UNPARSED.load(Relaxed) + 1, Relaxed);
                                 return;
                             };
                             events::Payload::BssInfo(*bss_info, summary)

@@ -18,7 +18,8 @@ leaves the rest of the firmware running (WEB-39):
   (`Scanner::next_with_summary`), so the firmware can tell WPA, WPA2 and
   WPA3 networks apart.
 - `SCAN_STATUS` holds the status the last scan ended with, so the
-  firmware can log why a scan found nothing.
+  firmware can log why a scan found nothing; `SCAN_UNPARSED` counts the
+  scan results whose record did not parse.
 - `BssInfo` has the two bytes of padding between `ie_offset` and
   `ie_length` that the chip's scan record carries, so `ie_length` and
   the information elements of a scan result are read from their place.

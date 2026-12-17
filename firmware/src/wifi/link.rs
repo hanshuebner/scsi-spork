@@ -594,14 +594,22 @@ async fn join_once(control: &mut Control<'static>, net: &Join, ssid: &str) -> u8
 
 /// Scans for networks (WEB-155): each network once, with its strongest
 /// signal, strongest first; networks that hide their name are left out.
+/// The log names the results, the hidden ones, the results the driver
+/// could not parse, the time and the chip's status, so a scan that finds
+/// nothing shows why.
 async fn scan(control: &mut Control<'static>) {
     NETWORKS.with(|n| n.as_deref_mut().map(heapless::Vec::clear));
+    let started = Instant::now();
+    let unparsed = cyw43::SCAN_UNPARSED.load(Ordering::Relaxed);
+    let (mut results, mut hidden) = (0u32, 0u32);
     let mut opts = ScanOptions::default();
     opts.scan_type = ScanType::Active;
     let mut scanner = control.scan(opts).await;
     while let Some((b, ies)) = scanner.next_with_summary().await {
+        results += 1;
         let len = usize::from(b.ssid_len).min(32);
         if len == 0 || b.ssid[..len].iter().all(|&c| c == 0) {
+            hidden += 1;
             continue;
         }
         let found = Found {
@@ -640,9 +648,17 @@ async fn scan(control: &mut Control<'static>) {
         });
     }
     drop(scanner);
-    say!(
-        "WiFi: scan found {} networks",
-        NETWORKS.with(|n| n.as_deref().map_or(0, |l| l.len()))
+    log!(
+        "WiFi: scan found {} networks ({} results, {} hidden, {} unparsed) in {} ms, \
+         scan status {}",
+        NETWORKS.with(|n| n.as_deref().map_or(0, |l| l.len())),
+        results,
+        hidden,
+        cyw43::SCAN_UNPARSED
+            .load(Ordering::Relaxed)
+            .wrapping_sub(unparsed),
+        started.elapsed().as_millis(),
+        cyw43::SCAN_STATUS.load(Ordering::Relaxed)
     );
     SCANNED.signal(());
 }

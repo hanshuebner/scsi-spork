@@ -31,6 +31,9 @@ pub static IOCTL_ERRORS: AtomicU32 = AtomicU32::new(0);
 /// The status the last scan ended with: 0 when it completed, 4 when the
 /// chip aborted it.
 pub static SCAN_STATUS: AtomicU32 = AtomicU32::new(0);
+/// Scan results since power-up that the driver dropped because their
+/// record did not parse.
+pub static SCAN_UNPARSED: AtomicU32 = AtomicU32::new(0);
 /// Times a received frame waited in the chip because the receive queue
 /// to the network stack was full.
 pub static RX_HELD: AtomicU32 = AtomicU32::new(0);
