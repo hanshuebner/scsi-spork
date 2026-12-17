@@ -11,6 +11,10 @@ function say(text) {
   status.hidden = false;
 }
 
+let done;
+// Settles once the board's report is kept, or at once when no board opened this page.
+export const handedOver = new Promise((resolve) => (done = resolve));
+
 if (window.opener) {
   const board = window.opener;
   say(T.handover.reading);
@@ -27,6 +31,9 @@ if (window.opener) {
     } catch {
       say(T.handover.failed);
     }
+    done();
   });
   board.postMessage({ type: "spork-help-ready" }, "*");
+} else {
+  done();
 }

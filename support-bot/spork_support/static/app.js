@@ -69,7 +69,12 @@ for (const input of report.querySelectorAll("[data-into]")) {
 function fillIn(given) {
   for (const [name, value] of Object.entries(given)) {
     const field = report.elements[name];
-    if (field && value) field.value = value;
+    if (!field || !value) continue;
+    // A board this page does not list yet still shows what it reported.
+    if (field instanceof HTMLSelectElement && ![...field.options].some((o) => o.value === value)) {
+      field.add(new Option(value));
+    }
+    field.value = value;
   }
   $("#filled").hidden = false;
 }

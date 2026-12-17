@@ -102,7 +102,9 @@ Then, in that repository, `ansible-playbook spork-support.yml`.
 - The entry page says that Anthropic analyses the report. Next to the login
   it has a checkbox for that consent alone, and one for checking the report
   for personal details; the browser keeps both until they are unticked
-  there, and the form asks for what is missing. The service sends nothing
+  there, and the form asks for what is missing. With both ticked, the entry
+  page goes on to the form by itself (after taking a board's report);
+  `/?consent` shows it to change them. The service sends nothing
   without it. Users withdraw it by deleting the conversation.
 - The notices about Anthropic, AI and data protection carry an "I
   understand" checkbox that hides them in that browser until "Show notices"

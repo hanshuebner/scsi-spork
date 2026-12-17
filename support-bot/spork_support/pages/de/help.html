@@ -41,10 +41,11 @@
   <fieldset>
     <legend>Board</legend>
     <label>Board
-      <input name="board" list="boards" required maxlength="200">
-      <datalist id="boards">
-        <option value="v2 Desktop 50-pin"></option>
-      </datalist>
+      <select name="board" required>
+        <option value="">Bitte wählen…</option>
+        <option>v2 Desktop 50-pin</option>
+        <option value="Other or unknown">Anderes oder unbekannt</option>
+      </select>
     </label>
     <label>Pico-Modul
       <select name="module" required>
@@ -136,6 +137,6 @@
   </form>
 </section>
 </main>
-<footer><a href="https://forum.classic-computing.de/index.php?legal-notice/">Impressum</a> · <a href="/privacy">Datenschutzhinweise</a></footer>
+<footer><a href="https://forum.classic-computing.de/index.php?legal-notice/">Impressum</a> · <a href="/?consent">Einwilligung ändern</a> · <a href="/privacy">Datenschutzhinweise</a></footer>
 </body>
 </html>
