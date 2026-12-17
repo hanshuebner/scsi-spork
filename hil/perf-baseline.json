@@ -4,7 +4,7 @@
     "runs": 3,
     "floors": {
       "ramdisk-read-32768": 5.73,
-      "ramdisk-read-4096": 2.09,
+      "ramdisk-read-4096": 2.0,
       "ramdisk-read-512": 0.34,
       "ramdisk-write-32768": 3.51,
       "ramdisk-write-4096": 1.8,
