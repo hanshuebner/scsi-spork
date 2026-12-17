@@ -21,6 +21,12 @@ the VzEkC forum, members of the club or not.
 it takes a forum account. `/help` and `/api/` are behind the login, and a
 conversation is open to the account that started it.
 
+Each page is in one language, German or English: the one chosen with the
+link in the page's header (kept in a cookie), or else the first of the
+browser's languages the service has, or else English. The pages are in
+`spork_support/pages/<language>/`, the scripts' texts in `static/texts.js`,
+the server's messages in `texts.py`.
+
 "Get help" on a board's web page opens `/` and hands it the board's logs,
 configuration and settings inside the browser (WEB-180, WEB-181). They wait
 in that browser tab until the user has logged in, and fill in the form.
@@ -93,9 +99,13 @@ Then, in that repository, `ansible-playbook spork-support.yml`.
 
 ## Privacy and safety
 
-- The entry page and the form say that Anthropic analyses the report. The
-  form has a checkbox for that consent alone, and the service sends nothing
+- The entry page says that Anthropic analyses the report, and has a checkbox
+  for that consent alone next to the login; it holds for that browser tab,
+  and the form asks for it when it is missing. The service sends nothing
   without it. Users withdraw it by deleting the conversation.
+- The notices about Anthropic, AI and data protection carry an "I
+  understand" checkbox that hides them in that browser until "Show notices"
+  brings them back; the consent checkbox stays.
 - The forum account is not sent to Anthropic.
 - The service trusts the account header, so it listens on the loopback
   address, and Apache removes the header from what clients send.

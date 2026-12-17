@@ -14,13 +14,14 @@ log = logging.getLogger(__name__)
 
 Check = Callable[[object], Awaitable[str]]
 
-# What the page shows while a built-in tool runs.
+# What the assistant is doing while a tool runs; the page shows each in its
+# language (static/texts.js).
 ACTIVITIES = {
-    "bash": "Looking through the project",
-    "grep": "Searching the manual and the source",
-    "glob": "Searching the manual and the source",
-    "read": "Reading",
-    "check_config": "Checking a configuration",
+    "bash": "looking",
+    "grep": "searching",
+    "glob": "searching",
+    "read": "reading",
+    "check_config": "checking",
 }
 # How a stop reason shows on the page; any other one is a finished turn.
 STOPS = {"budget_reached": "limit", "retries_exhausted": "error", "refusal": "refused"}
@@ -196,7 +197,7 @@ class Conversation:
                 self._show(event_id, "assistant", text)
             case "agent.tool_use" | "agent.custom_tool_use":
                 self._calls[event_id] = event
-                self._publish({"type": "activity", "text": ACTIVITIES.get(event.name, "Working")})
+                self._publish({"type": "activity", "activity": ACTIVITIES.get(event.name, "working")})
             case "agent.tool_result":
                 self._states[event.tool_use_id] = "closed"
             case "user.custom_tool_result":

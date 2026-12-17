@@ -79,8 +79,9 @@ article.user pre { background: var(--back); }
 .box > :last-child { margin-bottom: 0; }
 .important { border: 2px solid var(--warn); background: var(--warn-back); }
 .actions { display: flex; flex-wrap: wrap; gap: .8rem; }
-main > [lang=de], section:not(.important) > [lang=de] { color: var(--quiet); }
-a.button small[lang=de] { color: inherit; }
-.check span[lang=de] { display: block; margin-top: .3rem; }
+header nav { display: flex; align-items: center; gap: 1rem; }
+.notices-back, .quiet .notice { display: none; }
+.quiet .notices-back { display: inline; }
+footer { margin: 2rem 0 1rem; color: var(--quiet); font-size: .9rem; }
 #chats { list-style: none; padding: 0; }
 #chats li { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin: .5rem 0; overflow-wrap: anywhere; }

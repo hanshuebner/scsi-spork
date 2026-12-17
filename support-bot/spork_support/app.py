@@ -11,7 +11,9 @@ import secrets
 import sqlite3
 import time
 from dataclasses import dataclass, field
+from html import escape
 from pathlib import Path
+from urllib.parse import urlencode
 
 from anthropic import APIError, AsyncAnthropic, NotFoundError
 from starlette.applications import Starlette
@@ -22,11 +24,14 @@ from starlette.routing import Mount, Route
 from starlette.staticfiles import StaticFiles
 
 from .conversation import Conversation
-from .report import FOLDER, MAX_FILE, MAX_MESSAGE, InvalidReport, Report, text_field
+from .report import FOLDER, MAX_FILE, MAX_MESSAGE, Report, text_field
+from .texts import COOKIE, LANGUAGES, UserError, language
 
 log = logging.getLogger(__name__)
 
 STATIC = Path(__file__).parent / "static"
+# The pages, one directory per language.
+PAGES = Path(__file__).parent / "pages"
 DAY = 24 * 3600
 MAX_BODY = 5 * MAX_FILE
 HEADERS = {
@@ -140,7 +145,7 @@ class Service:
         """The forum account of a request."""
         user = request.headers.get(self.config.user_header) or self.config.dev_user
         if not user:
-            raise HTTPException(401, "Please log in.")
+            raise UserError(401, "login")
         return user
 
     async def check_config(self, given: object) -> str:
@@ -167,9 +172,9 @@ class Service:
     async def open(self, user: str, report: Report) -> str:
         """Starts a session for `report`; returns the conversation's ID."""
         if self.store.today(user) >= self.config.daily_chats_per_user:
-            raise HTTPException(429, "You have opened several conversations today. Please go on in one of them.")
+            raise UserError(429, "user_limit")
         if self.store.today() >= self.config.daily_chats:
-            raise HTTPException(429, "The assistant has reached its limit for today. Please try again tomorrow.")
+            raise UserError(429, "daily_limit")
         chat = self.store.add(user, report.title)
         try:
             resources = [
@@ -209,7 +214,7 @@ class Service:
         """The conversation a request names, when it is of its account."""
         session = self.store.session(request.path_params["chat"], self.user(request))
         if not session:
-            raise HTTPException(404, "This conversation does not exist, or belongs to another account.")
+            raise UserError(404, "no_chat")
         for key in [k for k, c in self.chats.items() if c.unused and k != session]:
             del self.chats[key]
         if session not in self.chats:
@@ -250,18 +255,18 @@ class Service:
 async def body(request: Request) -> dict:
     # A form on another site cannot send this type without being asked.
     if request.headers.get("content-type", "").partition(";")[0] != "application/json":
-        raise HTTPException(415, "The request could not be read.")
+        raise UserError(415, "unreadable")
     data = bytearray()
     async for chunk in request.stream():
         data += chunk
         if len(data) > MAX_BODY:
-            raise HTTPException(413, "The files are too large.")
+            raise UserError(413, "too_large")
     try:
         value = json.loads(data)
     except ValueError:
         value = None
     if not isinstance(value, dict):
-        raise HTTPException(400, "The request could not be read.")
+        raise UserError(400, "unreadable")
     return value
 
 
@@ -287,11 +292,11 @@ async def delete_chat(request: Request) -> JSONResponse:
 async def new_message(request: Request) -> JSONResponse:
     chat = request.app.state.service.chat(request)
     data = await body(request)
-    text = text_field(data, "text", "Message", True, MAX_MESSAGE)
+    text = text_field(data, "text", True, MAX_MESSAGE)
     content = [{"type": "text", "text": text}]
-    attached = text_field(data, "file", "File", False, MAX_FILE)
+    attached = text_field(data, "file", False, MAX_FILE)
     if attached:
-        name = text_field(data, "name", "File name", False, 200) or "file"
+        name = text_field(data, "name", False, 200) or "file"
         content[0]["text"] += f"\n\n[{name}]"
         content.append({"type": "text", "text": f"Attached file {name}:\n\n{attached}"})
     await chat.say(content)
@@ -314,10 +319,24 @@ async def events(request: Request) -> StreamingResponse:
 
 
 def page(name: str):
+    """Serves pages/<language>/<name>. `?lang=` chooses the language and keeps
+    the choice in a cookie; the page links to itself in the other language."""
+
     async def serve(request: Request) -> HTMLResponse:
-        text = (STATIC / name).read_text()
-        days = str(request.app.state.service.config.retention_days)
-        return HTMLResponse(text.replace("{{retention_days}}", days), headers={"Cache-Control": "no-cache"})
+        lang = language(request)
+        other = next(code for code in LANGUAGES if code != lang)
+        query = {k: v for k, v in request.query_params.items() if k != COOKIE} | {COOKIE: other}
+        values = {
+            "retention_days": str(request.app.state.service.config.retention_days),
+            "other_language": escape(f"{request.url.path}?{urlencode(query)}"),
+        }
+        text = (PAGES / lang / name).read_text()
+        for key, value in values.items():
+            text = text.replace("{{" + key + "}}", value)
+        response = HTMLResponse(text, headers={"Cache-Control": "no-cache", "Vary": "Accept-Language, Cookie"})
+        if request.query_params.get(COOKIE) in LANGUAGES:
+            response.set_cookie(COOKIE, lang, max_age=365 * 86400, samesite="lax")
+        return response
 
     return serve
 
@@ -326,12 +345,15 @@ def refuse(status: int, text: str) -> JSONResponse:
     return JSONResponse({"error": text}, status)
 
 
-async def api_failed(_: Request, error: Exception) -> JSONResponse:
+def refused(request: Request, error: UserError) -> JSONResponse:
+    return refuse(error.status, error.text(language(request)))
+
+
+async def api_failed(request: Request, error: Exception) -> JSONResponse:
     log.error("Claude API: %s", error)
-    status = getattr(error, "status_code", None)
-    if status == 400:
-        return refuse(409, "The conversation cannot go on. Please start a new one.")
-    return refuse(502, "The assistant cannot be reached at the moment. Please try again later.")
+    if getattr(error, "status_code", None) == 400:
+        return refused(request, UserError(409, "cannot_go_on"))
+    return refused(request, UserError(502, "unreachable"))
 
 
 class SecurityHeaders:
@@ -376,7 +398,7 @@ def create_app(config: Config, client: AsyncAnthropic | None = None) -> Starlett
             Mount("/static", StaticFiles(directory=STATIC)),
         ],
         exception_handlers={
-            InvalidReport: lambda _, e: refuse(422, str(e)),
+            UserError: refused,
             HTTPException: lambda _, e: refuse(e.status_code, e.detail),
             APIError: api_failed,
         },

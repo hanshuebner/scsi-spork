@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scsi-spork-Hilfe</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/notices.js"></script>
+<script type="module" src="/static/handover.js"></script>
+<script type="module" src="/static/entry.js"></script>
+</head>
+<body>
+<header>
+  <h1>scsi-spork-Hilfe</h1>
+  <nav><a href="#" class="notices-back">Hinweise zeigen</a> <a href="{{other_language}}" lang="en" hreflang="en">English</a></nav>
+</header>
+<main>
+<p>Hilfe bei Problemen mit einem scsi-spork-Board, vom Computerverein
+<a href="https://www.classic-computing.de/">VzEkC e. V.</a> Du beschreibst das
+Problem, ein KI-Assistent untersucht es und antwortet im Chat.</p>
+
+<p id="handover" class="box" role="status" hidden></p>
+
+<section class="box important notice">
+  <h2>Ein KI-Unternehmen wertet deinen Bericht aus</h2>
+  <p>Dein Bericht, die Logs und der Chat gehen an <b>Anthropic</b> in den USA.
+  Dessen KI-Modell Claude wertet sie aus und schreibt die Antworten; kein Mensch
+  prüft sie vorher. Ohne deine Einwilligung unten wird nichts gesendet.</p>
+  <p><a href="/privacy">Datenschutzhinweise</a></p>
+  <label class="check"><input type="checkbox" data-understood> <span>Verstanden. Diese Hinweise nicht mehr zeigen.</span></label>
+</section>
+
+<section class="box">
+  <h2>Du brauchst ein Konto im Forum des VzEkC</h2>
+  <p>Mitglied im Verein musst du nicht sein. Wenn du noch kein Konto hast, lege
+  zuerst eines an, komm dann auf diese Seite zurück und melde dich an.</p>
+  <label class="check"><input type="checkbox" id="consent">
+    <span><b>Ich willige ein, dass mein Bericht, seine Dateien und alles, was ich im Chat
+    schreibe, an Anthropic in den USA gesendet und dort von einem KI-Modell ausgewertet
+    werden.</b> Ich kann das jederzeit widerrufen, indem ich die Unterhaltung lösche.</span></label>
+  <p id="consent-error" class="error" role="alert"></p>
+  <div class="actions">
+    <a id="login" class="button" href="/help">Ich habe ein Konto: anmelden</a>
+    <a class="button plain" href="https://forum.classic-computing.de/index.php?register/" target="_blank"
+      rel="noopener">Konto anlegen (neuer Tab)</a>
+  </div>
+</section>
+</main>
+<footer><a href="/privacy">Datenschutzhinweise</a></footer>
+</body>
+</html>

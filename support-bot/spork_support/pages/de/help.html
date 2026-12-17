@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>scsi-spork-Hilfe</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/notices.js"></script>
+<script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header>
+  <h1>scsi-spork-Hilfe</h1>
+  <nav>
+    <a id="again" class="button plain" href="/help" hidden>Alle Berichte</a>
+    <a href="#" class="notices-back">Hinweise zeigen</a>
+    <a href="{{other_language}}" lang="en" hreflang="en">English</a>
+  </nav>
+</header>
+<main>
+<div id="start" hidden>
+<section id="earlier" hidden>
+  <h2>Deine Unterhaltungen</h2>
+  <ul id="chats"></ul>
+  <p class="error" role="alert"></p>
+</section>
+
+<form id="report">
+  <h2>Neuer Bericht</h2>
+  <section class="box important notice">
+    <p><b>Dein Bericht wird von Anthropic ausgewertet, einem Unternehmen in den
+    USA.</b> Dessen KI-Modell Claude liest alles, was du hier sendest, durchsucht
+    Handbuch und Quelltext des Projekts und schreibt die Antworten. Kein Mensch
+    prüft sie vorher.</p>
+    <label class="check"><input type="checkbox" data-understood> <span>Verstanden. Diese Hinweise nicht mehr zeigen.</span></label>
+  </section>
+  <p id="filled" class="box" hidden>Die Angaben und Dateien unten kommen von deinem
+  Board. Bitte sieh sie durch und entferne, was du nicht teilen möchtest.</p>
+  <p>Du kannst auf Deutsch oder in deiner eigenen Sprache schreiben.</p>
+
+  <fieldset>
+    <legend>Board</legend>
+    <label>Board
+      <input name="board" list="boards" required maxlength="200">
+      <datalist id="boards">
+        <option value="v2 Desktop 50-pin"></option>
+      </datalist>
+    </label>
+    <label>Pico-Modul
+      <select name="module" required>
+        <option value="">Bitte wählen…</option>
+        <option>Pico</option>
+        <option>Pico W</option>
+        <option>Pico 2</option>
+        <option>Pico 2 W</option>
+        <option value="Other or unknown">Anderes oder unbekannt</option>
+      </select>
+    </label>
+    <label>Firmware-Version
+      <input name="firmware" required maxlength="100" aria-describedby="firmware-hint">
+      <small id="firmware-hint">In der ersten Zeile von <code>log.txt</code>, zum Beispiel 0.1.8</small>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>System</legend>
+    <label>Computer, Betriebssystem, SCSI-Adapter
+      <textarea name="host" rows="3" required maxlength="2000"></textarea>
+    </label>
+    <label>Weitere Geräte am Bus, Kabel, Terminierung <i>freiwillig</i>
+      <textarea name="bus" rows="2" maxlength="2000"></textarea>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Problem</legend>
+    <label>Was hast du gemacht, was hast du erwartet, und was ist passiert?
+      <textarea name="problem" rows="7" required maxlength="20000"></textarea>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Dateien</legend>
+    <p class="note">Wähle jede Datei aus oder füge ihren Text ein. Ohne das Log lassen sich
+    die meisten Probleme nicht finden. Wenn das Board keines schreibt, schreib das oben dazu.</p>
+    <label>Log (<code>log.txt</code>)
+      <input type="file" data-into="log" accept=".txt,text/plain">
+      <textarea name="log" rows="6" spellcheck="false" aria-label="Text des Logs"></textarea>
+    </label>
+    <label>Log des Laufs davor (<code>lastlog.txt</code>) <i>wenn das Problem vor einem Neustart auftrat</i>
+      <input type="file" data-into="lastlog" accept=".txt,text/plain">
+      <textarea name="lastlog" rows="3" spellcheck="false" aria-label="Text des Logs des Laufs davor"></textarea>
+    </label>
+    <label>Kartenkonfiguration (<code>spork.toml</code> oder <code>bluescsi.ini</code>) <i>freiwillig</i>
+      <input type="file" data-into="config" accept=".toml,.ini,.txt,text/plain">
+      <textarea name="config" rows="4" spellcheck="false" aria-label="Text der Kartenkonfiguration"></textarea>
+    </label>
+    <label>Board-Einstellungen (<code>spork-board.toml</code>) <i>freiwillig</i>
+      <input type="file" data-into="settings" accept=".toml,.txt,text/plain">
+      <textarea name="settings" rows="3" spellcheck="false" aria-label="Text der Board-Einstellungen"></textarea>
+    </label>
+  </fieldset>
+
+  <fieldset>
+    <legend>Vor dem Senden</legend>
+    <label class="check" id="consent-anthropic"><input type="checkbox" name="consent_anthropic" required>
+      <span><b>Ich willige ein, dass mein Bericht, seine Dateien und alles, was ich im Chat
+      schreibe, an Anthropic in den USA gesendet und dort von einem KI-Modell ausgewertet
+      werden.</b> Ich kann das jederzeit widerrufen, indem ich die Unterhaltung lösche
+      (<a href="/privacy" target="_blank">Datenschutzhinweise</a>).</span></label>
+    <label class="check"><input type="checkbox" name="consent_checked" required>
+      <span>Ich habe den Bericht geprüft und persönliche Angaben entfernt, die ich nicht teilen
+      möchte. Passwörter bekannter Einstellungen werden automatisch entfernt, Netzwerknamen
+      nicht.</span></label>
+  </fieldset>
+  <p class="error" role="alert"></p>
+  <button>An Anthropics KI zur Auswertung senden</button>
+</form>
+</div>
+
+<section id="chat" hidden>
+  <p class="note notice">Ein KI-Modell von Anthropic schreibt die Antworten, und sie können
+  falsch sein. Was du hier sendest, geht ebenfalls an Anthropic. Diese Unterhaltung wird
+  {{retention_days}} Tage nach dem Bericht gelöscht.</p>
+  <p class="note">Kopiere deine Karte, bevor du sie änderst.</p>
+  <div id="messages" aria-live="polite"></div>
+  <p id="status" role="status"></p>
+  <form id="reply">
+    <textarea name="text" rows="3" required maxlength="20000" aria-label="Deine Nachricht"
+      placeholder="Deine Nachricht"></textarea>
+    <div class="row">
+      <label class="file">Textdatei anhängen <input type="file" name="file"></label>
+      <button>Senden</button>
+    </div>
+    <p class="error" role="alert"></p>
+  </form>
+</section>
+</main>
+<footer><a href="/privacy">Datenschutzhinweise</a></footer>
+</body>
+</html>

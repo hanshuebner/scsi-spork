@@ -19,6 +19,7 @@ from starlette.routing import Route
 
 from spork_support.app import Config, create_app
 from spork_support.report import InvalidReport, Report, without_passwords
+from spork_support.texts import language
 
 ROOT = Path(__file__).parents[2]
 ANNA = {"OIDC_CLAIM_sub": "17"}
@@ -436,21 +437,62 @@ def test_old_conversations_are_deleted(run):
     run(lambda e: [idle()], later, retention_days=0)
 
 
-def test_pages(run):
+@pytest.mark.parametrize("lang, other, days", [("en", "de", "90 days"), ("de", "en", "90 Tage")])
+def test_pages_are_in_one_language(run, lang, other, days):
     async def test(browser, fake):
         pages = {}
         for path in ("/", "/privacy", "/help"):
-            page = await browser.get(path)
+            page = await browser.get(path, headers={"Accept-Language": f"{lang},{other};q=0.5"})
             assert page.status_code == 200 and "{{" not in page.text
             assert "script-src 'self'" in page.headers["content-security-policy"]
+            # The page's language, and the other one only in the link to it.
+            assert f'<html lang="{lang}">' in page.text
+            assert re.findall(r' lang="(\w+)"', page.text) == [lang, other]
             pages[path] = page.text
             for link in re.findall(r'(?:src|href)="(/static/[^"]+)"', page.text):
                 assert (await browser.get(link)).status_code == 200
-        assert "index.php?register/" in pages["/"] and "member" in pages["/"]
+        assert "index.php?register/" in pages["/"]
         assert all("Anthropic" in text for text in pages.values())
-        assert "90 days" in pages["/privacy"] and "90 Tage" in pages["/privacy"]
+        assert days in pages["/privacy"]
+        assert all("notices.js" in text for text in pages.values())
+        assert "data-understood" in pages["/"] and "data-understood" in pages["/help"]
+        # The consent comes before the login; the form asks only those who skipped it.
+        assert 'id="consent"' in pages["/"] and "entry.js" in pages["/"]
+        assert 'id="consent-anthropic"' in pages["/help"]
+        assert (await browser.get("/static/texts.js")).status_code == 200
 
     run(lambda e: [], test)
+
+
+def test_language_choice_is_kept_and_the_switch_keeps_the_page(run):
+    async def test(browser, fake):
+        page = await browser.get("/help?chat=abc&lang=de", headers={"Accept-Language": "en"})
+        assert '<html lang="de">' in page.text and page.cookies.get("lang") == "de"
+        assert 'href="/help?chat=abc&amp;lang=en"' in page.text
+        page = await browser.get("/", headers={"Accept-Language": "en"})
+        assert '<html lang="de">' in page.text
+        answer = await browser.post("/api/chats", json=FORM | {"consent_checked": False})
+        assert answer.json()["error"].startswith("Bitte bestätige")
+
+    run(lambda e: [], test)
+
+
+@pytest.mark.parametrize(
+    "header, expected",
+    [
+        ("de-DE,de;q=0.9,en;q=0.8", "de"),
+        ("en-US,en;q=0.9,de;q=0.8", "en"),
+        ("fr-FR,fr;q=0.9,de;q=0.5", "de"),
+        ("fr", "en"),
+        ("de;q=0,en", "en"),
+        ("", "en"),
+    ],
+)
+def test_language_from_the_browser(header, expected):
+    from starlette.requests import Request
+
+    request = Request({"type": "http", "query_string": b"", "headers": [(b"accept-language", header.encode())]})
+    assert language(request) == expected
 
 
 @pytest.mark.parametrize(
@@ -468,7 +510,10 @@ def test_passwords_are_removed(text, expected):
 
 
 def test_report_names_the_field_that_is_missing_or_too_long():
-    with pytest.raises(InvalidReport, match="Firmware version"):
+    with pytest.raises(InvalidReport) as missing:
         Report.from_form(FORM | {"firmware": " "})
-    with pytest.raises(InvalidReport, match="Log: at most"):
+    assert missing.value.text("en") == "Firmware version: please fill this in."
+    assert missing.value.text("de") == "Firmware-Version: bitte ausfüllen."
+    with pytest.raises(InvalidReport) as long:
         Report.from_form(FORM | {"log": "x" * 1_000_001})
+    assert long.value.text("en").startswith("Log: at most 1000000 characters")

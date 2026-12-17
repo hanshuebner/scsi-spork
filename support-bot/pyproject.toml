@@ -20,4 +20,4 @@ spork-support = "spork_support.app:main"
 packages = ["spork_support"]
 
 [tool.setuptools.package-data]
-spork_support = ["static/*"]
+spork_support = ["static/*", "pages/*/*"]

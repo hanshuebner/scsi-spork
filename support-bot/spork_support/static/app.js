@@ -1,30 +1,23 @@
 import { markdown } from "./markdown.js";
+import { T } from "./texts.js";
 
 const $ = (s, from = document) => from.querySelector(s);
 const report = $("#report");
 const reply = $("#reply");
 const messages = $("#messages");
 
-const STATUS = {
-  working: "Investigating…",
-  idle: "",
-  limit: "This conversation has reached its limit. If the problem remains, please open an issue at https://github.com/hanshuebner/scsi-spork/issues.",
-  refused: "The assistant could not answer this. Try to put it differently.",
-  error: "Something went wrong. Send a message to try again, or come back later.",
-  ended: "This conversation has ended.",
-};
+const STATUS = T.status;
 
 const chat = new URLSearchParams(location.search).get("chat");
 const chatPath = (id) => `/api/chats/${encodeURIComponent(id)}`;
 
-const LOGIN = "Your login has expired. Log in again in a new tab, then come back here and try again: ";
 
 /** Shows an error text, with a link to log in when that is what it takes. */
 function showError(place, error) {
-  place.textContent = error.login ? LOGIN : error.message;
+  place.textContent = error.login ? T.login : error.message;
   if (error.login) {
     const a = document.createElement("a");
-    Object.assign(a, { href: "/help", target: "_blank", textContent: "log in" });
+    Object.assign(a, { href: "/help", target: "_blank", textContent: T.logIn });
     place.append(a);
   }
 }
@@ -36,11 +29,11 @@ async function request(method, path, data) {
   try {
     answer = await fetch(path, options);
   } catch {
-    throw new Error("No connection. Please try again.");
+    throw new Error(T.noConnection);
   }
   const result = await answer.json().catch(() => ({}));
   if (answer.ok) return result;
-  const error = new Error(result.error ?? `The server answered ${answer.status}.`);
+  const error = new Error(result.error ?? T.serverAnswered(answer.status));
   error.login = answer.status === 401;
   throw error;
 }
@@ -81,9 +74,17 @@ function fillIn(given) {
   $("#filled").hidden = false;
 }
 
+// The consent given on the entry page in this tab (entry.js) counts here.
+const consented = () => sessionStorage.getItem("consent") === "anthropic";
+if (consented()) {
+  $("#consent-anthropic").hidden = true;
+  report.elements.consent_anthropic.required = false;
+}
+
 onSubmit(report, async () => {
   const data = Object.fromEntries(new FormData(report));
   for (const name of ["consent_anthropic", "consent_checked"]) data[name] = report.elements[name].checked;
+  data.consent_anthropic ||= consented();
   const answer = await request("POST", "/api/chats", data);
   sessionStorage.removeItem("report");
   location.href = `/help?chat=${answer.chat}`;
@@ -102,11 +103,11 @@ async function listChats() {
     day.textContent = new Date(c.created * 1000).toLocaleString();
     const button = document.createElement("button");
     button.className = "plain";
-    button.textContent = "Delete";
+    button.textContent = T.delete;
     button.addEventListener("click", async () => {
-      if (!confirm(`Delete the conversation “${c.title}” here and at Anthropic?`)) return;
+      if (!confirm(T.confirmDelete(c.title))) return;
       button.disabled = true;
-      button.textContent = "Deleting…";
+      button.textContent = T.deleting;
       $("#earlier .error").textContent = "";
       try {
         await request("DELETE", chatPath(c.id));
@@ -162,7 +163,7 @@ function receive(m) {
       e.draft += m.text;
       e.box.replaceChildren(markdown(e.draft));
     } else if (m.type === "activity") {
-      setStatus(`${m.text}…`, true);
+      setStatus(`${T.activity[m.activity] ?? T.activity.working}…`, true);
     } else if (m.type === "status") {
       setStatus(STATUS[m.status] ?? "", m.status === "working");
       reply.hidden = m.status === "limit" || m.status === "ended";
@@ -199,7 +200,7 @@ async function follow() {
         lines.forEach((l) => receive(JSON.parse(l)));
       }
     } catch {
-      setStatus("Connection lost, trying again…");
+      setStatus(T.connectionLost);
     }
     await new Promise((r) => setTimeout(r, 2000));
   }

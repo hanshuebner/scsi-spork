@@ -6,12 +6,17 @@
 <title>scsi-spork support</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="/static/style.css">
+<script src="/static/notices.js"></script>
 <script type="module" src="/static/app.js"></script>
 </head>
 <body>
 <header>
   <h1>scsi-spork support</h1>
-  <a id="again" class="button plain" href="/help" hidden>All reports</a>
+  <nav>
+    <a id="again" class="button plain" href="/help" hidden>All reports</a>
+    <a href="#" class="notices-back">Show notices</a>
+    <a href="{{other_language}}" lang="de" hreflang="de">Deutsch</a>
+  </nav>
 </header>
 <main>
 <div id="start" hidden>
@@ -23,18 +28,15 @@
 
 <form id="report">
   <h2>New report</h2>
-  <section class="box important">
+  <section class="box important notice">
     <p><b>Your report is analysed by Anthropic, a company in the USA.</b> Its AI
     model Claude reads everything you send here, searches the project's manual and
     source, and writes the answers. No person checks them first.</p>
-    <p lang="de"><b>Dein Bericht wird von Anthropic ausgewertet, einem Unternehmen in
-    den USA.</b> Dessen KI-Modell Claude liest alles, was du hier sendest, durchsucht
-    Handbuch und Quelltext des Projekts und schreibt die Antworten. Kein Mensch prüft
-    sie vorher.</p>
+    <label class="check"><input type="checkbox" data-understood> <span>I understand. Don't show these notices again.</span></label>
   </section>
   <p id="filled" class="box" hidden>The board's details and files below come from your
   board. Please look through them and remove what you don't want to share.</p>
-  <p>You can write in your own language. <span lang="de">Du kannst auf Deutsch schreiben.</span></p>
+  <p>You can write in your own language.</p>
 
   <fieldset>
     <legend>Board</legend>
@@ -100,22 +102,15 @@
   </fieldset>
 
   <fieldset>
-    <legend>Your consent</legend>
-    <label class="check"><input type="checkbox" name="consent_anthropic" required>
+    <legend>Before you send</legend>
+    <label class="check" id="consent-anthropic"><input type="checkbox" name="consent_anthropic" required>
       <span><b>I agree that my report, its files and everything I write in the chat are sent to
       Anthropic in the USA and analysed there by an AI model.</b> I can take this back at any
       time by deleting the conversation
-      (<a href="/privacy" target="_blank">privacy statement</a>).
-      <span lang="de"><b>Ich willige ein, dass mein Bericht, seine Dateien und alles, was ich im
-      Chat schreibe, an Anthropic in den USA gesendet und dort von einem KI-Modell ausgewertet
-      werden.</b> Ich kann das jederzeit widerrufen, indem ich die Unterhaltung lösche
-      (<a href="/privacy" target="_blank">Datenschutzhinweise</a>).</span></span></label>
+      (<a href="/privacy" target="_blank">privacy statement</a>).</span></label>
     <label class="check"><input type="checkbox" name="consent_checked" required>
       <span>I have checked the report and removed personal details I don't want to share. Passwords
-      of known settings are removed automatically, network names are not.
-      <span lang="de">Ich habe den Bericht geprüft und persönliche Angaben entfernt, die ich nicht
-      teilen möchte. Passwörter bekannter Einstellungen werden automatisch entfernt, Netzwerknamen
-      nicht.</span></span></label>
+      of known settings are removed automatically, network names are not.</span></label>
   </fieldset>
   <p class="error" role="alert"></p>
   <button>Send to Anthropic's AI for analysis</button>
@@ -123,9 +118,10 @@
 </div>
 
 <section id="chat" hidden>
-  <p class="note">An AI model of Anthropic writes the answers, and they can be wrong. What you
-  send here goes to Anthropic too. Copy your card before you change it. This conversation is
-  deleted {{retention_days}} days after the report.</p>
+  <p class="note notice">An AI model of Anthropic writes the answers, and they can be wrong. What you
+  send here goes to Anthropic too. This conversation is deleted {{retention_days}} days after the
+  report.</p>
+  <p class="note">Copy your card before you change it.</p>
   <div id="messages" aria-live="polite"></div>
   <p id="status" role="status"></p>
   <form id="reply">
@@ -139,5 +135,6 @@
   </form>
 </section>
 </main>
+<footer><a href="/privacy">Privacy statement</a></footer>
 </body>
 </html>

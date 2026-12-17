@@ -4,7 +4,9 @@ message that opens the conversation."""
 import re
 from dataclasses import dataclass
 
-# Name, label, required, most characters.
+from .texts import UserError
+
+# Name, label in the first message, required, most characters.
 FIELDS = [
     ("board", "Board", True, 200),
     ("module", "Pico module", True, 200),
@@ -13,18 +15,16 @@ FIELDS = [
     ("bus", "Other devices on the bus, cabling, termination", False, 2000),
     ("problem", "Problem", True, 20_000),
 ]
-# Form field, name of the file the assistant gets, label.
+# Form field, name of the file the assistant gets, label in the first message.
 FILES = [
     ("log", "log.txt", "Log"),
     ("lastlog", "lastlog.txt", "Log of the run before"),
     ("config", "config.txt", "Card configuration"),
     ("settings", "settings.txt", "Board settings"),
 ]
-# The agreements the form asks for, and what is missing without them.
-CONSENTS = [
-    ("consent_anthropic", "Please agree that Anthropic analyses your report. Without that the assistant cannot help."),
-    ("consent_checked", "Please confirm that you have checked the report for personal details."),
-]
+# The agreements the form asks for; each is also the key of the message
+# that says it is missing.
+CONSENTS = ["consent_anthropic", "consent_checked"]
 MAX_FILE = 1_000_000
 MAX_MESSAGE = 20_000
 FOLDER = "/mnt/session/uploads/report"
@@ -39,23 +39,26 @@ _PASSWORD = re.compile(
 )
 
 
-class InvalidReport(ValueError):
-    """The form is incomplete or too large; the text is for the user."""
+class InvalidReport(UserError):
+    """The form is incomplete or too large."""
+
+    def __init__(self, key: str, field: str | None = None, **values: object):
+        super().__init__(422, key, field, **values)
 
 
 def without_passwords(text: str) -> str:
     return _PASSWORD.sub(r"\1[removed]", text)
 
 
-def text_field(data: dict, name: str, label: str, required: bool, most: int) -> str:
+def text_field(data: dict, name: str, required: bool, most: int) -> str:
     value = data.get(name, "")
     if not isinstance(value, str):
-        raise InvalidReport(f"{label}: not a text.")
+        raise InvalidReport("not_text", name)
     value = value.replace("\r\n", "\n").replace("\0", "").strip()
     if required and not value:
-        raise InvalidReport(f"{label}: please fill this in.")
+        raise InvalidReport("required", name)
     if len(value) > most:
-        raise InvalidReport(f"{label}: at most {most} characters, this has {len(value)}.")
+        raise InvalidReport("too_long", name, most=most, length=len(value))
     return without_passwords(value)
 
 
@@ -67,13 +70,13 @@ class Report:
     @classmethod
     def from_form(cls, data: object) -> "Report":
         if not isinstance(data, dict):
-            raise InvalidReport("The form could not be read.")
-        for name, missing in CONSENTS:
+            raise InvalidReport("form_unreadable")
+        for name in CONSENTS:
             if data.get(name) is not True:
-                raise InvalidReport(missing)
-        texts = {file: text_field(data, name, label, False, MAX_FILE) for name, file, label in FILES}
+                raise InvalidReport(name)
+        texts = {file: text_field(data, name, False, MAX_FILE) for name, file, _ in FILES}
         return cls(
-            {name: text_field(data, name, *rest) for name, *rest in FIELDS},
+            {name: text_field(data, name, required, most) for name, _, required, most in FIELDS},
             {file: text for file, text in texts.items() if text},
         )
 
