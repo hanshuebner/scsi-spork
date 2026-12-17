@@ -58,7 +58,7 @@ export SPORK_CHECKER=../target/release/spork-config-check
 ## Deployment
 
 The playbook `spork-support.yml` in the club's repository
-[vzekc/vm03-ops](https://github.com/vzekc/vm03-ops) installs the service,
+[vzekc/infra](https://github.com/vzekc/infra) installs the service,
 its Apache virtual host with `mod_auth_openidc` and the certificate on the
 club's web server (vm03). It builds `main` of the GitHub mirror of this
 repository, or the commit `spork_support_ref` names, which has to hold
