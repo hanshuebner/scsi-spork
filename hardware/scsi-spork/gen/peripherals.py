@@ -344,7 +344,7 @@ def inout(pr):
                    note='RTC, I2C address 0x51'))
     d.put(u, 32, 62, fields=(1.0, 4.4))
     y = d.add(Part(ref('Y'), 'Device:Crystal', '32.768kHz', {1: 'RTC_OSCI', 2: 'RTC_OSCO'},
-                   'Crystal:Crystal_SMD_3215-2Pin_3.2x1.5mm', 'C32346', 'Q13FC13500004', extra=optional))
+                   'Crystal:Crystal_SMD_3215-2Pin_3.2x1.5mm', 'C97606', 'SC-32S32.768kHz20PPM12.5pF', extra=optional))
     d.put(y, 19, 62, 270, fields=(1.6, -0.4))
     d.wire(u.ref + '.OSCI', (12, None))
     d.wire((19, 60), y.ref + '.1')
