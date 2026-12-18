@@ -17,3 +17,7 @@ The RP2040/RP2350 HAL of the Embassy project (crates.io `embassy-rp`
 - `lib.rs` allows the warnings `deprecated` (cortex-m-rt's `pre_init`)
   and `unstable_name_collisions` (`BITS` in the float module), which the
   toolchain in use reports for the crate as a path dependency.
+- `clocks::reclock_sys` moves the system clock to another system PLL
+  setting after `init`, with the core voltage raised before and lowered
+  after, for the speed grades of the board configuration (CFG-140,
+  PLT-043): the board configuration is read from the flash after `init`.

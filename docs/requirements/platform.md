@@ -246,9 +246,23 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 
 ## 4. Clocks and speed grades (PLT-CLK)
 
-- **PLT-040** After SD mount, the firmware shall reclock to the build's base
-  clock. It shall apply `SpeedGrade` after reading the configuration, then
-  remount the SD card and log the clocks before and after.
+- **PLT-040** The firmware shall start at the build's base clock and apply
+  the speed grade of the board configuration (`[system] speed-grade`,
+  BCF-21) right after reading it at start-up, before the PHY, the SD card,
+  USB and WiFi start, which take the clock they find; it logs the clocks
+  before and after. Rationale: the board configuration lives in the flash
+  and is read before the card, so nothing has to be set up again.
+- **PLT-040a** A `SpeedGrade` in the card's configuration file
+  (`bluescsi.ini`, `spork.toml`) that differs from the board's grade shall
+  be named in the log with the hint to set `[system] speed-grade` on the
+  board; it does not reclock.
+- **PLT-040b** On the RP2350 a grade above 156 MHz runs the SCSI state
+  machines at half the system clock, and the bus is no longer offered
+  Fast-20 (72 ns): measured on 2026-12-18 with the AHA-2940UW, 175, 200
+  and 250 MHz agreed 108 ns, and 128 KiB transfers ran at 7.6 instead of
+  12.0 MB/s. Such a grade applies with a log line that says so. On the
+  RP2040, 250 MHz was faster than the 200 MHz base clock in every figure
+  of the smoke suite (period 100 ns at every clock).
 
 | Build | Base clock at boot |
 |---|---|
@@ -262,8 +276,9 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   clock profile the firmware supports shall be selectable by a name. Grades
   map to system clocks as follows ("–" means no reclock). Every clock
   shall be reachable within the PLL limits of the chip's datasheet (reference
-  at least 5 MHz, VCO 750–1600 MHz on the RP2040); the 203.2 MHz entries are
-  open (OQ-PLT-14).
+  at least 5 MHz, VCO 750–1600 MHz on the RP2040); the 203.2 MHz and
+  155.25 MHz entries need a 4 MHz reference and are open (OQ-PLT-14): those
+  grades, and `Custom`, keep the base clock with a log line.
 
 | Grade | RP2040 | RP2350 (Pico 2 builds) | Ultra / Ultra Wide |
 |---|---|---|---|
@@ -283,10 +298,13 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   It logs `RM2 detected: overriding SpeedGrade "<x>" with "WifiRM2" - the
   RM2 does not respond at higher clocks`. Informative: the RM2's PIO-SPI
   link scales with the system clock and stops responding by 251 MHz.
-- **PLT-043** For clocks of 200 MHz and above, the core voltage regulator
-  shall be set to 1.15 V before reclocking.
-- **PLT-044** During a reclock, the system and peripheral clocks shall be
-  moved temporarily to the 48 MHz USB PLL, so USB and UART keep running.
+- **PLT-043** The core voltage regulator shall be raised before a reclock
+  and lowered after it: on the RP2040 1.15 V at 200 MHz and 1.20 V above;
+  on the RP2350 1.20 V above 150 MHz (the voltages the clocks were
+  measured at, 2026-12-18).
+- **PLT-044** During a reclock, the system and peripheral clocks shall run
+  from the reference clock while the system PLL changes; the reclock of
+  PLT-040 happens before USB and the UART start.
 - **PLT-045** PLL settings for the predefined clocks, as reference
   divider / VCO / post-divider 1 / post-divider 2:
 

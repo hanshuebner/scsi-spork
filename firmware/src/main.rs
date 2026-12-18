@@ -32,6 +32,7 @@ mod region;
 mod romdrive;
 mod sd_card;
 mod sdio;
+mod speed;
 mod spin;
 mod stack;
 mod storage;
@@ -378,6 +379,9 @@ async fn startup() -> &'static mut Running {
     #[cfg(feature = "diag-bootsel")]
     diag::stage(30);
     bcf::init(flash, flash_bytes);
+    // PLT-040: the board configuration's speed grade, before anything that
+    // runs from the system clock starts.
+    speed::apply(bcf::board(), HW);
     romdrive::init(flash_bytes);
     // PLT-103: card-reader mode takes no region, and its USB device
     // starts after the load, with the LUNs known.

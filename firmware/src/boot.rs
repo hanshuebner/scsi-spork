@@ -1296,6 +1296,8 @@ fn plan(
         );
     }
     let system = &settings.system;
+    // PLT-040a: the card's grade is named, the board's applies.
+    crate::speed::check_card(system.speed_grade);
     let vms = (0..crate::BOARD.ids)
         .filter(|&id| {
             settings.devices[usize::from(id)]

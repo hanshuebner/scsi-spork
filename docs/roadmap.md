@@ -104,6 +104,19 @@ Checked against what the firmware reads, in this order:
      CI after the CD-ROM suite.
 5. `SpeedGrade` and the custom timing file (CFG-140 to CFG-143), after a
    measurement against the 2940.
+   - Measured (2026-12-18, smoke suite at each clock): on the RP2040, 250
+     MHz beats the 200 MHz base in every figure, 133 and 150 MHz only
+     lose; on the RP2350, every clock above 150 MHz drops from Fast-20 to
+     108 ns (PLT-040b).
+   - Done: `[system] speed-grade` of the board configuration reclocks at
+     start-up (PLT-040, `embassy_rp::clocks::reclock_sys` in
+     vendor/embassy-rp); a card's `SpeedGrade` is named in the log
+     (PLT-040a); `Custom` and the 4 MHz-reference grades keep the base
+     clock (CFG-140, OQ-PLT-14).
+   - Open: the SCSI PIO programs at clocks above 156 MHz on the RP2350;
+     above 150 MHz the Pico 2's USB device answers the host's first
+     descriptor reads after a restart late (error -62 on labrick), in the
+     measurement builds as with the grade.
 6. Log over UART (PLT-075a), for boards before 2023_09a.
    - Done: a board whose GPIO16 and GPIO17 lack the I2C pull-ups
      (PLT-011) sends the log to UART0 TX on GPIO16 at 115200 baud, 8N1,

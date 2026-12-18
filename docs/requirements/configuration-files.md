@@ -583,10 +583,10 @@ WiFi network (BCF-32). When the WiFi hardware starts is NET-3.
 
 ## 14. Custom timing file
 
-- **CFG-140** With `SpeedGrade = Custom`, the firmware shall read
-  `bluescsi_timings.ini` from the SD root, unless that file is missing or
-  `[settings] disable` is true. In either of those cases it logs that the
-  file was not found or is disabled, and does not reclock.
+- **CFG-140** `SpeedGrade = Custom` keeps the base clock with a log line
+  (PLT-041): the speed grade applies from the board configuration before
+  the card is mounted (PLT-040), so `bluescsi_timings.ini` on the card is
+  not read. CFG-141 to CFG-143 describe that file for reference.
 - **CFG-141** `bluescsi_timings.ini` keys (cc = system clock cycles):
   - `[settings]`:
     - `extends_speed_grade`: base grade name, default `Default`;

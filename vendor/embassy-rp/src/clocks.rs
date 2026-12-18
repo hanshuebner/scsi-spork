@@ -1467,6 +1467,75 @@ fn start_xosc(crystal_hz: u32, delay_multiplier: u32) {
 
 /// PLL (Phase-Locked Loop) configuration
 #[inline(always)]
+/// scsi-spork: moves the system clock to the system PLL set to `pll`, at
+/// `voltage`, after `init` (CFG-140, PLT-043). The caller has started
+/// nothing that runs from the system clock yet but the core: clk_sys runs
+/// from clk_ref while the PLL changes, and clk_peri follows clk_sys.
+/// Raises the voltage before the clock and lowers it after. Returns the
+/// new system clock in Hz.
+pub fn reclock_sys(pll: PllConfig, voltage: CoreVoltage) -> Result<u32, ClockError> {
+    use pac::clocks::vals::{ClkSysCtrlAuxsrc, ClkSysCtrlSrc};
+    let c = pac::CLOCKS;
+    #[cfg(feature = "rp2040")]
+    let vreg = pac::VREG_AND_CHIP_RESET;
+    #[cfg(feature = "_rp235x")]
+    let vreg = pac::POWMAN;
+    let set_voltage = |v: CoreVoltage| {
+        let target = v as u8;
+        if vreg.vreg().read().vsel() == target {
+            return;
+        }
+        #[cfg(feature = "rp2040")]
+        vreg.vreg().modify(|w| w.set_vsel(target));
+        #[cfg(feature = "_rp235x")]
+        vreg.vreg().modify(|w| {
+            w.0 = (w.0 & 0x0000FFFF) | (0x5AFE << 16);
+            w.set_vsel(target);
+            *w
+        });
+        // 2 ms to settle, counted in cycles of the clock running now.
+        let mhz = CLOCKS.sys.load(Ordering::Relaxed) / 1_000_000;
+        cortex_m::asm::delay(2000 * mhz.max(12));
+        #[cfg(feature = "rp2040")]
+        vreg.bod().write(|w| {
+            w.set_vsel(v.recommended_bod());
+            w.set_en(true);
+        });
+    };
+    let raise = voltage as u8 > vreg.vreg().read().vsel();
+    if raise {
+        set_voltage(voltage);
+    }
+    c.clk_sys_ctrl().modify(|w| w.set_src(ClkSysCtrlSrc::CLK_REF));
+    #[cfg(feature = "rp2040")]
+    while c.clk_sys_selected().read() != (1 << ClkSysCtrlSrc::CLK_REF as u32) {}
+    #[cfg(feature = "_rp235x")]
+    while c.clk_sys_selected().read() != pac::clocks::regs::ClkSysSelected(1 << ClkSysCtrlSrc::CLK_REF as u32) {}
+    CLOCKS.sys.store(CLOCKS.reference.load(Ordering::Relaxed), Ordering::Relaxed);
+    let freq = configure_pll(pac::PLL_SYS, CLOCKS.xosc.load(Ordering::Relaxed), pll)?;
+    c.clk_sys_ctrl().write(|w| {
+        w.set_auxsrc(ClkSysCtrlAuxsrc::CLKSRC_PLL_SYS);
+        w.set_src(ClkSysCtrlSrc::CLKSRC_CLK_SYS_AUX);
+    });
+    #[cfg(feature = "rp2040")]
+    while c.clk_sys_selected().read() != (1 << ClkSysCtrlSrc::CLKSRC_CLK_SYS_AUX as u32) {}
+    #[cfg(feature = "_rp235x")]
+    while c.clk_sys_selected().read()
+        != pac::clocks::regs::ClkSysSelected(1 << ClkSysCtrlSrc::CLKSRC_CLK_SYS_AUX as u32)
+    {}
+    let div = c.clk_sys_div().read();
+    let sys = ((freq as u64 * 256) / (div.int() as u64 * 256 + div.frac() as u64).max(256)) as u32;
+    CLOCKS.pll_sys.store(freq, Ordering::Relaxed);
+    CLOCKS.sys.store(sys, Ordering::Relaxed);
+    if c.clk_peri_ctrl().read().auxsrc() == ClkPeriCtrlAuxsrc::CLK_SYS {
+        CLOCKS.peri.store(sys, Ordering::Relaxed);
+    }
+    if !raise {
+        set_voltage(voltage);
+    }
+    Ok(sys)
+}
+
 fn configure_pll(p: pac::pll::Pll, input_freq: u32, config: PllConfig) -> Result<u32, ClockError> {
     // Calculate reference frequency
     let ref_freq = input_freq / config.refdiv as u32;

@@ -321,6 +321,9 @@ SECTIONS {
          * recorded at the speed of the card. */
         *(.text._R*5spork8printers*)
         *(.text._R*13spork_printer*)
+        /* The speed grade (module `speed`), once at start-up. */
+        *(.text._R*5spork5speed*)
+        *(.text._R*10embassy_rp6clocks11reclock_sys*)
         /* The network device (module `netdev`, crate `spork_net`): its
          * frames move at the speed of WiFi. */
         *(.text._R*5spork6netdev*)
