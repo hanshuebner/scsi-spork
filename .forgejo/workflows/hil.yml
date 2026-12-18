@@ -83,6 +83,12 @@ jobs:
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/cdrom.sh hil-out/cdrom
 
+      # The DaynaPORT at SCSI ID 6 against the lab network (NET-, TST-9);
+      # the RP2040 skips (NET-54).
+      - name: Network device suite
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/dayna.sh hil-out/dayna
+
       - name: Debug pass
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/debug.sh hil-out/debug

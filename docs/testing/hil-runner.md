@@ -246,6 +246,21 @@ time-out or bus reset fails it. Lines of the Linux driver reading ahead
 into the audio tracks (`critical target error`, `Buffer I/O error` on
 the `sr` device) belong to CDR-12 and are allowed.
 
+## Network device suite (NET-, TST-9)
+
+`hil/dayna.sh OUTDIR` drives the DaynaPORT on the RP2350 (NET-54; the
+RP2040 skips). It sets a run password and `[wifi] mac-address` to the
+chip's own MAC, so the board keeps the lab address the access point's
+lease gives that MAC, puts an empty `NE6.hda` on the card, restarts the
+board and attaches ID 6 as a processor device. The Linux host plays the
+host behind the device with `sg_raw`, as `10.99.0.250` (the suite stops
+when that address answers): INQUIRY and the MAC address, an ARP request
+for the gateway and its answer, three ICMP echoes to the gateway, the
+board's own ping and `/api/status` during that traffic (NET-51), an empty
+READ after disable, and scan, scan results and INFO, whose network must
+be among the scanned ones (the names stay out of the results). The
+image is deleted and `dayna.sh` writes the board configuration back.
+
 ## Debug pass (TST-11)
 
 `hil/debug.sh OUTDIR` runs after the CD-ROM suite in CI, with the same

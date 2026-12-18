@@ -110,7 +110,15 @@ pub enum Unit {
     Tape(&'static mut TapeUnit),
     Cd(&'static mut CdUnit),
     Printer(PrinterUnit),
+    /// The network device (NET-17 to NET-37).
+    #[cfg(feature = "rp2350")]
+    Net(NetUnit),
 }
+
+/// The DaynaPORT on the WiFi link (NET-).
+#[cfg(feature = "rp2350")]
+pub type NetUnit =
+    spork_net::DaynaPort<crate::netdev::WifiLink, SharedBuffer, TimerDelay, crate::netdev::NetLog>;
 
 /// A printer recording into the shared spool slot (PRN-1 to PRN-13).
 pub type PrinterUnit =
@@ -146,6 +154,8 @@ impl Unit {
             Unit::Tape(t) => tapes::after_command(t, id),
             Unit::Cd(c) => cdroms::after_command(c, id),
             Unit::Printer(_) => {}
+            #[cfg(feature = "rp2350")]
+            Unit::Net(_) => {}
         }
     }
 }
@@ -177,6 +187,8 @@ macro_rules! each {
             // The disk's expression calls the unit's own LogicalUnit
             // methods, which the printer has as well.
             Unit::Printer($u) => $disk,
+            #[cfg(feature = "rp2350")]
+            Unit::Net($u) => $disk,
         }
     };
 }
@@ -219,6 +231,8 @@ impl LogicalUnit for Unit {
             // Out of line, so its code stays out of the engine's dispatch,
             // which runs from SRAM on the RP2350 (`memory/rp2350.x`).
             Unit::Printer(u) => crate::OutOfLine::new(u.execute(ctx, cdb, data)).await,
+            #[cfg(feature = "rp2350")]
+            Unit::Net(u) => crate::OutOfLine::new(u.execute(ctx, cdb, data)).await,
         }
     }
 

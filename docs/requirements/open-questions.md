@@ -1008,6 +1008,18 @@ before implementing the affected requirement.
 - Options: a) INFO reports one entry with the SSID `Ethernet`, the controller's MAC as BSSID, RSSI 0 and channel 0 while the cable is in, SCAN returns that one entry, JOIN is accepted and ignored; b) the vendor commands answer as on a board without WiFi (unknown opcode, GOOD without data); c) the vendor commands drive the RM2 module when one is present, while frames go over Ethernet.
 - Open: check what the Mac and Amiga WiFi tools do with each answer on the rig.
 
+### OQ-NET-2: CDB length of the DaynaPORT commands 40h and 80h
+- Document: tape-printer-network.md (NET-21, NET-24)
+- Question: 40h (set MAC) lies in command group 2 (10-byte CDBs) and 80h (set mode) in group 4 (16-byte CDBs). Does the host's driver send CDBs of those lengths, or 6 bytes?
+- Options: a) the group lengths of SCSI-2 (10 and 16 bytes); b) 6 bytes for both, as a personality's own length.
+- Decision for now: a), the target asks for the group's length as for every other device. Open: trace the Mac DaynaPORT driver's 40h and 80h on the rig's bus analyzer.
+
+### OQ-NET-3: DHCP servers that key leases on the hardware address
+- Document: tape-printer-network.md (NET-51, NET-52)
+- Question: The board and the host behind a network device send DHCP requests with the same hardware address. A server that ignores the client identifier (option 61) gives both the same address. What does the board do?
+- Options: a) nothing: the host takes a static address, or the board one (`[web] wifi-address`); b) the board notices an ARP reply or request from its own MAC for its address coming from the host's queue side and logs the clash.
+- Open: check the lab access point's dnsmasq and a home router.
+
 ### OQ-PNL-1: Front panel on the scsi-spork board
 - Document: front-panel.md (PNL-004b), new-board-requirements.md (HW-65)
 - Question: The board is master of its I²C bus, and the ESP32 panel of v0.5.0 is always a bus master. Which panel does the new board support?

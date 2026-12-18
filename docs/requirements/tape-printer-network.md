@@ -1003,6 +1003,48 @@ The keys are board configuration (`[wifi]`, BCF-21); the card's
   log) and the queued frames kept.
 - NET-16: Frames sent by the host shall be transmitted unchanged.
 
+### 3.3b Sharing the WiFi link with the board
+
+The WiFi chip joins as one station with one MAC address, the effective
+MAC of NET-9. The board's own network stack (web interface, mDNS, NTP)
+and the host behind a network device use it together.
+
+- NET-51: While a network device uses WiFi, the WiFi link passes each
+  received frame:
+  - an ARP packet whose target protocol address is the board's IPv4
+    address to the board's stack;
+  - an IPv4 packet to the board's IPv4 address to the board's stack;
+  - a DHCP packet to UDP port 68 to both, each DHCP client ignoring the
+    answers to the other's transaction;
+  - an IPv6 packet to one of the board's IPv6 addresses (its link-local
+    address) to the board's stack;
+  - broadcast frames to both;
+  - multicast frames to the board's stack when it joined the group
+    (mDNS, the IPv6 all-nodes and solicited-node groups), and to the
+    device's queue when the host added the address (NET-22) or the
+    frame is a broadcast-like IPv4 multicast to 224.0.0.1;
+  - every other frame addressed to the effective MAC to the device's
+    queue (NET-15).
+  Rationale: the access point accepts frames from the associated MAC
+  alone, so the host's frames carry the same source MAC as the board's;
+  the IP address tells them apart.
+- NET-52: While a network device uses WiFi, the board's DHCP client
+  sends a client identifier (DHCP option 61) of its own: type 0 followed
+  by `spork-` and the board's unique name (BCF unique name), so a DHCP
+  server that keys its leases on the client identifier gives the board
+  and the host different addresses although both send the same hardware
+  address. Without a network device the board sends none, as before.
+- NET-53: A network device starts the WiFi chip at boot also when the
+  web interface keeps it off (no network or no web password, WEB-39):
+  with an SSID it joins (NET-11); without one it waits for a JOIN from
+  the host (NET-36) or the Board tab (WEB-156).
+- NET-54: The network devices are served on the RP2350 (Pico 2 W). On
+  the RP2040 (Pico W) the receive queue of NET-15 does not fit beside
+  WiFi in its region (BCF-48); a network image there logs that network
+  devices need a Pico 2 W and is not served.
+- NET-55: At most one network device is served; a second one logs that
+  only one network device is served and is not served.
+
 ### 3.3a Ethernet link (scsi-spork board)
 
 - NET-45: Network devices shall use Ethernet when the board has an

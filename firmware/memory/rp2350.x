@@ -321,6 +321,12 @@ SECTIONS {
          * recorded at the speed of the card. */
         *(.text._R*5spork8printers*)
         *(.text._R*13spork_printer*)
+        /* The network device (module `netdev`, crate `spork_net`): its
+         * frames move at the speed of WiFi. */
+        *(.text._R*5spork6netdev*)
+        *(.text._R*_6netdev*)
+        *(.text._R*9spork_net*)
+        *(.rodata._R*9spork_net*)
         /* The firmware update (module `update`, crate `spork_update`):
          * the image check and its signature, a step at a time between
          * commands. */

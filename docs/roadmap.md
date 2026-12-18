@@ -87,7 +87,17 @@ Checked against what the firmware reads, in this order:
    checked with Linux. Open: the behavior of macOS and Windows on a
    change cycle (OQ-USB-1).
 4. DaynaPORT (NET-), RP2350 first: its receive queue does not fit beside
-   WiFi in the RP2040's region.
+   WiFi in the RP2040's region (NET-54).
+   - Done: crate `spork-net` (the command set, the receive ring with
+     CRC, the split of frames between the board and the host by IP
+     address, NET-51, and the scan list), the device on the Pico 2 W
+     with its rings in the WiFi region and a tap between the CYW43439's
+     driver and the network stack; `hil/dayna.sh` on the rig.
+   - Open: the board's own DHCP client identifier (NET-52; smoltcp
+     sends the MAC address and has no setting for it), the Amiga
+     network device (NET-40 to NET-44), a trace of the Mac driver's
+     40h and 80h CDBs (OQ-NET-2), a Mac on the rig. The suite runs in
+     CI after the CD-ROM suite.
 5. `SpeedGrade` and the custom timing file (CFG-140 to CFG-143), after a
    measurement against the 2940.
 6. Log over UART (PLT-075a), for boards before 2023_09a.

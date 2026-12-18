@@ -1804,6 +1804,7 @@ dependencies = [
  "spork-led",
  "spork-log",
  "spork-msc",
+ "spork-net",
  "spork-pio",
  "spork-printer",
  "spork-sd",
@@ -1880,6 +1881,18 @@ name = "spork-msc"
 version = "0.1.9"
 dependencies = [
  "defmt 1.2.0",
+]
+
+[[package]]
+name = "spork-net"
+version = "0.1.9"
+dependencies = [
+ "defmt 1.2.0",
+ "embassy-futures",
+ "heapless",
+ "scsi-core",
+ "scsi-target",
+ "spork-disk",
 ]
 
 [[package]]

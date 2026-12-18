@@ -426,6 +426,8 @@ impl Targets {
                 Unit::Disk(d) => d.is_removable(),
                 Unit::Tape(_) | Unit::Cd(_) => true,
                 Unit::Printer(_) => false,
+                #[cfg(feature = "rp2350")]
+                Unit::Net(_) => false,
             };
             if removable && Some(t.id()) != ram && Some(t.id()) != self.rom {
                 ejectable |= 1 << t.id();
@@ -473,6 +475,8 @@ impl Targets {
         self.targets.truncate(self.ids.len());
         self.luns.clear();
         self.media.release();
+        #[cfg(feature = "rp2350")]
+        crate::netdev::release();
         crate::media::retain(0);
         crate::media::set_card(None);
         crate::tapes::set_disks(self.targets);
@@ -785,6 +789,8 @@ enum UnitConfig {
     Cd(CdConfig),
     /// A printer at `/PR<n>` (PRN-1).
     Printer,
+    /// The DaynaPORT (NET-2).
+    Network,
 }
 
 /// What the settings and discovery decided: per ID the unit and target
@@ -1107,6 +1113,25 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                 );
                 targets.push(target, Unit::Printer(unit));
             }
+            UnitConfig::Network => {
+                #[cfg(feature = "rp2350")]
+                {
+                    if !crate::netdev::register() {
+                        log_warn!("---- Not served: only one network device is served (NET-55)");
+                        continue;
+                    }
+                    // SAFETY: the targets run one command at a time in this task.
+                    let buf = unsafe { SharedBuffer::new() };
+                    let unit = spork_net::DaynaPort::new(
+                        id,
+                        crate::netdev::WifiLink::new(),
+                        buf,
+                        crate::ram_image::TimerDelay,
+                        crate::netdev::NetLog,
+                    );
+                    targets.push(target, Unit::Net(unit));
+                }
+            }
             UnitConfig::Tape(_) | UnitConfig::Cd(_) => {
                 if targets.media.full() {
                     log_warn!(
@@ -1125,7 +1150,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                     UnitConfig::Cd(config) => on_idle_stack(Some("Opening a CD"), || {
                         crate::cdroms::open(&vol, handle, slot, config, out)
                     }),
-                    UnitConfig::Disk(_) | UnitConfig::Printer => false,
+                    UnitConfig::Disk(_) | UnitConfig::Printer | UnitConfig::Network => false,
                 });
                 if let Some(unit) = opened.and_then(Unit::of) {
                     targets.push(target, unit);
@@ -1276,7 +1301,8 @@ fn plan(
     let hw = Hardware {
         wide: false,
         ids: crate::BOARD.ids,
-        wifi: false,
+        // NET-1: network devices on modules with a WiFi chip.
+        wifi: crate::wifi::MODULE.load(core::sync::atomic::Ordering::Relaxed),
     };
     let mut core = [CoreQuirks::default(); 16];
     for (c, d) in core.iter_mut().zip(&settings.devices) {
@@ -1492,6 +1518,19 @@ fn plan(
         }
         if slot.device_type == DeviceType::Printer {
             let _ = plan.images.push((id, 0, slot, UnitConfig::Printer, target));
+            continue;
+        }
+        if slot.device_type == DeviceType::Network {
+            if cfg!(feature = "rp2040") {
+                // NET-54: the receive queue does not fit beside WiFi.
+                log_info!(
+                    "SCSI ID {}: {} is a network device; network devices need a Pico 2 W",
+                    id,
+                    Text(&slot.path)
+                );
+                continue;
+            }
+            let _ = plan.images.push((id, 0, slot, UnitConfig::Network, target));
             continue;
         }
         if !is_disk(slot.device_type) {

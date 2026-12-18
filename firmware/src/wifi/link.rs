@@ -10,7 +10,7 @@ use cyw43::{
     ScanType,
 };
 use embassy_executor::Spawner;
-use embassy_futures::select::{Either3, Either4, select, select3, select4};
+use embassy_futures::select::{Either, Either3, Either4, select, select3, select4};
 use embassy_net::{
     Config, ConfigV6, DhcpConfig, Ipv4Cidr, Ipv6Cidr, Stack, StackResources, StaticConfigV4,
     StaticConfigV6,
@@ -98,6 +98,11 @@ pub static ADDRESS: AtomicU32 = AtomicU32::new(0);
 /// one waits, 4 on without a network, 5 off after a fault of the chip
 /// named by [`WHY`].
 pub static STATE: AtomicU8 = AtomicU8::new(0);
+/// The joined network asked for a passphrase (NET-35).
+pub static SECURED: AtomicBool = AtomicBool::new(false);
+/// The network device's host added a multicast address (NET-22); the
+/// station link passes it to the chip.
+pub static GROUPS_CHANGED: Signal<CriticalSectionRawMutex, ()> = Signal::new();
 /// Signal strength of the joined network in dBm, 0 while not joined.
 pub static RSSI: AtomicI32 = AtomicI32::new(0);
 /// The network joined or being joined.
@@ -187,6 +192,10 @@ pub struct Found {
     /// Signal strength in dBm.
     pub rssi: i16,
     pub channel: u8,
+    /// The access point's address, for the network device (NET-30); the
+    /// RP2040's WiFi region has no room for it.
+    #[cfg(feature = "rp2350")]
+    pub bssid: [u8; 6],
     /// The network asks for a password.
     pub protected: bool,
     /// Its key management, from the information elements.
@@ -280,12 +289,17 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         security: WifiSecurity::Wpa2,
     });
     NEXT.with(|n| *n = Some(next));
+    #[cfg(feature = "rp2350")]
+    if crate::netdev::active() {
+        crate::netdev::place_rings(&mut region);
+    }
     // The RP2040's mailbox lives in the WiFi region (WEB-56).
     #[cfg(feature = "rp2040")]
     crate::web::set_mailbox(region.take(|| [0u32; crate::web::MAILBOX_BYTES / 4]));
     // Without a network or a web password the chip stays off until the
     // Board tab looks for networks or joins one (WEB-39, WEB-155).
-    if settings.ssid.is_empty() || settings.web_password.is_empty() {
+    // NET-53: a network device starts the chip in any case.
+    if (settings.ssid.is_empty() || settings.web_password.is_empty()) && !net_device() {
         // WEB-43: the status names the network that waits for a password.
         CURRENT.with(|c| c.clone_from(&settings.ssid));
         START.wait().await;
@@ -310,7 +324,7 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     });
     let configured = with_timeout(START_TIMEOUT, async {
         control.init(&CLM[..]).await?;
-        if let Some(mac) = settings.mac {
+        if let Some(mac) = effective_mac(settings.mac) {
             control.set_address(mac).await;
         }
         control
@@ -369,6 +383,9 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
         dns_servers: heapless::Vec::new(),
     });
     let resources = region.take(StackResources::<SOCKETS>::new);
+    // NET-51: with a network device the frames pass the tap.
+    #[cfg(feature = "rp2350")]
+    let device = region.take(|| super::tap::Tap::new(device, mac, ip6.octets(), multicast(mac)));
     let (stack, mut net_runner) = embassy_net::new(device, config, resources, id.chip_id ^ 0x3713);
     region.spawn(spawner, || async move {
         net_runner.run().await;
@@ -473,6 +490,7 @@ async fn station(
         };
         if why == JOINED {
             retry = RETRY_FIRST;
+            SECURED.store(!net.passphrase.is_empty(), Ordering::Relaxed);
             log!("WiFi: joined \"{}\"", ssid.as_str());
             STATE.store(2, Ordering::Relaxed);
             crate::led::queue(Pattern::NET_JOINED);
@@ -481,6 +499,7 @@ async fn station(
             let mut warned = false;
             let mut rssi_at = Instant::now();
             loop {
+                host_groups(&mut control).await;
                 if Instant::now() >= rssi_at {
                     RSSI.store(control.get_rssi().await, Ordering::Relaxed);
                     rssi_at = Instant::now() + RSSI_EVERY;
@@ -489,7 +508,10 @@ async fn station(
                 match select4(
                     with_deadline(
                         led.min(rssi_at),
-                        while_joined(stack, id, s, &mut last, joined, &mut warned),
+                        select(
+                            while_joined(stack, id, s, &mut last, joined, &mut warned),
+                            GROUPS_CHANGED.wait(),
+                        ),
                     ),
                     SCAN.wait(),
                     JOIN.wait(),
@@ -497,7 +519,8 @@ async fn station(
                 )
                 .await
                 {
-                    Either4::First(Ok(())) => break,
+                    Either4::First(Ok(Either::First(()))) => break,
+                    Either4::First(Ok(Either::Second(()))) => {}
                     Either4::First(Err(_)) => {}
                     Either4::Second(()) => scan(&mut control).await,
                     Either4::Fourth(()) => {
@@ -546,6 +569,38 @@ async fn station(
             break;
         }
     }
+}
+
+/// A network device is served (NET-3, NET-53).
+fn net_device() -> bool {
+    #[cfg(feature = "rp2350")]
+    return crate::netdev::active();
+    #[cfg(not(feature = "rp2350"))]
+    return false;
+}
+
+/// The MAC address the chip joins with (NET-9).
+fn effective_mac(setting: Option<[u8; 6]>) -> Option<[u8; 6]> {
+    #[cfg(feature = "rp2350")]
+    return crate::netdev::effective_mac(setting);
+    #[cfg(not(feature = "rp2350"))]
+    return setting;
+}
+
+/// Passes the multicast addresses the network device's host added to the
+/// chip (NET-22).
+async fn host_groups(control: &mut Control<'static>) {
+    #[cfg(feature = "rp2350")]
+    {
+        static ADDED: AtomicU8 = AtomicU8::new(0);
+        let added = usize::from(ADDED.load(Ordering::Relaxed));
+        for (i, g) in crate::netdev::host_groups().enumerate().skip(added) {
+            let _ = control.add_multicast_address(g).await;
+            ADDED.store(i as u8 + 1, Ordering::Relaxed);
+        }
+    }
+    #[cfg(not(feature = "rp2350"))]
+    let _ = control;
 }
 
 /// How long after a join the link may still read down (NET-13d).
@@ -620,6 +675,8 @@ async fn scan(control: &mut Control<'static>) {
             len: len as u8,
             rssi: b.rssi,
             channel: (b.chanspec & 0xff) as u8,
+            #[cfg(feature = "rp2350")]
+            bssid: b.bssid,
             protected: b.capability & 0x0010 != 0,
             security: spork_web::wifi::Security::of(ies, b.capability & 0x0010 != 0),
         };
@@ -651,6 +708,12 @@ async fn scan(control: &mut Control<'static>) {
         });
     }
     drop(scanner);
+    #[cfg(feature = "rp2350")]
+    NETWORKS.with(|n| {
+        if let Some(list) = n.as_deref() {
+            crate::netdev::scanned(list);
+        }
+    });
     log!(
         "WiFi: scan found {} networks ({} results, {} hidden, {} unparsed) in {} ms, \
          scan status {}",

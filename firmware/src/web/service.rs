@@ -312,6 +312,12 @@ fn target_info<'a>(target: &'a Target<Unit>, noted: &'a Noted) -> TargetInfo<'a>
             file_medium(noted, false),
             Capacity::Unknown,
         ),
+        #[cfg(feature = "rp2350")]
+        Unit::Net(_) => (
+            Device::Network,
+            file_medium(noted, false),
+            Capacity::Unknown,
+        ),
     };
     let (period, offset, width) = target.transfer_mode();
     TargetInfo {

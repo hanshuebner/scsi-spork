@@ -21,6 +21,8 @@ mod initiator;
 mod latency;
 mod led;
 mod media;
+#[cfg(feature = "rp2350")]
+mod netdev;
 mod overlays;
 mod phy;
 mod printers;

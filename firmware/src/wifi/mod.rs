@@ -22,10 +22,12 @@
 
 #[cfg(feature = "rp2040")]
 pub mod boot_scan;
-mod link;
+pub mod link;
 mod mdns;
 mod ntp;
 pub mod report;
+#[cfg(feature = "rp2350")]
+mod tap;
 
 use embassy_rp::Peri;
 use embassy_rp::adc::{self, Adc};

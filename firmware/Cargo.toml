@@ -25,6 +25,7 @@ rp2350 = [
     "embassy-rp/binary-info",
     "dep:embassy-usb",
     "dep:edge-dhcp",
+    "dep:spork-net",
     "net",
 ]
 # The flash cache counts and zones of `:profile cache` (BCF-84); off in
@@ -60,6 +61,8 @@ spork-sd = { workspace = true, features = ["defmt"] }
 spork-tape = { workspace = true, features = ["defmt"] }
 spork-initiator = { workspace = true, features = ["defmt"] }
 spork-printer = { workspace = true, features = ["defmt"] }
+# The network device (NET-), on the RP2350 (NET-54).
+spork-net = { workspace = true, features = ["defmt"], optional = true }
 spork-msc = { workspace = true, features = ["defmt"] }
 spork-launch.workspace = true
 spork-time = { workspace = true, features = ["defmt"] }

@@ -344,6 +344,8 @@ pub fn eject_button(targets: &mut [Target<Unit>], masks: &[u8; 8], button: u8, p
                 }
             }
             Unit::Printer(_) => {}
+            #[cfg(feature = "rp2350")]
+            Unit::Net(_) => {}
         }
         let lun = t.lun();
         t.unit_mut().after_command(id, lun);
