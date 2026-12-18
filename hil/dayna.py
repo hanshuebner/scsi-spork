@@ -36,7 +36,11 @@ from wifi import RigFailure, Trace, board_mac, board_set, priv, restart, sh  # n
 
 ID = 6
 IMAGE = f'/NE{ID}.hda'
-TRASH = f'hilnet-NE{ID}.hda'
+AMIGA = f'/AM{ID}.hda'
+
+
+def trash(image):
+    return 'hilnet-' + image[1:]
 BOARD_IP = os.environ.get('BOARD_IP', '10.99.0.4')
 GATEWAY = '10.99.0.1'
 # The host behind the device: an address of the lab network no one uses.
@@ -151,6 +155,7 @@ def receive(sg, want, secs=5):
 
 
 # ---- The checks ----
+# (DaynaPORT at ID 6, then the Amiga network device there.)
 
 def main():
     global SDEV
@@ -167,11 +172,12 @@ def main():
     board_set(('web.password', cdrom.PASSWORD), ('wifi.mac-address', chip_mac))
     restart()
     wait_web()
-    names = {e['n'] for e in entries()}
-    if TRASH in names:
-        delete('/' + TRASH)
-    if IMAGE[1:] in names:
-        cleanup()
+    for image in (IMAGE, AMIGA):
+        names = {e['n'] for e in entries()}
+        if trash(image) in names:
+            delete('/' + trash(image))
+        if image[1:] in names:
+            cleanup(image)
     with tempfile.NamedTemporaryFile() as f:
         upload(f.name, IMAGE)
     try:
@@ -190,11 +196,21 @@ def main():
             return f'{len(lines)} DHCP messages name the board spork-…'
         check('NET-52 the board\'s own DHCP client identifier', client_id)
     finally:
-        cleanup()
+        cleanup(IMAGE)
+    # The Amiga network device at the same ID.
+    with tempfile.NamedTemporaryFile() as f:
+        upload(f.name, AMIGA)
+    try:
+        restart()
+        wait_web()
+        sg = attach()
+        run_amiga(sg, bytes(int(x, 16) for x in chip_mac.split(':')))
+    finally:
+        cleanup(AMIGA)
     return 1 if failures else 0
 
 
-def cleanup():
+def cleanup(image):
     """Takes the image away; errors here do not hide the run's own. An
     open image renames (the board reloads) and then deletes."""
     try:
@@ -202,10 +218,10 @@ def cleanup():
     except RigFailure:
         pass
     try:
-        rename(IMAGE, TRASH)
+        rename(image, trash(image))
         call('/api/reload')
         time.sleep(3)
-        delete('/' + TRASH)
+        delete('/' + trash(image))
     except (RigFailure, OSError) as e:
         print(f'| network device suite cleanup | RIG FAILURE | {e} |', flush=True)
 
@@ -298,6 +314,69 @@ def run_checks(sg, chip_mac):
         rssi = int.from_bytes(i[72:73], 'big', signed=True)
         return f'{n // 74} networks in {time.time() - t0:.1f} s; INFO names one of them, RSSI {rssi} dBm, channel {i[73]}'
     check('NET-31 NET-32 NET-33 NET-35 scan, results and the association', scan)
+
+
+def run_amiga(sg, chip_mac):
+    def inquiry():
+        d, out = raw(sg, [0x12, 0, 0, 0, 56, 0], 56)
+        assert good(out), out.strip()[-120:]
+        assert d[0] == 0x03 and d[8:16] == b'AmigaNET' and d[16:25] == b'SCSI/Link', d[:36]
+        assert d[36:42] == b'spork ', f'firmware identification {d[36:56]}'
+        return f'{d[8:16].decode()} {d[16:32].decode().strip()} {d[32:36].decode()}, {d[36:56].rstrip(bytes(1)).decode()}'
+    check('NET-40 INQUIRY: AmigaNET SCSI/Link with the firmware identification', inquiry)
+
+    def mac_and_limits():
+        d, out = raw(sg, [0x1C, 0x09, 0, 0, 6, 0], 6)
+        assert good(out) and d == chip_mac, f'MAC {d.hex(":")}'
+        d, out = raw(sg, [0x1C, 0x0B, 0, 0, 12, 0], 12)
+        assert good(out) and len(d) == 12, out.strip()[-120:]
+        room, batch = int.from_bytes(d[:2], 'big'), int.from_bytes(d[2:4], 'big')
+        assert batch == 16 and room >= 1520 and d[6:] == chip_mac, d.hex()
+        return f'MAC {d[6:].hex(":")}, receive buffer {room} bytes, 16 packets per batch'
+    check('NET-44 MAC address and limits', mac_and_limits)
+
+    _, out = raw(sg, [0x0E, 0, 0, 0, 0, 0x80])
+    assert good(out), out
+    gw = {}
+
+    def batch_arp():
+        f = arp_request(chip_mac, HOST_IP, GATEWAY)
+        body = b'\x00\x01' + len(f).to_bytes(2, 'big') + f
+        _, out = raw(sg, [0x0A, 0, 0x40, len(body) >> 8, len(body) & 0xff, 0], data=body)
+        assert good(out), f'batch WRITE: {out.strip()[-120:]}'
+        end = time.time() + 5
+        while time.time() < end:
+            d, out = raw(sg, [0x08, 0, 0x40, 0x06, 0x00, 0], 0x600)
+            assert good(out), f'batch READ: {out.strip()[-120:]}'
+            count, at = int.from_bytes(d[:2], 'big'), 4
+            for _ in range(count):
+                n = int.from_bytes(d[at:at + 2], 'big')
+                p = d[at + 2:at + 2 + n]
+                at += 2 + n
+                if p[12:14] == b'\x08\x06' and p[20:22] == b'\0\x02' and p[28:32] == ip(GATEWAY):
+                    gw['m'] = p[22:28]
+                    return f'batch of {count} packets with the gateway\'s answer'
+            time.sleep(0.05)
+        raise AssertionError('no ARP answer in a batch READ within 5 s')
+    check('NET-41 NET-43 batch WRITE and READ: ARP for the gateway', batch_arp)
+
+    def alternate_ping():
+        assert 'm' in gw, 'no gateway MAC (ARP failed)'
+        f = echo_request(chip_mac, gw['m'], HOST_IP, GATEWAY, 0x414d, 1)
+        _, out = raw(sg, [0x0A, 0, 0, len(f) >> 8, len(f) & 0xff, 0], data=f)
+        assert good(out), f'WRITE: {out.strip()[-120:]}'
+        end = time.time() + 5
+        while time.time() < end:
+            d, out = raw(sg, [0x1C, 0x08, 0xA8, 0x06, 0x00, 0], 0x600)
+            assert good(out), f'alternate read: {out.strip()[-120:]}'
+            n = int.from_bytes(d[:2], 'big')
+            assert len(d) >= 90 and (len(d) - 90) % 24 == 0, f'{len(d)} bytes, not padded'
+            p = d[6:6 + n]
+            if n and p[12:14] == b'\x08\x00' and p[23] == 1 and p[34] == 0 and p[26:30] == ip(GATEWAY):
+                return f'echo reply in a padded alternate read of {len(d)} bytes'
+            time.sleep(0.05)
+        raise AssertionError('no echo reply within 5 s')
+    check('NET-42 NET-43 WRITE and padded alternate read: ICMP echo', alternate_ping)
 
 
 if __name__ == '__main__':

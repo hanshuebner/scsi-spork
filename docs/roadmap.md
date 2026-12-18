@@ -96,7 +96,10 @@ Checked against what the firmware reads, in this order:
      The board names itself to DHCP with its own client identifier
      beside a network device (NET-52; vendor/smoltcp and
      vendor/embassy-net carry the change, RP2350 only).
-   - Open: the Amiga network device (NET-40 to NET-44), a trace of the Mac driver's
+     The Amiga network device (NET-40 to NET-44, `AM` images) shares
+     the link: batch READ and WRITE, the padded alternate read, the
+     limits of 1Ch/0Bh.
+   - Open: a trace of the Mac driver's
      40h and 80h CDBs (OQ-NET-2), a Mac on the rig. The suite runs in
      CI after the CD-ROM suite.
 5. `SpeedGrade` and the custom timing file (CFG-140 to CFG-143), after a

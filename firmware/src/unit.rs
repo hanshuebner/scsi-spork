@@ -115,10 +115,10 @@ pub enum Unit {
     Net(NetUnit),
 }
 
-/// The DaynaPORT on the WiFi link (NET-).
+/// The DaynaPORT or the Amiga network device on the WiFi link (NET-).
 #[cfg(feature = "rp2350")]
 pub type NetUnit =
-    spork_net::DaynaPort<crate::netdev::WifiLink, SharedBuffer, TimerDelay, crate::netdev::NetLog>;
+    spork_net::NetDevice<crate::netdev::WifiLink, SharedBuffer, TimerDelay, crate::netdev::NetLog>;
 
 /// A printer recording into the shared spool slot (PRN-1 to PRN-13).
 pub type PrinterUnit =

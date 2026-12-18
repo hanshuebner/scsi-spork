@@ -789,8 +789,8 @@ enum UnitConfig {
     Cd(CdConfig),
     /// A printer at `/PR<n>` (PRN-1).
     Printer,
-    /// The DaynaPORT (NET-2).
-    Network,
+    /// The DaynaPORT, or with `true` the Amiga network device (NET-2).
+    Network(bool),
 }
 
 /// What the settings and discovery decided: per ID the unit and target
@@ -1113,7 +1113,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                 );
                 targets.push(target, Unit::Printer(unit));
             }
-            UnitConfig::Network => {
+            UnitConfig::Network(_amiga) => {
                 #[cfg(feature = "rp2350")]
                 {
                     if !crate::netdev::register() {
@@ -1122,13 +1122,25 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                     }
                     // SAFETY: the targets run one command at a time in this task.
                     let buf = unsafe { SharedBuffer::new() };
-                    let unit = spork_net::DaynaPort::new(
-                        id,
+                    let (link, delay, log) = (
                         crate::netdev::WifiLink::new(),
-                        buf,
                         crate::ram_image::TimerDelay,
                         crate::netdev::NetLog,
                     );
+                    let unit = if _amiga {
+                        spork_net::NetDevice::Amiga(spork_net::AmigaNet::new(
+                            id,
+                            link,
+                            buf,
+                            delay,
+                            log,
+                            crate::firmware_id(),
+                        ))
+                    } else {
+                        spork_net::NetDevice::Dayna(spork_net::DaynaPort::new(
+                            id, link, buf, delay, log,
+                        ))
+                    };
                     targets.push(target, Unit::Net(unit));
                 }
             }
@@ -1150,7 +1162,7 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
                     UnitConfig::Cd(config) => on_idle_stack(Some("Opening a CD"), || {
                         crate::cdroms::open(&vol, handle, slot, config, out)
                     }),
-                    UnitConfig::Disk(_) | UnitConfig::Printer | UnitConfig::Network => false,
+                    UnitConfig::Disk(_) | UnitConfig::Printer | UnitConfig::Network(_) => false,
                 });
                 if let Some(unit) = opened.and_then(Unit::of) {
                     targets.push(target, unit);
@@ -1520,7 +1532,10 @@ fn plan(
             let _ = plan.images.push((id, 0, slot, UnitConfig::Printer, target));
             continue;
         }
-        if slot.device_type == DeviceType::Network {
+        if matches!(
+            slot.device_type,
+            DeviceType::Network | DeviceType::AmigaNetwork
+        ) {
             if cfg!(feature = "rp2040") {
                 // NET-54: the receive queue does not fit beside WiFi.
                 log_info!(
@@ -1530,7 +1545,10 @@ fn plan(
                 );
                 continue;
             }
-            let _ = plan.images.push((id, 0, slot, UnitConfig::Network, target));
+            let amiga = slot.device_type == DeviceType::AmigaNetwork;
+            let _ = plan
+                .images
+                .push((id, 0, slot, UnitConfig::Network(amiga), target));
             continue;
         }
         if !is_disk(slot.device_type) {

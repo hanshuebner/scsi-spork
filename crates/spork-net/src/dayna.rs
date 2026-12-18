@@ -29,7 +29,7 @@ const WIFI_INFO: u8 = 0x04;
 const WIFI_JOIN: u8 = 0x05;
 
 /// Longest frame a host sends (NET-19).
-const SEND_MAX: usize = 1520;
+pub(crate) const SEND_MAX: usize = 1520;
 /// A blind-mode READ stops before another packet would pass the
 /// allocation by this much, and after this many bytes (NET-18).
 const PACKET_ROOM: usize = 1530;
@@ -90,11 +90,11 @@ pub trait Events {
 pub struct NoEvents;
 impl Events for NoEvents {}
 
-fn check(a: Asc) -> CommandError {
+pub(crate) fn check(a: Asc) -> CommandError {
     CommandError::Check(Sense::new(SenseKey::IllegalRequest, a))
 }
 
-fn ok_or_parity(r: Result<(), BusError>, parity: &mut bool) -> Result<(), CommandError> {
+pub(crate) fn ok_or_parity(r: Result<(), BusError>, parity: &mut bool) -> Result<(), CommandError> {
     match r {
         Ok(()) => Ok(()),
         Err(BusError::Parity) => {
@@ -108,11 +108,11 @@ fn ok_or_parity(r: Result<(), BusError>, parity: &mut bool) -> Result<(), Comman
 /// The DaynaPORT at one ID, with its link `L`, the transfer buffer `B`
 /// (at least 1520 bytes) and the pauses of `T`.
 pub struct DaynaPort<L: Link, B: Buffer, T: Delay, E: Events = NoEvents> {
-    id: u8,
-    link: L,
-    buf: B,
-    delay: T,
-    events: E,
+    pub(crate) id: u8,
+    pub(crate) link: L,
+    pub(crate) buf: B,
+    pub(crate) delay: T,
+    pub(crate) events: E,
 }
 
 impl<L: Link, B: Buffer, T: Delay, E: Events> DaynaPort<L, B, T, E> {
@@ -173,7 +173,7 @@ impl<L: Link, B: Buffer, T: Delay, E: Events> DaynaPort<L, B, T, E> {
 
     /// Receives `len` bytes into the transfer buffer and queues them as a
     /// frame (NET-19).
-    async fn send_one<D: DataPhase>(
+    pub(crate) async fn send_one<D: DataPhase>(
         &mut self,
         data: &mut D,
         len: usize,
@@ -219,7 +219,7 @@ impl<L: Link, B: Buffer, T: Delay, E: Events> DaynaPort<L, B, T, E> {
     }
 
     /// Receives `len` bytes of a parameter list into the transfer buffer.
-    async fn parameters<D: DataPhase>(
+    pub(crate) async fn parameters<D: DataPhase>(
         &mut self,
         data: &mut D,
         len: usize,
@@ -234,7 +234,11 @@ impl<L: Link, B: Buffer, T: Delay, E: Events> DaynaPort<L, B, T, E> {
     }
 
     /// The WiFi vendor commands (NET-30 to NET-37).
-    async fn wifi<D: DataPhase>(&mut self, b: &[u8], data: &mut D) -> Result<(), CommandError> {
+    pub(crate) async fn wifi<D: DataPhase>(
+        &mut self,
+        b: &[u8],
+        data: &mut D,
+    ) -> Result<(), CommandError> {
         let size = usize::from(u16::from_be_bytes([b[3], b[4]]));
         match b[1] {
             WIFI_SCAN => {

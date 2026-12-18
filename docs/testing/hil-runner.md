@@ -265,8 +265,14 @@ when that address answers): INQUIRY and the MAC address, an ARP request
 for the gateway and its answer, three ICMP echoes to the gateway, the
 board's own ping and `/api/status` during that traffic (NET-51), an empty
 READ after disable, and scan, scan results and INFO, whose network must
-be among the scanned ones (the names stay out of the results). The
-image is deleted and `dayna.sh` writes the board configuration back.
+be among the scanned ones (the names stay out of the results). A DHCP
+trace on the access point across the restart checks the board's own
+client identifier (NET-52). Then `AM6.hda` takes ID 6 for the Amiga
+network device: INQUIRY with the firmware identification, MAC and
+limits (1Ch/09h, 0Bh), ARP through a batch WRITE and READ, and an ICMP
+echo through a plain WRITE and the padded alternate read (1Ch/08h with
+A8h). Each image is deleted and `dayna.sh` writes the board
+configuration back.
 
 ## Debug pass (TST-11)
 
