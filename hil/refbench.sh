@@ -78,7 +78,7 @@ PY
         if [ "$attempt" != 1 ]; then
             # The firmware may keep failing after a failed request: it
             # starts again.
-            timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+            probe_reset
             sleep 10
         fi
         attach || rig_fail "$name: ID 4 does not answer"

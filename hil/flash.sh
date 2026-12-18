@@ -45,7 +45,7 @@ enter_bootsel() {
     local rc=${PIPESTATUS[0]}
     rm -f "$zero"
     [ "$rc" = 0 ] || return 1
-    timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" 2>&1 | tail -3 >&2
+    probe_reset || return 1
     for _ in $(seq 1 30); do
         bootsel_present && return 0
         sleep 0.5
@@ -94,8 +94,7 @@ flash_swd() {
     fi
     timeout 400 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
-    timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" 2>&1 | tail -3 >&2
-    [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs reset failed"
+    probe_reset || rig_fail "the board does not start after the probe's resets"
 }
 
 t0=$(date +%s)

@@ -109,6 +109,17 @@ when the board's USB device is not back within 20 s, it resets it again
 and writes once more (CI run 589 left both boards in the probe's flash
 loader, off USB and WiFi, for the suites after).
 
+Every reset over the probe (`probe_reset` in `hil/lib.sh`, used by the
+restore, `hil/flash.sh` and `hil/refbench.sh`) checks core 0 afterwards:
+probe-rs's reset after a flash write at times leaves core 0 where the
+flash loader stopped, on the RP2350 in lockup at `0xeffffffe` with the
+loader's stack. CI runs 589, 593 and 597 lost boards that way, and on
+the rig it happened in 1 of 4 rounds of write and reset while the other
+board's probe worked too. When DHCSR shows lockup or halt, a system
+reset request written to AIRCR starts the chip again; the watchdog's
+trigger does not, as the loader leaves the power-on state machine's
+watchdog selection at 0.
+
 `hil/console.sh ELF LINE` runs a console line command (`:set …`,
 `:board`, BCF-80) over the probe: it writes the text into the firmware's
 `SPORK_CONSOLE_IN` and waits until the firmware took it. The firmware

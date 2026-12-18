@@ -221,9 +221,7 @@ restore_board() {
         timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
             "$work/board-before.bin" 2>&1 | tail -3 >&2
         if [ "${PIPESTATUS[0]}" = 0 ]; then
-            # The reset request takes effect while probe-rs still talks to
-            # the chip, which it may report as an error.
-            timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+            probe_reset
             if board_back; then
                 rm -f "$PENDING_BOARD"
                 return 0
@@ -233,15 +231,49 @@ restore_board() {
             # firmware back; the write runs again, as the loader may have
             # stopped part way.
             log "the board did not come back on USB after the restore (attempt $attempt); resetting"
-            timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+            probe_reset
             board_back || log "the board did not come back on USB after a second reset"
             continue
         fi
         sleep 1
     done
     log "restoring the board configuration failed"
-    timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+    probe_reset
     board_back || log "the board did not come back on USB after the failed restore"
+}
+
+# probe_reset: resets the chip through the probe. After a flash write the
+# probe's reset at times leaves core 0 where the probe's flash loader
+# stopped (CI runs 589, 593, 597: the RP2350's core 0 in lockup at
+# 0xeffffffe with the loader's stack, core 1 in the boot ROM; on the rig
+# in 1 of 4 rounds of download and reset while the other board's probe
+# worked too). DHCSR then shows lockup (bit 19) or halt (bit 17), and a
+# system reset request written to AIRCR starts the chip again. (The
+# watchdog's trigger does not: the loader leaves the power-on state
+# machine's watchdog selection at 0, so it resets nothing.)
+probe_reset() {
+    local attempt
+    for attempt in 1 2 3; do
+        timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
+        # Core 0 read as running 0.5 s after a reset and was in lockup
+        # later (rig, 2026-12-18); 2 s tell.
+        sleep 2
+        core0_stopped || return 0
+        log "core 0 stopped after the probe's reset (DHCSR $DHCSR, attempt $attempt); requesting a system reset"
+        # VECTKEY and SYSRESETREQ; probe-rs warns that the core runs.
+        timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 0xE000ED0C 0x05FA0004 > /dev/null 2>&1
+        sleep 2
+        core0_stopped || return 0
+    done
+    log "core 0 stays stopped after resets (DHCSR $DHCSR)"
+    return 1
+}
+
+# Core 0 in lockup or halted; sets DHCSR. A probe that does not answer
+# counts as not stopped: the callers' checks that follow find that.
+core0_stopped() {
+    DHCSR=$(timeout 10 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 0xE000EDF0 1 2>/dev/null | awk '{print $2}')
+    [ -n "$DHCSR" ] && (( 0x$DHCSR & (1 << 17 | 1 << 19) ))
 }
 
 # The board's USB device is back within 20 s after a reset (its serial
