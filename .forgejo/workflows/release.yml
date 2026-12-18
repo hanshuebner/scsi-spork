@@ -241,14 +241,17 @@ jobs:
           echo '[outpost.netzhansa.com]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIE41kYCtseXJI/f+xfcHL92R95mcShg258KcqLMsXlVK' > "$dir/known_hosts"
           ssh="ssh -p 2222 -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
           # -O: the site's root belongs to outpost, so its time stays as
-          # it is (setting it fails, exit 23, as in the release of 0.1.8).
-          # The releases of 0.1.8 and 0.1.9 ended here with exit 23 (some
-          # files or attributes not transferred) and no message in the log;
-          # the same transfer from the lab PC ends with 0. Each change and
-          # rsync's errors now go into the log.
+          # it is.
+          # Each change and rsync's errors go into the log.
           set +e
           rsync -rltO --delete --itemize-changes -e "$ssh" docs/manual/book/ scsi-spork-site@outpost.netzhansa.com:/ 2>&1 | tail -n 80
           rc=${PIPESTATUS[0]}
           set -e
           [ "$rc" = 0 ] || { echo "rsync ended with exit $rc"; exit "$rc"; }
-          curl -sf https://scsi-spork.netzhansa.com/ | grep -q "<title>" && echo "manual published"
+          # The page goes into a file first: with `curl | grep -q`, grep
+          # stops reading at the first match, curl's write fails (exit 23)
+          # and pipefail made that the step's status, as in the releases of
+          # 0.1.8 and 0.1.9, whose upload had succeeded.
+          curl -sf https://scsi-spork.netzhansa.com/ -o "$dir/index.html"
+          grep -q "<title>" "$dir/index.html"
+          echo "manual published"
