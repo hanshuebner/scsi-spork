@@ -156,7 +156,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   2.85 V through 100 Ω. The gate adds about 20 Ω, so the terminator is
   about 120 Ω, inside the 100–132 Ω of SCSI-2 5.4.1. A disabled or
   unpowered gate is high-impedance. TERM_OE comes from the expander through
-  1 kΩ; jumper J3 1-2 forces termination on, 2-3 forces it off. Termination
+  1 kΩ; jumper J3 1-2 forces termination on, 2-3 forces it off. The ON
+  position returns to ground through Q22, which SCSI pin 25 switches, so
+  the ACSI adapter keeps termination off (HW-43). Termination
   is off by default.
 - **SCSI connectors:** contacts per SCSI-2 table 2. The RESERVED contacts
   are grounded, which 5.4.4 allows and requires at the ends of the cable.
@@ -179,6 +181,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   1 mA plus its terminator; the board exceeds this with JP1 at 1-2. With
   JP1 parked, the terminators need drive or USB power. JP1, JP2 and J3
   take standard 2.54 mm jumpers (LCSC C5305), fitted by hand.
+- **Test points:** each carries its signal name on the silkscreen. TP50, a
+  black Keystone 5001 loop, takes the ground clip of a probe or logic
+  analyzer; it sits among the test points.
 - **Case LED (HW-60a):** J23 at the front left takes the drive activity LED
   of a PC case, pin 1 anode. Two 2N7002 switch it with LED_ACT_N; 470 Ω from
   VSYS give it 4–7 mA.
@@ -204,7 +209,7 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   a second one DAT0–3, with one direction GPIO each for CMD and DAT.
 - **ACSI (HW-43):** the adapter grounds pin 25 of the SCSI header. Pin 25
   is open in SCSI-2 single-ended cabling. The firmware reads it as
-  ACSI_ID_N. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
+  ACSI_ID_N, and Q22 keeps the terminators off. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
   R/W to IO, ACK to ACK and RST to RST (receivers), and IRQ to BSY and DRQ
   to SEL (open-drain drivers).
 - **Exerciser (HW-81):** Two

@@ -260,13 +260,14 @@ def inout():
     d.put('JP2', 150, 56, fields=(-1, -3.2))
     d.wire('JP2.1', (146, None))
     d.power('GND', (146, d.pin('JP2.1')[1]), 'L')
-    r = d.add(R('10k', 'ACSI_ID_N', 'DIRECT_R'))
+    r = d.add(R('27k', 'ACSI_ID_N', 'DIRECT_R'))
     d.put(r, 138, 57, 90, fields='inline')
     d.wire(r.ref + '.2', 'JP2.2')
     d.label('ACSI_ID_N', r.ref + '.1', 'L', 'passive')
     d.label('DIRECT_R', (140, 57))
     d.text('ACSI_ID_N is read by an ADC input of U1:', 117, 63)
-    d.text('3.3 V: SCSI; 1.6 V: jumper closed; 0 V: ACSI adapter (HW-43).', 117, 64.2)
+    d.text('3.3 V: SCSI; 2.3 V: jumper closed; 0 V: ACSI adapter (HW-43).', 117, 64.2)
+    d.text('SCSI pin 25 stays at 2.4 V with the jumper, so Q22 keeps J3 working.', 117, 65.4)
 
     d.block('Mounting holes (HWB-60)', 7, 72, 60, 96)
     for k in range(4):
@@ -283,7 +284,7 @@ scsi.control(pr)
 inout()
 scsi.termination(pr, firmware=False)
 # JLCPCB fits the SMD parts; the through-hole connectors and headers are soldered by hand (HWB-52).
-HAND = ('Connector_PinHeader_2.54mm:', 'Connector_IDC:', 'scsi-spork:Power_Berg_Molex')
+HAND = ('Connector_PinHeader_2.54mm:', 'Connector_IDC:', 'scsi-spork:Power_Berg_Molex', 'TestPoint:TestPoint_Keystone')
 for _s in pr.sheets:
     for _p in _s.parts:
         _p.hand = _p.in_bom and not _p.dnp and _p.footprint.startswith(HAND)

@@ -323,9 +323,29 @@ def control(pr):
     d.text('SCSI_x and the GPIOs are active low.', 125, 52)
     d.text('x_OUT low asserts the line.', 125, 53.2)
     d.text('Receivers are enabled in every role.', 125, 54.4)
+    d.block('Probe ground', 123, 69, 158, 86)
+    gl = d.add(Part('TP50', 'Connector:TestPoint', 'GND loop', {1: 'GND'}, 'TestPoint:TestPoint_Keystone_5000-5004_Miniature',
+                    'C238122', '5001', note='Black test loop for the ground clip of a probe, among the test points'))
+    d.put(gl, 140, 76, fields=(2.0, -1.0))
+    d.gnd(gl.ref + '.1')
+    d.text('Ground clip of a probe or logic analyzer.', 125, 83)
 
 
 # ---------------------------------------------------------------------------
+def acsi_interlock(d, j):
+    """HW-43: the ON position of J3 returns to ground through Q22, which SCSI pin 25 switches. The ACSI
+    adapter grounds pin 25, so the terminators stay off on an ACSI bus whatever the jumper says."""
+    q = d.add(Part('Q22', 'Transistor_FET:AO3400A', 'AO3400A', {'G': 'SCSI_PIN25', 'S': 'GND', 'D': 'TERM_ON'},
+                   'Package_TO_SOT_SMD:SOT-23', 'C20917', 'AO3400A',
+                   note='Termination ON position; off while the ACSI adapter grounds SCSI pin 25'))
+    d.put(q, 43, 56, fields=(2.0, -0.4))
+    d.wire(j.ref + '.1', (44, None), q.ref + '.D')
+    d.label('TERM_ON', (44, 54), 'R', local=True)
+    d.gnd(q.ref + '.S')
+    d.wire(q.ref + '.G', (36, None))
+    d.label('SCSI_PIN25', (36, 56), 'L')
+
+
 def termination(pr, firmware=True):
     """firmware=False: only the jumper switches the terminators."""
     s = pr.sheet('scsi_term', 'SCSI termination', 'A3')
@@ -368,15 +388,14 @@ def termination(pr, firmware=True):
         d.power('+2V85', (25, 49))
         d.put(tp, 30, 52, fields='tp')
         d.label('TERM_OE', (33, 52))
-        j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERM OFF/AUTO/ON', {1: 'GND', 2: 'TERM_OE', 3: '+2V85'},
+        j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERM OFF/AUTO/ON', {1: 'TERM_ON', 2: 'TERM_OE', 3: '+2V85'},
                        'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
                        note='Jumper 1-2: termination on; 2-3: off; open: firmware'))
         d.put(j, 47, 52, 180, mirror=True, fields=(1.2, -0.4))
         d.wire(ser.ref + '.2', (43, 52), j.ref + '.2')
         d.wire(j.ref + '.3', (44, None), (None, 50.5))
         d.power('+2V85', (44, 50.5))
-        d.wire(j.ref + '.1', (44, None), (None, 53.5))
-        d.gnd((44, 53.5))
+        acsi_interlock(d, j)
         q = d.add(Part(ref('Q'), 'Transistor_FET:AO3401A', 'AO3401A', {'G': 'TERM_OE', 'S': '+2V85', 'D': 'LED_TERM_R'},
                        'Package_TO_SOT_SMD:SOT-23', 'C15127', 'AO3401A', note='Lights the LED while termination is on'))
         d.put(q, 70, 50, 180, mirror=True, fields=(2.0, -0.4))
@@ -391,7 +410,7 @@ def termination(pr, firmware=True):
         d.gnd((71, 60))
         d.label('LED_TERM_A', (71, 56.5), 'L')
         d.label('LED_TERM_R', (71, 52.5), 'L')
-        d.text('J3 1-2: on. 2-3: off. Open: firmware, off at reset.', 14, 58)
+        d.text('J3 1-2: on, except with the ACSI adapter. 2-3: off. Open: firmware, off at reset.', 14, 61)
     else:
         d.block('Termination jumper (HWB-10)', 7, 43, 92, 63)
         pu, tp = d.add(R('10k', '+2V85', 'TERM_OE'), TP('TERM_OE'))
@@ -399,14 +418,13 @@ def termination(pr, firmware=True):
         d.power('+2V85', (25, 49))
         d.put(tp, 30, 52, fields='tp')
         d.label('TERM_OE', (33, 52))
-        j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERMINATOR ON/OFF', {1: 'GND', 2: 'TERM_OE', 3: None},
+        j = d.add(Part('J3', 'Connector_Generic:Conn_01x03', 'TERMINATOR ON/OFF', {1: 'TERM_ON', 2: 'TERM_OE', 3: None},
                        'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
                        note='Jumper 1-2: termination on; 2-3 (parked) or open: off'))
         d.put(j, 47, 52, 180, mirror=True, fields=(1.2, -0.4))
         d.wire(pu.ref + '.2', j.ref + '.2')
-        d.wire(j.ref + '.1', (44, None), (None, 53.5))
-        d.gnd((44, 53.5))
-        d.text('J3 1-2: on. 2-3 or open: off.', 14, 58)
+        acsi_interlock(d, j)
+        d.text('J3 1-2: on, except with the ACSI adapter. 2-3 or open: off.', 14, 61)
     d.block('Supply', 7, 65, 92, 82)
     supply(d, chips, 12, 70, '+2V85')
     d.block('Unused gates', 94, 65, 121, 82)

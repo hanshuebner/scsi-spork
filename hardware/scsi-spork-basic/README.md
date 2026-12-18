@@ -31,7 +31,7 @@ GPIO 0-24 (SCSI bus), 25-30 (SD card), 32 (UART TX), 38 and 39 (I²C), 40-42
 | | | 46 | ACSI_ID_N, ADC |
 
 All 48 GPIOs are used. ACSI_ID_N carries two things: 3.3 V with a SCSI cable,
-1.6 V with the direct mode jumper closed, 0 V with the ACSI adapter (HW-43).
+2.3 V with the direct mode jumper closed, 0 V with the ACSI adapter (HW-43).
 
 ## Design notes
 
@@ -45,12 +45,17 @@ All 48 GPIOs are used. ACSI_ID_N carries two things: 3.3 V with a SCSI cable,
   900 mA (SCSI-2 5.4.3); the fuse protects the single 0.08 mm² TERMPWR
   conductor of the ribbon cable.
 - **Termination:** the circuit of Luxus. J3 at 1-2 switches it on, at 2-3 or
-  open it is off.
+  open it is off. The ON position returns to ground through Q22, which SCSI
+  pin 25 switches, so the ACSI adapter keeps termination off (HW-43). The
+  direct mode jumper leaves pin 25 at 2.4 V, enough to keep Q22 on.
 - **SD card:** its supply is always on. Pulling the card is the way to
   switch it off.
 - **Case LED (J23):** the drive activity LED of a PC case, pin 1 anode. It
   lights with the activity LED; 470 Ω from VSYS give it 4–7 mA.
-- **Fitted by hand:** JLCPCB fits the SMD parts. J1, J10, JP1, J3 and J23
+- **Test points:** each carries its signal name on the silkscreen. TP50, a
+  black Keystone 5001 loop, takes the ground clip of a probe or logic
+  analyzer; it sits among the test points.
+- **Fitted by hand:** JLCPCB fits the SMD parts. J1, J10, JP1, J3, J23 and TP50
   are through-hole and are soldered by hand; they are in neither the parts
   list nor the placement file, and the 3D view shows them with the Berg
   header in J10.

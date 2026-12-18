@@ -121,7 +121,8 @@ in `mixed-initiator-target.md`.
   on open-drain drivers, all at TTL levels with termination and TERMPWR off.
   The adapter identifies itself to the firmware (strap read through the
   expander) and is keyed or labeled so it is not mistaken for a SCSI cable.
-  The signal mapping is part of the board design.
+  The same strap keeps the terminators off in hardware, whatever the
+  termination jumper says. The signal mapping is part of the board design.
 - HW-44: 10/100 Ethernet through a WIZnet W5500-class controller (MAC and
   PHY in one chip, SPI interface, a raw-frame mode with the MAC filter
   off), assembly-optional:

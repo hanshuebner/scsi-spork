@@ -42,7 +42,7 @@ BODY = {'M1': (-8, -8.3, 8, 9), 'J30': (-15.75, -25.3, 15.8, 5.5)}
 # Front row at the edge next to the reset button: power, status, activity. Behind power and status, the
 # termination power and terminator LEDs. The pitch leaves 1.3 mm of front panel between 3 mm light pipes.
 # Anode net: (label, x, y).
-LED_X, LED_Y, LED_PITCH, LED_BACK = 10.7, FRONT - 1.5, 4.3, 6.1
+LED_X, LED_Y, LED_PITCH, LED_BACK = 8.7, FRONT - 1.5, 4.3, 6.1
 LEDS = {'LED_PWR_A': ('PWR', LED_X, LED_Y), 'LED_STATUS_A': ('STAT', LED_X + LED_PITCH, LED_Y),
         'LED_ACT_A': ('ACT', LED_X + 2 * LED_PITCH, LED_Y),
         'LED_TPWR_A': ('TPWR', LED_X, LED_Y - LED_BACK), 'LED_TERM_A': ('TERM', LED_X + LED_PITCH, LED_Y - LED_BACK)}
@@ -91,6 +91,7 @@ BETWEEN = {'U17', 'U18', *(f'U{k}' for k in range(19, 31))}
 NAME, FRAME = 'scsi-spork', True  # project name; printed frame in the 3D model
 # Parts with a layout rule: (part, net, pin it must be next to), most critical first.
 RULES = """
+Q22 TERM_ON J3.1
 C113 AUD_CAPP U46.2|C115 AUD_VNEG U46.5|C114 AUD_LDO U46.18|C120 AUD_3V3 U46.1|C121 AUD_3V3 U46.8|C122 AUD_3V3 U46.20
 R163 AUD_L U46.6|R164 AUD_R U46.7|C116 AUD_LINE_L R163.2|C117 AUD_LINE_R R164.2
 C11 VBK U5.4|C13 +3V3 L1.2|C14 +3V3 L1.2|R19 BUCK_FB U5.5|R18 BUCK_FB U5.5|C12 BUCK_FB U5.5
@@ -198,6 +199,10 @@ class Board:
 
     def shape(self, ref, a):
         box, holes = load(self.parts[ref][0].footprint)
+        if ref.startswith('TP') and ref[2:].isdigit():
+            # a test point keeps the room for its label, the signal name in 0.8 mm text, on its right
+            width = 0.75 * len(next(iter(self.parts[ref][0].nets.values()))) + 0.4
+            return (box[0], min(box[1], -0.7), box[2] + width, max(box[3], 0.7)), holes
         return spin(BODY.get(ref, box), a), [spin(h, a) for h in holes]
 
     def pins(self, ref, x, y, a):
@@ -345,7 +350,7 @@ def main():
         mine = min(math.hypot(px - x, py - y) for n, nn, px, py in b.pins(ref, *(b.out[ref][k] for k in ('x', 'y', 'rot'))) if nn == net)
         report.append((ref, part.value, net, target, round(mine, 1)))
     # everything else: next to the parts it connects to, the best connected first
-    rest = [r for r in parts if r not in b.out]
+    rest = [r for r in parts if r not in b.out and r != 'TP50']
     while rest:
         def known(r):
             return sum(1 for n in set(parts[r][0].nets.values()) if n and n not in RAILS and b.pads.get(n))
@@ -367,6 +372,11 @@ def main():
             q = min((q for q in b.pads.get(n, [(mx, my)])), key=lambda q: abs(q[0] - mx) + abs(q[1] - my))
             targets.append((n, q[0], q[1], 1))
         b.put(ref, *b.near(ref, targets, 0.3 if ref[0] == 'T' else 0.12))
+    # the ground loop for a probe's ground clip: in the middle of the test points
+    tps = [o for r, o in b.out.items() if r.startswith('TP') and r[2:].isdigit()]
+    if 'TP50' in parts and 'TP50' not in b.out and tps:
+        cx, cy = sum(o['x'] for o in tps) / len(tps), sum(o['y'] for o in tps) / len(tps)
+        b.put('TP50', *b.near('TP50', [('GND', cx, cy, 1)], 0.5))
     print(len(b.out), 'placed,', round(sum((q[2] - q[0]) * (q[3] - q[1]) for q in b.taken['F'] if q[4] != '-') / WIDTH / (FRONT - REAR) * 100), '% occupied')
     far = sorted(report, key=lambda r: -r[4])
     print('rules:', len(report), ' median', sorted(r[4] for r in report)[len(report) // 2], 'mm; farthest:', far[:22])

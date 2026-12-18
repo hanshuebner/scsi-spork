@@ -120,6 +120,55 @@ for k, (name, box) in enumerate(boxes):
         b = p['box']
         if x0 - ox < b[2] and x1 - ox > b[0] and y0 - oy < b[3] and y1 - oy > b[1]:
             print('label', name, 'reaches into the outline of', ref)
+
+
+def tp_labels(by_ref):
+    """Labels every test point with its signal name, or every one with its designator: the first spot right,
+    left, above or below the pad that keeps clear of pads, part outlines, other labels and the board edge.
+    Returns the test points without room, with their labels removed."""
+    ox, oy = pcbnew.ToMM(at(0, 0).x), pcbnew.ToMM(at(0, 0).y)
+    pads = []
+    for fp in board.GetFootprints():
+        for pd in fp.Pads():
+            r = pd.GetBoundingBox()
+            r.Inflate(FromMM(0.2))
+            pads.append(r)
+    taken = [box for _, box in boxes]
+    made, unplaced = [], []
+    for fp in sorted(board.GetFootprints(), key=lambda f: f.GetReference()):
+        ref = fp.GetReference()
+        if not (ref.startswith('TP') and ref[2:].isdigit()):
+            continue
+        pad = next(iter(fp.Pads()))
+        name = ref if by_ref else pad.GetNetname()
+        cx, cy = pcbnew.ToMM(pad.GetPosition().x) - ox, pcbnew.ToMM(pad.GetPosition().y) - oy
+        r = pcbnew.ToMM(pad.GetBoundingBox().GetWidth()) / 2
+        for x, y, align in ((cx + r + 0.3, cy, 'L'), (cx - r - 0.3, cy, 'R'), (cx, cy - r - 0.65, 'C'), (cx, cy + r + 0.65, 'C')):
+            t = text(name, x, y, pcbnew.F_SilkS, TP_TEXT, align)
+            box = t.GetBoundingBox()
+            x0, y0, x1, y1 = (pcbnew.ToMM(v) - o for v, o in ((box.GetLeft(), ox), (box.GetTop(), oy), (box.GetRight(), ox), (box.GetBottom(), oy)))
+            if (x0 < 0.3 or x1 > w - 0.3 or any(box.Intersects(o) for o in taken + pads)
+                    or any(x0 < p['box'][2] and x1 > p['box'][0] and y0 < p['box'][3] and y1 > p['box'][1]
+                           for q, p in data['parts'].items() if q != ref)):
+                board.Remove(t)
+                continue
+            taken.append(box)
+            made.append(t)
+            break
+        else:
+            unplaced.append(ref)
+    if unplaced:
+        for t in made:
+            board.Remove(t)
+    return unplaced
+
+
+TP_TEXT = 0.8
+missing = tp_labels(False)
+if missing:
+    missing = tp_labels(True)
+    print('test points labelled with their designators; no room for the signal names')
+print('test point labels:', 'no room at ' + ' '.join(missing) if missing else 'all placed')
 text(data['name'] + ' rev A', 50, 60, pcbnew.B_SilkS, 1.2)
 pcbnew.SaveBoard(out, board)
 print(len(data['parts']), 'footprints,', len(nets), 'nets')
