@@ -161,11 +161,18 @@ probe-rs version, negotiated period and offset).
 The SD card in the board is a scratch card with a FAT or exFAT file
 system. The smoke suite prepares it itself: before its flash, while the
 board still runs with its own configuration and WiFi, `hil/cardprep.py`
-sets a random web password for the run and, when ID 4 is missing,
-creates `HD40_512.hda` (64 MB, zero filled; about two minutes) through
+sets a random web password for the run, wipes the card and, when ID 4
+is missing, creates `HD40_512.hda` (64 MB, zero filled; under a minute) through
 the web interface and waits for ID 4 with 131072 blocks. The SD check
 overwrites the image on every run. The CD-ROM and modes suites upload
 their own files. Any blank card therefore works in the rig.
+
+The wipe empties the card's root but for `HD40_512.hda` and the board's
+`log.txt`: every other entry is renamed to `hilwipe-<name>` (a rename
+works on an image the board has open; the board reloads) and then
+deleted, folders with their contents; the smoke log names what stays.
+Files a stopped run left behind (a CD image at ID 5, a tape, a test
+configuration) failed later suites before (CI runs 599 and 601).
 
 When ID 3 does not answer the scan, `rescan.sh` resets the adapter
 (`spork-hil-priv reset-host` reloads the aic7xxx driver) and scans once

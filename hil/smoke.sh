@@ -135,11 +135,11 @@ fi
 [ -n "$board" ] && [ -r "$board" ] || rig_fail "no board configuration image (board-config.bin)"
 
 if save_board; then
-    # The card's 64 MB image at ID 4 (hil/cardprep.py), made through the
-    # web interface while the board still has its own configuration with
-    # WiFi; the run's configuration has none. sd_image reports a card
+    # The card wiped and its 64 MB image at ID 4 (hil/cardprep.py), through
+    # the web interface while the board still has its own configuration
+    # with WiFi; the run's configuration has none. sd_image reports a card
     # without it.
-    log "card: $(timeout 1200 python3 "$HIL_DIR/cardprep.py" 2>&1 | tail -1)"
+    timeout 1200 python3 "$HIL_DIR/cardprep.py" 2>&1 | while IFS= read -r line; do log "card: $line"; done
 else
     log "board configuration not saved; the rig's stays on the board, the card is not prepared"
 fi

@@ -1,11 +1,17 @@
 #!/usr/bin/env python3
 """cardprep.py: the rig card's contents for the smoke suite (TST-7).
 
-The smoke suite reads and writes a 64 MB disk image at ID 4. This script
-makes sure the card in the board has one: when ID 4 is missing, it
-creates HD40_512.hda (64 MB, zero filled) through the web interface,
-applies the configuration and waits for ID 4 with 131072 blocks. Any card
-with a file system will do; nothing else on it is changed.
+The rig's cards hold nothing worth keeping, and files a run left behind
+(a CD image at ID 5, a tape, a test configuration) have failed later
+suites. So every CI run starts from a wiped card: everything in the
+card's root except HD40_512.hda and the board's log.txt is renamed to
+hilwipe-<name> (a rename works on an image the board has open; the board
+reloads) and then deleted, folders with their contents.
+
+The smoke suite reads and writes a 64 MB disk image at ID 4. When ID 4
+is then missing, this script creates HD40_512.hda (64 MB, zero filled)
+through the web interface, applies the configuration and waits for ID 4
+with 131072 blocks. Any card with a file system will do.
 
 Runs with the board's own configuration (WiFi, BOARD_IP from hil/lib.sh)
 and sets a random web password for the run over the console first, as
@@ -19,10 +25,52 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cdrom import PASSWORD, call, wait_web, web  # noqa: E402
+from cdrom import PASSWORD, call, delete, entries, rename, wait_web, web  # noqa: E402
 from wifi import RigFailure, board_set, restart  # noqa: E402
 
 IMAGE, SIZE = '/HD40_512.hda', 64 * 1024 * 1024
+KEEP = {IMAGE[1:], 'log.txt'}
+WIPE = 'hilwipe-'
+
+
+def remove(path, is_dir):
+    """Deletes `path`, a folder with its contents; returns the paths that
+    stay."""
+    left = []
+    if is_dir:
+        for e in entries(path):
+            left += remove(f'{path}/{e["n"]}', e['d'])
+    try:
+        delete(path)
+    except RigFailure:
+        left.append(path)
+    return left
+
+
+def wipe():
+    """Empties the card's root but for KEEP; returns a summary."""
+    moved = 0
+    for e in entries():
+        n = e['n']
+        if n in KEEP or n.startswith(WIPE):
+            continue
+        try:
+            rename('/' + n, WIPE + n)
+            moved += 1
+        except RigFailure:
+            pass
+    if moved:
+        call('/api/reload')
+        time.sleep(3)
+        wait_web()
+    left, removed = [], 0
+    for e in entries():
+        if e['n'] in KEEP:
+            continue
+        stay = remove('/' + e['n'], e['d'])
+        left += stay
+        removed += not stay
+    return f'{removed} entries wiped' + (f', left: {", ".join(left)}' if left else '')
 
 
 def id4():
@@ -33,6 +81,7 @@ def main():
     board_set(('web.password', PASSWORD))
     restart()
     wait_web()
+    print(wipe())
     t = id4()
     if t:
         if t.get('blocks') != SIZE // 512:
