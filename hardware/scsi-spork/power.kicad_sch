@@ -11945,7 +11945,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C193969"
+		(property "LCSC" "C701606"
 			(at 320.04 139.7 0)
 			(hide yes)
 			(show_name no)
@@ -11956,7 +11956,7 @@
 				)
 			)
 		)
-		(property "MPN" "ADS1015IDGSR"
+		(property "MPN" "ADS1015IDGST"
 			(at 320.04 139.7 0)
 			(hide yes)
 			(show_name no)

@@ -246,7 +246,7 @@ connector (J42) is plugged from the top. Exceptions:
 - **Hold-up cell (C62):** LCSC stocks no 10 F, 2.7 V cell. The MPN is Eaton
   HV1030-2R7106-R (DigiKey), fitted by hand. Any radial 10 mm, 5 mm pitch
   EDLC with at most 0.1 Ω ESR fits.
-- **Low stock:** ADS1015 (C193969, about 650), AMS1117-2.85 (C14791, about
+- **Low stock:** ADS1015 (C701606, the 250-piece reel ADS1015IDGST, about 350), AMS1117-2.85 (C14791, about
   1000), the TE power headers 350211-1 (C305826, about 900) and 641737-1
   (C589534, about 1500) and the Hanbo SD-111 (C410353, about 500).
 - Assembly-optional parts carry `Populate = optional`: RTC, its crystal,

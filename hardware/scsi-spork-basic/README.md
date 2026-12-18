@@ -16,6 +16,10 @@ pin by pin and runs ERC.
 purpose; the engines are those of Luxus. `gen/board.sh` writes the unrouted board,
 `gen/route.sh` routes it from the result stored in `gen/routing/`, or anew with
 freerouting 2.6.0 as its argument. `3dmodels` links to the models of Luxus.
+`gen/panel.py board panel` writes the assembly panel, 114 x 100 mm: a 5 mm rail on the
+left and right edges, each held by three tabs with mouse bites, with three fiducials and
+four 2 mm tooling holes. The connectors reach beyond the front and rear edges, so those
+stay free. The board keeps its coordinates, so its placement file also serves the panel.
 
 ## GPIO map
 

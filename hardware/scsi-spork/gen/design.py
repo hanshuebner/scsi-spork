@@ -158,7 +158,7 @@ s.add(R('100k', 'MAIN_PRESENT', 'TPWR_G'))
 s.add(Part(ref('U'), 'Analog_ADC:ADS1015IDGS', 'ADS1015IDGSR',
            {'AIN0': 'AIN_BUS', 'AIN1': 'AIN_TERM', 'AIN2': 'AIN_BANK', 'AIN3': 'GND', 'VDD': '+3V3', 'GND': 'GND',
             'ADDR': 'GND', 'SCL': 'I2C_SCL', 'SDA': 'I2C_SDA', 'ALERT/RDY': None},
-           'Package_SO:MSOP-10_3x3mm_P0.5mm', 'C193969', 'ADS1015IDGSR', note='I2C address 0x48'))
+           'Package_SO:MSOP-10_3x3mm_P0.5mm', 'C701606', 'ADS1015IDGST', note='I2C address 0x48'))
 s.add(C('100n', '+3V3'))
 # The source status outputs are brought out for bring-up.
 s.add(parts.TP('PWR_SRC'), parts.TP('TPWR_ACT'))
