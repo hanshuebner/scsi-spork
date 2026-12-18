@@ -5169,6 +5169,17 @@
 		)
 		(uuid "48f916ec-b13c-5376-bd1e-fb72ce5d595f")
 	)
+	(text "TERMPWR can be supplied only with drive power present."
+		(exclude_from_sim no)
+		(at 22.86 255.778 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "4e48a3ce-0448-5ff1-a390-fec367ba47c4")
+	)
 	(text "IN1 (drive) wins above 4.56 V."
 		(exclude_from_sim no)
 		(at 195.58 66.04 0)
@@ -5327,17 +5338,6 @@
 		)
 		(uuid "e612d5e0-145b-5d39-9932-548b39db73d4")
 	)
-	(text "TERMPWR can be supplied only with drive power or USB present."
-		(exclude_from_sim no)
-		(at 22.86 255.778 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "e71bed74-0574-555e-9943-73e3b2bb5644")
-	)
 	(junction
 		(at 172.72 172.72)
 		(diameter 0)
@@ -5417,12 +5417,6 @@
 		(uuid "5e7c038f-3528-5aed-af0e-198eec5c13a4")
 	)
 	(junction
-		(at 91.44 81.28)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "6108efa7-ebf0-5745-8e93-2f3efb2386c9")
-	)
-	(junction
 		(at 370.84 96.52)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -5433,12 +5427,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "8070aeb1-3761-514a-b590-f3edb5b6eb19")
-	)
-	(junction
-		(at 68.58 127)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "81c93cd4-caa6-55a1-935e-7de976b3aab8")
 	)
 	(junction
 		(at 66.04 35.56)
@@ -5483,6 +5471,12 @@
 		(uuid "a9a1aab8-24af-5ad3-b0f7-79298d85b904")
 	)
 	(junction
+		(at 71.12 81.28)
+		(diameter 0)
+		(color 0 0 0 0)
+		(uuid "a9c2fe6c-c3fc-502c-9628-0cff4d3f6ffb")
+	)
+	(junction
 		(at 66.04 81.28)
 		(diameter 0)
 		(color 0 0 0 0)
@@ -5499,12 +5493,6 @@
 		(diameter 0)
 		(color 0 0 0 0)
 		(uuid "ad2fc4b2-ef50-5dce-8f3d-d88a6112c2f8")
-	)
-	(junction
-		(at 93.98 127)
-		(diameter 0)
-		(color 0 0 0 0)
-		(uuid "ad469dd7-5e12-573b-b8fb-0775c7445f34")
 	)
 	(junction
 		(at 226.06 35.56)
@@ -5575,6 +5563,10 @@
 	(no_connect
 		(at 73.66 180.34)
 		(uuid "2aecb17f-1fb9-55a0-b3ba-8d5032d67580")
+	)
+	(no_connect
+		(at 160.02 236.22)
+		(uuid "3aa8368d-2178-5e12-bf6d-0e7cfb76a1eb")
 	)
 	(no_connect
 		(at 35.56 132.08)
@@ -5836,6 +5828,26 @@
 	)
 	(wire
 		(pts
+			(xy 66.04 81.28) (xy 71.12 81.28)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2ed04e1d-f877-53a8-99cc-635d5cfac4bc")
+	)
+	(wire
+		(pts
+			(xy 81.28 81.28) (xy 83.82 81.28)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "2fdb1b53-729e-50c0-89cd-d8e91c1d37f4")
+	)
+	(wire
+		(pts
 			(xy 205.74 241.3) (xy 215.9 241.3)
 		)
 		(stroke
@@ -5926,16 +5938,6 @@
 	)
 	(wire
 		(pts
-			(xy 91.44 81.28) (xy 93.98 81.28)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "4494cff0-d639-532a-ac79-28293d517126")
-	)
-	(wire
-		(pts
 			(xy 190.5 236.22) (xy 198.12 236.22)
 		)
 		(stroke
@@ -5953,16 +5955,6 @@
 			(type default)
 		)
 		(uuid "4632a6d1-0310-5068-80c3-6c5f497ba06f")
-	)
-	(wire
-		(pts
-			(xy 62.23 127) (xy 68.58 127)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "47e0f7b6-16b2-56ed-8433-059be68e6d47")
 	)
 	(wire
 		(pts
@@ -6136,6 +6128,16 @@
 	)
 	(wire
 		(pts
+			(xy 62.23 127) (xy 63.5 127)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "6a0c1d98-cf0d-55a0-bc43-6b0ca944b38e")
+	)
+	(wire
+		(pts
 			(xy 119.38 35.56) (xy 134.62 35.56)
 		)
 		(stroke
@@ -6246,6 +6248,16 @@
 	)
 	(wire
 		(pts
+			(xy 86.36 127) (xy 96.52 127)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "85ae535f-cec8-5ebf-9218-f4b0a230bb1f")
+	)
+	(wire
+		(pts
 			(xy 33.02 180.34) (xy 38.1 180.34)
 		)
 		(stroke
@@ -6296,16 +6308,6 @@
 	)
 	(wire
 		(pts
-			(xy 83.82 81.28) (xy 91.44 81.28)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "92458495-ffb5-5441-aabb-66a9e67601a5")
-	)
-	(wire
-		(pts
 			(xy 139.7 172.72) (xy 147.32 172.72)
 		)
 		(stroke
@@ -6313,16 +6315,6 @@
 			(type default)
 		)
 		(uuid "97ddb0d4-73b6-5680-ae57-ef9bc49262f7")
-	)
-	(wire
-		(pts
-			(xy 86.36 127) (xy 93.98 127)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "987c83cb-3d44-5e70-a95b-d4ebe5b4a16d")
 	)
 	(wire
 		(pts
@@ -6366,16 +6358,6 @@
 	)
 	(wire
 		(pts
-			(xy 66.04 81.28) (xy 83.82 81.28)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "9c5d437b-f1a2-51ed-996f-bed246de326c")
-	)
-	(wire
-		(pts
 			(xy 25.4 220.98) (xy 38.1 220.98)
 		)
 		(stroke
@@ -6416,16 +6398,6 @@
 	)
 	(wire
 		(pts
-			(xy 93.98 127) (xy 96.52 127)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "aa759e24-a74f-5f38-9c11-2929e6597eba")
-	)
-	(wire
-		(pts
 			(xy 304.8 88.9) (xy 317.5 88.9)
 		)
 		(stroke
@@ -6433,6 +6405,16 @@
 			(type default)
 		)
 		(uuid "ab5f131f-823b-5fe3-9a6a-9747e2e070aa")
+	)
+	(wire
+		(pts
+			(xy 71.12 81.28) (xy 73.66 81.28)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "aea3d6ec-9c4e-5ac0-b03c-a74aadbfd4f9")
 	)
 	(wire
 		(pts
@@ -6513,16 +6495,6 @@
 			(type default)
 		)
 		(uuid "b6ee356f-a74c-5818-ac42-df2b342ec3f9")
-	)
-	(wire
-		(pts
-			(xy 68.58 127) (xy 86.36 127)
-		)
-		(stroke
-			(width 0)
-			(type default)
-		)
-		(uuid "b764fdb0-0da4-531b-914a-d4b3504417d2")
 	)
 	(wire
 		(pts
@@ -6613,6 +6585,16 @@
 			(type default)
 		)
 		(uuid "cc90a078-7a3f-551a-860b-27dbf4d1fa03")
+	)
+	(wire
+		(pts
+			(xy 83.82 81.28) (xy 93.98 81.28)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "cc96eb2b-c7e9-5eda-929b-55ba55a7d469")
 	)
 	(wire
 		(pts
@@ -6816,6 +6798,16 @@
 	)
 	(wire
 		(pts
+			(xy 68.58 127) (xy 86.36 127)
+		)
+		(stroke
+			(width 0)
+			(type default)
+		)
+		(uuid "fbdec82c-085c-511c-bdb5-20f57fad63fe")
+	)
+	(wire
+		(pts
 			(xy 154.94 38.1) (xy 162.56 38.1)
 		)
 		(stroke
@@ -6834,16 +6826,6 @@
 		)
 		(uuid "fe4360df-ebf5-5ac6-a3a9-ead87f06d831")
 	)
-	(label "ADC_TERMPWR"
-		(at 309.88 137.16 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "0654a341-2ad5-59d9-9b0e-eeaa48764d83")
-	)
 	(label "PMUX_OV1"
 		(at 115.57 58.42 0)
 		(effects
@@ -6854,35 +6836,35 @@
 		)
 		(uuid "0cffdd62-53e7-5663-a948-98f5a313dcd0")
 	)
-	(label "BUCK_SW"
-		(at 294.64 38.1 0)
+	(label "LED_PWR_A"
+		(at 386.08 46.99 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
-		(uuid "19fdd516-6dc9-55c4-9556-2e4ce1217e9e")
+		(uuid "1293e0fe-4e8c-5bef-a60b-2e4acf36034b")
 	)
-	(label "TPWR_J"
-		(at 45.72 127 0)
+	(label "TPWR_SW"
+		(at 83.82 172.72 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "203cf094-6d44-52ba-b2d5-5d2247e023b7")
+		(uuid "16762750-7e87-5cb2-a7b2-3a5c0d00dfe4")
 	)
-	(label "USB_5V"
-		(at 81.28 220.98 0)
+	(label "PMUX_OV2"
+		(at 118.11 88.9 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "21c72990-1f1d-5a67-827a-e76d94329e7c")
+		(uuid "263a047f-6091-5b84-a675-509d5e5cbf45")
 	)
 	(label "PMUX_PR1"
 		(at 121.92 43.18 0)
@@ -6894,66 +6876,6 @@
 		)
 		(uuid "3699ff4a-8367-5ed6-9832-a36cb7f3fd1a")
 	)
-	(label "LED_PWR_A"
-		(at 386.08 46.99 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "3a0bbbf0-a449-5c53-9ecf-32bb73cfe364")
-	)
-	(label "TPWR_G"
-		(at 190.5 237.49 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "410a97d6-b69b-5c4b-917d-251cab0d6fc8")
-	)
-	(label "ADC_TERMPWR"
-		(at 220.98 180.34 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "46d55c52-bd01-5042-a76d-35a59c84e609")
-	)
-	(label "TPWR_ON"
-		(at 33.02 180.34 180)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right bottom)
-		)
-		(uuid "485fadb4-98cf-5b2b-a187-51b540418c29")
-	)
-	(label "ADC_TERMV"
-		(at 378.46 96.52 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "5602155d-aee9-54de-addb-9005e47a454d")
-	)
-	(label "TPWR_D"
-		(at 114.3 172.72 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "590d5e93-500e-5056-b0de-27d832215966")
-	)
 	(label "MAIN_PRESENT"
 		(at 175.26 228.6 0)
 		(effects
@@ -6962,27 +6884,17 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "5efbcf56-a369-5068-ba76-a5935c8cd4e2")
+		(uuid "54ffe817-8cbc-59c4-a481-023df85135ff")
 	)
-	(label "TPWR_ON"
-		(at 215.9 241.3 0)
+	(label "TPWR_LIM"
+		(at 74.93 185.42 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "6621fda1-7f33-5f92-ab0b-1a043dbacc10")
-	)
-	(label "PMUX_OV2"
-		(at 118.11 88.9 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "6ffc2391-1590-51b8-8a54-d88b7c98f0ed")
+		(uuid "5ff116d5-7a55-5589-b832-25e530feb969")
 	)
 	(label "LED_TPWR_A"
 		(at 172.72 181.61 180)
@@ -6992,37 +6904,7 @@
 			)
 			(justify right bottom)
 		)
-		(uuid "75ddc07d-19c7-5740-805b-21c62452c0ea")
-	)
-	(label "TPWR_ACT"
-		(at 147.32 132.08 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "97407704-9b40-5063-9d8f-1c4fdf72a27c")
-	)
-	(label "BUCK_FB"
-		(at 299.72 45.72 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "a63e41a9-b43c-5966-b250-6942fafe4c3f")
-	)
-	(label "TPWR_SW"
-		(at 83.82 172.72 0)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify left bottom)
-		)
-		(uuid "b14143c4-9986-5995-af64-30b6f4609a8d")
+		(uuid "6094b3bd-e840-521c-a2eb-935949c4ebc0")
 	)
 	(label "DRV_5V"
 		(at 25.4 220.98 0)
@@ -7032,7 +6914,47 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "b6fc80ac-2fa8-5308-828f-16d49a9b8b31")
+		(uuid "8fcc1442-cded-589c-857f-bda957de8b55")
+	)
+	(label "PMUX_SS"
+		(at 167.64 58.42 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "9bb7cc01-7a5e-5f6f-a706-6751385366a4")
+	)
+	(label "TPWR_J"
+		(at 45.72 127 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "9dc723d3-d02a-539f-ae2a-4b619f8568af")
+	)
+	(label "PWR_SRC"
+		(at 172.72 53.34 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "a35a6ac7-8936-5684-9067-08f3a3ec0f1d")
+	)
+	(label "TPWR_ACT"
+		(at 147.32 132.08 0)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left bottom)
+		)
+		(uuid "b2e5c245-4bed-551a-a0c2-8645e2ba013f")
 	)
 	(label "DRV_5V"
 		(at 93.98 35.56 0)
@@ -7044,25 +6966,25 @@
 		)
 		(uuid "b7cf73c9-a61e-56dd-a698-566dc1b339c4")
 	)
-	(label "PWR_SRC"
-		(at 172.72 53.34 0)
+	(label "TPWR_ON"
+		(at 215.9 241.3 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "bb170617-eff7-5b7b-9907-d3dbcfaa56ec")
+		(uuid "bd260f8b-b3b2-51a2-9e54-1958c83fac7c")
 	)
-	(label "TPWR_LIM"
-		(at 74.93 185.42 0)
+	(label "TPWR_ON"
+		(at 33.02 180.34 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
-			(justify left bottom)
+			(justify right bottom)
 		)
-		(uuid "bc22447b-afe5-5fbb-aacc-beed3f51b3f0")
+		(uuid "cf0e8b53-eb37-58d4-a5b3-122224062197")
 	)
 	(label "PMUX_ILIM"
 		(at 158.75 66.04 0)
@@ -7072,51 +6994,51 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "c783029f-c9ca-53b9-9d8f-4b934a618170")
+		(uuid "cf7173a4-ebf2-52a5-921a-e224d4b9ec33")
 	)
-	(label "ADC_TERMV"
-		(at 309.88 139.7 180)
+	(label "TPWR_G"
+		(at 190.5 237.49 180)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify right bottom)
 		)
-		(uuid "cb5c93d6-408b-5600-b361-30af006fbd3a")
+		(uuid "da73b7f6-3cd1-51b1-9a31-d66b8c40b583")
 	)
-	(label "PMUX_SS"
-		(at 167.64 58.42 0)
+	(label "BUCK_SW"
+		(at 294.64 38.1 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "e91461cb-8e51-5a8e-8b5c-c3d10c165d21")
+		(uuid "e4a4aca1-ffd5-5d2f-8245-15a396bd7f0c")
 	)
-	(label "USB_5V"
-		(at 93.98 81.28 0)
+	(label "BUCK_FB"
+		(at 299.72 45.72 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "f9216a1f-f960-59c5-ab60-b92c7a7cbd54")
+		(uuid "ea50435a-1725-5566-8932-9e1758d39520")
 	)
-	(label "TPWR_IN"
-		(at 96.52 127 0)
+	(label "TPWR_D"
+		(at 114.3 172.72 0)
 		(effects
 			(font
 				(size 1.27 1.27)
 			)
 			(justify left bottom)
 		)
-		(uuid "fcb89596-f34e-55d0-a997-26ac45d2bdd9")
+		(uuid "f45531be-176e-5066-a88c-1a9a64d52336")
 	)
-	(global_label "VSYS_IN"
-		(shape output)
-		(at 142.24 127 0)
+	(global_label "I2C_SDA"
+		(shape bidirectional)
+		(at 330.2 142.24 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7124,9 +7046,9 @@
 			)
 			(justify left)
 		)
-		(uuid "029197cd-f030-5541-90ed-52db5310e195")
+		(uuid "1319f599-2e2b-5d8d-bbf4-9f4bcff6b6db")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 142.24 127 0)
+			(at 330.2 142.24 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7138,9 +7060,9 @@
 			)
 		)
 	)
-	(global_label "USB_PRESENT"
-		(shape output)
-		(at 106.68 228.6 0)
+	(global_label "I2C_SCL"
+		(shape input)
+		(at 330.2 139.7 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7148,9 +7070,9 @@
 			)
 			(justify left)
 		)
-		(uuid "3cb35920-0cdb-5730-afbc-c7912681b7b1")
+		(uuid "3b87d032-e6f6-5c4f-8dd3-96c02b95caa2")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 106.68 228.6 0)
+			(at 330.2 139.7 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7186,6 +7108,30 @@
 			)
 		)
 	)
+	(global_label "VSYS_IN"
+		(shape output)
+		(at 175.26 35.56 90)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "47dab058-bb2f-54bb-90d8-89035910fd30")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 175.26 35.56 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
 	(global_label "DRV_12V_IN"
 		(shape output)
 		(at 33.02 43.18 0)
@@ -7210,9 +7156,9 @@
 			)
 		)
 	)
-	(global_label "I2C_SCL"
-		(shape input)
-		(at 330.2 139.7 0)
+	(global_label "VSYS_IN"
+		(shape output)
+		(at 142.24 127 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7220,9 +7166,9 @@
 			)
 			(justify left)
 		)
-		(uuid "7823fe81-7161-5a93-8c7a-3ad554d2fd96")
+		(uuid "496a690e-d949-5a94-a530-abcd8a674ec0")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 330.2 139.7 0)
+			(at 142.24 127 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7234,9 +7180,33 @@
 			)
 		)
 	)
-	(global_label "TPWR_EN"
-		(shape input)
-		(at 180.34 243.84 180)
+	(global_label "DRV_PRESENT"
+		(shape output)
+		(at 50.8 228.6 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "4c96cd6d-50d5-5836-b755-40e88280ab92")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 50.8 228.6 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(global_label "AIN_BUS"
+		(shape passive)
+		(at 309.88 137.16 180)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7244,9 +7214,9 @@
 			)
 			(justify right)
 		)
-		(uuid "81868ef7-d233-5160-932b-551971c75a11")
+		(uuid "7358fb77-7412-586f-956f-67535f3c6950")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 180.34 243.84 180)
+			(at 309.88 137.16 180)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7258,9 +7228,9 @@
 			)
 		)
 	)
-	(global_label "VSYS_IN"
-		(shape output)
-		(at 175.26 35.56 90)
+	(global_label "USB_5V"
+		(shape passive)
+		(at 81.28 220.98 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7268,9 +7238,9 @@
 			)
 			(justify left)
 		)
-		(uuid "824899d8-81b5-5126-9da4-52932af97a72")
+		(uuid "7889f81a-6789-5547-806e-88b272c98c21")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 175.26 35.56 90)
+			(at 81.28 220.98 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7292,7 +7262,7 @@
 			)
 			(justify right)
 		)
-		(uuid "9ddf6bb2-d656-552e-853a-f274885b1a7c")
+		(uuid "91d4c5bc-7573-5224-9c23-7a7ef478dacc")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
 			(at 160.02 220.98 180)
 			(hide yes)
@@ -7316,7 +7286,7 @@
 			)
 			(justify right)
 		)
-		(uuid "a2773fe5-75d0-57e0-846a-6522fb2d843e")
+		(uuid "933abe2c-bf7f-5b5b-8a6b-a11babd57b18")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
 			(at 119.38 132.08 180)
 			(hide yes)
@@ -7330,7 +7300,31 @@
 			)
 		)
 	)
-	(global_label "ADC_HOLDUP"
+	(global_label "ADC_TERMPWR"
+		(shape passive)
+		(at 220.98 180.34 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "94736f54-f069-5bbe-a148-47dee57c3424")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 220.98 180.34 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(global_label "AIN_BANK"
 		(shape input)
 		(at 309.88 142.24 180)
 		(fields_autoplaced yes)
@@ -7340,7 +7334,7 @@
 			)
 			(justify right)
 		)
-		(uuid "ab4a5b62-6f13-5270-a9ef-255cd81b7b7d")
+		(uuid "98ce134b-3178-52a0-88e3-524650e120ad")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
 			(at 309.88 142.24 180)
 			(hide yes)
@@ -7354,33 +7348,9 @@
 			)
 		)
 	)
-	(global_label "USB_PRESENT"
+	(global_label "USB_5V"
 		(shape passive)
-		(at 160.02 236.22 180)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "b74964a2-e8d8-5d3e-b025-21afbfaf0c77")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 160.02 236.22 180)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-	)
-	(global_label "DRV_PRESENT"
-		(shape output)
-		(at 50.8 228.6 0)
+		(at 93.98 81.28 0)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7388,9 +7358,105 @@
 			)
 			(justify left)
 		)
-		(uuid "c48c72df-56f5-5f58-9888-e0d38f285133")
+		(uuid "9eeee5b1-aff4-520c-bee5-ffd64136a9c3")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 50.8 228.6 0)
+			(at 93.98 81.28 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(global_label "ADC_TERMV"
+		(shape passive)
+		(at 378.46 96.52 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "a35c8aaa-d6c0-5569-9ef3-783b7640793a")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 378.46 96.52 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(global_label "USB_PRESENT"
+		(shape output)
+		(at 106.68 228.6 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "b74964a2-e8d8-5d3e-b025-21afbfaf0c77")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 106.68 228.6 0)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(global_label "USB_FUSED"
+		(shape passive)
+		(at 73.66 81.28 90)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "cf4a90b9-2836-540e-92ea-77dd57ce7b5c")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 73.66 81.28 90)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left)
+			)
+		)
+	)
+	(global_label "TPWR_IN"
+		(shape passive)
+		(at 96.52 127 0)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify left)
+		)
+		(uuid "d2a75141-8c70-5bf5-9e1b-f0f6c133b936")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 96.52 127 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7450,9 +7516,33 @@
 			)
 		)
 	)
-	(global_label "I2C_SDA"
-		(shape bidirectional)
-		(at 330.2 142.24 0)
+	(global_label "TPWR_EN"
+		(shape input)
+		(at 180.34 243.84 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "e7132fdc-6c50-564b-8104-65e421c949cf")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 180.34 243.84 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
+			)
+		)
+	)
+	(global_label "TPWR_FUSED"
+		(shape passive)
+		(at 63.5 127 90)
 		(fields_autoplaced yes)
 		(effects
 			(font
@@ -7460,9 +7550,9 @@
 			)
 			(justify left)
 		)
-		(uuid "f9b88416-9649-5d8d-9ff7-a415604ae802")
+		(uuid "f6df8f4f-dd18-5f5b-a79e-da633f022790")
 		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 330.2 142.24 0)
+			(at 63.5 127 90)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -7471,6 +7561,30 @@
 					(size 1.27 1.27)
 				)
 				(justify left)
+			)
+		)
+	)
+	(global_label "AIN_TERM"
+		(shape passive)
+		(at 309.88 139.7 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "fc15d7c3-2a0b-5b11-9d9a-c3e61c1086ad")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 309.88 139.7 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
 			)
 		)
 	)
@@ -17824,7 +17938,7 @@
 	)
 	(symbol
 		(lib_id "power:PWR_FLAG")
-		(at 93.98 127 0)
+		(at 63.5 127 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -17834,7 +17948,7 @@
 		(dnp no)
 		(uuid "c7277978-679b-5fd8-94a2-450652931dd7")
 		(property "Reference" "#FLG3"
-			(at 96.266 125.984 0)
+			(at 65.786 125.984 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -17846,7 +17960,7 @@
 			)
 		)
 		(property "Value" "PWR_FLAG"
-			(at 96.266 128.016 0)
+			(at 65.786 128.016 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -17858,7 +17972,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 93.98 127 0)
+			(at 63.5 127 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -17869,7 +17983,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 93.98 127 0)
+			(at 63.5 127 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -17880,7 +17994,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 93.98 127 0)
+			(at 63.5 127 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18705,7 +18819,7 @@
 	)
 	(symbol
 		(lib_id "power:PWR_FLAG")
-		(at 91.44 81.28 0)
+		(at 71.12 81.28 0)
 		(unit 1)
 		(body_style 1)
 		(exclude_from_sim no)
@@ -18715,7 +18829,7 @@
 		(dnp no)
 		(uuid "e104ba96-25da-5c66-b9bc-2b7af889cfbf")
 		(property "Reference" "#FLG2"
-			(at 93.726 80.264 0)
+			(at 73.406 80.264 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18727,7 +18841,7 @@
 			)
 		)
 		(property "Value" "PWR_FLAG"
-			(at 93.726 82.296 0)
+			(at 73.406 82.296 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18739,7 +18853,7 @@
 			)
 		)
 		(property "Footprint" ""
-			(at 91.44 81.28 0)
+			(at 71.12 81.28 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18750,7 +18864,7 @@
 			)
 		)
 		(property "Datasheet" ""
-			(at 91.44 81.28 0)
+			(at 71.12 81.28 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)
@@ -18761,7 +18875,7 @@
 			)
 		)
 		(property "Description" ""
-			(at 91.44 81.28 0)
+			(at 71.12 81.28 0)
 			(hide yes)
 			(show_name no)
 			(do_not_autoplace no)

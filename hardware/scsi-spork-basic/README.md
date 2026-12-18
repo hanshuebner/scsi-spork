@@ -38,9 +38,12 @@ All 48 GPIOs are used. ACSI_ID_N carries two things: 3.3 V with a SCSI cable,
 - **Power:** drive power and USB each pass a polyfuse, a clamp diode and a
   Schottky diode to VSYS. J10 takes a Berg header (3.5" floppy style) or a
   Molex header (TE 641737-1, 5.25" style); the Berg row lies 2.6 mm nearer
-  the edge, so its face stands 1.5 mm beyond the board. Both also feed TERMPWR through diodes of their own.
-- **JP1 (TERMPWR):** 1-2, the default: the board supplies TERMPWR to the
-  bus. 2-3: TERMPWR supplies the board. Open: neither. One 1 A slow-blow fuse
+  the edge, so its face stands 1.5 mm beyond the board. Leave D6 unfitted so only
+  drive power can source TERMPWR. U50 on the protection sheet limits USB
+  to about 353 mA nominal. U52 isolates the TERMPWR divider when +3V3 is
+  absent. R13 sets the core supply to 1.117 V nominal with the other divider resistors.
+- **JP1 (TERMPWR):** Leave open for samples. This and omitting D6
+  depart from HWB-11. Select 1-2 to supply TERMPWR from drive power. 2-3: TERMPWR supplies the board. Open: neither. One 1 A slow-blow fuse
   (Littelfuse Nano2 452) serves both directions. TERMPWR sources deliver
   900 mA (SCSI-2 5.4.3); the fuse protects the single 0.08 mm² TERMPWR
   conductor of the ribbon cable.
@@ -66,12 +69,13 @@ All 48 GPIOs are used. ACSI_ID_N carries two things: 3.3 V with a SCSI cable,
 
 100 x 100 mm, four layers, parts on the top side: signals on the outer
 layers, ground on In1, +3V3 on In2 with areas for TERMPWR, USB 5 V and the
-terminator supply. All connections are made and the nets match the schematic; the SCSI
-lines measure at most 47 mm from J1 to the farthest chip (HW-18: 50 mm).
-Tracks, spacing, vias and copper to edge are at least 0.11, 0.13, 0.5/0.3 and
+terminator supply. All connections are made and the nets match the schematic; see the
+[sample review](../../docs/hardware/rev-a-review.md) for SCSI measurements.
+Order filled and capped vias under U1 and confirm the process with the fabricator.
+Tracks, spacing, vias and copper to edge are at least 0.10, 0.13, 0.5/0.3 and
 0.25 mm.
 
-## Cost
+## Cost before adding input protection and isolation
 
 Parts and JLCPCB part fees per board, prices of 2026-12-16, without the bare
 board and the assembly: $16.96 for 10 boards, $11.75 for 50, with the

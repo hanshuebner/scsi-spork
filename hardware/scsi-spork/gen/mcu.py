@@ -159,7 +159,7 @@ def build(pr, gpio=GPIO, basic=False):
     # --- core supply ---------------------------------------------------------------------
     # External DVDD with the on-chip regulator disabled (RP2350 datasheet 6.3.7, figure 24):
     # VREG_FB at ground, VREG_LX open, VREG_VIN and VREG_AVDD powered.
-    d.block('Core supply, 1.14 V', 102, 8, 158, 28)
+    d.block('Core supply, 1.117 V', 102, 8, 158, 28)
     reg = d.add(Part(ref('U'), TLV758, 'TLV75801PDBVR', {'IN': '+3V3', 'EN': '+3V3', 'OUT': '+1V1', 'FB': 'CORE_FB',
                                                            'GND': 'GND'},
                      'Package_TO_SOT_SMD:SOT-23-5', 'C2877852', 'TLV75801PDBVR', note='Core supply'))
@@ -171,7 +171,7 @@ def build(pr, gpio=GPIO, basic=False):
     d.put(ci, 106, 15.5)
     d.gnd((106, 17), reg.ref + '.GND')
     d.wire(reg.ref + '.OUT', (154, 14))
-    rt, rb, rp = d.add(R('10k', '+1V1', 'CORE_FB'), R('10k', 'CORE_FB', 'GND'), R('150k', 'CORE_FB', 'GND'))
+    rt, rb, rp = d.add(R('10k', '+1V1', 'CORE_FB'), R('10k', 'CORE_FB', 'GND'), R('330k', 'CORE_FB', 'GND'))
     d.put(rt, 122, 15.5)
     d.put(rb, 122, 18.5)
     d.put(rp, 127, 18.5)
@@ -195,7 +195,7 @@ def build(pr, gpio=GPIO, basic=False):
     d.gnd((119, 24))
     d.put(d.add(flag('VREG_AVDD')), 124, 21)
     d.label('VREG_AVDD', (126, 21))
-    d.text('0.55 V x (1 + 10k / (10k || 150k)) = 1.14 V; DVDD range 1.05-1.16 V.', 121, 25.5)
+    d.text('0.55 V x (1 + 10k / (10k || 330k)) = 1.117 V; DVDD range 1.05-1.16 V.', 121, 25.5)
     d.text('The regulator in U1 is off, so it needs no inductor.', 121, 26.7)
 
     # --- decoupling ------------------------------------------------------------------------

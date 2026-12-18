@@ -13,6 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, '..', '..', 'scsi-spork', 'gen'))
 
 import mcu  # noqa: E402
+import protection  # noqa: E402
 import parts  # noqa: E402
 import sch  # noqa: E402
 import scsi  # noqa: E402
@@ -66,7 +67,8 @@ def power():
     d.wire((13, 15), (15, 15), (15, 16), (13, 16))
     d.power('GND', (15, 16), 'R')
     for y, src, net in ((14, 'DRV_5V_IN', 'DRV_5V'), (29, 'USB_VBUS', 'USB_5V')):
-        f, z = d.add(fuse(src, net), clamp(net))
+        raw = 'USB_FUSED' if src == 'USB_VBUS' else net
+        f, z = d.add(fuse(src, raw), clamp(raw))
         d.put(f, 22, y, 90)
         if src == 'USB_VBUS':
             d.wire((17, y), f.ref + '.1')
@@ -77,11 +79,17 @@ def power():
         d.put(z, 27, y + 1.5, 270)
         d.gnd((27, y + 3))
         hang(d, C('10u/25V', net), 34, y)
-        d.put(d.add(flag(net)), 37, y)
+        d.put(d.add(flag(raw)), 29, y)
         d.label(net, (39, y), 'U')
         main, bus = d.add(schottky(net, 'VSYS'), schottky(net, 'TPWR_D'))
         d.put(main, 50, y, 180)
-        d.wire(f.ref + '.2', main.ref + '.A')
+        if raw != net:
+            d.wire(f.ref + '.2', (30, y))
+            d.label(raw, (30, y), 'U')
+            d.wire((34, y), main.ref + '.A')
+            bus.dnp = True  # USB alone must not supply the cable
+        else:
+            d.wire(f.ref + '.2', main.ref + '.A')
         d.put(bus, 50, y + 6, 180)
         d.wire((44, y), (44, y + 6), bus.ref + '.A')
         d.label('TPWR_D', bus.ref + '.K')
@@ -92,11 +100,11 @@ def power():
     hang(d, C('22u', 'VSYS'), 80, 14)
     d.power('VSYS', (90, 14))
     d.text('The higher input feeds VSYS; no input feeds another.', 69, 24)
-    d.text('SS34: 0.4 V at 0.5 A. TERMPWR from its own diodes: only one drop.', 46, 39.5)
+    d.text('SS34: 0.4 V at 0.5 A. TERMPWR from its own diodes: D6 not fitted.', 46, 39.5)
 
     d.block('TERMPWR: supply to the bus or supply of the board (HWB-11, HWB-40)', 7, 44, 98, 74)
     jp = d.add(header('JP1', 3, 'TERMPWR OUT/IN', {1: 'TPWR_D', 2: 'TPWR_J', 3: 'TPWR_IN'},
-                      note='1-2: the board supplies TERMPWR (default). 2-3: TERMPWR supplies the board. Open: neither'))
+                      note='1-2: the board supplies TERMPWR. 2-3: TERMPWR supplies the board. Open: neither'))
     d.put(jp, 20, 52, mirror=True, fields=(-1.0, -3.4))
     d.wire('JP1.1', (25, None), (None, 48), (30, 48))
     d.label('TPWR_D', (30, 48))
@@ -108,13 +116,13 @@ def power():
     hang(d, C('10u/25V', 'TERMPWR', note='SCSI-2 5.4.3: at least 2.2 uF'), 39, 52)
     d.put(d.add(flag('TERMPWR')), 44, 52)
     d.power('TERMPWR', (48, 52))
-    rt, rb = d.add(R('20k', 'TERMPWR', 'TPWR_SENSE'), R('10k', 'TPWR_SENSE', 'GND'))
+    rt, rb = d.add(R('20k', 'TERMPWR', 'TPWR_RAW'), R('10k', 'TPWR_RAW', 'GND'))
     d.put(rt, 56, 53.5)
     d.put(rb, 56, 56.5)
     d.gnd((56, 58))
     d.wire((56, 55), (66, 55))
-    hang(d, C('100n', 'TPWR_SENSE'), 61, 55)
-    d.label('TPWR_SENSE', (66, 55), 'R', 'output')
+    hang(d, C('100n', 'TPWR_RAW'), 61, 55)
+    d.label('TPWR_RAW', (66, 55), 'R', 'output')
     d.text('TERMPWR / 3, to an ADC input of U1.', 70, 57.5)
     d.wire('JP1.3', (23, None), (None, 64), (53, 64))
     z = d.add(clamp('TPWR_IN'))
@@ -132,7 +140,7 @@ def power():
     d.gnd(u.ref + '.GND')
     d.wire(u.ref + '.VOUT', (68, None))
     d.power('VSYS', (68, 64))
-    d.text('JP1 1-2: supply to the bus (default).', 72, 66)
+    d.text('JP1 1-2: drive power to bus. Open by default.', 72, 66)
     d.text('JP1 2-3: the bus supplies the board; more than', 72, 67.2)
     d.text('the 1 mA of SCSI-2 5.4.3, so only where the host allows it.', 72, 68.4)
 
@@ -283,6 +291,7 @@ scsi.data(pr, 'MCU')
 scsi.control(pr)
 inout()
 scsi.termination(pr, firmware=False)
+protection.build(pr, basic=True)
 # JLCPCB fits the SMD parts; the through-hole connectors and headers are soldered by hand (HWB-52).
 HAND = ('Connector_PinHeader_2.54mm:', 'Connector_IDC:', 'scsi-spork:Power_Berg_Molex', 'TestPoint:TestPoint_Keystone')
 for _s in pr.sheets:

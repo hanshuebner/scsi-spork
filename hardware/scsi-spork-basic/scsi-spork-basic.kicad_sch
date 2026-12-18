@@ -138,6 +138,52 @@
 		)
 	)
 	(sheet
+		(at 152.4 76.2)
+		(size 50.8 25.4)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(dnp no)
+		(fields_autoplaced yes)
+		(stroke
+			(width 0.1524)
+			(type solid)
+		)
+		(fill
+			(color 0 0 0 0)
+		)
+		(uuid "51b4015c-34db-5e9f-b563-7ea0e034b8f6")
+		(property "Sheetname" "Input protection"
+			(at 152.4 75.4884 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left bottom)
+			)
+		)
+		(property "Sheetfile" "protection.kicad_sch"
+			(at 152.4 102.2 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify left top)
+			)
+		)
+		(instances
+			(project "scsi-spork-basic"
+				(path "/7cd96b38-e2b1-5539-86ba-6eed4bc88042"
+					(page "8")
+				)
+			)
+		)
+	)
+	(sheet
 		(at 25.4 38.1)
 		(size 50.8 25.4)
 		(exclude_from_sim no)

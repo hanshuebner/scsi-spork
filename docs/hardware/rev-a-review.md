@@ -15,3 +15,32 @@ Reviewed both routed boards at 5c12571. These are baseline observations.
 Start with current-limited supplies. Check each input alone, simultaneous inputs and removal in both orders. Check unpowered rail voltages with live TERMPWR and a charged cell. Test all termination jumper positions with ACSI asserted and firmware requesting termination. Measure USB attachment current and TERMPWR input and output under load and fault.
 
 Measure cold start with an empty bank, repeated brownouts, SD write completion on power loss and regulator temperature. Test the drive output with a dummy load before attaching a drive. Scope REQ, ACK, data and parity at both cable ends. Verify low level at 48 mA, hysteresis, termination impedance and loading before Fast-20 qualification. Qualify 250 MHz separately from the RP2350 rated 150 MHz.
+
+## Changes for the first samples
+
+Both boards use a [TPS2553](https://www.ti.com/lit/ds/symlink/tps2553.pdf) at U50 ahead of the USB bulk load. Equations 1 and 2 give about 353 mA nominal and 401 mA maximum with 75 kΩ ±1%. This fixed limit does not negotiate host current. Use a bench supply capable of at least 500 mA for USB tests and drive power for full load. Measure attachment current and startup before connecting to an ordinary host.
+
+The [TMUX1511](https://www.ti.com/lit/ds/symlink/tmux1511.pdf) at U52 disconnects the live voltage dividers when +3V3 is off. On Luxus its fourth channel blocks the expander's termination command when pin 25 is grounded. Check startup and shutdown as well as steady state. Both core dividers now target 1.117 V.
+
+- **Basic** — leave JP1 open and D6 unpopulated. This departs from HWB-11 to avoid feeding the cable from a current-limited USB source. Select 1–2 only with drive power. At 2–3 only the fuse limits board draw from the bus.
+- **Luxus** — park JP1 at 2–3. U51 limits the entire optional input, including the loads that bypass U31. The 82 kΩ setting gives about 323 mA nominal and 369 mA maximum by the same equations. Confirm that the board starts with an empty bank. Only drive power enables the TERMPWR source. R94 and R95 now use 22.1 kΩ and 4.75 kΩ.
+- **Assembly** — specify filled and capped exposed-pad vias, nine on Basic and sixteen on Luxus. Confirm the process on the fabrication order. Fit only one of J10 and J11 on Luxus. Fit either M1 or the Ethernet population including J60.
+
+## Routed copper
+
+| Measurement | Basic | Luxus |
+|---|---:|---:|
+| Clock trace from U1 to R168 | n/a | 25.8 → 4.1 mm |
+| Bottom-layer SCSI crossings of In2 zone outlines | 55 → 24 | 24 → 10 |
+| Longest J1 to bus IC trace | 47.4 mm to U16.8 | 49.3 mm to U19.6 |
+| Total DB5 trace including branches | 59.3 mm | 73.5 mm |
+
+Lengths follow the shortest connected copper path from the connector pad center to each IC pad center, excluding vertical travel through vias. Crossings count strict intersections of B.Cu track centerlines with named In2 supply polygons on the 18 bus signals. This excludes via clearances and plane cutouts in the final fill. The count measures layout changes, not return impedance. A trial reroute shortened DB5 but lengthened the Luxus DB7 path to the transceiver to 54 mm. The sample layout retains the existing bus routes and changes the underlying supply areas. Total branched copper is relevant to capacitive loading and differs from the individual path length in HW-18.
+
+The 25 pF budget remains unproven. Measure a populated board at J1 before qualifying bus speed. The electrical margins and mechanical checks above still apply.
+
+## Verification limits
+
+The board generators reproduced all approved positions. Independent pin checks against the design found no differences on 880 Basic and 1,598 Luxus pins. The filled boards have no open connections. The only error-level findings are the intended J10/J11 and J60/M1 footprint overlaps on Luxus.
+
+KiCad still reports dangling track and via warnings, silkscreen warnings and differences in net naming, metadata and BOM flags. Use the generated assembly CSVs and check hand-fitted parts separately. Review the remaining copper stubs before release. The board files have only been checked in software.

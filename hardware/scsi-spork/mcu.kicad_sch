@@ -5976,6 +5976,19 @@
 		(uuid "8625af91-386f-5877-83c9-2c61df678677")
 	)
 	(rectangle
+		(start 259.08 20.32)
+		(end 401.32 71.12)
+		(stroke
+			(width 0.15)
+			(type dash)
+			(color 110 110 110 1)
+		)
+		(fill
+			(type none)
+		)
+		(uuid "9a962fef-ebac-5cf7-9334-9a49196c1e87")
+	)
+	(rectangle
 		(start 259.08 111.76)
 		(end 327.66 157.48)
 		(stroke
@@ -6013,19 +6026,6 @@
 			(type none)
 		)
 		(uuid "d440bc86-a8fa-50a1-8fa1-b3987d20584a")
-	)
-	(rectangle
-		(start 259.08 20.32)
-		(end 401.32 71.12)
-		(stroke
-			(width 0.15)
-			(type dash)
-			(color 110 110 110 1)
-		)
-		(fill
-			(type none)
-		)
-		(uuid "ee5c559f-ed2f-5b94-9cab-2ab46ba2e539")
 	)
 	(rectangle
 		(start 355.6 162.56)
@@ -6111,18 +6111,6 @@
 		)
 		(uuid "54c9575d-5522-5461-a319-2ad391e156f0")
 	)
-	(text "Core supply, 1.14 V"
-		(exclude_from_sim no)
-		(at 260.858 25.146 0)
-		(effects
-			(font
-				(size 2 2)
-				(bold yes)
-			)
-			(justify left bottom)
-		)
-		(uuid "58e85e98-23a8-5526-b852-85528127148b")
-	)
 	(text "3.3 V decoupling"
 		(exclude_from_sim no)
 		(at 260.858 81.026 0)
@@ -6191,6 +6179,18 @@
 		)
 		(uuid "aa825cdd-5dc2-5347-89e1-769640f650e3")
 	)
+	(text "Core supply, 1.117 V"
+		(exclude_from_sim no)
+		(at 260.858 25.146 0)
+		(effects
+			(font
+				(size 2 2)
+				(bold yes)
+			)
+			(justify left bottom)
+		)
+		(uuid "ca7504cb-2522-5bb0-a88d-2825e385711b")
+	)
 	(text "Boot and reset (HW-61)"
 		(exclude_from_sim no)
 		(at 260.858 167.386 0)
@@ -6236,7 +6236,7 @@
 		)
 		(uuid "e42a0aa6-e5bd-56b8-b9c9-290634414be1")
 	)
-	(text "0.55 V x (1 + 10k / (10k || 150k)) = 1.14 V; DVDD range 1.05-1.16 V."
+	(text "0.55 V x (1 + 10k / (10k || 330k)) = 1.117 V; DVDD range 1.05-1.16 V."
 		(exclude_from_sim no)
 		(at 307.34 64.77 0)
 		(effects
@@ -6245,7 +6245,7 @@
 			)
 			(justify left bottom)
 		)
-		(uuid "fa221c98-3fce-57c3-9c94-4b22431cda3b")
+		(uuid "f0dbd414-449e-5fe4-b7ff-b05aae569c0c")
 	)
 	(junction
 		(at 182.88 193.04)
@@ -11879,7 +11879,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "150k"
+		(property "Value" "330k"
 			(at 324.866 48.006 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -11923,7 +11923,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C25755"
+		(property "LCSC" "C25778"
 			(at 322.58 46.99 0)
 			(hide yes)
 			(show_name no)
@@ -11934,7 +11934,7 @@
 				)
 			)
 		)
-		(property "MPN" "0402WGF1503TCE"
+		(property "MPN" "0402WGF3303TCE"
 			(at 322.58 46.99 0)
 			(hide yes)
 			(show_name no)

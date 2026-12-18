@@ -18,6 +18,7 @@ Sources:
 | File | Content |
 |---|---|
 | `scsi-spork.kicad_pro`, `scsi-spork.kicad_sch` | Project and root sheet |
+| `protection.kicad_sch` | USB and TERMPWR input current limits, ADC isolation and firmware termination interlock |
 | `power.kicad_sch` | Power inputs and OR-ing, 3.3 V buck, 2.85 V terminator supply, TERMPWR source, I²C ADC |
 | `holdup.kicad_sch` | Input current limiter, supercapacitor converter, power-fail and reserve comparators |
 | `mcu.kicad_sch` | RP2350B, flash, PSRAM, crystal, USB-C, buttons, SWD, UART, LEDs, case LED header |
@@ -119,10 +120,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   with the input. +3V3 is the backed rail (HW-55): VSYS, limiter, hold-up
   converter (VBK, 3.7–5 V), buck. It feeds the MCU, memories, SD card,
   expanders, ADC, RTC, network and the SCSI drivers and receivers.
-- **Core supply.** A TLV75801 makes 1.14 V for DVDD, inside the 1.05–1.16 V
-  range at every clock; the RP2350's own regulator is disabled (datasheet
-  6.3.7). The firmware leaves the regulator settings alone on this board:
-  PLT-043 is met by the fixed voltage.
+- **Core supply.** A TLV75801 sets DVDD to 1.117 V nominal
+  (R34 = 330 kΩ). Check both ends of the 1.05–1.16 V range under load.
+  The RP2350's internal regulator is disabled. Qualify overclocking separately.
 - **Safe bus at power-up.** The pull-up that holds a bus gate off uses the
   rail of that gate, so no bus line is asserted while the supplies start,
   in whichever order they come up.
@@ -135,7 +135,11 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   drops below 3.98 V, RESERVE_N when the cell drops below 1.56 V. The cell
   (C62) is optional.
 - **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
-  and either drive power or USB, so it never runs from bus TERMPWR.
+  and drive power. USB alone cannot enable it. U51 limits the entire
+  TERMPWR input ahead of U3, including loads outside U31. R211 (82 kΩ)
+  sets roughly 323 mA nominal and 369 mA maximum including resistor tolerance.
+  Keep JP1 parked for initial tests. U52 isolates all three sense inputs
+  when +3V3 is absent. R212 pulls the unused bank sense low on Lite.
 - **Audio (HW-42, HW-42a):** a PCM5102A drives the CD audio header J40
   (Molex 70543-0003, pins L, G, G, R, for the CD input of a sound card,
   at the rear between the drive power input and the SCSI connector);
@@ -155,8 +159,9 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
 - **Termination (HW-20):** every line has a 74LVTH125 gate that sources
   2.85 V through 100 Ω. The gate adds about 20 Ω, so the terminator is
   about 120 Ω, inside the 100–132 Ω of SCSI-2 5.4.1. A disabled or
-  unpowered gate is high-impedance. TERM_OE comes from the expander through
-  1 kΩ; jumper J3 1-2 forces termination on, 2-3 forces it off. The ON
+  unpowered gate is high-impedance. Pin 25 gates the expander command
+  through U52 ahead of the 1 kΩ resistor. With ACSI asserted, the
+  expander cannot pull TERM_OE low. In SCSI mode, jumper J3 1-2 forces termination on, 2-3 forces it off. The ON
   position returns to ground through Q22, which SCSI pin 25 switches, so
   the ACSI adapter keeps termination off (HW-43). Termination
   is off by default.
@@ -265,15 +270,15 @@ connector (J42) is plugged from the top. Exceptions:
   freerouting 2.6.0 adds the rest and `gen/gaps.cpp` closes what it leaves open. `gen/routing/`
   holds the result, so `gen/route.sh` rebuilds the board without them. All connections are made
   and the nets match the schematic. KiCad's rule check reports the intended overlaps of J10 and
-  J11 and of J60 and M1. The SCSI lines measure at most 47 mm from J1 to the farthest chip
-  (HW-18: 50 mm). Tracks, spacing, vias and copper to edge (0.1, 0.13, 0.5/0.3 and 0.25 mm at the
+  J11 and of J60 and M1. Check HW-18 against the routed paths in the [sample review](../../docs/hardware/rev-a-review.md). Tracks, spacing, vias and copper to edge (0.1, 0.13, 0.5/0.3 and 0.25 mm at the
   least) are within JLCPCB's limits for four layers.
 - The Ethernet pairs are 0.2 mm wide and apart over the ground plane, calculated for about 100 ohm;
   order the stackup the calculation assumes (0.21 mm between the outer layer and ground).
 - RM2 and RJ45 share their place: check with a real jack that its shell clears the module's pads.
-- USB (both lines 69 mm) is not laid as a pair; at 12 Mbit/s that is enough.
-- JP1's TERMPWR and fuse F3 are on the right, its protection diode D3 and U3 on the left:
-  TPWR_IN crosses the board 1.4 to 1.5 mm wide for 2 A.
+- U50 limits USB input current to about 353 mA nominal. Use drive power
+  for full load. Check USB inrush and host current before relying on bus power.
+- Order filled and capped vias under U1, U32 and U43. Confirm the process
+  with the fabricator before submitting Gerbers.
 - Battery holder BT1: the drawing does not mark the polarity. The footprint takes the
   side contact as plus; check with a sample.
 - Rear connectors: J1 and J10 are right-angle through-hole parts on the top

@@ -23,6 +23,23 @@ PRETTY = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'scsi-sp
 # Front edge, left to right: LEDs, reset, SD card, USB, network; in the order in which the RP2350B
 # brings the signals out, so the buses do not cross.
 # ref: (x, y, rotation) of the footprint origin
+# Keep the reviewed positions during the small-part pass so its ordering stays stable.
+REVIEWED = {
+    'C8': (39.25, 68.5, 0),
+    'C13': (40.5, 88.5, 0),
+    'C130': (63.5, 120.25, -90),
+    'C131': (60.5, 59.25, 90),
+    'C132': (32.25, 93.5, -90),
+    'R14': (23.25, 75.5, -90),
+    'R16': (25.75, 80.75, 180),
+    'R23': (22.5, 65.5, 90),
+    'R87': (66.75, 77.75, 0),
+    'R107': (59, 115.25, -90),
+    'R210': (60, 116, 90),
+    'R211': (66.5, 61, 0),
+    'R212': (32.25, 95.75, 90),
+}
+
 FIXED = {
     'J1': (32.72, REAR + 13.28, 90), 'J10': (21.65, REAR + 12.65, 0), 'J11': (14.4, 20.9, 180),
     # CD audio between the drive power input and the SCSI connector, for the cable from the sound card
@@ -31,6 +48,8 @@ FIXED = {
     'J43': (10.0, 113.0, 0),
     'SW2': (23.85, FRONT - 1.9, 0), 'J30': (42.5, FRONT - 5.5, 0), 'J22': (64.2, FRONT - 3.2, 0),
     # jumpers and headers in one block, each with room for its labels
+    'C11': (30.25, 85.75, 0),
+    'TP50': (59.0, 52.0, 0), 'C15': (28.25, 74.75, 90), 'C16': (29.75, 70.0, 180), 'C17': (26.25, 73.75, 90),
     'JP1': (80.2, 57.6, 0), 'J3': (91.2, 57.6, 0), 'JP2': (80.2, 68.3, 0), 'J20': (91.2, 68.3, 0),
     'J21': (93.2, 79.0, 0), 'J41': (83.0, 79.0, 0),
     # jack and wireless module share their place, a board carries one of them: the module's left pads lie between the jack's pins
@@ -48,6 +67,7 @@ LEDS = {'LED_PWR_A': ('PWR', LED_X, LED_Y), 'LED_STATUS_A': ('STAT', LED_X + LED
         'LED_TPWR_A': ('TPWR', LED_X, LED_Y - LED_BACK), 'LED_TERM_A': ('TERM', LED_X + LED_PITCH, LED_Y - LED_BACK)}
 # Chips and large parts by the centre of their outline: ref: (x, y, rotation or None to let the nets decide)
 CENTRE = {
+    'U50': (60.5, 118.7, 180), 'U51': (63.5, 61, 0), 'U52': (27.75, 95, 0),
     'J51': (19.0, 28.6, 0),
     # SCSI bus: ESD at the connector, then terminators, then drivers and receivers, in the order of the lines
     'U12': (36.5, 17.4, None), 'U13': (46.7, 17.4, None), 'U14': (74.5, 17.4, None), 'U15': (84.6, 17.4, None),
@@ -60,16 +80,15 @@ CENTRE = {
     'R148': (12.0, 37.6, 90), 'D13': (26.0, 50.2, 0), 'D15': (11.4, 50.2, 0),
     # power inputs, TERMPWR, limiter, hold-up, 3.3 V: top to bottom
     'F1': (11.0, 55.2, 0), 'D1': (19.0, 55.2, 0), 'U2': (17.0, 62.0, None), 'R10': (24.6, 62.0, 0),
-    'C8': (34.75, 69.75, 180),
     # external activity LED below the LEDs
     'J23': (19.0, 132.5, 270), 'R200': (16.6, 127.9, 0), 'Q20': (19.7, 128.5, 0), 'Q21': (24.1, 129.7, 0), 'R201': (24.6, 133.1, 0),
     'F3': (73.4, 57.2, 90), 'D3': (9.4, 66.0, 0), 'U3': (15.8, 70.6, None),
     'U4': (33.6, 56.6, None), 'D4': (33.6, 61.6, 0), 'F4': (33.6, 66.8, 0), 'U6': (33.8, 74.6, 0),
     'U31': (17.4, 78.4, None), 'Q4': (24.6, 83.6, None), 'U32': (18.0, 89.0, None), 'L2': (12.4, 92.0, None), 'U34': (9.4, 81.0, None),
-    'U33': (25.0, 70.2, None), 'U5': (30.4, 88.6, None), 'L1': (36.4, 88.6, None), 'U7': (25.4, 78.4, None),
+    'U33': (25.0, 70.2, None), 'U5': (30.4, 88.6, None), 'L1': (36.4, 88.6, None), 'U7': (25.4, 78.4, 0),
     # processor: SCSI side to the rear, SD to the left, memory and USB to the right, network to the front
-    'U1': (56.0, 69.0, 270), 'U9': (70.4, 65.6, None), 'U11': (70.2, 74.4, None), 'Y1': (45.2, 69.2, None), 'R31': (48.4, 70.2, 180), 'C20': (48.2, 67.9, 90), 'R168': (47.4, 85.7, 270), 'C34': (52.05, 75.6, 270),
-    'U10': (46.4, 77.4, None), 'D7': (40.6, 57.0, None), 'Q2': (40.6, 61.6, None), 'Q1': (40.4, 65.8, None), 'SW1': (90.4, 114.9, 0),
+    'U1': (56.0, 69.0, 270), 'U9': (70.4, 65.6, None), 'U11': (70.2, 74.4, None), 'Y1': (45.2, 69.2, None), 'R31': (48.4, 70.2, 180), 'C20': (48.2, 67.9, 90), 'R168': (47.25, 66.5, 90), 'C34': (52.05, 75.6, 270),
+    'U10': (46.4, 77.4, None), 'D7': (40.6, 57.0, 90.0), 'Q2': (40.6, 61.6, None), 'Q1': (40.4, 65.8, None), 'SW1': (90.4, 114.9, 0),
     # SD card: translators directly behind the socket
     'U37': (53.9, 109.0, None), 'U36': (44.7, 109.0, None), 'U35': (59.3, 107.8, None), 'Q7': (59.3, 103.4, None), 'Q5': (38.6, 95.6, None), 'Q6': (59.3, 112.4, None),
     # user area on the right: battery, Qwiic and BOOTSEL; expanders and RTC to its left
@@ -78,7 +97,7 @@ CENTRE = {
     # USB
     'U8': (64.2, 133.4, None), 'F2': (60.4, 123.6, 90), 'D2': (66.0, 123.6, 0),
     # network
-    'U44': (67.8, 110.8, None), 'Y3': (67.4, 102.8, None), 'U45': (73.6, 124.0, 0), 'D17': (63.1, 102.6, None),
+    'U44': (67.8, 110.8, None), 'Y3': (67.4, 102.8, None), 'U45': (73.6, 122.74, 0), 'D17': (63.1, 102.6, None),
     # the Ethernet pairs run from the controller through these to the jack
     'R156': (66.3, 118.0, 270), 'R157': (63.6, 117.2, 0), 'R158': (68.9, 118.9, 0), 'R159': (66.3, 120.0, 90),
     'C101': (76.5, 119.3, 0), 'C102': (76.5, 120.45, 0),
@@ -94,11 +113,12 @@ RULES = """
 Q22 TERM_ON J3.1
 C113 AUD_CAPP U46.2|C115 AUD_VNEG U46.5|C114 AUD_LDO U46.18|C120 AUD_3V3 U46.1|C121 AUD_3V3 U46.8|C122 AUD_3V3 U46.20
 R163 AUD_L U46.6|R164 AUD_R U46.7|C116 AUD_LINE_L R163.2|C117 AUD_LINE_R R164.2
-C11 VBK U5.4|C13 +3V3 L1.2|C14 +3V3 L1.2|R19 BUCK_FB U5.5|R18 BUCK_FB U5.5|C12 BUCK_FB U5.5
+C13 +3V3 L1.2|C14 +3V3 L1.2|R19 BUCK_FB U5.5|R18 BUCK_FB U5.5|C12 BUCK_FB U5.5
 C61 VLIM U32.4|C64 VBK U32.9|C63 VCAP U32.6|C65 VBK U32.10|C66 VBK U32.9|R94 HOLD_OSEL U32.1|R95 HOLD_VCHG U32.12|R96 HOLD_ICHG U32.11
 C60 VSYS U31.1|R90 LIM_SET U31.5|R91 LIM_SET U31.5|R11 TPWR_LIM U4.5|C7 TPWR_SW U4.6
+C130 USB_FUSED U50.1|R210 USB_FUSED_ILIM U50.5|C131 TPWR_FUSED U51.1|R211 TPWR_FUSED_ILIM U51.5|C132 +3V3 U52.14
 C1 DRV_5V U2.7|C2 USB_5V U2.2|R7 PMUX_ILIM U2.10|C3 PMUX_SS U2.11|R4 PMUX_OV1 U2.5|R2 PMUX_PR1 U2.6|R6 PMUX_OV2 U2.4|C5 VSYS R10.2|C6 VSYS R10.2
-C4 TPWR_IN U3.1|C15 VSYS U6.3|C16 +2V85 U6.2|C17 +2V85 U6.2|C18 +2V85 U6.2|C8 TERMPWR F4.2
+C4 TPWR_IN U3.1|C18 +2V85 U6.2|C8 TERMPWR F4.2
 C87 DRV_12V_IN U41.5|C91 DRV_5V_IN U42.5|R146 DUT12_EN_ILM U41.9|R151 DUT5_EN_ILM U42.9|C89 DUT12_EN_DVDT U41.7|C93 DUT5_EN_DVDT U42.7|C90 DUT12_EN_ITMR U41.10|C94 DUT5_EN_ITMR U42.10|R144 DUT12_PGTH U41.4|R150 DUT5_PGTH U42.4|C88 DUT_12V_SW U41.6|C92 DUT_5V_SW U42.6|C95 +3V3 U43.4
 C21 XTAL_O Y1.3|C24 +1V1 U1.10|C25 +1V1 U1.32|C26 +1V1 U1.51|C28 VREG_AVDD U1.61|C27 +3V3 U1.64
 C30 +3V3 U1.5|C31 +3V3 U1.15|C32 +3V3 U1.24|C33 +3V3 U1.29|C35 +3V3 U1.50|C36 +3V3 U1.60|C37 +3V3 U1.69|C38 +3V3 U1.76|C39 +3V3 U1.59|C40 +3V3 U9.8|C41 +3V3 U11.8|C23 +1V1 U10.5|C22 +3V3 U10.1|R33 CORE_FB U10.4|R32 CORE_FB U10.4|R34 CORE_FB U10.4
@@ -132,6 +152,9 @@ KEEPOUT = [(x + a, y0, x + b, y1, 'F') for x in (12.0, 26.0) for a, y0, b, y1 in
 # the LED labels and the label of the activity LED header
 KEEPOUT += [(LED_X - 1.6, y - 2.5, LED_X + 2 * LED_PITCH + 1.5, y - 0.8, 'F') for y in (LED_Y, LED_Y - LED_BACK)]
 KEEPOUT += [(15.9, 134.3, 22.1, 135.5, 'F')]
+KEEPOUT += [(23.8, 84.9, 28.1, 87.8, 'F')]  # VBK to the buck input
+KEEPOUT += [(29.6, 77.3, 32, 79.0, 'F'), (66.5, 54.7, 69.8, 56.4, 'F')]
+KEEPOUT += [(37.2, 89.2, 44.8, 92.5, 'F')]
 KEEPOUT += [(16.2, 56.9, 19.3, 60.4, 'F'), (18.5, 60.4, 19.3, 63.0, 'F'), (15.0, 63.6, 16.7, 67.0, 'F'), (22.2, 58.6, 24.2, 60.7, 'F'), (25.0, 63.0, 28.0, 65.3, 'F')]
 # The crystal's lines to the processor, and the SD card lines leaving it.
 KEEPOUT += [(48.9, 68.1, 50.6, 84.0, 'F'), (47.0, 82.0, 49.0, 84.6, 'F'), (49.0, 66.6, 50.3, 68.1, 'F')]
@@ -232,6 +255,8 @@ class Board:
 
     def near(self, ref, targets, gap):
         """Free position with the least weighted distance. targets: [(own net, x, y, weight)]"""
+        if ref in REVIEWED:
+            return REVIEWED[ref]
         best = None
         cx = sum(t[1] * t[3] for t in targets) / sum(t[3] for t in targets)
         cy = sum(t[2] * t[3] for t in targets) / sum(t[3] for t in targets)

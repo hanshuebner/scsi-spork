@@ -488,6 +488,14 @@
       },
       {
         "netclass": "Supply",
+        "pattern": "TPWR_FUSED"
+      },
+      {
+        "netclass": "Supply",
+        "pattern": "USB_FUSED"
+      },
+      {
+        "netclass": "Supply",
         "pattern": "USB_5V"
       },
       {

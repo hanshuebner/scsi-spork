@@ -380,8 +380,8 @@ def termination(pr, firmware=True):
 
     if firmware:
         d.block('Termination control (HW-20, HW-60)', 7, 43, 92, 63)
-        ser, pu, tp = d.add(R('1k', 'TERM_EN_N', 'TERM_OE'), R('10k', '+2V85', 'TERM_OE'), TP('TERM_OE'))
-        d.label('TERM_EN_N', (17, 52), 'L', 'input')
+        ser, pu, tp = d.add(R('1k', 'TERM_CMD_N', 'TERM_OE'), R('10k', '+2V85', 'TERM_OE'), TP('TERM_OE'))
+        d.label('TERM_CMD_N', (17, 52), 'L', 'input')
         d.put(ser, 20, 52, 90, fields='inline')
         d.wire((17, 52), ser.ref + '.1')
         d.put(pu, 25, 50.5)

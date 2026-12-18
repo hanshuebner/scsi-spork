@@ -104,8 +104,8 @@ def build(pr):
     f = d.add(Part(ref('#FLG'), 'power:PWR_FLAG', 'PWR_FLAG', {1: 'VBK'}, in_bom=False))
     d.put(f, 134, y0)
     d.power('VBK', (138, y0))
-    for pin, net, val, x, note in (('OSEL', 'HOLD_OSEL', '22k', 113, 'Boost output 3.7 V'),
-                                   ('VCHG', 'HOLD_VCHG', '4.7k', 108, 'Charge to 2.2 V, 81 % of the cell rating'),
+    for pin, net, val, x, note in (('OSEL', 'HOLD_OSEL', '22.1k', 113, 'Boost output 3.7 V'),
+                                   ('VCHG', 'HOLD_VCHG', '4.75k', 108, 'Charge to 2.2 V, 81 % of the cell rating'),
                                    ('ICHG', 'HOLD_ICHG', '75k', 103, 'Charge with 250 mA')):
         yy = d.pin(f'{u.ref}.{pin}')[1]
         d.wire(f'{u.ref}.{pin}', (x, None))

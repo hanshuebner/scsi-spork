@@ -13,3 +13,4 @@ for f in ../*.kicad_sch; do "$KICAD_CLI" sch upgrade --force "$f" >/dev/null 2>&
 python3 check_netlist.py "$tmp/net"
 "$KICAD_CLI" sch erc --severity-error --exit-code-violations -o "$tmp/erc" ../scsi-spork.kicad_sch 2>/dev/null ||
     { cat "$tmp/erc"; exit 1; }
+python3 bom.py

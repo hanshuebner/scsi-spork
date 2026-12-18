@@ -19,6 +19,7 @@ import layout_power
 import mcu
 import parts
 import peripherals
+import protection
 import sch
 import scsi
 from parts import LED, C, R, ref
@@ -68,11 +69,11 @@ s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'DRV_5V_IN', 2: 'DRV_5V'}, 'sc
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'DRV_5V', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(C('10u/25V', 'DRV_5V'), flag('DRV_5V'))
-s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'USB_VBUS', 2: 'USB_5V'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
+s.add(Part(ref('F'), 'Device:Polyfuse', '2A', {1: 'USB_VBUS', 2: 'USB_FUSED'}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340',
            '1812L200/16GR'))
-s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'USB_5V', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
+s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'USB_FUSED', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
-s.add(C('10u/25V', 'USB_5V'), flag('USB_5V'))
+s.add(C('10u/25V', 'USB_5V'), flag('USB_FUSED'))
 s.row()
 
 # TPS2121: IN1 (drive power) has priority above 4.56 V; both inputs switch off at 5.63 V (5.3-5.9 V over tolerance),
@@ -88,19 +89,19 @@ s.add(R('22k', 'USB_5V', 'PMUX_OV2'), R('5.1k', 'PMUX_OV2', 'GND'))
 s.add(R('47k', 'PMUX_ILIM', 'GND'), C('10n', 'PMUX_SS'), R('10k', '+3V3', 'PWR_SRC'))
 s.row()
 
-# Bus TERMPWR as a power input (HW-50), through an ideal diode. JP1 is a header, open by default:
+# Bus TERMPWR as a power input (HW-50), through a current limiter and ideal diode. JP1 is a header, open by default:
 # SCSI-2 5.4.3 limits what a device draws from TERMPWR.
 s.add(Part('JP1', 'Connector_Generic:Conn_01x03', 'TERMPWR IN/OFF', {1: 'TERMPWR', 2: 'TPWR_J', 3: None},
            'Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical', 'C2937625', 'PZ254V-11-03P',
            note='1-2: bus TERMPWR powers the board. 2-3: parking position, no power from the bus'))
-s.add(parts.TERMPWR_FUSE('TPWR_J', 'TPWR_IN'))
+s.add(parts.TERMPWR_FUSE('TPWR_J', 'TPWR_FUSED'))
 s.add(Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: 'TPWR_IN', 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523',
            'SMAJ5.0A'))
 s.add(Part(ref('U'), 'Power_Management:LM66100DCK', 'LM66100DCKR',
            {'VIN': 'TPWR_IN', 'VOUT': 'VSYS_IN', '~{CE}': 'VSYS_IN', 'ST': 'TPWR_ACT', 'GND': 'GND', 'NC': None},
            'Package_TO_SOT_SMD:SOT-363_SC-70-6', 'C2869734', 'LM66100DCKR', note='Ideal diode, CE to VOUT; ST high while the board draws from TERMPWR'))
 s.add(R('10k', '+3V3', 'TPWR_ACT'))
-s.add(C('1u/25V', 'TPWR_IN'), flag('TPWR_IN'))
+s.add(C('1u/25V', 'TPWR_IN'), flag('TPWR_FUSED'))
 # VSYS current sense for INA3221 channel 3.
 s.add(R('0.02', 'VSYS_IN', 'VSYS', size='1206', note='VSYS current shunt, INA3221 channel 3'))
 s.add(C('22u', 'VSYS'), C('22u', 'VSYS'), flag('VSYS'))
@@ -144,8 +145,8 @@ s.add(flag('GND'))
 # HW-57: drive power and USB presence for the expander inputs, 5 V x 20k / 30k = 3.3 V.
 s.add(R('10k', 'DRV_5V', 'DRV_PRESENT'), R('20k', 'DRV_PRESENT', 'GND'))
 s.add(R('10k', 'USB_5V', 'USB_PRESENT'), R('20k', 'USB_PRESENT', 'GND'))
-# HW-58: the TERMPWR source works only while drive power or USB is present.
-s.add(Part(ref('D'), 'Diode:BAT54C', 'BAT54C', {1: 'USB_PRESENT', 2: 'DRV_PRESENT', 3: 'MAIN_PRESENT'},
+# HW-58: the TERMPWR source works only while drive power is present.
+s.add(Part(ref('D'), 'Diode:BAT54C', 'BAT54C', {1: None, 2: 'DRV_PRESENT', 3: 'MAIN_PRESENT'},
            'Package_TO_SOT_SMD:SOT-23', 'C22466350', 'BAT54C'))
 s.add(R('100k', 'MAIN_PRESENT', 'GND'))
 s.add(Part(ref('Q'), 'Transistor_FET:2N7002', '2N7002', {'G': 'TPWR_EN', 'S': 'GND', 'D': 'TPWR_G'},
@@ -155,7 +156,7 @@ s.add(Part(ref('Q'), 'Transistor_FET:AO3401A', 'AO3401A', {'G': 'TPWR_G', 'S': '
 s.add(R('100k', 'MAIN_PRESENT', 'TPWR_G'))
 # HW-67: I2C ADC.
 s.add(Part(ref('U'), 'Analog_ADC:ADS1015IDGS', 'ADS1015IDGSR',
-           {'AIN0': 'ADC_TERMPWR', 'AIN1': 'ADC_TERMV', 'AIN2': 'ADC_HOLDUP', 'AIN3': 'GND', 'VDD': '+3V3', 'GND': 'GND',
+           {'AIN0': 'AIN_BUS', 'AIN1': 'AIN_TERM', 'AIN2': 'AIN_BANK', 'AIN3': 'GND', 'VDD': '+3V3', 'GND': 'GND',
             'ADDR': 'GND', 'SCL': 'I2C_SCL', 'SDA': 'I2C_SDA', 'ALERT/RDY': None},
            'Package_SO:MSOP-10_3x3mm_P0.5mm', 'C193969', 'ADS1015IDGSR', note='I2C address 0x48'))
 s.add(C('100n', '+3V3'))
@@ -182,6 +183,7 @@ holdup.build(pr)
 peripherals.build(pr)
 ethernet.build(pr)
 audio.build(pr)
+protection.build(pr)
 
 # ===========================================================================
 # Builds: the full board, and the lite board without hold-up, pass-through power, audio and RTC.

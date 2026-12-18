@@ -57,24 +57,22 @@ lay('BUCK_SW', F, 0.9, 'U3.3', (32.2, 46.55), 'L1.1')
 lay('+3V3', F, 2.0, 'L1.2', (40.2, 47.2))
 lay('+3V3', F, 1.5, 'C10.1', 'C11.1')
 VIAS += [('+3V3', 39.4, 46.4, 2, 3, 0.8)]
-# USB 5 V from the fuse through In2 to the diodes
-lay('USB_5V', F, 2.0, 'F2.2', 'D4.1')
-lay('USB_5V', F, 1.6, 'F2.2', (56.2, 74.0))
+# U50 feeds the diodes and C2 through In2
+lay('USB_5V', F, 0.4, 'C2.1', (60.85, 80.55), via=True)
+lay('USB_FUSED', F, 2.0, 'F2.2', 'D4.1')
 lay('USB_5V', F, 1.6, 'D6.2', (18.2, 47.4), 'D5.2')
 lay('USB_5V', F, 1.6, 'D5.2', (25.4, 47.8))
-VIAS += [('USB_5V', 55.4, 73.2, 3, 2, 0.8), ('USB_5V', 25.0, 47.4, 2, 2, 0.8)]
+VIAS += [('USB_5V', 25.0, 47.4, 2, 2, 0.8)]
 # TERMPWR: connector, area on In2, fuse, jumper; into the board through U2
-for layer, d in ((F, -1.27), (B, -1.27), (B, 1.27)):  # pin 25 between them leaves on F.Cu to the right
-    lay('TERMPWR', layer, 0.5, 'J1.26', (63.2 + d, 12.01), (63.2 + d, 14.65), (63.2 + d / 4, 15.7))
-lay('TERMPWR', F, 1.2, (62.8, 16.1), (63.6, 16.1))
+# J1.26 is through-hole and connects directly to the plane at the rear edge.
 lay('TERMPWR', F, 2.0, 'F3.2', (21.5, 51.5))
 lay('TERMPWR', F, 1.0, (21.5, 52.3), 'C5.1')
-VIAS += [('TERMPWR', 62.8, 15.7, 2, 2, 0.8), ('TERMPWR', 20.7, 50.7, 3, 3, 0.8)]
+VIAS += [('TERMPWR', 20.7, 50.7, 3, 3, 0.8)]
 lay('TPWR_J', F, 1.5, 'JP1.2', 'F3.1')
 lay('TPWR_IN', F, 1.5, 'JP1.3', (9.0, 55.0), (11.6, 57.6), 'D7.1')
 # terminator supply: tab of U4 to its area
 lay('+2V85', F, 2.4, 'U4.2b', (30.6, 37.0))
-VIAS += [('+2V85', 29.8, 35.0, 3, 6, 0.8)]
+VIAS += [('+2V85', 29.8, 35.8, 3, 4, 0.8)]
 # USB connector: the two supply contacts joined on B.Cu, clamp in U5
 lay('USB_VBUS', F, 1.5, 'F2.1', (55.8, 81.5), (55.8, 90.2))
 lay('USB_VBUS', F, 0.4, (55.8, 90.6), (56.1, 91.67), (57.55, 91.67), 'J22.B9')
@@ -133,14 +131,14 @@ R.FAST = (*R.FAST, 'SD_CMD')  # routed first
 R.merge.__defaults__ = (','.join(R.FAST), 'lock')
 
 R.AREAS = [
-    ('+2V85', [(27.4, 20.8), (97.0, 20.8), (97.0, 31.6), (33.0, 31.6), (33.0, 41.0), (27.4, 41.0)]),
-    ('TERMPWR', [(20.0, 14.6), (65.6, 14.6), (65.6, 18.8), (23.0, 18.8), (23.0, 53.0), (20.0, 53.0)]),
-    ('USB_5V', [(24.0, 46.0), (27.0, 46.0), (27.0, 71.8), (58.2, 71.8), (58.2, 75.2), (54.6, 75.2), (54.6, 74.4), (24.0, 74.4)]),
+    ('+2V85', [(27.4, 7.0), (61.6, 7.0), (61.6, 12.2), (64.8, 12.2), (64.8, 7.0), (78.6, 7.0), (78.6, 9.9), (80.4, 9.9), (80.4, 7.0), (97.0, 7.0), (97.0, 31.6), (33.0, 31.6), (33.0, 41.0), (27.4, 41.0)]),
+    ('TERMPWR', [(20.0, 0.6), (64.4, 0.6), (64.4, 11.8), (62.0, 11.8), (62.0, 3.9), (26.5, 3.9), (26.5, 29.0), (23.0, 32.5), (23.0, 53.0), (20.0, 53.0)]),
+    ('USB_5V', [(24.0, 46.0), (27.0, 46.0), (27.0, 71.8), (62.5, 71.8), (62.5, 83.0), (60.0, 83.0), (60.0, 75.2), (54.6, 75.2), (54.6, 74.4), (24.0, 74.4)]),
 ]
 R.CLASSES = {
     'SdBus': (0.15, 0.13, ['SD_CLK', 'SD_CLK_R', 'SD_CMD', 'SD_D0', 'SD_D1', 'SD_D2', 'SD_D3']),
     'Qspi': (0.15, 0.13, ['QSPI_SS', 'QSPI_SCLK', 'QSPI_SD0', 'QSPI_SD1', 'QSPI_SD2', 'QSPI_SD3', 'PSRAM_CS']),
-    'Supply': (0.5, 0.13, ['VSYS', 'TERMPWR', 'USB_VBUS', 'USB_5V', 'DRV_5V', 'DRV_5V_IN', 'TPWR_D', 'TPWR_J', 'TPWR_IN', 'BUCK_SW']),
+    'Supply': (0.5, 0.13, ['VSYS', 'TERMPWR', 'USB_VBUS', 'USB_FUSED', 'USB_5V', 'DRV_5V', 'DRV_5V_IN', 'TPWR_D', 'TPWR_J', 'TPWR_IN', 'BUCK_SW']),
     'Plane': (0.2, 0.13, ['+3V3', '+2V85', '+1V1']),
     'SmallSupply': (0.3, 0.13, ['VREG_AVDD']),
 }

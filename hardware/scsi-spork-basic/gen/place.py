@@ -12,6 +12,15 @@ P.WIDTH, P.REAR, P.FRONT = 100.0, 0.0, 100.0
 P.SIDE_HOLES = ()
 HOLES = [(x, y) for y in (41.28, 85.73) for x in (2.375, 97.625)]  # SFF-8301, middle of the board = middle of the drive
 
+# Keep the reviewed positions during the small-part pass so its ordering stays stable.
+P.REVIEWED = {
+    'C2': (62.5, 81.25, 0),
+    'C59': (57, 74.25, 0),
+    'C60': (64.25, 66.75, 0),
+    'R1': (58.25, 62.75, 90),
+    'R210': (53.75, 74.5, -90),
+}
+
 P.FIXED = {
     'J1': (32.72, 13.28, 90), 'J10': (14.0, 16.64, 180),
     **{f'H{k + 1}': (*h, 0) for k, h in enumerate(HOLES)},
@@ -45,6 +54,7 @@ P.CENTRE = {
     'D6': (14.5, 45.5, 0), 'F3': (16.6, 51.5, 0), 'D7': (14.5, 57.6, 0), 'U2': (20.6, 58.8, None),
     'C3': (13.9, 30.6, 0), 'C4': (26.0, 41.7, 0), 'C5': (21.5, 54.6, 270), 'C10': (37.8, 50.6, 270), 'C11': (37.8, 43.8, 90),
     # USB
+    'U50': (55.0, 71.8, 180), 'U52': (61, 70, 0),
     'F2': (56.2, 78.4, 90), 'D4': (63.6, 78.4, 0), 'U5': (60.0, 87.6, None),
     'SW1': (91.0, 76.0, 0), 'J42': (80.6, 76.6, 0),
     # external activity LED
@@ -53,7 +63,8 @@ P.CENTRE = {
 P.RULES = """
 Q22 TERM_ON J3.1
 C8 VSYS U3.4|R4 BUCK_FB U3.5|R3 BUCK_FB U3.5|C9 BUCK_FB U3.5
-C12 VSYS U4.3|C13 +2V85 U4.2|C14 +2V85 U4.2|C1 DRV_5V D1.1|C2 USB_5V D4.1|C7 TPWR_IN U2.1
+C59 USB_FUSED U50.1|R210 USB_FUSED_ILIM U50.5|C60 +3V3 U52.14
+C12 VSYS U4.3|C13 +2V85 U4.2|C14 +2V85 U4.2|C1 DRV_5V D1.1|C2 USB_5V U50.6|C7 TPWR_IN U2.1
 C16 XTAL_O Y1.3|C19 +1V1 U1.10|C20 +1V1 U1.32|C21 +1V1 U1.51|C23 VREG_AVDD U1.61
 C25 +3V3 U1.5|C26 +3V3 U1.15|C27 +3V3 U1.24|C28 +3V3 U1.29|C30 +3V3 U1.50|C31 +3V3 U1.60|C34 +3V3 U1.59|C35 +3V3 U6.8|C36 +3V3 U8.8
 C18 +1V1 U7.5|C17 +3V3 U7.1|R12 CORE_FB U7.4|R11 CORE_FB U7.4|R13 CORE_FB U7.4

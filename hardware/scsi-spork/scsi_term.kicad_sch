@@ -4278,30 +4278,6 @@
 			)
 		)
 	)
-	(global_label "TERM_EN_N"
-		(shape input)
-		(at 43.18 132.08 180)
-		(fields_autoplaced yes)
-		(effects
-			(font
-				(size 1.27 1.27)
-			)
-			(justify right)
-		)
-		(uuid "8cf71285-3aeb-5ee0-9175-38e968fad84e")
-		(property "Intersheetrefs" "${INTERSHEET_REFS}"
-			(at 43.18 132.08 180)
-			(hide yes)
-			(show_name no)
-			(do_not_autoplace no)
-			(effects
-				(font
-					(size 1.27 1.27)
-				)
-				(justify right)
-			)
-		)
-	)
 	(global_label "SCSI_DB7"
 		(shape passive)
 		(at 142.24 82.55 0)
@@ -4395,6 +4371,30 @@
 					(size 1.27 1.27)
 				)
 				(justify left)
+			)
+		)
+	)
+	(global_label "TERM_CMD_N"
+		(shape input)
+		(at 43.18 132.08 180)
+		(fields_autoplaced yes)
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+			(justify right)
+		)
+		(uuid "d1bdd643-085c-5545-97b3-0c7ab0434236")
+		(property "Intersheetrefs" "${INTERSHEET_REFS}"
+			(at 43.18 132.08 180)
+			(hide yes)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+				(justify right)
 			)
 		)
 	)
@@ -4957,37 +4957,37 @@
 			(uuid "346ad5d0-b5cd-54b8-a5e6-a3e597d58a9b")
 		)
 		(pin "1"
-			(uuid "f717f79f-7732-4f42-98b9-573ef3ec3cda")
+			(uuid "3d3885c0-5319-4b07-b2e8-51f7fadd7a41")
 		)
 		(pin "2"
-			(uuid "222c08c5-8f17-4253-9fef-50c773f0acf2")
+			(uuid "d4aa42a6-6037-4e27-9195-7fcd418fd6e3")
 		)
 		(pin "3"
-			(uuid "7be7761f-7e10-4ee3-954f-a78a7fb1a9e6")
+			(uuid "2c47018c-3a91-4f88-8a0f-21669504e08b")
 		)
 		(pin "4"
-			(uuid "551ed989-b9f4-46ac-a33c-e921939adf62")
+			(uuid "727e9bc8-2606-493c-913a-c8bbb0371967")
 		)
 		(pin "5"
-			(uuid "2bb20911-547a-4883-8e00-dd923441e234")
+			(uuid "34513311-846a-498c-8eb8-d68ef4ba0a8a")
 		)
 		(pin "6"
-			(uuid "baef2d40-98b2-4e57-b2bf-ce5f1e6a043a")
+			(uuid "6b57f640-9f1f-4313-a9e9-b90957e38a9f")
 		)
 		(pin "8"
-			(uuid "6f5a33e5-0af0-4907-aae9-c4a2fbe1b5e5")
+			(uuid "41ab9451-d2c6-4ad7-9296-e67fbe4f17a7")
 		)
 		(pin "9"
-			(uuid "cfaf2d32-1f53-488d-a5fb-543e31b5e5a6")
+			(uuid "294f4b69-f670-42b9-881e-6c0f226fec26")
 		)
 		(pin "10"
-			(uuid "336a79de-194e-4ce5-baba-774065b8fbd8")
+			(uuid "35db9026-919d-4f06-9823-5ca7ad93f2ff")
 		)
 		(pin "7"
-			(uuid "7113c76d-9767-47c5-896a-8681ae95d99c")
+			(uuid "847eaf12-1666-4853-9399-5bc5d0fab38f")
 		)
 		(pin "14"
-			(uuid "083f2623-773c-4cf5-a8e5-31861f8c7211")
+			(uuid "7b0e5be8-7834-46f7-8e71-f06b657bb57e")
 		)
 		(instances
 			(project "scsi-spork"
@@ -5222,40 +5222,40 @@
 			(uuid "8eae30f9-e3a0-5b0f-8028-622b9a731c0f")
 		)
 		(pin "1"
-			(uuid "d9bdebf3-fb60-47d3-ac66-a7a455181c69")
+			(uuid "c39cf442-d19a-42c8-89e7-eee46231c738")
 		)
 		(pin "2"
-			(uuid "3dea4c2d-2cc4-4c87-966a-86be157a2451")
+			(uuid "5da9a4df-d8a4-46eb-8801-94593b6e8da1")
 		)
 		(pin "3"
-			(uuid "e9b93880-0d7f-421f-9645-74fdaeab694b")
+			(uuid "7aabb759-b82f-4083-ad0a-932e4e62d43b")
 		)
 		(pin "4"
-			(uuid "b00b0fe8-45aa-40dd-96d3-4d0ca6cc8085")
+			(uuid "df675119-2203-481f-b867-ba35f1c999ba")
 		)
 		(pin "5"
-			(uuid "990bc728-5fd6-4641-9ff2-879c457f0407")
+			(uuid "6ccefcaa-b531-439a-88a5-25055b3675b8")
 		)
 		(pin "6"
-			(uuid "3223683f-1854-4549-8383-ceb315f5e399")
+			(uuid "af6e0abb-f64c-4584-86e5-99453fbd0c7e")
 		)
 		(pin "8"
-			(uuid "d7849b0d-7282-4256-a189-b4b66e42e5fc")
+			(uuid "2f190dbb-34e7-4559-84bd-d8e1fabc70bb")
 		)
 		(pin "9"
-			(uuid "996a73d2-4e8d-45df-90ff-a41ea9a90b63")
+			(uuid "e529d3fd-93b5-43df-af13-d11017d521d6")
 		)
 		(pin "10"
-			(uuid "472bc18b-4b3a-4609-9454-b23441f3b730")
+			(uuid "596ef027-cc87-4bb9-a65a-2de1d0fbdb7b")
 		)
 		(pin "11"
-			(uuid "5767366a-d179-40f7-92e3-7b758ba69ca0")
+			(uuid "325eab25-adf8-46c7-acc4-939d7e56ecbb")
 		)
 		(pin "12"
-			(uuid "bee43c66-59e0-4b6a-9d7c-95e70e077ed5")
+			(uuid "72bdcbef-03f4-4e93-86b0-82e2425a9706")
 		)
 		(pin "13"
-			(uuid "ac206ca6-82c6-4b1d-8ee2-64d0dfbdab66")
+			(uuid "00f5d6ca-63ed-444c-abb0-cb91c212f91b")
 		)
 		(instances
 			(project "scsi-spork"
@@ -5681,37 +5681,37 @@
 			(uuid "b76e6d15-76ca-5ae1-a872-4ef7fd466d3b")
 		)
 		(pin "1"
-			(uuid "bbd8f9c2-518f-4c88-873f-2bec24a54060")
+			(uuid "f99349aa-e0c7-47db-82ea-0e323212e94c")
 		)
 		(pin "2"
-			(uuid "bf834af3-d5cd-4008-9ee2-d6737b67125b")
+			(uuid "9c518a49-d6a8-4d6b-9365-8df2f12ff43d")
 		)
 		(pin "3"
-			(uuid "9aba7e46-5dc9-4d73-bb11-582c06032683")
+			(uuid "1fb1de1f-6825-45e5-aac6-4ebbd03db054")
 		)
 		(pin "8"
-			(uuid "a6217798-28e5-4373-b58d-d2a80067c678")
+			(uuid "ef9cee6d-2c22-4c3f-b819-364b725640e1")
 		)
 		(pin "9"
-			(uuid "dbeef790-bc4d-48a3-8ac0-a4b4c004e026")
+			(uuid "9a018fe8-f600-4f73-bbad-d7581cf47014")
 		)
 		(pin "10"
-			(uuid "813cd7b6-2083-415b-b337-f201d0d7d75b")
+			(uuid "9019a668-f3eb-4a33-a819-89c9c75a7fb6")
 		)
 		(pin "11"
-			(uuid "a1235b1f-8ecd-448c-b639-b29781686e6d")
+			(uuid "a0993100-03c8-4b40-aa94-265ab7ece7c3")
 		)
 		(pin "12"
-			(uuid "0bde8098-5bb8-4b43-a3c2-8159b9a75fc0")
+			(uuid "bd0ee43c-b9d5-4f7c-9e90-81b82424dc94")
 		)
 		(pin "13"
-			(uuid "0ffc38e0-6c27-4f9b-8473-c3d878e1c577")
+			(uuid "e42a17b1-64bc-46c9-b118-2e6ce3f04745")
 		)
 		(pin "7"
-			(uuid "78e6f17d-14b9-4e8e-ac8b-7234a3e4cee7")
+			(uuid "1e311212-265d-4440-b9e3-8226e1701a8e")
 		)
 		(pin "14"
-			(uuid "e8534f5d-91ec-4162-adca-14399579429f")
+			(uuid "bec1ff6a-8c63-46bf-be66-ce705a6b02d9")
 		)
 		(instances
 			(project "scsi-spork"
@@ -6214,37 +6214,37 @@
 			(uuid "d54555bb-5ec5-57d3-8781-010eda0e6ecd")
 		)
 		(pin "1"
-			(uuid "7c412757-c5c7-4eb9-8b80-280052e02bfd")
+			(uuid "a5ead6be-19af-43b9-be68-bc4653e2bfac")
 		)
 		(pin "2"
-			(uuid "b2442ad1-8d40-4013-8060-af8ba7d7a308")
+			(uuid "4e40c6c8-d142-4cd8-9e04-a037e2703a9d")
 		)
 		(pin "3"
-			(uuid "ae7166aa-b7c6-463f-892b-0c0e1da74fd3")
+			(uuid "ccd0674f-56ab-4fba-a2e0-997f7f28b0b0")
 		)
 		(pin "4"
-			(uuid "e2024450-2c47-4eda-805a-cfceb9a51d19")
+			(uuid "32a58bd9-e4d2-4c54-8ddb-d987403d5b9b")
 		)
 		(pin "5"
-			(uuid "a8845aba-70ff-4dd8-b988-fef687cb6c78")
+			(uuid "ba54f9a5-e9b1-4677-b247-a68a7a04904b")
 		)
 		(pin "6"
-			(uuid "de20da7b-3cf2-442a-8ccf-08e259872f25")
+			(uuid "c5f2a743-92d2-432e-9eae-460ce93f579c")
 		)
 		(pin "11"
-			(uuid "9d399d45-98c0-40cf-8fb9-4ee46b253428")
+			(uuid "5f856e32-c51f-4b51-8e26-f2cff9a02ce4")
 		)
 		(pin "12"
-			(uuid "38505bf7-cf72-40b5-8f68-c27998b227c0")
+			(uuid "f8ce2191-16b6-4e83-9429-f11add2f3329")
 		)
 		(pin "13"
-			(uuid "76fc5973-552a-461a-a1ff-c87c41fd0af0")
+			(uuid "3621f069-4ba5-40be-b19c-b1c6cf4a9fff")
 		)
 		(pin "7"
-			(uuid "72bb6dc0-ed14-4b84-8f20-6a859a761865")
+			(uuid "f82edfe4-0fc6-4a50-8701-ec3b460b86ec")
 		)
 		(pin "14"
-			(uuid "235b7e10-557f-42a7-8619-2d1768d9c04f")
+			(uuid "b1837aa6-678b-4ae2-8c72-14b050b84f00")
 		)
 		(instances
 			(project "scsi-spork"
@@ -6666,40 +6666,40 @@
 			(uuid "cd1e5e28-f290-504d-943b-0f9bf2c612c8")
 		)
 		(pin "1"
-			(uuid "53e8e96f-648a-4ba2-b743-8e367ccfff94")
+			(uuid "93a94e00-3306-4cb1-bd2b-66bf9bd7545d")
 		)
 		(pin "2"
-			(uuid "b5c096de-59a4-4e3a-9dac-381140906e62")
+			(uuid "1c365b6f-d426-4520-b97f-2849ed19cf05")
 		)
 		(pin "3"
-			(uuid "6710d57d-57ac-4de5-bf2d-775436ab74c5")
+			(uuid "c297e854-ad39-4bae-b729-d8569dc52eb7")
 		)
 		(pin "4"
-			(uuid "cda164ba-5b0c-46b9-bb5e-a2af0d36b9a8")
+			(uuid "c0849354-5019-4771-8aed-31e5afb2cdd6")
 		)
 		(pin "5"
-			(uuid "458791e9-22ab-459a-8797-82c9bb8947a8")
+			(uuid "76c26b30-3166-4404-aba2-6b736afd2279")
 		)
 		(pin "6"
-			(uuid "52ffb416-5aa6-4372-a8a4-626e7791c62c")
+			(uuid "4dacd17a-ba53-4aaa-be9b-68a808e07b58")
 		)
 		(pin "8"
-			(uuid "19ac0865-f0b3-4281-a013-1c4034ab046d")
+			(uuid "e80becd9-50a2-4f5a-b10f-babc86961fca")
 		)
 		(pin "9"
-			(uuid "98c457a8-7039-4d86-8887-87c650992365")
+			(uuid "6d40242b-363e-461c-a1b2-e31a746c9720")
 		)
 		(pin "10"
-			(uuid "bbc73ba2-0f20-4287-8755-457776c6740d")
+			(uuid "038d89ef-9fed-439d-9177-ae43d72ba471")
 		)
 		(pin "11"
-			(uuid "030f5d76-042a-4a85-89f8-be656eaaf62f")
+			(uuid "7a69067e-a1b5-4579-87c3-29bcbda7f930")
 		)
 		(pin "12"
-			(uuid "c31ff1e9-6a82-43ea-b8ec-a40e322a4ba3")
+			(uuid "eab99ec4-5925-43fd-8842-c0c3cac85c6d")
 		)
 		(pin "13"
-			(uuid "e56aaffc-4fde-4e43-a326-1d0d7f39a4d8")
+			(uuid "dab6a1e0-4926-4a89-8974-4a8f8122c473")
 		)
 		(instances
 			(project "scsi-spork"
@@ -7048,37 +7048,37 @@
 			(uuid "61d2a0c6-57b8-52de-9914-5f2fd2b2471e")
 		)
 		(pin "1"
-			(uuid "cacf1ef4-77c5-4851-96f9-5362816cba61")
+			(uuid "f4ca009f-fd56-4130-8ec0-114b1931a38b")
 		)
 		(pin "2"
-			(uuid "ef4b4708-bf0e-4c78-b879-5f85e065f237")
+			(uuid "4830ab5f-9567-4aa1-a888-f218d4578085")
 		)
 		(pin "3"
-			(uuid "a8a756fb-0acf-498c-99c2-00a1caabf10e")
+			(uuid "667c2e70-e40b-4106-9937-b28c148227bb")
 		)
 		(pin "8"
-			(uuid "83ad60d8-4a8c-4e8e-af95-46cbd8c1fc8b")
+			(uuid "2d7f0830-3e6c-48a8-9f39-d04902e29738")
 		)
 		(pin "9"
-			(uuid "70c253f3-104f-45c7-9bd0-2022dc5dc7e8")
+			(uuid "20d6b79b-37db-41b9-8893-bfc605aab23b")
 		)
 		(pin "10"
-			(uuid "23783ab2-d651-47c3-8c9b-b3406a4593f6")
+			(uuid "2631f8d6-75bd-4ab9-a17b-032514b2c210")
 		)
 		(pin "11"
-			(uuid "072862d6-8dbf-4e57-8b94-0c5aa338b707")
+			(uuid "d8e0f848-ec42-49bd-bbac-fcee0ad7dc01")
 		)
 		(pin "12"
-			(uuid "dbef94ef-b027-4d35-a9b3-c5a2f51c03aa")
+			(uuid "ea6e1ee6-a1e1-4115-8f67-fb12eeec9394")
 		)
 		(pin "13"
-			(uuid "847dfef9-41ce-4124-9a1a-be8c9fe94438")
+			(uuid "5770542c-ddfb-49c5-971e-c854ae9baefe")
 		)
 		(pin "7"
-			(uuid "acaef58e-4337-4086-af41-1b17e38f7968")
+			(uuid "a84fa85e-b223-4416-92ba-2581837bbb86")
 		)
 		(pin "14"
-			(uuid "156b43d4-6b6d-4563-a67d-c126032e3560")
+			(uuid "02145a2d-2ceb-497a-88c6-3250524476b6")
 		)
 		(instances
 			(project "scsi-spork"
@@ -7199,37 +7199,37 @@
 			(uuid "5886443c-be56-5910-8449-64a88dc4bf20")
 		)
 		(pin "4"
-			(uuid "aa575755-6538-40e5-803e-ceeece31c1a2")
+			(uuid "4fedd3b6-1893-4141-942d-853bcfc730e0")
 		)
 		(pin "5"
-			(uuid "7097422d-129c-4bc8-9a62-c2afce5f1370")
+			(uuid "efc2e2a7-561a-403f-9dbb-b3a79c4c2feb")
 		)
 		(pin "6"
-			(uuid "77f0d3b6-4435-4360-9bed-f816db06d4cf")
+			(uuid "218d016c-234a-4981-80e3-1d773441bede")
 		)
 		(pin "8"
-			(uuid "82574956-028f-4c70-aa2b-13abb709ffc7")
+			(uuid "a411ed86-5852-48cc-af7c-836d88f6f9e7")
 		)
 		(pin "9"
-			(uuid "dddba88a-4011-47f6-8c2c-345446d8873c")
+			(uuid "0e4da395-3ce6-4101-a8c9-e71acbbf4a27")
 		)
 		(pin "10"
-			(uuid "c726779c-b1c6-4b0e-aed8-75d1237f1a7e")
+			(uuid "50038c32-1ef9-4134-8022-e121b4bdc80d")
 		)
 		(pin "11"
-			(uuid "54f7ba98-49eb-4636-9f46-89941526cb8c")
+			(uuid "4687f349-da84-4c53-80bc-cb5b25b1f42a")
 		)
 		(pin "12"
-			(uuid "c1daf5bc-41f5-4b45-ac8d-95ca082b0c07")
+			(uuid "386f1994-f7a0-49c8-88b3-6739faf94f61")
 		)
 		(pin "13"
-			(uuid "9341048d-35aa-42bf-af6d-a0331f174251")
+			(uuid "559d09b7-50ac-4ebe-9037-b4c32bed4026")
 		)
 		(pin "7"
-			(uuid "7de5da7d-3f08-40fa-9b90-0fe1f0d0eb75")
+			(uuid "768569aa-6a2c-425b-a14a-5760f8f43793")
 		)
 		(pin "14"
-			(uuid "0c22a252-10b8-432f-947c-30a27299c27b")
+			(uuid "4f7817b0-5592-4727-a229-52aaa0f103bf")
 		)
 		(instances
 			(project "scsi-spork"
@@ -8345,37 +8345,37 @@
 			(uuid "791a4034-4743-50cd-81bf-2c0cbe9384d2")
 		)
 		(pin "1"
-			(uuid "70ea36cc-6871-4628-8f46-83df59c91fa0")
+			(uuid "d35f3dd5-bc75-48be-9851-0c6239437f1f")
 		)
 		(pin "2"
-			(uuid "694be463-9e2a-443f-b19b-5912eaebdc02")
+			(uuid "c5b03b27-357f-4990-97dd-2298f75c9cff")
 		)
 		(pin "3"
-			(uuid "e1a6afcd-a57c-45bf-92bd-1af906aef622")
+			(uuid "6f5f5061-9895-445e-84b0-f02701e7987c")
 		)
 		(pin "4"
-			(uuid "47532c56-2aac-48f1-861f-160a5a0181ce")
+			(uuid "49b37312-37be-42dc-9ccb-a794f153edde")
 		)
 		(pin "5"
-			(uuid "11c28e6c-81db-4e9d-9e01-08219f700e46")
+			(uuid "032603f5-8229-4b1c-9286-8c47c6884e67")
 		)
 		(pin "6"
-			(uuid "d62f7448-7dfc-40f3-addc-80b87e9205ed")
+			(uuid "f01eeae7-5ce3-4e48-8522-991bc10147ae")
 		)
 		(pin "8"
-			(uuid "97f25cd0-46ec-4804-9622-ca48e16f4319")
+			(uuid "0947979d-1ba7-4019-862f-50b8727c9ad3")
 		)
 		(pin "9"
-			(uuid "9a0276e4-9ed2-4308-be8d-abba2fd24341")
+			(uuid "2092132e-7b00-4f81-a6d4-f6d47f42820a")
 		)
 		(pin "10"
-			(uuid "bfcc065e-ee43-4bd6-8546-bf0a7d3e2a79")
+			(uuid "0fb8844a-9670-4ce1-870a-c5cf310be58e")
 		)
 		(pin "7"
-			(uuid "bd3d9717-3a37-4096-8037-5f9af7be9afe")
+			(uuid "767c21f6-7354-495e-bab3-266f5c6f3e50")
 		)
 		(pin "14"
-			(uuid "bd6c7aed-450e-4bee-8279-27f1901f63c6")
+			(uuid "e82c413e-a310-4d13-b9b1-df92869ee06b")
 		)
 		(instances
 			(project "scsi-spork"
@@ -8496,37 +8496,37 @@
 			(uuid "97f8c21a-c6cc-5a63-8b79-fd145f8920c5")
 		)
 		(pin "1"
-			(uuid "36e6a20c-9554-49e5-8be6-389668a0fc5c")
+			(uuid "63a2f89e-b73d-4602-9e19-ab151e11326c")
 		)
 		(pin "2"
-			(uuid "d548ae16-4508-4cc4-8b15-8aeee6bad9b7")
+			(uuid "2e04a573-e503-4214-9f94-eecc6edbcd82")
 		)
 		(pin "3"
-			(uuid "67235373-5dfd-432c-99bf-806cfcf9a6d6")
+			(uuid "1e732908-8e84-4166-9294-05d680a6ec84")
 		)
 		(pin "8"
-			(uuid "ca386f93-6145-4f8a-9472-2c5533701d16")
+			(uuid "ffd99af7-232b-4f05-b60c-75b0e3e21708")
 		)
 		(pin "9"
-			(uuid "992917d4-6f92-4cf8-8539-df27d3cb00d4")
+			(uuid "9fe47645-59b6-46b8-91fd-73e342c2fa4e")
 		)
 		(pin "10"
-			(uuid "51b5786f-7c0c-47d6-b6f3-932244cacb92")
+			(uuid "afc65593-6020-4d82-810e-d477cf6c738c")
 		)
 		(pin "11"
-			(uuid "1a35aabe-e42f-4bc0-b65d-d17a77c04aa3")
+			(uuid "9b10442c-08f7-4929-ba52-28c4a7809cff")
 		)
 		(pin "12"
-			(uuid "c0d5871e-4aa5-439f-a546-ead2feef8390")
+			(uuid "477c9a4d-56c4-49e2-a2a8-8120a658a71c")
 		)
 		(pin "13"
-			(uuid "c9d03c16-ea4f-497a-b258-7b6d8798f487")
+			(uuid "24d6c2f5-2a1f-4414-976c-57e91496dd68")
 		)
 		(pin "7"
-			(uuid "272b57e5-910f-4f63-9c4c-72550a8bdd3b")
+			(uuid "5e29d8a7-4210-41de-a5a3-d14cbe862a64")
 		)
 		(pin "14"
-			(uuid "9e4af17e-d33c-40dc-9162-89a42a525cca")
+			(uuid "0a237bfb-2fa0-4b26-ae40-ad7aee79be32")
 		)
 		(instances
 			(project "scsi-spork"
@@ -8647,37 +8647,37 @@
 			(uuid "1baf3b77-40a5-5fd0-a37a-52820014153f")
 		)
 		(pin "4"
-			(uuid "639ec841-e5b1-4245-9d45-56e2c2174c52")
+			(uuid "ca45697b-a571-47d2-9abc-20c545a85086")
 		)
 		(pin "5"
-			(uuid "7eb28e60-1f1e-4ef4-9caf-2652d12f803c")
+			(uuid "3e7fda79-9de6-4142-9564-45d67b0d4c46")
 		)
 		(pin "6"
-			(uuid "67d8bcd9-f199-4e53-8064-a3a286e700d6")
+			(uuid "babc6b16-6225-409e-8ff0-1a46d6e4173f")
 		)
 		(pin "8"
-			(uuid "42826126-de0a-4afd-a447-4c4464b3930c")
+			(uuid "a86c0390-77a3-4750-bbd2-934feaea8504")
 		)
 		(pin "9"
-			(uuid "33b733fc-a4fc-4713-9243-8ec4d58a0122")
+			(uuid "915c0723-a3a1-4a6f-bbd9-b5250dea15d2")
 		)
 		(pin "10"
-			(uuid "d007dc48-eafe-4c47-aafa-49e16c034559")
+			(uuid "af53fe90-d7b7-4853-a30a-bda1343632ee")
 		)
 		(pin "11"
-			(uuid "05f7c68e-f4d8-4f46-8d60-0d4f564875a4")
+			(uuid "bad24f5d-db36-4002-99fc-6b8089acf5d9")
 		)
 		(pin "12"
-			(uuid "216bd489-e546-4c82-95d9-4cdfcff11918")
+			(uuid "0b1db16a-d875-4af2-b981-510458c5d5dd")
 		)
 		(pin "13"
-			(uuid "4a78754b-d383-48c7-a9f1-1add5a06401d")
+			(uuid "ae1c0eb5-a7fa-4d17-af02-a92a300be45c")
 		)
 		(pin "7"
-			(uuid "b658df0f-e53a-4248-84bb-1affd2755f7c")
+			(uuid "917e6b3b-bed1-4ecd-93c3-63ae09a76b75")
 		)
 		(pin "14"
-			(uuid "2561a08c-0e9d-46ce-9348-6705bc15f0c3")
+			(uuid "22bb48ed-0745-4d53-b30d-fd13123abde6")
 		)
 		(instances
 			(project "scsi-spork"
@@ -9105,37 +9105,37 @@
 			(uuid "da276c41-197b-5058-b098-caad1f3cc551")
 		)
 		(pin "1"
-			(uuid "f944ece2-2e8a-42f8-9756-796d8aa3096e")
+			(uuid "4274e7c4-8106-487a-8cfa-94bc65a1928c")
 		)
 		(pin "2"
-			(uuid "f9e67843-8f3e-41a9-8fe8-fa6803ba446e")
+			(uuid "1234d6ff-2a76-4eee-8b55-96aab2d57c18")
 		)
 		(pin "3"
-			(uuid "d822ea20-2c19-4cb2-8041-c24d1caf32c3")
+			(uuid "22b9be4b-ef47-4370-8704-90255a93333f")
 		)
 		(pin "4"
-			(uuid "e8597de1-aa6d-49d8-a236-0c36055f8e2b")
+			(uuid "dc74ccf3-e291-48e7-a805-0ac8c93a80a7")
 		)
 		(pin "5"
-			(uuid "71f6888c-4c0c-4df3-94d9-b1f25e18019c")
+			(uuid "ffbd334d-d23e-4e1c-8156-4e4b57919c43")
 		)
 		(pin "6"
-			(uuid "ead6a4a3-f000-4e32-8b89-9c94952ebd85")
+			(uuid "8aca6cac-e1b7-43e9-94a4-498f09804769")
 		)
 		(pin "11"
-			(uuid "60efb4ce-de34-4a6b-b199-46eaec949dc6")
+			(uuid "44e1fe32-79d5-4c56-8db8-9cc0654be47e")
 		)
 		(pin "12"
-			(uuid "6986f07f-c08b-4283-aba4-dd8f38a2d501")
+			(uuid "68368c47-a087-4816-97bb-e62e39c76fd8")
 		)
 		(pin "13"
-			(uuid "bc72f04d-528f-43c2-8a4e-c286fe9c9824")
+			(uuid "38ecc06e-59e6-467b-9e55-f067acb16c9d")
 		)
 		(pin "7"
-			(uuid "e4bac0dc-58d8-4307-a05b-5dd47e582d8b")
+			(uuid "1b41507c-680d-4ea3-ba14-92b012ee872f")
 		)
 		(pin "14"
-			(uuid "4cb5d530-d20f-4a33-b4c8-73abc9bc0856")
+			(uuid "a6c134c1-3d1e-45a4-90ab-f45e9c9c02e3")
 		)
 		(instances
 			(project "scsi-spork"
@@ -9332,38 +9332,38 @@
 		(pin "3"
 			(uuid "70f7b2a8-8d95-5260-ade5-f167a24ed85a")
 		)
-		(pin "10"
-			(uuid "e3257e4a-9a04-432b-9e6b-d1741e748037")
-		)
-		(pin "9"
-			(uuid "f4898b4d-b9db-40c1-973e-b76268543a5f")
-		)
-		(pin "8"
-			(uuid "0a1ad7d0-5798-4246-88b9-fe9cd87a5334")
-		)
-		(pin "6"
-			(uuid "f8f5549a-3a5f-4d30-97d6-0f9f77130b8b")
-		)
-		(pin "5"
-			(uuid "4e35c900-90b7-41bd-bc91-8ab738768f7b")
-		)
-		(pin "4"
-			(uuid "b68bfb66-291a-4653-b407-422756e826d5")
-		)
 		(pin "14"
-			(uuid "96175c3b-7342-4f36-8cfa-4aa96661dd1c")
+			(uuid "a8a11222-9a7c-46e1-bf5c-108b1683095d")
 		)
 		(pin "7"
-			(uuid "b4f7a19b-3180-4a34-93f0-05ad9138b8a1")
+			(uuid "c0553295-36f3-49ed-9fd8-a907ca630424")
 		)
 		(pin "13"
-			(uuid "6d431084-8e6c-443d-955f-c935b77fab77")
+			(uuid "2d3f0816-c879-4d23-bfb5-aa3cf48fd173")
 		)
 		(pin "12"
-			(uuid "996c622e-3ade-43fd-b3c4-234f2045dc43")
+			(uuid "5193f794-e1d3-4560-8ac8-31d9ab78db0b")
 		)
 		(pin "11"
-			(uuid "6370dd8e-128a-4ca8-b67d-98654bb06952")
+			(uuid "f6d7a232-e18a-4653-b026-582ca0400c98")
+		)
+		(pin "10"
+			(uuid "4157d443-c27a-4343-8d14-e3c77433aac2")
+		)
+		(pin "9"
+			(uuid "fc9f0ec7-3cdc-4cba-a5bb-a8e79dad2385")
+		)
+		(pin "8"
+			(uuid "021230c3-6262-4e31-b10d-7c059df71ef9")
+		)
+		(pin "6"
+			(uuid "3d1b75fd-4598-424b-b910-909481fe444c")
+		)
+		(pin "5"
+			(uuid "2b16e13b-3677-4ad7-96c6-69bbee2ad49b")
+		)
+		(pin "4"
+			(uuid "5c7b4a49-8e8b-4228-a615-c47e7c946f9f")
 		)
 		(instances
 			(project "scsi-spork"
@@ -9484,37 +9484,37 @@
 			(uuid "f7fd487f-e603-5130-aafa-5bfb00d3daac")
 		)
 		(pin "1"
-			(uuid "53b5d7bd-be75-4b21-8024-08a248e400a8")
+			(uuid "10e442f2-326c-4f0d-9cb0-bd12e8070fdc")
 		)
 		(pin "2"
-			(uuid "cf170a5b-ed82-4047-9ec8-166db9612e0f")
+			(uuid "36360bfc-4260-451c-bf17-508a19a2000d")
 		)
 		(pin "3"
-			(uuid "7de4e41b-98ce-4a43-a1f5-265233075c7d")
+			(uuid "1d812bcf-de96-4707-9332-0d9a6a4499b8")
 		)
 		(pin "4"
-			(uuid "ec1f1798-dd2f-4a7a-9c56-30b30ed436df")
+			(uuid "909c4016-b785-413b-91d4-7bafaa87d292")
 		)
 		(pin "5"
-			(uuid "65fcd9dc-9f9c-4b80-b077-e88354027a49")
+			(uuid "b4ed1ad1-e002-4b7e-9f63-fbc0186608aa")
 		)
 		(pin "6"
-			(uuid "895cb2ab-d3e5-4415-b218-02f896edde26")
+			(uuid "e4225770-b573-43b7-9341-b3e193dc66ed")
 		)
 		(pin "8"
-			(uuid "b782d702-aaeb-4dfd-aaaf-0b3c3c70f1af")
+			(uuid "508cf7ec-22f6-4614-8c9d-bed1e9ce428e")
 		)
 		(pin "9"
-			(uuid "950d4729-75f5-44a2-93c9-1de3a7375b2d")
+			(uuid "5833bc98-86b2-49df-bec5-4c430c412795")
 		)
 		(pin "10"
-			(uuid "3d83b6d8-14c7-4946-a309-1b8b41714b3c")
+			(uuid "35dc5b9b-8059-4ad9-90f6-33f2bd8b1786")
 		)
 		(pin "7"
-			(uuid "7038c4af-4a41-4196-b7ae-c35fa8a6c4af")
+			(uuid "efefd87d-2e46-4acd-a0cf-54a22e882b35")
 		)
 		(pin "14"
-			(uuid "a164d115-f3c1-41a1-a951-421fd22c0e2e")
+			(uuid "0889397b-f6bc-41bd-a86f-48a1049912b6")
 		)
 		(instances
 			(project "scsi-spork"
@@ -9749,37 +9749,37 @@
 			(uuid "dd73ce71-dc4e-559a-b9ab-c0ef54e2d675")
 		)
 		(pin "1"
-			(uuid "27a70e33-7fe0-471a-b852-e94d41e7d8f8")
+			(uuid "ed842522-7852-421f-9bca-406402e832c3")
 		)
 		(pin "2"
-			(uuid "9d986512-7205-4f19-bc63-363a100de8fd")
+			(uuid "46f951b2-ddf2-421b-ab9e-d477d68e7a6b")
 		)
 		(pin "3"
-			(uuid "232ee8ae-ebe8-4fed-be13-93480395cb14")
+			(uuid "5a952898-0692-494c-8963-822637f8b434")
 		)
 		(pin "8"
-			(uuid "c712a6da-beb2-4c3e-a80e-bcd38ae7ccc9")
+			(uuid "8654cd77-2f27-44d2-a316-0f6666900a23")
 		)
 		(pin "9"
-			(uuid "502ad03e-af88-4f99-88cb-a5ae50d52c9f")
+			(uuid "ceb92fe8-14e9-44a0-8482-bfdb61699158")
 		)
 		(pin "10"
-			(uuid "6182a81c-cecb-4bf7-ac14-490478e8473a")
+			(uuid "7e96d7c4-932c-42e1-ad24-2623794b1791")
 		)
 		(pin "11"
-			(uuid "c0053ab9-0bc4-4a9e-9f48-cf47bff6620b")
+			(uuid "273a1280-a65f-4a97-9e15-e05f9b64c7f1")
 		)
 		(pin "12"
-			(uuid "e82739fd-b830-4535-a64a-f9e4e9e5ba69")
+			(uuid "e6eae340-c09e-4b7a-a829-22e046e25b93")
 		)
 		(pin "13"
-			(uuid "51ce5fa7-304a-4208-b609-f5d6e8136192")
+			(uuid "3050e888-a74d-42b9-8c0d-93b9cf2f359a")
 		)
 		(pin "7"
-			(uuid "2580a48f-28ca-405a-9433-5c520db86bca")
+			(uuid "d84f6cc1-54c0-4dab-a8d8-b66db261c64c")
 		)
 		(pin "14"
-			(uuid "ca9aa28b-b2bc-4da9-abaa-9b58dc81ff05")
+			(uuid "ae1a11b1-9057-4a12-8391-c51b911afef2")
 		)
 		(instances
 			(project "scsi-spork"
@@ -10172,37 +10172,37 @@
 			(uuid "71fe328c-3e22-5559-946b-e50da95f80eb")
 		)
 		(pin "1"
-			(uuid "4497efad-bce6-4198-bb96-625ee47b4afa")
+			(uuid "52be8e23-c3e2-4dff-908c-837b12b66a3a")
 		)
 		(pin "2"
-			(uuid "73d9903b-ac9a-4f6a-a4a2-e50074f0d9ee")
+			(uuid "0257e01b-2e0f-4052-9a16-a339e297b010")
 		)
 		(pin "3"
-			(uuid "080ddaf6-a3a8-45a6-8f3e-18d363403d18")
+			(uuid "f48f271c-6306-4583-aacd-1ccc5e929fc2")
 		)
 		(pin "4"
-			(uuid "72559370-2b50-4e21-833e-8fad1be18d95")
+			(uuid "c367555b-0d38-418b-b8c0-44fe77475024")
 		)
 		(pin "5"
-			(uuid "dbbfe637-1e16-45b3-9be0-874c1e4bfa77")
+			(uuid "aed98d38-5f10-4f69-a902-080125af9b14")
 		)
 		(pin "6"
-			(uuid "0b23b8d4-676d-4ec0-9383-e9464d8fadc2")
+			(uuid "5fc2fa16-2dc9-4fc7-a968-b99218290d33")
 		)
 		(pin "11"
-			(uuid "22c4dc14-c358-4249-a31a-9657a8f861ef")
+			(uuid "3df593aa-4853-444f-8218-e3e5c7e54ffe")
 		)
 		(pin "12"
-			(uuid "273db5c6-75cd-4f9a-81f4-4dfabb5663fc")
+			(uuid "1d3d0d91-39e8-40bb-bc28-2be54657b25b")
 		)
 		(pin "13"
-			(uuid "4fae216f-8f5b-49bf-b1ea-d902f333a856")
+			(uuid "f39500ec-6623-4639-9f49-ba81bc3eeeb6")
 		)
 		(pin "7"
-			(uuid "1a7adac1-75f4-436c-9309-21f220fd5a5e")
+			(uuid "8fd54e3e-28b4-4b0e-9dde-0103e5e61ebd")
 		)
 		(pin "14"
-			(uuid "b335da64-50ad-45d0-aacd-017505f33311")
+			(uuid "6db33ac8-53e3-49ef-b163-6c7b81dd211c")
 		)
 		(instances
 			(project "scsi-spork"
@@ -10477,37 +10477,37 @@
 			(uuid "b814d25b-4429-5c2f-9201-d53ed8fdd2dd")
 		)
 		(pin "4"
-			(uuid "d4fead71-c4a7-4330-b552-70283abdfcaf")
+			(uuid "973afac4-78b7-4b84-8ce9-07f40686816f")
 		)
 		(pin "5"
-			(uuid "95299fdb-91f3-4e74-b8a4-b1b59908f1a2")
+			(uuid "e99f1c1c-a42f-439c-a8f8-cb021f9ab02d")
 		)
 		(pin "6"
-			(uuid "e9d826ee-653a-4a19-a36c-957a1682517a")
+			(uuid "bb29d21d-6cf5-42eb-b822-466148d5ac1c")
 		)
 		(pin "8"
-			(uuid "fa188a52-dc23-4278-978a-a8207f7c0799")
+			(uuid "eb0afb07-65ac-4cc3-93f2-6c03149b1684")
 		)
 		(pin "9"
-			(uuid "55889dcd-1c19-436e-a5fc-459b4bb63c89")
+			(uuid "cb417b8a-e114-4c46-b841-215843185691")
 		)
 		(pin "10"
-			(uuid "8eeb3842-726c-4730-8183-f8722b828e96")
+			(uuid "fb2ed076-52c7-4b88-b4b6-696f60053b0b")
 		)
 		(pin "11"
-			(uuid "c3e5ee21-c581-451f-b868-491d1a7c5f7b")
+			(uuid "9c1caaf2-ab51-4972-94b2-65686a496eb9")
 		)
 		(pin "12"
-			(uuid "353c16ea-5cff-4abc-958d-aab3a03d6fa8")
+			(uuid "e12ab22b-6aa1-4d26-9c04-798925e84599")
 		)
 		(pin "13"
-			(uuid "3929ae59-eca0-4e73-8399-97ccf63f15b0")
+			(uuid "3113ba62-c77e-4a76-9d57-575b9625c42c")
 		)
 		(pin "7"
-			(uuid "a9fb8a18-0ad6-4f24-b9a1-782eec36b125")
+			(uuid "1b7866ac-a3a7-4713-82a6-dfb85a77e319")
 		)
 		(pin "14"
-			(uuid "8d48bad4-5a94-48d3-a299-43d7306ec8dd")
+			(uuid "4c231af4-1b1f-4c85-a4f9-75c900c75811")
 		)
 		(instances
 			(project "scsi-spork"
@@ -10628,37 +10628,37 @@
 			(uuid "d41907cc-089a-5cdf-9bda-67e957615171")
 		)
 		(pin "1"
-			(uuid "591a895d-0369-4ec1-9b8d-51a16b8c191c")
+			(uuid "d45a5885-04ca-4366-9ed9-2d2741e8bc18")
 		)
 		(pin "2"
-			(uuid "4a47259f-1882-45ec-a331-260bc26aa75d")
+			(uuid "658e5b82-8a4b-4f22-99f6-418af680340a")
 		)
 		(pin "3"
-			(uuid "03c333ca-c84e-4c3b-9293-50f0eef2f331")
+			(uuid "f915a7dc-a5fe-4fd9-864b-e86570996f04")
 		)
 		(pin "4"
-			(uuid "14cb7051-65fc-4acc-a59e-153ab50f6aa8")
+			(uuid "19aa5451-dcf5-4c49-be81-99a3eeded3ca")
 		)
 		(pin "5"
-			(uuid "381c7a62-c7c6-408f-b93f-01522f1d4aa3")
+			(uuid "61e13aaf-54aa-4208-8d95-49dc63147b25")
 		)
 		(pin "6"
-			(uuid "bb8993ab-4e38-4251-988e-3a6fe5b1e965")
+			(uuid "acd44869-79a4-4503-9462-95686a13e96a")
 		)
 		(pin "11"
-			(uuid "d12a44c2-3164-46ea-a20c-09cf57d74b23")
+			(uuid "0bf93324-86ac-461f-aba7-72a6056acef7")
 		)
 		(pin "12"
-			(uuid "122a37cf-eb12-4ff1-b38d-d5a2e45492f3")
+			(uuid "b70f180e-79cc-48ff-90e7-420edc9416a1")
 		)
 		(pin "13"
-			(uuid "24ee606b-f375-42fe-912e-c6b670fe4cf7")
+			(uuid "e17e282a-2725-4e94-b5b5-808cc51aa2cb")
 		)
 		(pin "7"
-			(uuid "bc1fc882-3d5a-4d19-87c8-8abe4bf6cf69")
+			(uuid "3a48d54f-ff03-4594-a7bb-e52c5451d7b4")
 		)
 		(pin "14"
-			(uuid "975c693f-eee0-4acb-8fa1-23ae4fe8e31d")
+			(uuid "c6ee0d17-dfb1-4e95-a120-97ba4d987f7a")
 		)
 		(instances
 			(project "scsi-spork"
@@ -11506,37 +11506,37 @@
 			(uuid "49485fc1-ac1e-5339-9aab-206540e10b3c")
 		)
 		(pin "1"
-			(uuid "498e06fc-d973-4c53-9a96-bb1979840b98")
+			(uuid "9595659f-4bd6-44ff-a971-91542b4997d0")
 		)
 		(pin "2"
-			(uuid "8484412d-b01e-4754-a2f8-2fe5de3f6d74")
+			(uuid "eda4ccc8-a65f-46aa-88d0-ac3ad5b0de00")
 		)
 		(pin "3"
-			(uuid "afa1d5ad-8076-404d-a638-67bff6df7452")
+			(uuid "0b0ce252-9033-46de-bcbd-1d6b768953d3")
 		)
 		(pin "8"
-			(uuid "922cfed2-7991-49d0-9a06-72858b1dfd58")
+			(uuid "95dac9f0-4ffe-4919-90cd-063ef4a56fe3")
 		)
 		(pin "9"
-			(uuid "1a9a9f47-d129-4464-bcbf-f0f781ca93f7")
+			(uuid "d219b2d2-5c0b-4318-b778-ddde72c8603d")
 		)
 		(pin "10"
-			(uuid "bd71b339-3fbb-49cb-9df4-57f8df1bd4bd")
+			(uuid "afbcde59-9c3c-40b3-a005-9a5b3c725b9b")
 		)
 		(pin "11"
-			(uuid "932b536d-7d46-49aa-8181-9e2d8e851596")
+			(uuid "3397c64a-ef84-4e20-8ab0-18668e5502f2")
 		)
 		(pin "12"
-			(uuid "86b49a11-80e6-4ca6-afdc-6c3afb256105")
+			(uuid "251b2b3a-5675-459e-bee9-7e6f92b7fce1")
 		)
 		(pin "13"
-			(uuid "d1979901-3bd9-410f-ba1a-202c6752eb7a")
+			(uuid "79cd56d0-4b26-4298-921d-e5521dcff342")
 		)
 		(pin "7"
-			(uuid "76eb72c5-f05c-444d-a142-32ed2f299612")
+			(uuid "be78ebc6-c444-4fd8-94c4-88dc2cddcfd7")
 		)
 		(pin "14"
-			(uuid "d9b65af8-28aa-4e2d-942d-3e4d46717cc3")
+			(uuid "c8f57b4a-c800-4df1-a511-e37952b80f42")
 		)
 		(instances
 			(project "scsi-spork"
@@ -12075,40 +12075,40 @@
 			(uuid "da84735d-9f62-5c07-9764-23379d071c9e")
 		)
 		(pin "1"
-			(uuid "a590738e-8b3d-4b38-b24a-d420c62bee29")
+			(uuid "e71e3610-b672-4979-bb53-1891687c3a51")
 		)
 		(pin "2"
-			(uuid "2f488ce5-94f0-41e5-b48f-40dc16c5c17c")
+			(uuid "1803bb56-af1a-41e3-80e1-58aaed8764ee")
 		)
 		(pin "3"
-			(uuid "50a4d2f3-a8fb-4d14-9f7c-731333112b0e")
+			(uuid "7a775e3e-f40b-481d-b64c-0c156cc527b1")
 		)
 		(pin "4"
-			(uuid "e5c2609d-648a-41f4-ac08-c1db97470e9d")
+			(uuid "8766d7c7-791d-44e1-8c31-45f9296bd168")
 		)
 		(pin "5"
-			(uuid "568198b2-e8f2-4c42-bf5f-c0d45c4df855")
+			(uuid "006796e1-5989-4678-8bdb-b65c05335bd9")
 		)
 		(pin "6"
-			(uuid "fdc923d7-d2fe-488f-a482-091d056dd476")
+			(uuid "64b7813f-6b87-4861-b704-d8d2f1e0c2e9")
 		)
 		(pin "8"
-			(uuid "1d9e33c4-4712-424f-afdc-6e92c6c0fd29")
+			(uuid "40577894-f34e-4c3c-ae62-e976ac99b185")
 		)
 		(pin "9"
-			(uuid "a0f4fa12-91e7-4684-bef5-9347584b39ca")
+			(uuid "6bb99948-a16c-42c0-961f-9abfea99672e")
 		)
 		(pin "10"
-			(uuid "47c21533-c493-4f07-a1c4-f4225bdb3f02")
+			(uuid "cf6a1a78-a6b0-4a17-ac1f-066f8f0fc739")
 		)
 		(pin "11"
-			(uuid "cebe720c-731d-466d-9ce9-2f6c4ca1ea1d")
+			(uuid "59246fab-ecd9-4157-a999-ac4842b5d3da")
 		)
 		(pin "12"
-			(uuid "8b3740dd-d4dd-426a-bb8c-2a760af00b10")
+			(uuid "1a508520-6018-4d10-bd5e-a5daf19e976e")
 		)
 		(pin "13"
-			(uuid "d7f9a0b3-c0d2-43e3-99f1-ae6920cd3c5c")
+			(uuid "7fa7b217-9860-4bd7-bdc0-b25aa7767c4a")
 		)
 		(instances
 			(project "scsi-spork"
@@ -12225,40 +12225,40 @@
 			(uuid "cb0044ca-88a2-5dca-9fe1-147786c863b7")
 		)
 		(pin "1"
-			(uuid "c3627193-a411-4479-809b-47d8e88198c3")
+			(uuid "9ba9cd0e-0ed4-40ad-9b73-4f1535c8bf76")
 		)
 		(pin "2"
-			(uuid "d01f78f0-6449-4d86-a63d-f17316fd247b")
+			(uuid "f5b8389d-c1a0-4e1b-8315-c7f12ae22ed5")
 		)
 		(pin "3"
-			(uuid "db3fbc85-95b9-45ab-bbde-185f120d8a2c")
+			(uuid "effee1aa-c607-4cfc-b709-beb9b577ba3f")
 		)
 		(pin "4"
-			(uuid "2497712d-248e-47e9-9649-de832a7c9038")
+			(uuid "aa43026e-b58d-49cf-b1fd-4898f69c1f02")
 		)
 		(pin "5"
-			(uuid "10d68367-7b7d-4925-a6ac-e0f34c0a21fe")
+			(uuid "98baed49-4eef-4489-a1d9-7443f54d8d26")
 		)
 		(pin "6"
-			(uuid "67c276a4-2020-4520-8319-255a2fbccaa6")
+			(uuid "0d9e05ad-c0d1-4f7b-92ce-8281a090de8a")
 		)
 		(pin "8"
-			(uuid "009a3b00-d111-4cb0-93ec-fd175f2684fb")
+			(uuid "c2207aec-90a9-4b25-964c-8f982048dffd")
 		)
 		(pin "9"
-			(uuid "389a66dc-558a-4b5d-a424-7957fd34a576")
+			(uuid "fa4408b2-faaf-451e-8e5c-b03d89c93bc1")
 		)
 		(pin "10"
-			(uuid "58dc1fda-e8fe-43fa-8e10-89653d37b74c")
+			(uuid "887d43a5-ba84-4f55-a4e8-e7fb0b032910")
 		)
 		(pin "11"
-			(uuid "23c17292-fefe-473a-8bf2-64ef536f084e")
+			(uuid "8d0023a4-9812-434a-a4f7-325c3307448d")
 		)
 		(pin "12"
-			(uuid "93aceddb-4552-460c-b72c-134b4a729190")
+			(uuid "b5c0f4d9-34b0-43ad-8dae-fc78c35f0075")
 		)
 		(pin "13"
-			(uuid "274b6c8d-3535-4cd1-bf19-0b36ebb9c41d")
+			(uuid "724508d7-e3aa-4b5d-9078-eaf4c1054f5d")
 		)
 		(instances
 			(project "scsi-spork"
@@ -12452,40 +12452,40 @@
 			(uuid "232d551e-b0e2-5eda-8227-6466bc8a116e")
 		)
 		(pin "1"
-			(uuid "c8e8c280-9ce6-4f5a-bfa3-f907974dd979")
+			(uuid "e0c0c9a6-7d01-4542-b684-0149ddb220e9")
 		)
 		(pin "2"
-			(uuid "b4ff8e64-de03-42ae-8525-0cf6b17e3219")
+			(uuid "c35cde09-c96d-4915-868e-b5020d415cb3")
 		)
 		(pin "3"
-			(uuid "d4895704-4671-4e1b-b1e3-3f88a6a156df")
+			(uuid "aa4f3126-412f-465b-a07c-6d54c6a5ca40")
 		)
 		(pin "4"
-			(uuid "52502b2f-a2b4-4fbe-b137-521f15d14d45")
+			(uuid "73683224-24c3-4475-8d94-3a79c790d934")
 		)
 		(pin "5"
-			(uuid "bbe3eea3-1ef6-4f8a-9126-8526a65f82e4")
+			(uuid "916f661c-e458-4fd2-ba0f-2b395d621bb3")
 		)
 		(pin "6"
-			(uuid "b333e0e5-5572-4f7b-8d9b-ef634cd727b0")
+			(uuid "f3ae8ff2-8239-43d0-b697-22caf6fdfce6")
 		)
 		(pin "8"
-			(uuid "622aecfb-505f-46d5-a335-703953306f3d")
+			(uuid "9f0606e7-6ef5-42e2-a152-721b9e6ba957")
 		)
 		(pin "9"
-			(uuid "3284ba05-8b0e-4a1b-b1c3-dc6100161542")
+			(uuid "d4293ecb-ac6d-4bc9-8ae1-dded90aea0c0")
 		)
 		(pin "10"
-			(uuid "f2f6cc8f-73fd-49c2-b127-418f48b2b67a")
+			(uuid "ed32e3b6-8a51-4150-b1e5-b8bb121d212c")
 		)
 		(pin "11"
-			(uuid "3574bd99-aa76-43c1-8bcd-64fa38a2900a")
+			(uuid "1626a221-45aa-43c6-ae02-74cfc102b9ac")
 		)
 		(pin "12"
-			(uuid "a0176b10-9ebd-468e-b1ef-c12a91b43810")
+			(uuid "c701dd46-0c12-4867-8f59-36330180573a")
 		)
 		(pin "13"
-			(uuid "8e807ef0-9529-4f04-b6b2-e1d45d618c5f")
+			(uuid "2263227f-9616-4eae-83d9-00a436c70266")
 		)
 		(instances
 			(project "scsi-spork"
@@ -12874,37 +12874,37 @@
 			(uuid "7f882e54-a178-564e-b725-ff6ccd41a32a")
 		)
 		(pin "1"
-			(uuid "ae699efc-2388-4900-8b1a-f7ec30d2cf9a")
+			(uuid "17380e15-2b87-48c5-a92b-9348d2c97208")
 		)
 		(pin "2"
-			(uuid "0681716c-99af-49fb-850e-898f17571f13")
+			(uuid "4def7b34-b675-4656-9e59-6d7464c19239")
 		)
 		(pin "3"
-			(uuid "4ae5a659-17a6-4b89-911e-daa8b7057a73")
+			(uuid "f820defe-8b0d-4d31-9fef-e64e34e7e8fb")
 		)
 		(pin "4"
-			(uuid "2ba0d811-83b5-4752-9ee0-0920195e4300")
+			(uuid "d118451e-8d91-4c1d-8dc2-d01e7cf7e761")
 		)
 		(pin "5"
-			(uuid "bc09c3e9-5eae-41a4-ac34-71c57c063ba0")
+			(uuid "21cedff1-c8b6-45f0-9e2b-6b874d9bd97e")
 		)
 		(pin "6"
-			(uuid "9dbc533b-4e07-45bc-ab61-4aa82fdb7b0a")
+			(uuid "c1aa964c-ea08-4148-8e39-a3a2fdbe7bd8")
 		)
 		(pin "11"
-			(uuid "9137a563-6779-4540-a358-e75ba155897a")
+			(uuid "965b752a-4a07-4324-9bf6-d4f71fd6f83a")
 		)
 		(pin "12"
-			(uuid "93d402df-7ba7-4b98-8623-51ca7993e424")
+			(uuid "0a6cbbb7-cf26-4840-b53e-3947cbb6c566")
 		)
 		(pin "13"
-			(uuid "f6af8c05-03ef-4a97-95bd-180dda932c1b")
+			(uuid "d174c6ee-2880-4410-922d-7a5fd6bc049e")
 		)
 		(pin "7"
-			(uuid "49683b23-488c-4362-a937-7f91e2881769")
+			(uuid "fa32413a-4885-4f09-a98d-031650573b40")
 		)
 		(pin "14"
-			(uuid "80c671a5-88d2-4a83-88f7-fe3c1a396f83")
+			(uuid "b4167468-d402-471d-9c1b-c8736efa93aa")
 		)
 		(instances
 			(project "scsi-spork"
@@ -13370,37 +13370,37 @@
 			(uuid "3f9bc3ce-f20b-5eac-a7ef-4c995eebf7ce")
 		)
 		(pin "1"
-			(uuid "51e13e59-90bc-4d38-8d28-9f2d820152a4")
+			(uuid "86163513-ed71-4e74-96e9-b30bc1313523")
 		)
 		(pin "2"
-			(uuid "59ad4d94-2bcf-4ce5-8110-b0016d86e532")
+			(uuid "0c4666da-aced-4e8e-bda1-5907622b7c1a")
 		)
 		(pin "3"
-			(uuid "dbb01d60-6e85-41b2-98b5-1868df6b4ecc")
+			(uuid "c10e8a5b-2d09-4da2-96ea-7c27f21fa479")
 		)
 		(pin "4"
-			(uuid "bcb8c3c8-d43c-4430-85b8-31d0bcf48cd5")
+			(uuid "6ffb218b-6cb1-4554-bb29-f5332f87539b")
 		)
 		(pin "5"
-			(uuid "771cdb9c-90a7-4852-aef2-20714dbb0acf")
+			(uuid "fe9b54d4-8089-4c49-9062-0e86690559da")
 		)
 		(pin "6"
-			(uuid "6b4c1579-3768-4f2f-a9d8-bf7cf53caebf")
+			(uuid "96283482-a376-49ba-a508-626bd6a577b2")
 		)
 		(pin "8"
-			(uuid "5317f899-880c-4dab-8f53-3088e818f061")
+			(uuid "2d9d0611-9f9e-4bfa-a6b7-cf055cc567b4")
 		)
 		(pin "9"
-			(uuid "9a2e884d-4237-48bc-97d8-c758fffdc15c")
+			(uuid "4e4d50de-bdc9-4f9a-9337-b090494949b1")
 		)
 		(pin "10"
-			(uuid "973e21d3-c4cc-41e1-b957-21de97274cc7")
+			(uuid "6f51e8b0-cd74-4f10-8646-91b86a38befa")
 		)
 		(pin "7"
-			(uuid "1075c120-a6a8-46d6-af88-a26fd59c83bd")
+			(uuid "d8c030af-0def-40c9-b932-7834492961db")
 		)
 		(pin "14"
-			(uuid "710985d6-8186-42b5-9dbf-ae39a8c2a78d")
+			(uuid "f604c5b0-727a-40b7-867a-0afb6591296f")
 		)
 		(instances
 			(project "scsi-spork"
@@ -13749,37 +13749,37 @@
 			(uuid "c6862a72-4c60-5a04-9fe4-bc472832ddca")
 		)
 		(pin "1"
-			(uuid "ee16513f-3cb0-41cf-9dc4-a99d783dbb1b")
+			(uuid "7decfc55-dca4-4dff-ad4d-72ca8d0a67ee")
 		)
 		(pin "2"
-			(uuid "2089d9f1-1d69-4e82-97b2-0f7ce22278af")
+			(uuid "07b3404d-1048-4959-b820-cef2e66fda4b")
 		)
 		(pin "3"
-			(uuid "84d517eb-c4b7-4cb9-bdd1-8e336316e4bc")
+			(uuid "5ed9857c-2605-4562-bfbd-602a69312d71")
 		)
 		(pin "4"
-			(uuid "0f23720e-6b48-4410-90f8-ab15cc6bd270")
+			(uuid "89537183-5733-46db-8e28-4801e77d41ca")
 		)
 		(pin "5"
-			(uuid "2625bc0f-6255-45bc-889b-726c43715d25")
+			(uuid "15595b4c-bb70-4286-8a8b-5e2fddd6824a")
 		)
 		(pin "6"
-			(uuid "eaec0a35-6d68-4a30-a9e5-f7efd9eb4cff")
+			(uuid "a14e7934-0ccd-4b81-bf9b-26b25cbd10a6")
 		)
 		(pin "8"
-			(uuid "e6db03a4-b08a-440a-bffb-ff2a5cb513ba")
+			(uuid "e851af04-c04d-4eb0-82e5-347319b027ec")
 		)
 		(pin "9"
-			(uuid "3240cf4c-3855-42b2-bb2c-171c84785047")
+			(uuid "babfb31d-3750-4558-b982-abcc3d6d0e1a")
 		)
 		(pin "10"
-			(uuid "9fca823c-4aed-4652-978d-31963d5164c2")
+			(uuid "7c9beb37-93aa-405e-86a9-149ed7bbf260")
 		)
 		(pin "7"
-			(uuid "313f0b63-e34f-4a55-8389-3dacc6613b62")
+			(uuid "d266740e-fc74-4e59-86dc-2a05ce3b14b8")
 		)
 		(pin "14"
-			(uuid "7fd66912-5516-4b39-91b6-3a0c4c7a53ba")
+			(uuid "2fb6c2ee-85af-45f4-a900-a1f0fffea113")
 		)
 		(instances
 			(project "scsi-spork"
@@ -13900,37 +13900,37 @@
 			(uuid "567cabfe-39f7-5ff6-9820-4d2d26aa400c")
 		)
 		(pin "4"
-			(uuid "15474871-da04-46c9-9ed0-2ec5412ef641")
+			(uuid "135bb4b5-b550-42a2-9d9c-4aab9d2537ef")
 		)
 		(pin "5"
-			(uuid "53dd18b7-c337-487f-8264-6659bea19c48")
+			(uuid "a6d06314-bb45-42d6-b1fa-8f28664c4da8")
 		)
 		(pin "6"
-			(uuid "a1c66131-80a2-4e81-a6d2-0fcc6c294cb7")
+			(uuid "6bb3be92-c68a-43e7-a6de-34e3eb451549")
 		)
 		(pin "8"
-			(uuid "01a2ff1e-2b7a-4ca1-8095-f30d04ff8107")
+			(uuid "67710792-2f27-491a-b926-a4c2e0ee4ec1")
 		)
 		(pin "9"
-			(uuid "63161f42-9128-4be1-b145-d6f4b88a2238")
+			(uuid "8e6fcacb-364b-4f05-bfd8-916d1264386e")
 		)
 		(pin "10"
-			(uuid "ffa016b0-03cd-47ea-a096-be9c52520e37")
+			(uuid "49953dee-eb2d-4078-992b-9cc48a0c3d39")
 		)
 		(pin "11"
-			(uuid "89500c1b-6722-4706-b022-9edcad8c76cd")
+			(uuid "38a5d893-80bd-4337-b1f8-9c08a088c070")
 		)
 		(pin "12"
-			(uuid "6426ef23-b719-4e46-ab84-875ce6f007c9")
+			(uuid "2fb15214-4800-486a-bdd7-7e03013d37f3")
 		)
 		(pin "13"
-			(uuid "d1513b29-9cde-4863-90a0-03ce03c1b171")
+			(uuid "669b5654-e4cf-41df-a933-9647f934c257")
 		)
 		(pin "7"
-			(uuid "232f0744-8e32-4154-abae-993dc36791f9")
+			(uuid "1fad4799-102e-46ba-959b-c25acb40802e")
 		)
 		(pin "14"
-			(uuid "2021ad00-d0fa-4371-abcd-a20b74a4e742")
+			(uuid "e9414d5f-79a2-486d-a572-c5983c6f56db")
 		)
 		(instances
 			(project "scsi-spork"
