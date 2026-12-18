@@ -23,11 +23,16 @@ pub struct Buttons {
 }
 
 impl Buttons {
-    pub fn new(button1: Option<Peri<'static, PIN_17>>, button2: Peri<'static, PIN_16>) -> Self {
+    /// `button2` is absent while GPIO16 carries the UART log of a board
+    /// before 2023_09a (PLT-011).
+    pub fn new(
+        button1: Option<Peri<'static, PIN_17>>,
+        button2: Option<Peri<'static, PIN_16>>,
+    ) -> Self {
         Buttons {
             pins: [
                 button1.map(|p| Input::new(p, Pull::Up)),
-                Some(Input::new(button2, Pull::Up)),
+                button2.map(|p| Input::new(p, Pull::Up)),
             ],
             state: [Button::new(); 2],
             next: Instant::now(),

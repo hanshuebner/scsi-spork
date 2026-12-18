@@ -38,6 +38,7 @@ mod storage;
 mod supply;
 mod tapes;
 mod textlog;
+mod uartlog;
 mod unit;
 mod update;
 mod usb;
@@ -174,13 +175,25 @@ pub(crate) fn fast_ram_init() {
 
 /// The RP2040's system PLL: 12 MHz / 1 × 100 / (6 × 1), VCO 1200 MHz,
 /// 200 MHz (5 ns cycle). The reference divider stays 1 because the PLL
-/// needs a reference of at least 5 MHz.
+/// needs a reference of at least 5 MHz. `SPORK_SYS_MHZ` picks another
+/// clock of PLT-045 for the speed grade measurements (CFG-140, never
+/// released): 133, 150 or 250 MHz.
 #[cfg(feature = "rp2040")]
-const RP2040_PLL: embassy_rp::clocks::PllConfig = embassy_rp::clocks::PllConfig {
-    refdiv: 1,
-    fbdiv: 100,
-    post_div1: 6,
-    post_div2: 1,
+const RP2040_PLL: embassy_rp::clocks::PllConfig = {
+    use embassy_rp::clocks::PllConfig;
+    let (fbdiv, post_div1, post_div2) = match SYS_MHZ {
+        133 => (133, 6, 2),
+        150 => (125, 5, 2),
+        250 => (125, 6, 1),
+        200 => (100, 6, 1),
+        _ => panic!("SPORK_SYS_MHZ: 133, 150, 200 or 250 on the RP2040"),
+    };
+    PllConfig {
+        refdiv: 1,
+        fbdiv,
+        post_div1,
+        post_div2,
+    }
 };
 
 // The PLL limits of the RP2040 datasheet, which embassy-rp asserts at
@@ -198,9 +211,8 @@ const _: () = {
     assert!(p.post_div2 >= 1 && p.post_div2 <= p.post_div1);
 };
 
-/// The RP2350's system clock in MHz: 150, or `SPORK_SYS_MHZ` for
-/// measurements (OQ-PLT-25).
-#[cfg(feature = "rp2350")]
+/// The system clock in MHz: 150 on the RP2350, 200 on the RP2040, or
+/// `SPORK_SYS_MHZ` for measurements (OQ-PLT-25, CFG-140).
 const SYS_MHZ: u32 = match option_env!("SPORK_SYS_MHZ") {
     Some(v) => {
         let b = v.as_bytes();
@@ -212,6 +224,7 @@ const SYS_MHZ: u32 = match option_env!("SPORK_SYS_MHZ") {
         }
         n
     }
+    None if cfg!(feature = "rp2040") => 200,
     None => 150,
 };
 
@@ -241,7 +254,12 @@ fn clock_config() -> embassy_rp::config::Config {
         if let Some(xosc) = &mut clocks.xosc {
             xosc.sys_pll = Some(RP2040_PLL);
         }
-        clocks.core_voltage = CoreVoltage::V1_15;
+        // PLT-043; 250 MHz is a measurement at 1.20 V.
+        clocks.core_voltage = if SYS_MHZ > 200 {
+            CoreVoltage::V1_20
+        } else {
+            CoreVoltage::V1_15
+        };
         embassy_rp::config::Config::new(clocks)
     };
     config
@@ -393,7 +411,28 @@ async fn startup() -> &'static mut Running {
         2 => (ResetSense::Off, Some(p.PIN_17)),
         _ => (ResetSense::Shared, Some(p.PIN_17)),
     };
-    let buttons = buttons::Buttons::new(button1, p.PIN_16);
+    // PLT-011: from revision 2023_09a on, GPIO16 and GPIO17 have I2C
+    // pull-ups; before it GPIO16 carries the log (PLT-075a), and the bus
+    // has another pin map (PLT-021), which this firmware does not serve.
+    // SPORK_UART_LOOPBACK: the rig's check of the UART log on a newer
+    // board, with the output looped back inside the UART.
+    let loopback = option_env!("SPORK_UART_LOOPBACK").is_some();
+    let button2 = if loopback || !initiator::supported() {
+        uartlog::start(p.UART0, p.PIN_16, loopback);
+        textlog::log_debug!("I2C not supported on this rev of hardware");
+        if !loopback {
+            log_warn!(
+                "Board revision before 2023_09a: its SCSI bus uses another pin map \
+                 (PLT-021), which this firmware does not serve; the log goes to UART0 TX \
+                 on GPIO16 at 115200 baud"
+            );
+        }
+        None
+    } else {
+        log_info!("I2C Supported");
+        Some(p.PIN_16)
+    };
+    let buttons = buttons::Buttons::new(button1, button2);
 
     let pio::Pio {
         mut common,
@@ -696,6 +735,8 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 }
                 break 'work true;
             }
+            // The UART log takes what its FIFO holds (PLT-075a).
+            uartlog::step();
             // Pending log lines go to the card one sector per step
             // (PLT-073, PLT-073a).
             let t = Instant::now();

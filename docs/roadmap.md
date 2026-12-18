@@ -105,6 +105,15 @@ Checked against what the firmware reads, in this order:
 5. `SpeedGrade` and the custom timing file (CFG-140 to CFG-143), after a
    measurement against the 2940.
 6. Log over UART (PLT-075a), for boards before 2023_09a.
+   - Done: a board whose GPIO16 and GPIO17 lack the I2C pull-ups
+     (PLT-011) sends the log to UART0 TX on GPIO16 at 115200 baud, 8N1,
+     from core 0's main loop into the UART's FIFO, and logs that its bus
+     pin map (PLT-021) is not served; newer boards log `I2C Supported`.
+     No rig board has a pre-09a UART: the build with
+     `SPORK_UART_LOOPBACK` loops the output back inside the UART, and
+     the probe reads the divisors and the received bytes.
+   - Not planned: the pre-09a pin map in the PHY and the option-switch
+     buttons (PLT-021).
 7. WiFi access-point mode for first-time setup (WEB-31), RP2350: its DHCP
    server does not fit beside WiFi on the Pico W.
 8. CD audio output (CDR-50, PLT-140 to PLT-144, `max-volume`), RP2350:
