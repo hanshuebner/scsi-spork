@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import call, delete, entries, host, rename, upload, wait_web  # noqa: E402
-from wifi import RigFailure, board_mac, board_set, priv, restart, sh  # noqa: E402
+from wifi import RigFailure, Trace, board_mac, board_set, priv, restart, sh  # noqa: E402
 
 ID = 6
 IMAGE = f'/NE{ID}.hda'
@@ -175,10 +175,20 @@ def main():
     with tempfile.NamedTemporaryFile() as f:
         upload(f.name, IMAGE)
     try:
+        # The board's DHCP messages after the restart with the device.
+        trace = Trace(45)
         restart()
         wait_web()
         sg = attach()
         run_checks(sg, bytes(int(x, 16) for x in chip_mac.split(':')))
+        trace.wait()
+
+        def client_id():
+            lines = [l for _, a, l in trace.lines if a == chip_mac and 'Client-ID' in l]
+            assert lines, 'no DHCP message of the board with a client identifier'
+            assert all('spork-' in l for l in lines), f'client identifier: {lines[-1].strip()[-60:]}'
+            return f'{len(lines)} DHCP messages name the board spork-…'
+        check('NET-52 the board\'s own DHCP client identifier', client_id)
     finally:
         cleanup()
     return 1 if failures else 0

@@ -374,6 +374,15 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
             let mut host = String::new();
             let _ = host.push_str(settings.hostname.as_str());
             dhcp.hostname = Some(host);
+            // NET-52: beside a network device, which shares the MAC
+            // address, the board names itself to the DHCP server.
+            #[cfg(feature = "rp2350")]
+            if net_device() {
+                let mut client = heapless::Vec::new();
+                let _ = client.push(0);
+                let _ = client.extend_from_slice(crate::bcf::unique_name().as_bytes());
+                dhcp.client_id = Some(client);
+            }
             Config::dhcpv4(dhcp)
         }
     };

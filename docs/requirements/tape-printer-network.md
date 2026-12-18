@@ -1030,7 +1030,7 @@ and the host behind a network device use it together.
   the IP address tells them apart.
 - NET-52: While a network device uses WiFi, the board's DHCP client
   sends a client identifier (DHCP option 61) of its own: type 0 followed
-  by `spork-` and the board's unique name (BCF unique name), so a DHCP
+  by the board's unique name `spork-XXXX` (WEB-41), so a DHCP
   server that keys its leases on the client identifier gives the board
   and the host different addresses although both send the same hardware
   address. Without a network device the board sends none, as before.

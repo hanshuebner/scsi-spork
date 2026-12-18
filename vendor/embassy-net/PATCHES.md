@@ -13,3 +13,7 @@ MIT OR Apache-2.0), with these changes:
   `Configured`; the stack re-applies the configuration only when the
   address, router or DNS servers changed. Re-applying an unchanged one
   dropped packets at each renewal.
+- `DhcpConfig::client_id` sets the client identifier (option 61) the
+  DHCP client sends beside the host name, in place of the one smoltcp
+  makes of the MAC address (with the change in vendor/smoltcp,
+  NET-52).

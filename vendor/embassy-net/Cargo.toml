@@ -445,6 +445,8 @@ dhcpv4 = [
     "smoltcp/socket-dhcpv4",
 ]
 dhcpv4-hostname = ["dhcpv4"]
+# scsi-spork: DhcpConfig::client_id (NET-52).
+dhcpv4-client-id = ["dhcpv4-hostname"]
 dns = [
     "smoltcp/socket-dns",
     "smoltcp/proto-dns",

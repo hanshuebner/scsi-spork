@@ -26,6 +26,7 @@ rp2350 = [
     "dep:embassy-usb",
     "dep:edge-dhcp",
     "dep:spork-net",
+    "embassy-net/dhcpv4-client-id",
     "net",
 ]
 # The flash cache counts and zones of `:profile cache` (BCF-84); off in

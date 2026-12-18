@@ -93,6 +93,7 @@ embassy-futures = "0.1"
 cyw43 = { path = "vendor/cyw43" }
 embassy-rp = { path = "vendor/embassy-rp" }
 embassy-net = { path = "vendor/embassy-net" }
+smoltcp = { path = "vendor/smoltcp" }
 
 [profile.release]
 codegen-units = 1

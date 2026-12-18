@@ -102,6 +102,10 @@ const LOCAL_PORT_MAX: u16 = 65535;
 const MAX_QUERIES: usize = 4;
 #[cfg(feature = "dhcpv4-hostname")]
 const MAX_HOSTNAME_LEN: usize = 32;
+/// scsi-spork: the longest client identifier (option 61) of
+/// `DhcpConfig::client_id`.
+#[cfg(feature = "dhcpv4-client-id")]
+pub const MAX_CLIENT_ID_LEN: usize = 24;
 
 /// Memory resources needed for a network stack.
 pub struct StackResources<const SOCK: usize> {
@@ -115,8 +119,11 @@ pub struct StackResources<const SOCK: usize> {
 
 #[cfg(feature = "dhcpv4-hostname")]
 struct HostnameResources {
-    option: MaybeUninit<smoltcp::wire::DhcpOption<'static>>,
+    // scsi-spork: the host name and the client identifier.
+    options: MaybeUninit<[smoltcp::wire::DhcpOption<'static>; 2]>,
     data: MaybeUninit<[u8; MAX_HOSTNAME_LEN]>,
+    #[cfg(feature = "dhcpv4-client-id")]
+    client_id: MaybeUninit<[u8; MAX_CLIENT_ID_LEN]>,
 }
 
 impl<const SOCK: usize> StackResources<SOCK> {
@@ -129,10 +136,24 @@ impl<const SOCK: usize> StackResources<SOCK> {
             queries: MaybeUninit::uninit(),
             #[cfg(feature = "dhcpv4-hostname")]
             hostname: HostnameResources {
-                option: MaybeUninit::uninit(),
+                options: MaybeUninit::uninit(),
                 data: MaybeUninit::uninit(),
+                #[cfg(feature = "dhcpv4-client-id")]
+                client_id: MaybeUninit::uninit(),
             },
         }
+    }
+}
+
+/// scsi-spork: the client identifier of `c`, if the feature has one.
+#[cfg(feature = "dhcpv4-hostname")]
+fn client_id(c: &DhcpConfig) -> Option<&[u8]> {
+    #[cfg(feature = "dhcpv4-client-id")]
+    return c.client_id.as_deref();
+    #[cfg(not(feature = "dhcpv4-client-id"))]
+    {
+        let _ = c;
+        None
     }
 }
 
@@ -186,6 +207,10 @@ pub struct DhcpConfig {
     /// Our hostname. This will be sent to the DHCP server as Option 12.
     #[cfg(feature = "dhcpv4-hostname")]
     pub hostname: Option<heapless::String<MAX_HOSTNAME_LEN>>,
+    /// scsi-spork: the client identifier (option 61), type byte first;
+    /// replaces the one smoltcp makes of the MAC address.
+    #[cfg(feature = "dhcpv4-client-id")]
+    pub client_id: Option<heapless::Vec<u8, MAX_CLIENT_ID_LEN>>,
 }
 
 #[cfg(feature = "dhcpv4")]
@@ -199,6 +224,8 @@ impl Default for DhcpConfig {
             client_port: smoltcp::wire::DHCP_CLIENT_PORT,
             #[cfg(feature = "dhcpv4-hostname")]
             hostname: None,
+            #[cfg(feature = "dhcpv4-client-id")]
+            client_id: None,
         }
     }
 }
@@ -758,21 +785,32 @@ impl Inner {
 
                 socket.set_outgoing_options(&[]);
                 #[cfg(feature = "dhcpv4-hostname")]
-                if let Some(h) = c.hostname {
+                if c.hostname.is_some() || client_id(&c).is_some() {
                     // safety:
                     // - we just did set_outgoing_options([]) so we know the socket is no longer holding a reference.
                     // - we know this pointer lives for as long as the stack exists, because `new()` borrows
                     //   the resources for `'d`. Therefore it's OK to pass a reference to this to smoltcp.
-                    let hostname = unsafe { &mut *self.hostname };
-
-                    // create data
-                    let data = hostname.data.write([0; MAX_HOSTNAME_LEN]);
-                    data[..h.len()].copy_from_slice(h.as_bytes());
-                    let data: &[u8] = &data[..h.len()];
-
-                    // set the option.
-                    let option = hostname.option.write(smoltcp::wire::DhcpOption { data, kind: 12 });
-                    socket.set_outgoing_options(core::slice::from_ref(option));
+                    let res = unsafe { &mut *self.hostname };
+                    let empty = smoltcp::wire::DhcpOption { data: &[], kind: 0 };
+                    let options = res.options.write([empty, empty]);
+                    let mut n = 0;
+                    if let Some(h) = &c.hostname {
+                        let data = res.data.write([0; MAX_HOSTNAME_LEN]);
+                        data[..h.len()].copy_from_slice(h.as_bytes());
+                        let data: &[u8] = &data[..h.len()];
+                        options[n] = smoltcp::wire::DhcpOption { data, kind: 12 };
+                        n += 1;
+                    }
+                    // scsi-spork: the client identifier (NET-52).
+                    #[cfg(feature = "dhcpv4-client-id")]
+                    if let Some(id) = &c.client_id {
+                        let data = res.client_id.write([0; MAX_CLIENT_ID_LEN]);
+                        data[..id.len()].copy_from_slice(id);
+                        let data: &[u8] = &data[..id.len()];
+                        options[n] = smoltcp::wire::DhcpOption { data, kind: 61 };
+                        n += 1;
+                    }
+                    socket.set_outgoing_options(&options[..n]);
                 }
 
                 socket.reset();
