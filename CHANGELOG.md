@@ -9,6 +9,10 @@ section `Unreleased` collects changes until the release renames it to
 
 ## Unreleased
 
+## 0.1.9 (2026-12-18)
+
+- "Find networks" lists the networks around a Pico 2 W: the search ended at once with an empty list.
+- The log (log.txt) records each network search with the networks found, the hidden ones, the time it took and its status.
 - The SPORK drive holds STATUS.TXT, spork-board.toml, the SD card's spork.toml or bluescsi.ini and LOG-TAIL.TXT, and its README lists how to reach the board; the board refreshes the files after changes.
 - The Pico (RP2040) has the SPORK drive too; without a network link its OPEN-SPORK.html explains the serial console and writes a spork-board-import.toml for the SD card.
 - init-pre-delay and init-post-delay (InitPreDelay, InitPostDelay) hold back the first answer on the bus, as the MPC3000 preset needs; before, they had no effect.
