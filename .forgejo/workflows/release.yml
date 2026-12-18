@@ -1,7 +1,7 @@
 # A release for every pushed tag v<version> (PLT-001a): both firmware
 # builds, their UF2 files, signed images and SHA-256 sums on the
-# repository's release page, with the version's CHANGELOG.md section and
-# the commits since the previous release as notes; the images and the
+# repository's release page, with the version's CHANGELOG.md section as
+# notes (docs/release-notes.md); the images and the
 # update feed on updates.netzhansa.com (PLT-119).
 name: release
 
@@ -107,33 +107,17 @@ jobs:
       - name: Checksums
         run: (cd dist && sha256sum * > SHA256SUMS)
 
+      # The release page's text (docs/release-notes.md): the version's
+      # CHANGELOG.md section, how to install it, where to get help and the
+      # link to all changes since the previous release.
       - name: Notes
         run: |
           set -eu
           prev=$(git tag --list 'v*' --sort=-v:refname | grep -vx "$TAG" | head -1 || true)
-          {
-            echo "Firmware $VERSION, built from $(git rev-parse --short=10 HEAD)."
-            echo
-            python3 tools/release-feed.py notes "$VERSION" | sed 's/^/- /'
-            echo
-            echo "Flashing: hold BOOTSEL while plugging the Pico in, then copy the UF2"
-            echo "for its chip onto the RPI-RP2 (Pico, Pico W) or RP2350 (Pico 2, Pico 2 W)"
-            echo "drive. The ELF files are for a debug probe. The .bin files are the"
-            echo "signed images the web interface installs (Board, Firmware)."
-            echo
-            echo "Problems and questions: the issue tracker,"
-            echo "https://github.com/hanshuebner/scsi-spork/issues. The README's"
-            echo "\"Reporting problems\" section says what a report needs and how to turn"
-            echo "on debug logging."
-            echo
-            if [ -n "$prev" ]; then
-              echo "Commits since $prev:"
-              echo
-              git log --no-merges --format='- %s' "$prev..HEAD"
-            else
-              echo "First release."
-            fi
-          } > dist/notes.md
+          signed=""
+          if ls dist/*.bin > /dev/null 2>&1; then signed="--signed"; fi
+          python3 tools/release-feed.py markdown "$VERSION" "$(git rev-parse --short=10 HEAD)" \
+            ${prev:+--prev "$prev"} $signed > dist/notes.md
           cat dist/notes.md
 
       - name: Publish

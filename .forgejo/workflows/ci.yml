@@ -35,6 +35,9 @@ jobs:
       - name: Requirement IDs
         run: python3 tools/check-req-ids.py
 
+      - name: Release notes
+        run: python3 tools/release-feed.py check
+
       - name: Test
         run: cargo test --locked
 

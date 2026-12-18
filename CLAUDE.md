@@ -47,3 +47,22 @@ from the BlueSCSI hardware (see `hardware/README.md`).
   `tgt_77_sense_is_per_initiator…`).
 - Protocol logic goes into `no_std` crates under `crates/`, testable on the
   host; `firmware/` holds only board, PIO, DMA and peripheral code.
+
+## Release notes
+
+`CHANGELOG.md` holds the release notes; `docs/release-notes.md` is the
+style guide, and `python3 tools/release-feed.py check` checks the format
+(CI runs it).
+
+- A commit that changes what a board owner sees adds or updates a note
+  under `## Unreleased`, in its group (Action needed, New, Changed,
+  Fixed). Merge it into an existing note when it extends the same
+  change; tests, CI, the rig, refactoring, requirement documents and
+  board designs get no note.
+- A note is one or two full sentences in the owner's terms: what they
+  can do now, what works now, or the symptom that is gone and when it
+  happened, with the hardware it concerns. No requirement IDs, commit
+  subjects or internal names.
+- At release time, rewrite the `Unreleased` notes as a whole: merge,
+  reorder by importance, and add the summary paragraph that says what
+  the release is about.

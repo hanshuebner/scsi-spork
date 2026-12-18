@@ -1487,8 +1487,10 @@ Hence:
   (PLT-001a), the chip, and the releases of the update feed (PLT-119)
   for this chip that are newer than the running one, newest first, each
   with its version, date, a "prerelease" pill for a prerelease, and its
-  notes. The notes of every newer release show, so the list says what an
-  update brings. "Install <version>" stands at the newest. "Show other
+  notes: the summary, then each group's title with its notes, `code`
+  spans set as code; a release without groups shows its flat list of
+  notes (PLT-119). The notes of every newer release show, so the list
+  says what an update brings. "Install <version>" stands at the newest. "Show other
   versions" lists the remaining releases, older ones included, each with
   its own "Install" (a reinstall or a downgrade). A development build
   (PLT-001a) lists every release with the line "This is a development

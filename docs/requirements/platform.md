@@ -1222,9 +1222,10 @@ absent is left out of the snapshot.
   `releases.json`: per release its version (PLT-001a), date, whether it
   is a prerelease, its notes and, per chip, the image's URL, size,
   SHA-256 and start address. The notes are the user-facing changes of
-  that version, one short sentence each, taken from the version's
-  section in `CHANGELOG.md`; the release build fails without that
-  section. The release build signs each image (PLT-114b) with the
+  that version, from the version's section in `CHANGELOG.md`: a summary
+  and the notes in the groups Action needed, New, Changed and Fixed
+  (`docs/release-notes.md`); the release build fails without that
+  section and its summary. The release build signs each image (PLT-114b) with the
   release key, which the web server does not hold (OQ-PLT-21). The feed
   and the images are served with
   `Access-Control-Allow-Origin: *`, so the web page can read them from
@@ -1236,6 +1237,9 @@ absent is left out of the snapshot.
     ```json
     {"releases": [
       {"version": "0.1.5", "date": "2026-12-10", "prerelease": false,
+       "summary": "What the release is about.",
+       "sections": [{"title": "New", "notes": ["One user-facing change."]},
+                    {"title": "Fixed", "notes": ["Another."]}],
        "notes": ["One user-facing change.", "Another."],
        "page": "https://github.com/hanshuebner/scsi-spork/releases/tag/v0.1.5",
        "images": {"rp2040": {"url": "scsi-spork-0.1.5-rp2040.bin",
@@ -1246,16 +1250,20 @@ absent is left out of the snapshot.
     `page` is the release's page with its `.uf2` files (WEB-172k);
     `url` is relative to the feed's own URL; `start` is the image's
     flash address (0x10000000). A version with a `-` suffix
-    (`0.2.0-rc1`) is a prerelease. The notes are plain text.
+    (`0.2.0-rc1`) is a prerelease. `notes` holds the notes of all
+    sections in order, for pages that show no sections. The summary and
+    the notes are plain text with `code` spans in backticks.
   - Each release adds its entry to the published feed and keeps the
     earlier ones and their images, so every published version stays
-    installable (WEB-172c). A feed that cannot be read stops the
+    installable (WEB-172c); the summary and notes of each earlier
+    release are taken afresh from `CHANGELOG.md`. A feed that cannot be read stops the
     release build; a missing one starts a new feed.
   - The images go up before the feed, so the feed never names an image
     that is not there yet.
   - `CHANGELOG.md` has one section `## <version> (<date>)` per release
-    and `## Unreleased` for the changes not released yet; each line
-    starting with `- ` is one note.
+    and `## Unreleased` for the changes not released yet. A section
+    starts with its summary paragraph; each `### <group>` heading starts
+    a group, and each line starting with `- ` in it is one note.
 
 ## 11. Flash layout
 

@@ -73,7 +73,9 @@ async function fakeFeed(ctx) {
   const v = version.split(".").map(Number);
   const next = `${v[0]}.${v[1]}.${v[2] + 1}`;
   const feed = {releases: [{version: next, date: "2026-12-20",
-    notes: ["The notes of the release, from its changelog"],
+    summary: "The release's summary, from its changelog.",
+    sections: [{title: "New", notes: ["A new feature."]}, {title: "Fixed", notes: ["A fixed problem."]}],
+    notes: ["A new feature.", "A fixed problem."],
     images: {rp2040: {url: `images/${next}.bin`, size: 1, sha256: "00"}, rp2350: {url: `images/${next}.bin`, size: 1, sha256: "00"}}}]};
   await ctx.route(/updates\.netzhansa\.com/, (route) => route.fulfill({status: 200,
     headers: {"Access-Control-Allow-Origin": "*"}, contentType: "application/json", body: JSON.stringify(feed)}));

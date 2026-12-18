@@ -1298,6 +1298,17 @@ const FEED = {releases: [
   {version: "0.1.6", date: "2026-12-11", notes: ["Only the RP2350"], images: {rp2350: {url: "d.bin", size: 10, sha256: "w"}}},
 ]};
 
+test("web_172_release_notes_by_group", () => {
+  const r = {version: "0.2.0", summary: "Tapes get faster.", notes: ["a", "b"],
+    sections: [{title: "New", notes: ["`density` sets <the> density."]}, {title: "Fixed", notes: ["Rewind works."]}]};
+  const h = page.releaseNotes(r);
+  assert.match(words(h), /^Tapes get faster\. New density sets &lt;the&gt; density\. Fixed Rewind works\.$/);
+  assert.match(h, /<code>density<\/code> sets &lt;the&gt;/);
+  // A release without groups shows its flat list.
+  assert.strictEqual(page.releaseNotes({notes: ["Older"]}), "<ul><li>Older</li></ul>");
+  assert.strictEqual(page.releaseNotes({}), "");
+});
+
 test("web_172k_rp2350_links_the_release_page", () => {
   const s = fwStatus("0.1.4", true);
   s.chip = "RP2350";

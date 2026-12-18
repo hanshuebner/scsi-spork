@@ -191,8 +191,10 @@ every push to main and commits the ones that changed.
 ## Releases
 
 Before tagging, rename `## Unreleased` in `CHANGELOG.md` to
-`## <version> (<date>)` and bump the workspace version; the release
-fails without the section. Pushing a tag `v<version>` that matches the
+`## <version> (<date>)`, edit its notes and add the summary as
+`docs/release-notes.md` describes, and bump the workspace version; the
+release fails without the section and its summary, and its text becomes
+the release page. Pushing a tag `v<version>` that matches the
 workspace version builds both firmware images and publishes them with
 their UF2 files and signed images on the releases pages of both
 repositories, and adds the release to the update feed on

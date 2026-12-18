@@ -118,7 +118,7 @@ td { overflow-wrap: anywhere; }
 .sub2 { display: block; color: var(--muted); font-size: 12.5px; }
 .ln { display: block; padding-left: 1.2em; text-indent: -1.2em; }
 .ln .pill { text-indent: 0; }
-.rel p { margin: 6px 0 2px; } .rel ul { margin: 0 0 8px; padding-left: 22px; } .fwtask b { font-weight: 600; }
+.rel p { margin: 6px 0 2px; } .rel ul { margin: 0 0 8px; padding-left: 22px; } .rel .relh { font-weight: 600; margin-top: 8px; } .fwtask b { font-weight: 600; }
 .pill { display: inline-block; padding: 0 7px; border-radius: 10px; font-size: 12px; border: 1px solid var(--line); color: var(--muted); }
 .badge.card { border-color: var(--ok); color: var(--ok); }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
@@ -1278,15 +1278,25 @@ function fwPrivacy(s) {
     "The request tells the server this board's firmware version, chip and family and a random board number, not the address of this computer; " +
     "the server keeps them without a deletion date to count the boards and the versions in use."};
 }
+// A release note as HTML: text with `code` spans (WEB-172).
+const noteHtml = (n) => esc(n).replace(/`([^`]+)`/g, "<code>$1</code>");
+// A release's notes: the summary and the notes by group, or the flat
+// list of a release without groups (WEB-172).
+function releaseNotes(r) {
+  const list = (ns) => ns.length ? `<ul>${ns.map((n) => `<li>${noteHtml(n)}</li>`).join("")}</ul>` : "";
+  if (!Array.isArray(r.sections) || !r.sections.length) return list(r.notes || []);
+  return (r.summary ? `<p class="relsum">${noteHtml(r.summary)}</p>` : "") +
+    r.sections.map((g) => `<p class="relh">${esc(g.title)}</p>${list(g.notes || [])}`).join("");
+}
 // A release with its notes, and its Install button.
 // `usb`: the board installs over USB only (WEB-172k); the release links
 // to its page instead.
 function releaseHtml(r, i, label, busy, usb) {
-  const notes = (r.notes || []).map((n) => `<li>${esc(n)}</li>`).join("");
+  const notes = releaseNotes(r);
   const act = usb ? (/^https:\/\//.test(r.page || "") ? ` <a href="${esc(r.page)}" target="_blank" rel="noopener">Release page</a>` : "")
     : ` <button data-fwi="${i}"${busy ? " disabled" : ""}>${esc(label)}</button>`;
   return `<div class="rel"><p><b>${esc(r.version)}</b> <span class="dim">${esc(r.date || "")}</span>${r.prerelease ? ' <span class="pill">prerelease</span>' : ""}` +
-    `${act}</p>${notes ? `<ul>${notes}</ul>` : ""}</div>`;
+    `${act}</p>${notes}</div>`;
 }
 const FW_STEPS = [["download", "Downloading from the update server"], ["send", "Sending to the board"], ["check", "Checking"],
   ["install", "Installing"], ["wait", "Waiting for the board"]];
@@ -4447,7 +4457,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {formSchema, helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {releaseNotes, formSchema, helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

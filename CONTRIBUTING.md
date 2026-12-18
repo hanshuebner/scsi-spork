@@ -28,6 +28,8 @@ the manuals or measurements.
 - Requirements come first: a change in behavior names or adds the
   requirement IDs it follows, in `docs/requirements/`.
 - Test names start with the requirement IDs they cover.
+- A change a board owner notices gets a note under `## Unreleased` in
+  `CHANGELOG.md`, written as `docs/release-notes.md` describes.
 - Protocol logic goes into the `no_std` crates under `crates/`, testable
   on the host; `firmware/` holds board, PIO, DMA and peripheral code
   (`docs/architecture.md`).
