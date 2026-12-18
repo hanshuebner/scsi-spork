@@ -242,5 +242,13 @@ jobs:
           ssh="ssh -p 2222 -i $dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$dir/known_hosts -o StrictHostKeyChecking=yes"
           # -O: the site's root belongs to outpost, so its time stays as
           # it is (setting it fails, exit 23, as in the release of 0.1.8).
-          rsync -rltO --delete -e "$ssh" docs/manual/book/ scsi-spork-site@outpost.netzhansa.com:/
+          # The releases of 0.1.8 and 0.1.9 ended here with exit 23 (some
+          # files or attributes not transferred) and no message in the log;
+          # the same transfer from the lab PC ends with 0. Each change and
+          # rsync's errors now go into the log.
+          set +e
+          rsync -rltO --delete --itemize-changes -e "$ssh" docs/manual/book/ scsi-spork-site@outpost.netzhansa.com:/ 2>&1 | tail -n 80
+          rc=${PIPESTATUS[0]}
+          set -e
+          [ "$rc" = 0 ] || { echo "rsync ended with exit $rc"; exit "$rc"; }
           curl -sf https://scsi-spork.netzhansa.com/ | grep -q "<title>" && echo "manual published"
