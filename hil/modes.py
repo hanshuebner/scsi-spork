@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -45,7 +46,17 @@ def q(s):
 
 
 def get(path, timeout=60):
-    st, body = web(path, timeout=timeout)
+    # A conversion restarts the board several times (plan, run, load); a
+    # GET that meets a restart is asked again for up to 30 s.
+    end = time.time() + 30
+    while True:
+        try:
+            st, body = web(path, timeout=timeout)
+            break
+        except (ConnectionError, TimeoutError, urllib.error.URLError):
+            if time.time() > end:
+                raise
+            time.sleep(1)
     if st != 200:
         raise RigFailure(f'{path.split("?")[0]}: HTTP {st} {body}')
     return body
@@ -213,17 +224,19 @@ def convert_console(to):
     """The plan and the conversion through the console (SCF-90): each
     line restarts the board, and the plan comes into the log, which the
     console shows when it attaches again."""
+    t = time.time()
     out = console(20, f':convert {to}\r')
     assert 'planning after a restart' in out, f'no plan request: {out.strip()[-160:]}'
-    cdrom.wait_restarted()
+    cdrom.wait_restarted(since=t)
     out = console(5)
     at = out.rfind(f'Conversion to {to} mode:')
     end = out.find(f'Type :convert {to} y to convert', at)
     assert at >= 0 and end > at, f'the console showed no plan: {out.strip()[-200:]}'
     renames = re.findall(r'\s(/[^\r\n]*?) -> (/[^\r\n]*?)\r?$', out[at:end], re.M)
+    t = time.time()
     out = console(20, f':convert {to} y\r')
     assert 'converting after a restart' in out, f'no run: {out.strip()[-160:]}'
-    cdrom.wait_restarted()
+    cdrom.wait_restarted(since=t)
     return renames, wait_converted(to)
 
 
@@ -295,9 +308,15 @@ def main():
     start_source = s['config']['source']
     start_targets = {i: p for i, p in targets().items()}
     leftover = re.compile(r'^(' + re.escape(ASIDE) + r'.*|_*(HD5_512|scsi5-fixed).*\.hda)$')
-    for e in entries():
-        if leftover.match(e['n']):
-            delete('/' + e['n'])
+    # A run that failed may leave one open at ID 5: renamed out of
+    # discovery and reloaded, it can go.
+    gone = [e['n'] for e in entries() if leftover.match(e['n'])]
+    for n in gone:
+        rename('/' + n, cdrom.TRASH + n)
+    if gone:
+        call('/api/reload')
+        wait_targets(present=(4,), absent=(5,))
+        cdrom.delete_trash()
     start_names = {e['n'] for e in entries()}
     if 4 not in start_targets or 5 in start_targets:
         raise RigFailure(f'expected a disk at ID 4 and nothing at ID 5; targets {sorted(start_targets)}')

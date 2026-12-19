@@ -61,28 +61,37 @@ def web(path, data=None, timeout=60, method=None):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             st, body = r.status, json.loads(r.read() or b'null')
             restarting = r.headers.get('X-Spork-Restarting') == '1'
+            answered = time.time()
     except urllib.error.HTTPError as e:
         return e.code, json.loads(e.read() or b'null')
+    except OSError as e:
+        # Name the request, so a failure says which step met a board that
+        # did not answer.
+        raise type(e)(f'{req.get_method()} {path.split("?")[0]} at {time.strftime("%H:%M:%S")}: {e}') from e
     if restarting:
-        wait_restarted()
+        wait_restarted(since=answered)
     return st, body
 
 
-def wait_restarted(limit=90):
+def wait_restarted(limit=90, since=None):
     """After an answer the board restarts after (PLT-057b, WEB-132): waits
-    until the web interface answers again."""
-    time.sleep(2)
+    until the web interface answers from a start after `since` (the time
+    of that answer), by its uptime: the old instance may answer for a
+    moment before it restarts."""
+    since = since or time.time()
+    time.sleep(1)
     end = time.time() + limit
     while time.time() < end:
         req = urllib.request.Request(BOARD + '/api/status')
         req.add_header('Authorization', 'Basic ' + base64.b64encode(b'hil:' + PASSWORD.encode()).decode())
         try:
             with urllib.request.urlopen(req, timeout=5) as r:
-                if r.status == 200:
+                up = json.loads(r.read() or b'{}').get('uptime_ms', 0) / 1000
+                if r.status == 200 and up < time.time() - since + 1:
                     return
-        except (OSError, urllib.error.URLError):
+        except (OSError, urllib.error.URLError, ValueError):
             pass
-        time.sleep(1)
+        time.sleep(0.5)
     raise RigFailure(f'the board did not answer for {limit} s after restarting to load')
 
 

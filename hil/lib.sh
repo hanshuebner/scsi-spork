@@ -273,6 +273,15 @@ board_dump() {
             -ex 'info threads' -ex 'thread apply all bt 25' -ex 'thread apply all info registers' -ex 'detach' 2>&1 9>&- \
             | grep -v '^warning'
         kill -INT $srv 2>/dev/null; sleep 1; kill -KILL $srv 2>/dev/null
+        sleep 1
+        local r=(timeout 10 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP")
+        echo "USB SIE_STATUS, -, BUFF_STATUS; INTR, INTE, -, INTS:"
+        "${r[@]}" b32 0x50110050 3 2>/dev/null; "${r[@]}" b32 0x5011008c 4 2>/dev/null
+        echo "EP0 SETUP packet; IN and OUT buffer control:"
+        "${r[@]}" b32 0x50100000 2 2>/dev/null; "${r[@]}" b32 0x50100080 2 2>/dev/null
+        echo "NVIC ISER, ISPR and ICSR of core 0 and core 1:"
+        "${r[@]}" --core 0 b32 0xe000e100 1 2>/dev/null; "${r[@]}" --core 0 b32 0xe000e200 1 2>/dev/null; "${r[@]}" --core 0 b32 0xe000ed04 1 2>/dev/null
+        "${r[@]}" --core 1 b32 0xe000e100 1 2>/dev/null; "${r[@]}" --core 1 b32 0xe000e200 1 2>/dev/null; "${r[@]}" --core 1 b32 0xe000ed04 1 2>/dev/null
     } >> "$dump" 2>&1
 }
 
