@@ -456,6 +456,12 @@ interface answers within 30 s, to `hil-out/board-failure.log` (network
 names and passwords left out), whose `Start:` line (PLT-003) tells
 whether a restart in the run was the firmware's own, a watchdog timeout
 or a reset.
+When a suite ends because the board does not answer (BOARD FAILURE,
+or no answer on the lab network), `board_dump` in `hil/lib.sh` first
+reads both cores' backtraces and registers over the probe with gdb into
+`hil-out/<suite>/board-dump.txt`, before the restore or the next flash
+resets the board: where a hang sits (CI run 637 lost a hung Pico 2 to the
+next run's flash).
 
 ## USB device check (PLT-100)
 

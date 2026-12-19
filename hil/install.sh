@@ -36,6 +36,7 @@ skip() {
 # does not answer there is broken (a panic on core 1 takes WiFi and USB
 # down), not a board without WiFi.
 unreachable() {
+    board_dump
     echo "| web installation suite | **FAIL** | $* |" >> "$summary"
     echo
     echo "**Result: FAIL**" >> "$summary"
@@ -83,6 +84,8 @@ else
 fi
 python3 "$HIL_DIR/install.py" "$work/page.bin" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
+# A board that stopped answering: where it hangs, before the restore.
+[ "$rc" = 1 ] && grep -q 'BOARD FAILURE' "$summary" && board_dump
 case $rc in
     0) verdict=PASS ;;
     2) verdict="RIG FAILURE" ;;

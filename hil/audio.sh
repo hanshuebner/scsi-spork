@@ -67,6 +67,8 @@ restored=1
 
 python3 "$HIL_DIR/audio.py" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
+# A board that stopped answering: where it hangs, before the restore.
+[ "$rc" = 1 ] && grep -q 'BOARD FAILURE' "$summary" && board_dump
 case $rc in
     0) verdict=PASS ;;
     2) verdict="RIG FAILURE" ;;

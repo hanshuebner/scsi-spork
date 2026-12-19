@@ -252,6 +252,30 @@ restore_board() {
 # system reset request written to AIRCR starts the chip again. (The
 # watchdog's trigger does not: the loader leaves the power-on state
 # machine's watchdog selection at 0, so it resets nothing.)
+# board_dump: both cores' state over the probe (gdb halts them while it
+# reads, then detaches) into $out/board-dump.txt, for a board that stopped
+# answering: where it hangs, before a restore or flash resets it. The ELF
+# comes from $HIL_FW (the CI job's firmware directory, default fw).
+board_dump() {
+    local elf port=3337 srv dump=$out/board-dump.txt
+    case $CHIP in
+        RP2040) elf=${HIL_FW:-fw}/thumbv6m-none-eabi/release/spork ;;
+        *) elf=${HIL_FW:-fw}/thumbv8m.main-none-eabihf/release/spork ;;
+    esac
+    [ -r "$elf" ] && command -v gdb-multiarch > /dev/null || { log "no ELF or gdb for the board dump"; return 0; }
+    log "the board stopped answering: its cores' state goes to $dump"
+    {
+        echo "---- $(date +%T) $HIL_BOARD, USB devnum $(usb_devnum)"
+        setsid "$PROBE_RS" gdb --probe "$PROBE" --chip "$CHIP" --gdb-connection-string 127.0.0.1:$port < /dev/null > /dev/null 2>&1 9>&- &
+        srv=$!
+        sleep 3
+        timeout 60 gdb-multiarch -q -batch -nx "$elf" -ex "target extended-remote 127.0.0.1:$port" \
+            -ex 'info threads' -ex 'thread apply all bt 25' -ex 'thread apply all info registers' -ex 'detach' 2>&1 9>&- \
+            | grep -v '^warning'
+        kill -INT $srv 2>/dev/null; sleep 1; kill -KILL $srv 2>/dev/null
+    } >> "$dump" 2>&1
+}
+
 # usb_devnum: the host's device number of the board's controller on USB
 # while the firmware is enumerated (product a711), else empty.
 usb_devnum() {
