@@ -26,7 +26,7 @@ def build(pr, basic=False):
         s.add(Part(f'U{50+i}', TPS2553, 'TPS2553DBVR',
                    {'IN': src, 'EN': src, 'GND': 'GND', 'OUT': dst, 'ILIM': limit, '~{FAULT}': None},
                    'Package_TO_SOT_SMD:SOT-23-6', 'C55266', 'TPS2553DBVR'),
-              R('82k' if dst == 'TPWR_IN' else '75k', limit, 'GND', name=f'R{210+i}'), C('1u/25V', src))
+              R('75k', limit, 'GND', name=f'R{210+i}'), C('1u/25V', src))
         s.row()
     channels = [('TPWR_RAW', 'TPWR_SENSE', '+3V3')] if basic else [
         ('ADC_TERMPWR', 'AIN_BUS', '+3V3'), ('ADC_TERMV', 'AIN_TERM', '+3V3'),

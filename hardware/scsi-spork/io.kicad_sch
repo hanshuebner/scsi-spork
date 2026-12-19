@@ -8542,7 +8542,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C97606"
+		(property "LCSC" "C32346"
 			(at 48.26 157.48 0)
 			(hide yes)
 			(show_name no)
@@ -8553,7 +8553,7 @@
 				)
 			)
 		)
-		(property "MPN" "SC-32S32.768kHz20PPM12.5pF"
+		(property "MPN" "Q13FC13500004"
 			(at 48.26 157.48 0)
 			(hide yes)
 			(show_name no)

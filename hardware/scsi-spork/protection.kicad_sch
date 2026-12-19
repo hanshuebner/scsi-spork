@@ -2936,7 +2936,7 @@
 				)
 			)
 		)
-		(property "Value" "82k"
+		(property "Value" "75k"
 			(at 119.38 77.216 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -2979,7 +2979,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C4142"
+		(property "LCSC" "C25798"
 			(at 119.38 73.66 0)
 			(hide yes)
 			(show_name no)
@@ -2990,7 +2990,7 @@
 				)
 			)
 		)
-		(property "MPN" "0402WGF8202TCE"
+		(property "MPN" "0402WGF7502TCE"
 			(at 119.38 73.66 0)
 			(hide yes)
 			(show_name no)

@@ -14224,7 +14224,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "15p"
+		(property "Value" "33p"
 			(at 108.966 106.426 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -14268,7 +14268,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C1548"
+		(property "LCSC" "C1562"
 			(at 106.68 105.41 0)
 			(hide yes)
 			(show_name no)
@@ -14279,7 +14279,7 @@
 				)
 			)
 		)
-		(property "MPN" "0402CG150J500NT"
+		(property "MPN" "0402CG330J500NT"
 			(at 106.68 105.41 0)
 			(hide yes)
 			(show_name no)
@@ -15489,7 +15489,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "15p"
+		(property "Value" "33p"
 			(at 124.206 116.586 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -15533,7 +15533,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C1548"
+		(property "LCSC" "C1562"
 			(at 121.92 115.57 0)
 			(hide yes)
 			(show_name no)
@@ -15544,7 +15544,7 @@
 				)
 			)
 		)
-		(property "MPN" "0402CG150J500NT"
+		(property "MPN" "0402CG330J500NT"
 			(at 121.92 115.57 0)
 			(hide yes)
 			(show_name no)
@@ -19216,7 +19216,7 @@
 				)
 			)
 		)
-		(property "Description" ""
+		(property "Description" "20 pF load"
 			(at 137.16 106.68 0)
 			(hide yes)
 			(show_name no)
@@ -19227,7 +19227,7 @@
 				)
 			)
 		)
-		(property "LCSC" "C20625731"
+		(property "LCSC" "C9002"
 			(at 137.16 106.68 0)
 			(hide yes)
 			(show_name no)
@@ -19238,7 +19238,7 @@
 				)
 			)
 		)
-		(property "MPN" "ABM8-272-T3"
+		(property "MPN" "X322512MSB4SI"
 			(at 137.16 106.68 0)
 			(hide yes)
 			(show_name no)

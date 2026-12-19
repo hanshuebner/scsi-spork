@@ -128,9 +128,10 @@ def build(pr, gpio=GPIO, basic=False):
 
     # --- 12 MHz crystal ------------------------------------------------------------
     y = d.add(Part(ref('Y'), 'Device:Crystal_GND24', '12MHz', {'1': 'XIN', '3': 'XTAL_O', '2': 'GND', '4': 'GND'},
-                   'Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm', 'C20625731', 'ABM8-272-T3'))
+                   'Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm', 'C9002', 'X322512MSB4SI',
+                   note='20 pF load'))
     d.put(y, 54, 42, 270, fields=(1.9, -0.4))
-    rx, ci, co = d.add(R('1k', 'XOUT', 'XTAL_O'), C('15p', 'XIN'), C('15p', 'XTAL_O'))
+    rx, ci, co = d.add(R('1k', 'XOUT', 'XTAL_O'), C('33p', 'XIN'), C('33p', 'XTAL_O'))
     d.wire('U1.XIN', (42, None))
     d.wire((54, 40), y.ref + '.1')
     d.put(ci, 42, 41.5)

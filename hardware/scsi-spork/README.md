@@ -136,8 +136,8 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   (C62) is optional.
 - **TERMPWR interlock (HW-58):** the board's TERMPWR source needs TPWR_EN
   and drive power. USB alone cannot enable it. U51 limits the entire
-  TERMPWR input ahead of U3, including loads outside U31. R211 (82 kΩ)
-  sets roughly 323 mA nominal and 369 mA maximum including resistor tolerance.
+  TERMPWR input ahead of U3, including loads outside U31. R211 (75 kΩ)
+  sets roughly 353 mA nominal and 401 mA maximum including resistor tolerance.
   Keep JP1 parked for initial tests. U52 isolates all three sense inputs
   when +3V3 is absent. R212 pulls the unused bank sense low on Lite.
 - **Audio (HW-42, HW-42a):** a PCM5102A drives the CD audio header J40
