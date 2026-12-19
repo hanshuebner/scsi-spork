@@ -1,0 +1,152 @@
+(footprint "SolderJumper-2_P1.1mm_Bridged_Pad0.8x1.0mm"
+	(version 20241229)
+	(generator "scsi-spork-gen")
+	(layer "F.Cu")
+	(descr "Solder jumper, bridged by a copper strip, 0.8 x 1.0 mm pads, 0.3 mm gap")
+	(property "Reference" "REF**"
+		(at 0 -1.75 0)
+		(layer "F.SilkS")
+		(uuid "28504656-6c7c-55ba-8c8c-8ec0b6555560")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "SolderJumper-2_P1.1mm_Bridged_Pad0.8x1.0mm"
+		(at 0 1.75 0)
+		(layer "F.Fab")
+		(uuid "ec0b81d1-3b5a-56cd-99e4-3ae31b70b99b")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd exclude_from_pos_files exclude_from_bom allow_soldermask_bridges)
+	(net_tie_pad_groups "1, 2")
+	(fp_line
+		(start -0.95 -0.5)
+		(end 0.95 -0.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "94240c99-bd50-52cc-aacf-ffc6f69d31a3")
+	)
+	(fp_line
+		(start 0.95 -0.5)
+		(end 0.95 0.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "def2727f-13c7-5f53-b87a-e6cd3128b3e1")
+	)
+	(fp_line
+		(start 0.95 0.5)
+		(end -0.95 0.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "c79b4644-9b70-56d0-84c7-c7a1ee294d2a")
+	)
+	(fp_line
+		(start -0.95 0.5)
+		(end -0.95 -0.5)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(layer "F.Fab")
+		(uuid "36afd1e6-620e-59e2-8cfe-c8c009996a3c")
+	)
+	(fp_line
+		(start -1.2 -0.75)
+		(end 1.2 -0.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "ec07aea6-455a-5ad9-9523-eb671782ce3b")
+	)
+	(fp_line
+		(start 1.2 -0.75)
+		(end 1.2 0.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "aeb99a58-0f3f-5c96-bcbc-9e9e1fb11574")
+	)
+	(fp_line
+		(start 1.2 0.75)
+		(end -1.2 0.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "bb39a593-9630-5784-b8b3-59061d018057")
+	)
+	(fp_line
+		(start -1.2 0.75)
+		(end -1.2 -0.75)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(layer "F.CrtYd")
+		(uuid "b1b49ff6-19ed-55d1-b872-6a0937754d20")
+	)
+	(pad "1" smd rect
+		(at -0.55 0)
+		(size 0.8 1)
+		(layers "F.Cu" "F.Mask")
+		(uuid "e35bcf88-7438-56ac-860b-760f4bc1dcc8")
+	)
+	(pad "2" smd rect
+		(at 0.55 0)
+		(size 0.8 1)
+		(layers "F.Cu" "F.Mask")
+		(uuid "c67c455d-0779-50a3-add2-87e277957dc3")
+	)
+	(fp_poly
+		(pts
+			(xy -0.25 -0.2)
+			(xy 0.25 -0.2)
+			(xy 0.25 0.2)
+			(xy -0.25 0.2)
+		)
+		(stroke
+			(width 0)
+			(type solid)
+		)
+		(fill yes)
+		(layer "F.Cu")
+		(uuid "e805b95f-9f1e-51d1-8dc4-c281929e3bbb")
+	)
+	(fp_poly
+		(pts
+			(xy -0.15 -0.5)
+			(xy 0.15 -0.5)
+			(xy 0.15 0.5)
+			(xy -0.15 0.5)
+		)
+		(stroke
+			(width 0)
+			(type solid)
+		)
+		(fill yes)
+		(layer "F.Mask")
+		(uuid "6e60f967-9e4c-5c1f-92e3-cf58ff4a244f")
+	)
+)

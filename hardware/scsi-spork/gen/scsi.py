@@ -332,10 +332,11 @@ def control(pr):
 
 
 # ---------------------------------------------------------------------------
-def acsi_interlock(d, j):
+def acsi_interlock(d, j, gate='SCSI_PIN25'):
     """HW-43: the ON position of J3 returns to ground through Q22, which SCSI pin 25 switches. The ACSI
-    adapter grounds pin 25, so the terminators stay off on an ACSI bus whatever the jumper says."""
-    q = d.add(Part('Q22', 'Transistor_FET:AO3400A', 'AO3400A', {'G': 'SCSI_PIN25', 'S': 'GND', 'D': 'TERM_ON'},
+    adapter grounds pin 25, so the terminators stay off on an ACSI bus whatever the jumper says.
+    gate: the net from pin 25 that drives Q22."""
+    q = d.add(Part('Q22', 'Transistor_FET:AO3400A', 'AO3400A', {'G': gate, 'S': 'GND', 'D': 'TERM_ON'},
                    'Package_TO_SOT_SMD:SOT-23', 'C20917', 'AO3400A',
                    note='Termination ON position; off while the ACSI adapter grounds SCSI pin 25'))
     d.put(q, 43, 56, fields=(2.0, -0.4))
@@ -343,7 +344,7 @@ def acsi_interlock(d, j):
     d.label('TERM_ON', (44, 54), 'R', local=True)
     d.gnd(q.ref + '.S')
     d.wire(q.ref + '.G', (36, None))
-    d.label('SCSI_PIN25', (36, 56), 'L')
+    d.label(gate, (36, 56), 'L')
 
 
 def termination(pr, firmware=True):
@@ -395,7 +396,7 @@ def termination(pr, firmware=True):
         d.wire(ser.ref + '.2', (43, 52), j.ref + '.2')
         d.wire(j.ref + '.3', (44, None), (None, 50.5))
         d.power('+2V85', (44, 50.5))
-        acsi_interlock(d, j)
+        acsi_interlock(d, j, 'PIN25_TERM')  # behind JP3, with U52
         q = d.add(Part(ref('Q'), 'Transistor_FET:AO3401A', 'AO3401A', {'G': 'TERM_OE', 'S': '+2V85', 'D': 'LED_TERM_R'},
                        'Package_TO_SOT_SMD:SOT-23', 'C15127', 'AO3401A', note='Lights the LED while termination is on'))
         d.put(q, 70, 50, 180, mirror=True, fields=(2.0, -0.4))

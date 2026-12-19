@@ -135,6 +135,23 @@ def hole_6_32():
                      (-3.1, -3.1, 3.1, 3.1), through=True)
 
 
+def solder_bridge():
+    """Solder jumper closed by a copper strip across the 0.3 mm gap; the strip lies open in the solder mask for cutting."""
+    name = 'SolderJumper-2_P1.1mm_Bridged_Pad0.8x1.0mm'
+    pads = [['pad', Q(num), 'smd', 'rect', ['at', x, 0], ['size', 0.8, 1.0], ['layers', Q('F.Cu'), Q('F.Mask')],
+             ['uuid', uid(name, num)]] for num, x in (('1', -0.55), ('2', 0.55))]
+    pads.append(['fp_poly', ['pts', *[['xy', x, y] for x, y in ((-0.25, -0.2), (0.25, -0.2), (0.25, 0.2), (-0.25, 0.2))]],
+                 ['stroke', ['width', 0], ['type', 'solid']], ['fill', 'yes'], ['layer', Q('F.Cu')], ['uuid', uid(name, 'strip')]])
+    pads.append(['fp_poly', ['pts', *[['xy', x, y] for x, y in ((-0.15, -0.5), (0.15, -0.5), (0.15, 0.5), (-0.15, 0.5))]],
+                 ['stroke', ['width', 0], ['type', 'solid']], ['fill', 'yes'], ['layer', Q('F.Mask')], ['uuid', uid(name, 'mask')]])
+    node = _fp(name, 'Solder jumper, bridged by a copper strip, 0.8 x 1.0 mm pads, 0.3 mm gap', pads, (-0.95, -0.5, 0.95, 0.5),
+               (-1.2, -0.75, 1.2, 0.75))
+    attr = node.index(['attr', 'smd'])
+    node[attr:attr + 1] = [['attr', 'smd', 'exclude_from_pos_files', 'exclude_from_bom', 'allow_soldermask_bridges'],
+                           ['net_tie_pad_groups', Q('1, 2')]]
+    return name, node
+
+
 def keepout(name, x0, y0, x1, y1):
     """Area without copper on the top layer, part of a footprint."""
     allow = [[k, v] for k, v in (('tracks', 'not_allowed'), ('vias', 'not_allowed'), ('pads', 'allowed'), ('copperpour', 'not_allowed'), ('footprints', 'allowed'))]
@@ -222,7 +239,7 @@ def write(pretty):
     for old in os.listdir(pretty):
         os.remove(os.path.join(pretty, old))
     nodes = dict([rpw0010a(), sd_push(), te350211_vertical(), te641737(), power_berg_molex(), cd_audio_header(), edlc_horizontal(),
-                  hole_6_32(), cr1220_top()])
+                  hole_6_32(), cr1220_top(), solder_bridge()])
     berg = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'bluescsi-v2-desktop-50', 'Library.pretty',
                         'BergFloppy_RightAngle.kicad_mod')
     nodes['BergFloppy_RightAngle'] = parse(open(berg).read())

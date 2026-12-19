@@ -161,10 +161,14 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   about 120 Ω, inside the 100–132 Ω of SCSI-2 5.4.1. A disabled or
   unpowered gate is high-impedance. Pin 25 gates the expander command
   through U52 ahead of the 1 kΩ resistor. With ACSI asserted, the
-  expander cannot pull TERM_OE low. In SCSI mode, jumper J3 1-2 forces termination on, 2-3 forces it off. The ON
-  position returns to ground through Q22, which SCSI pin 25 switches, so
-  the ACSI adapter keeps termination off (HW-43). Termination
-  is off by default.
+  expander cannot pull TERM_OE low. In SCSI mode, jumper J3 1-2 forces
+  termination on, 2-3 forces it off. The ON position returns to ground
+  through Q22, which SCSI pin 25 switches, so the ACSI adapter keeps
+  termination off (HW-43). Termination is off by default. Pin 25 reaches
+  U52 and Q22 through the solder bridge JP3, which is closed as
+  delivered. With JP3 cut, R213 keeps both conducting, and the firmware
+  and J3 switch termination whatever pin 25 carries; the firmware still
+  reads pin 25 as ACSI_ID_N.
 - **SCSI connectors:** contacts per SCSI-2 table 2. The RESERVED contacts
   are grounded, which 5.4.4 allows and requires at the ends of the cable.
 - **Network (HW-41, HW-44 to HW-46):** the W5500 and the RM2 share four
@@ -214,7 +218,7 @@ a hold-up voltage of 0 V; RESERVE_N stays high in the lite build.
   a second one DAT0–3, with one direction GPIO each for CMD and DAT.
 - **ACSI (HW-43):** the adapter grounds pin 25 of the SCSI header. Pin 25
   is open in SCSI-2 single-ended cabling. The firmware reads it as
-  ACSI_ID_N, and Q22 keeps the terminators off. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
+  ACSI_ID_N, and with JP3 closed U52 and Q22 keep the terminators off. The adapter maps ACSI D0–D7 to DB0–DB7, A1 to CD, CS to MSG,
   R/W to IO, ACK to ACK and RST to RST (receivers), and IRQ to BSY and DRQ
   to SEL (open-drain drivers).
 - **Exerciser (HW-81):** Two

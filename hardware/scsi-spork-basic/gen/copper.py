@@ -22,6 +22,7 @@ def up(*points):
 
 R.SENSE = []
 R.THERMAL = [('U1', '81', 3, 3, 1.1)]
+R.CAPPED = False  # plain vias in the exposed pad, open to the pad and tented on the bottom
 VIAS = []
 
 

@@ -192,6 +192,7 @@ CLASSES = {  # class: (track, clearance, nets)
 
 # Ground vias in exposed pads: part, pad, columns, rows, pitch
 THERMAL = [('U1', '81', 3, 3, 1.1), ('U43', '17', 2, 2, 0.9), ('U32', '13', 1, 3, 0.8)]
+CAPPED = True  # the vias in the exposed pads are filled and capped, so no solder runs into them
 
 
 def at(x, y):
@@ -317,40 +318,91 @@ class Router:
             for i in range(nx):
                 for k in range(ny):
                     v = self.via('GND', ToMM(p.x) - OX + (i - (nx - 1) / 2) * pitch, ToMM(p.y) - OY + (k - (ny - 1) / 2) * pitch)
-                    v.SetFillingMode(pcbnew.FILLING_MODE_FILLED)
-                    v.SetCappingMode(pcbnew.CAPPING_MODE_CAPPED)
+                    if CAPPED:
+                        v.SetFillingMode(pcbnew.FILLING_MODE_FILLED)
+                        v.SetCappingMode(pcbnew.CAPPING_MODE_CAPPED)
 
     def fill(self):
         pcbnew.ZONE_FILLER(self.b).Fill(self.b.Zones())
 
 
+def split_at_joins(b, tracks):
+    """Split tracks where a via or the end of another track of their net touches them, so that each join ends the
+    tracks it connects. The cuts lie on the center line and leave the copper as it is. Returns the number of cuts."""
+    nets, joins, count = {t.GetNetCode() for t in tracks}, {}, 0
+    for t in b.GetTracks():
+        if t.GetNetCode() not in nets:
+            continue
+        if t.Type() == pcbnew.PCB_VIA_T:
+            joins.setdefault(t.GetNetCode(), []).append((VECTOR2I(t.GetPosition()), t.GetWidth(F) / 2))
+        else:
+            for q in (t.GetStart(), t.GetEnd()):
+                joins.setdefault(t.GetNetCode(), []).append((VECTOR2I(q), t.GetWidth() / 2))
+    for t in tracks:
+        if t.Type() != pcbnew.PCB_TRACE_T:
+            continue
+        a, e = VECTOR2I(t.GetStart()), VECTOR2I(t.GetEnd())
+        dx, dy = e.x - a.x, e.y - a.y
+        n2 = dx * dx + dy * dy
+        if not n2:
+            continue
+        margin = FromMM(0.01) / n2 ** 0.5
+        cuts = {}
+        for q, r in joins.get(t.GetNetCode(), []):
+            u = ((q.x - a.x) * dx + (q.y - a.y) * dy) / n2
+            if margin < u < 1 - margin:
+                px, py = round(a.x + u * dx), round(a.y + u * dy)
+                if (q.x - px) ** 2 + (q.y - py) ** 2 <= (r + t.GetWidth() / 2) ** 2:
+                    cuts[(px, py)] = u
+        if not cuts:
+            continue
+        points = [a, *(VECTOR2I(*p) for p in sorted(cuts, key=cuts.get)), e]
+        t.SetEnd(points[1])
+        for p, q in zip(points[1:], points[2:]):
+            n = pcbnew.PCB_TRACK(b)
+            n.SetStart(p), n.SetEnd(q), n.SetWidth(t.GetWidth()), n.SetLayer(t.GetLayer()), n.SetNet(t.GetNet())
+            n.SetLocked(t.IsLocked())
+            b.Add(n)
+        count += len(cuts)
+    return count
+
+
 def tidy(b):
-    """Delete the autorouter's loose ends: tracks that end nowhere and connect nothing."""
+    """Delete loose ends: tracks with an open end and vias joined on one layer only, while every connection stays made.
+    A loose end that carries a connection on its way is split at its joins first, and its open piece goes."""
     def data(t):
-        return t.Type() == pcbnew.PCB_VIA_T, t.GetNetname(), t.GetLayer(), t.GetStart(), t.GetEnd(), t.GetWidth(F) if t.Type() == pcbnew.PCB_VIA_T else t.GetWidth()
+        via = t.Type() == pcbnew.PCB_VIA_T
+        return (via, t.GetNetname(), t.GetLayer(), VECTOR2I(t.GetStart()), VECTOR2I(t.GetEnd()),
+                t.GetWidth(F) if via else t.GetWidth(), t.GetDrillValue() if via else 0, t.IsLocked())
 
     def key(t):
         return (t.GetNetname(), t.GetLayer(), t.GetStart().x, t.GetStart().y, t.GetEnd().x, t.GetEnd().y)
+
+    def through(v):
+        """The tracks of the via's net that it touches away from their ends."""
+        p, r = v.GetPosition(), v.GetWidth(F) / 2
+        return [t for t in b.GetTracks() if t.Type() == pcbnew.PCB_TRACE_T and t.GetNetCode() == v.GetNetCode()
+                and t.GetStart() != p and t.GetEnd() != p and t.HitTest(p, int(r))]
     keep = set()
     b.BuildConnectivity()
     count = b.GetConnectivity().GetUnconnectedCount(False)
     while True:
         c = b.GetConnectivity()
-        t = next((t for t in b.GetTracks() if not t.IsLocked() and key(t) not in keep and c.TestTrackEndpointDangling(t, True)), None)
+        t = next((t for t in b.GetTracks() if key(t) not in keep and c.TestTrackEndpointDangling(t, True)), None)
         if t is None:
             return
-        k, (via, net, layer, start, end, width) = key(t), data(t)
-        start, end = VECTOR2I(start), VECTOR2I(end)
+        k, (via, net, layer, start, end, width, drill, locked) = key(t), data(t)
         b.Delete(t)
         b.BuildConnectivity()
         left = b.GetConnectivity().GetUnconnectedCount(False)
         if left > count:
             t = pcbnew.PCB_VIA(b) if via else pcbnew.PCB_TRACK(b)
-            t.SetStart(start), t.SetEnd(end), t.SetWidth(width), t.SetNet(b.FindNet(net))
-            t.SetDrill(FromMM(DRILL)) if via else t.SetLayer(layer)
+            t.SetStart(start), t.SetEnd(end), t.SetWidth(width), t.SetNet(b.FindNet(net)), t.SetLocked(locked)
+            t.SetDrill(drill) if via else t.SetLayer(layer)
             b.Add(t)
+            if not split_at_joins(b, through(t) if via else [t]):
+                keep.add(k)
             b.BuildConnectivity()
-            keep.add(k)
         else:
             count = left  # a removed stub was an open end of its own
 
@@ -472,6 +524,8 @@ def finish(src, stored, dst):
     stitch(r.b, 'GND', pours)
     for z in pours:
         z.SetIslandRemovalMode(pcbnew.ISLAND_REMOVAL_MODE_ALWAYS)
+    r.fill()
+    tidy(r.b)  # with the planes filled around the final copper
     r.fill()
     pcbnew.SaveBoard(dst, r.b)
 

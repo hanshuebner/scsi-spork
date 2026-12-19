@@ -20,11 +20,11 @@ Measure cold start with an empty bank, repeated brownouts, SD write completion o
 
 Both boards use a [TPS2553](https://www.ti.com/lit/ds/symlink/tps2553.pdf) at U50 ahead of the USB bulk load. Equations 1 and 2 give about 353 mA nominal and 401 mA maximum with 75 kΩ ±1%. This fixed limit does not negotiate host current. Use a bench supply capable of at least 500 mA for USB tests and drive power for full load. Measure attachment current and startup before connecting to an ordinary host.
 
-The [TMUX1511](https://www.ti.com/lit/ds/symlink/tmux1511.pdf) at U52 disconnects the live voltage dividers when +3V3 is off. On Luxus its fourth channel blocks the expander's termination command when pin 25 is grounded. Check startup and shutdown as well as steady state. Both core dividers now target 1.117 V.
+The [TMUX1511](https://www.ti.com/lit/ds/symlink/tmux1511.pdf) at U52 disconnects the live voltage dividers when +3V3 is off. On Luxus its fourth channel blocks the expander's termination command when pin 25 is grounded. Pin 25 reaches that channel and the J3 interlock Q22 through the solder bridge JP3; cutting JP3 removes both blocks. Check startup and shutdown as well as steady state. Both core dividers now target 1.117 V.
 
 - **Basic** — leave JP1 open and D6 unpopulated. This departs from HWB-11 to avoid feeding the cable from a current-limited USB source. Select 1–2 only with drive power. At 2–3 only the fuse limits board draw from the bus.
 - **Luxus** — park JP1 at 2–3. U51 limits the entire optional input, including the loads that bypass U31. The 82 kΩ setting gives about 323 mA nominal and 369 mA maximum by the same equations. Confirm that the board starts with an empty bank. Only drive power enables the TERMPWR source. R94 and R95 now use 22.1 kΩ and 4.75 kΩ.
-- **Assembly** — specify filled and capped exposed-pad vias, nine on Basic and sixteen on Luxus. Confirm the process on the fabrication order. Fit only one of J10 and J11 on Luxus. Fit either M1 or the Ethernet population including J60.
+- **Assembly** — specify filled and capped exposed-pad vias, sixteen on Luxus, and confirm the process on the fabrication order. Basic has nine plain vias in the U1 pad, tented on the bottom. Fit only one of J10 and J11 on Luxus. Fit either M1 or the Ethernet population including J60.
 
 ## Routed copper
 

@@ -75,7 +75,7 @@ All 48 GPIOs are used. ACSI_ID_N carries two things: 3.3 V with a SCSI cable,
 layers, ground on In1, +3V3 on In2 with areas for TERMPWR, USB 5 V and the
 terminator supply. All connections are made and the nets match the schematic; see the
 [sample review](../../docs/hardware/rev-a-review.md) for SCSI measurements.
-Order filled and capped vias under U1 and confirm the process with the fabricator.
+The nine vias in the U1 pad are plain and tented on the bottom; they need no extra process.
 Tracks, spacing, vias and copper to edge are at least 0.10, 0.13, 0.5/0.3 and
 0.25 mm.
 

@@ -30,7 +30,7 @@ def build(pr, basic=False):
         s.row()
     channels = [('TPWR_RAW', 'TPWR_SENSE', '+3V3')] if basic else [
         ('ADC_TERMPWR', 'AIN_BUS', '+3V3'), ('ADC_TERMV', 'AIN_TERM', '+3V3'),
-        ('ADC_HOLDUP', 'AIN_BANK', '+3V3'), ('TERM_EN_N', 'TERM_CMD_N', 'SCSI_PIN25')]
+        ('ADC_HOLDUP', 'AIN_BANK', '+3V3'), ('TERM_EN_N', 'TERM_CMD_N', 'PIN25_TERM')]
     pins = {'VDD': '+3V3', 'GND': 'GND'}
     for k in range(1, 5):
         a, b, en = channels[k-1] if k <= len(channels) else ('GND', None, 'GND')
@@ -40,3 +40,9 @@ def build(pr, basic=False):
     if not basic:
         # Keep the bank reading defined on Lite with no cell or converter.
         s.add(R('1M', 'ADC_HOLDUP', 'GND', name='R212'))
+        # Pin 25 reaches U52 and the interlock Q22 through JP3. Cutting JP3 leaves R213 holding both on,
+        # so the firmware command and jumper J3 switch the terminators whatever pin 25 carries.
+        s.add(Part('JP3', 'Jumper:SolderJumper_2_Bridged', 'PIN25 TERM', {1: 'PIN25_TERM', 2: 'SCSI_PIN25'},
+                   'scsi-spork:SolderJumper-2_P1.1mm_Bridged_Pad0.8x1.0mm', in_bom=False,
+                   note='Closed: grounded pin 25 keeps the terminators off; cut to remove the block'),
+              R('10k', 'PIN25_TERM', '+3V3', name='R213'))
