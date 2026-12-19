@@ -3,7 +3,7 @@
 # Exit codes of all HIL scripts: 0 pass, 1 test failure (firmware),
 # 2 rig failure (lock, probe, adapter, missing tools).
 
-HIL_DIR=$(cd "$(dirname "$0")" && pwd)
+HIL_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 # The rig's boards (docs/testing/hil-runner.md), chosen by HIL_BOARD:
 # rp2040, the BlueSCSI v2 with a Pico W on the SCSI bus (the default), or
@@ -223,12 +223,13 @@ sys.stdout.buffer.write(struct.pack("<2048I", *w))
 restore_board() {
     [ -s "$work/board-before.bin" ] && [ -z "${HIL_KEEP_BOARD:-}" ] || return 0
     log "restoring the board configuration the board came with"
-    local attempt
+    local attempt before
     for attempt in 1 2 3; do
+        before=$(usb_devnum)
         timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
             "$work/board-before.bin" 2>&1 | tail -3 >&2
         if [ "${PIPESTATUS[0]}" = 0 ]; then
-            if firmware_reset; then
+            if firmware_reset "$before"; then
                 rm -f "$PENDING_BOARD"
                 return 0
             fi
@@ -306,6 +307,13 @@ usb_new_enum() {
     return 1
 }
 
+# firmware_reset [DEVNUM]: resets the chip after a flash write; DEVNUM is
+# the firmware's USB device number from before the write. Take it before:
+# probe-rs leaves the chip halted after a write, the host soon resets the
+# silent device, and reading its sysfs attributes then waits for those
+# resets (82 s on the rig), during which the halted chip also stalls the
+# other board on the shared host controller.
+#
 # firmware_reset: resets the chip through the probe after a flash write
 # and waits for the firmware to enumerate anew on USB. CI run 627: the
 # probe's reset left the RP2040's core 0 in a fault inside the probe's
@@ -313,14 +321,29 @@ usb_new_enum() {
 # shows as running, while the host still listed the old enumeration, so
 # neither probe_reset nor the serial number on the bus told. A system
 # reset (AIRCR SYSRESETREQ) brings the firmware back.
+# chip_restart: the restart the firmware itself makes (bcf::restart): the
+# power-on state machine selects everything but the oscillators for the
+# watchdog's reset (WDSEL, which the probe's flash loader leaves at 0),
+# then the watchdog triggers. Unlike AIRCR SYSRESETREQ it resets the USB
+# controller too: after AIRCR the Pico 2 enumerated with timeouts, which
+# stalled the other board's USB on the shared host controller.
+chip_restart() {
+    local psm wd
+    case $CHIP in
+        RP2040) psm=0x40010008 wd=0x40058000 ;;
+        *) psm=0x40018008 wd=0x400d8000 ;;
+    esac
+    timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 $psm 0x0001fffc > /dev/null 2>&1
+    timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 $wd 0x80000000 > /dev/null 2>&1
+}
+
 firmware_reset() {
-    local before attempt
-    before=$(usb_devnum)
+    local before=${1-$(usb_devnum)} attempt
     for attempt in 1 2 3; do
-        probe_reset
+        chip_restart
         usb_new_enum "$before" 10 && return 0
-        log "no new USB enumeration of the firmware after the reset (attempt $attempt); requesting a system reset"
-        timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 0xE000ED0C 0x05FA0004 > /dev/null 2>&1
+        log "no new USB enumeration of the firmware after the chip's restart (attempt $attempt); resetting through the probe"
+        probe_reset
         usb_new_enum "$before" 10 && return 0
     done
     return 1

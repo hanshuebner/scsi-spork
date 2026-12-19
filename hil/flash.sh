@@ -87,6 +87,10 @@ PY
 }
 
 flash_swd() {
+    # The device number before the writes, which leave the chip halted
+    # (firmware_reset in lib.sh).
+    local before
+    before=$(usb_devnum)
     if [ -n "$board" ]; then
         log "board configuration $board at $addr (SWD)"
         timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$addr" "$board" 2>&1 | tail -3 >&2
@@ -94,7 +98,7 @@ flash_swd() {
     fi
     timeout 400 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
-    firmware_reset || rig_fail "the firmware does not come up on USB after the probe's resets"
+    firmware_reset "$before" || rig_fail "the firmware does not come up on USB after the probe's resets"
 }
 
 t0=$(date +%s)
