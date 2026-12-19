@@ -164,6 +164,9 @@ pub fn supported() -> bool {
             w.set_ie(true);
             w.set_pue(false);
             w.set_pde(false);
+            // The RP2350 isolates its pads after reset: they read 0.
+            #[cfg(feature = "rp2350")]
+            w.set_iso(false);
         });
     }
     delay_us(100);

@@ -9,6 +9,12 @@ Changes collect under `Unreleased` until the release renames it to
 
 ## Unreleased
 
+### Fixed
+
+- The Pico 2 recognizes boards from revision 2023_09a on again. It had
+  taken every board for an older revision, so its log went to GPIO16
+  instead of the I2C pins being free, and initiator mode was refused.
+
 ## 0.1.9 (2026-12-18)
 
 The SPORK USB drive now shows the board's status, configuration and log
