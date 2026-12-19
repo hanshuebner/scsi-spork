@@ -105,8 +105,8 @@ that instead of what the board holds, and so puts the board back on the
 lab network. INT, TERM and HUP end a suite through its restore; a
 killed shell (SIGKILL) leaves the copy for the next run. The restore
 writes over the probe into the running firmware and resets the board;
-when the board's USB device is not back within 20 s, it resets it again
-and writes once more (CI run 589 left both boards in the probe's flash
+when the firmware does not enumerate anew on USB (`firmware_reset`
+below), it writes once more (CI run 589 left both boards in the probe's flash
 loader, off USB and WiFi, for the suites after).
 
 Every reset over the probe (`probe_reset` in `hil/lib.sh`, used by the
@@ -119,6 +119,18 @@ board's probe worked too. When DHCSR shows lockup or halt, a system
 reset request written to AIRCR starts the chip again; the watchdog's
 trigger does not, as the loader leaves the power-on state machine's
 watchdog selection at 0.
+
+After a flash write of the board configuration or the firmware over SWD
+(`firmware_reset` in `hil/lib.sh`) that check is not enough: on the
+RP2040 the loader ends in a fault handler that keeps running (core 0 in
+HardFault on code at `0x20000000`, core 1 in the boot ROM), which DHCSR
+shows as running, and the host may still list the old enumeration for a
+minute, so the serial number on the bus does not tell either (CI run 627
+lost the Pico that way). `firmware_reset` therefore waits up to 10 s for
+the firmware to enumerate with a new device number and otherwise writes
+the AIRCR reset, three rounds at most. On the rig, 10 restores on both
+boards at once needed that reset in 7 of the Pico's and none of the
+Pico 2's, and all 20 came back.
 
 `hil/console.sh ELF LINE` runs a console line command (`:set …`,
 `:board`, BCF-80) over the probe: it writes the text into the firmware's

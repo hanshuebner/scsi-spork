@@ -94,7 +94,7 @@ flash_swd() {
     fi
     timeout 400 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" "$elf" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "probe-rs download failed"
-    probe_reset || rig_fail "the board does not start after the probe's resets"
+    firmware_reset || rig_fail "the firmware does not come up on USB after the probe's resets"
 }
 
 t0=$(date +%s)

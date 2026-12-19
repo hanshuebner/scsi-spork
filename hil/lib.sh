@@ -221,25 +221,19 @@ restore_board() {
         timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
             "$work/board-before.bin" 2>&1 | tail -3 >&2
         if [ "${PIPESTATUS[0]}" = 0 ]; then
-            probe_reset
-            if board_back; then
+            if firmware_reset; then
                 rm -f "$PENDING_BOARD"
                 return 0
             fi
-            # CI run 589: both boards stayed off USB after a restore, core 0
-            # in a fault inside the probe's flash loader. A reset brings the
-            # firmware back; the write runs again, as the loader may have
-            # stopped part way.
-            log "the board did not come back on USB after the restore (attempt $attempt); resetting"
-            probe_reset
-            board_back || log "the board did not come back on USB after a second reset"
+            # The write runs again, as the loader may have stopped part
+            # way.
+            log "the firmware did not come back on USB after the restore (attempt $attempt)"
             continue
         fi
         sleep 1
     done
     log "restoring the board configuration failed"
-    probe_reset
-    board_back || log "the board did not come back on USB after the failed restore"
+    firmware_reset || log "the firmware did not come back on USB after the failed restore"
 }
 
 # probe_reset: resets the chip through the probe. After a flash write the
@@ -251,6 +245,47 @@ restore_board() {
 # system reset request written to AIRCR starts the chip again. (The
 # watchdog's trigger does not: the loader leaves the power-on state
 # machine's watchdog selection at 0, so it resets nothing.)
+# usb_devnum: the host's device number of the board's controller on USB
+# while the firmware is enumerated (product a711), else empty.
+usb_devnum() {
+    local port
+    port=$(usb_port) || return 0
+    [ "$(cat "/sys/bus/usb/devices/$port/idProduct" 2>/dev/null)" = a711 ] || return 0
+    cat "/sys/bus/usb/devices/$port/devnum" 2>/dev/null
+}
+
+# usb_new_enum OLD SECS: the firmware enumerates on USB with a device
+# number other than OLD within SECS seconds.
+usb_new_enum() {
+    local n end=$(( $(date +%s) + $2 ))
+    while [ "$(date +%s)" -le "$end" ]; do
+        n=$(usb_devnum)
+        [ -n "$n" ] && [ "$n" != "$1" ] && return 0
+        sleep 0.5
+    done
+    return 1
+}
+
+# firmware_reset: resets the chip through the probe after a flash write
+# and waits for the firmware to enumerate anew on USB. CI run 627: the
+# probe's reset left the RP2040's core 0 in a fault inside the probe's
+# flash loader (code at 0x20000000, core 1 in the boot ROM), which DHCSR
+# shows as running, while the host still listed the old enumeration, so
+# neither probe_reset nor the serial number on the bus told. A system
+# reset (AIRCR SYSRESETREQ) brings the firmware back.
+firmware_reset() {
+    local before attempt
+    before=$(usb_devnum)
+    for attempt in 1 2 3; do
+        probe_reset
+        usb_new_enum "$before" 10 && return 0
+        log "no new USB enumeration of the firmware after the reset (attempt $attempt); requesting a system reset"
+        timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 0xE000ED0C 0x05FA0004 > /dev/null 2>&1
+        usb_new_enum "$before" 10 && return 0
+    done
+    return 1
+}
+
 probe_reset() {
     local attempt
     for attempt in 1 2 3; do
@@ -289,12 +324,3 @@ usb_port() {
     return 1
 }
 
-board_back() {
-    local i
-    sleep 2
-    for i in $(seq 1 20); do
-        grep -qs "$BOARD_SERIAL" /sys/bus/usb/devices/*/serial && return 0
-        sleep 1
-    done
-    return 1
-}
