@@ -114,6 +114,12 @@ jobs:
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/audio.sh fw hil-out/audio
 
+      # The host's kernel log over the board's whole run: no USB reset or
+      # enumeration error on its port (PLT-100).
+      - name: USB device check
+        if: success() || failure()
+        run: hil/usbcheck.sh hil-out
+
       - uses: actions/upload-artifact@v3
         if: always()
         with:

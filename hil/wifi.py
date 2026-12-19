@@ -52,6 +52,22 @@ class RigFailure(Exception):
     pass
 
 
+class BoardFailure(RigFailure):
+    """The board stopped answering on a link the rig itself does not
+    break (its USB console, its web interface): a fault of the board or
+    its firmware, which fails the run, not the rig."""
+
+
+def failure_row(suite, e):
+    """The summary row of a suite that stopped on `e`, and its exit
+    code: 1 for a board failure, 2 for a rig failure."""
+    if isinstance(e, BoardFailure):
+        print(f'| {suite} | **BOARD FAILURE** | {e} |', flush=True)
+        return 1
+    print(f'| {suite} | RIG FAILURE | {e} |', flush=True)
+    return 2
+
+
 def answer(out, line):
     """What the console printed after the last echo of `line`: the answer
     to that line command alone. The console replays the boot log on
@@ -76,7 +92,7 @@ def console(secs, *keys, tty=None):
             return session(secs, keys, tty)
         except Retry:
             if time.time() > end:
-                raise RigFailure('no USB console of the board for 15 s')
+                raise BoardFailure('no USB console of the board for 15 s')
             time.sleep(0.5)
 
 
@@ -588,8 +604,7 @@ def main():
                     continue
                 rows('Scan', name, results)
     except RigFailure as e:
-        print(f'| WiFi rig | **RIG FAILURE** | {e} |', flush=True)
-        return 2
+        return failure_row('WiFi rig', e)
     finally:
         try:
             priv('ap-restore')

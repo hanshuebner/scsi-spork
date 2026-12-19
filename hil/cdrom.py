@@ -39,7 +39,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kernlog  # noqa: E402
-from wifi import RigFailure, board_set, priv, restart, sh  # noqa: E402
+from wifi import BoardFailure, RigFailure, board_set, failure_row, priv, restart, sh  # noqa: E402
 
 BOARD = 'http://' + os.environ.get('BOARD_IP', '10.99.0.2')
 HELD = 'hilheld-'
@@ -158,7 +158,7 @@ def wait_web():
         except OSError:
             pass
         time.sleep(1)
-    raise RigFailure('the web interface does not answer with the run\'s password')
+    raise BoardFailure('the web interface does not answer with the run\'s password')
 
 
 # ---- The card ----
@@ -616,5 +616,4 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except RigFailure as e:
-        print(f'| CD-ROM suite | RIG FAILURE | {e} |')
-        sys.exit(2)
+        sys.exit(failure_row('CD-ROM suite', e))

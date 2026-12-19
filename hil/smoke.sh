@@ -18,6 +18,8 @@ out=${2:?usage: smoke.sh ELF|FWDIR OUTDIR}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 summary=$out/summary.md
+# The start of the board's run, for hil/usbcheck.sh at its end.
+date +%s > "$out/started"
 work=$(mktemp -d)
 rttpid=$work/rtt.pid
 failures=0
@@ -144,6 +146,8 @@ else
     log "board configuration not saved; the rig's stays on the board, the card is not prepared"
 fi
 "$HIL_DIR/flash.sh" "$elf" "$board" || exit 2
+# The board's USB port, for hil/usbcheck.sh at the end of the run.
+usb_port > "$out/usbport"
 "$HIL_DIR/rtt.sh" start "$elf" "$work/rtt.log" "$rttpid" || exit 2
 sleep 2
 

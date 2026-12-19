@@ -26,7 +26,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
-from wifi import RigFailure, answer, console, priv  # noqa: E402
+from wifi import RigFailure, answer, console, failure_row, priv  # noqa: E402
 
 BLOCKS = 2048
 START = time.time()
@@ -99,5 +99,4 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except RigFailure as e:
-        print(f'| debug pass | RIG FAILURE | {e} |')
-        sys.exit(2)
+        sys.exit(failure_row('debug pass', e))

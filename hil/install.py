@@ -19,7 +19,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import check, download, web  # noqa: E402
-from wifi import RigFailure, answer, board_set, console, restart  # noqa: E402
+from wifi import RigFailure, answer, board_set, console, failure_row, restart  # noqa: E402
 
 # The page's first piece (WEB-56) and later requests (WEB-170).
 FIRST = {'rp2040': 3584, 'rp2350': 7680}
@@ -129,5 +129,4 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except RigFailure as e:
-        print(f'| firmware installation | RIG FAILURE | {e} |')
-        sys.exit(2)
+        sys.exit(failure_row('firmware installation', e))

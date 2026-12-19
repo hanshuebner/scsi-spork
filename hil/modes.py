@@ -28,7 +28,7 @@ import urllib.parse
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import call, check, delete, entries, rename, upload, web  # noqa: E402
-from wifi import RigFailure, board_set, console, priv, restart  # noqa: E402
+from wifi import RigFailure, board_set, console, failure_row, priv, restart  # noqa: E402
 
 TEST = 'HD5_512.hda'
 TEST_SECTORS = 2048
@@ -488,5 +488,4 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except RigFailure as e:
-        print(f'| card mode suite | RIG FAILURE | {e} |')
-        sys.exit(2)
+        sys.exit(failure_row('card mode suite', e))

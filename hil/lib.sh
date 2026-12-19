@@ -279,6 +279,16 @@ core0_stopped() {
 # The board's USB device is back within 20 s after a reset (its serial
 # number in sysfs; the device leaves the bus at the reset, so the first
 # second does not count).
+# usb_port: the USB port (sysfs name, such as 9-1) of the board's
+# controller, empty while it is not on the bus.
+usb_port() {
+    local d
+    for d in /sys/bus/usb/devices/*; do
+        [ "$(cat "$d/serial" 2>/dev/null)" = "$BOARD_SERIAL" ] && { basename "$d"; return 0; }
+    done
+    return 1
+}
+
 board_back() {
     local i
     sleep 2

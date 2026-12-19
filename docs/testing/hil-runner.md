@@ -428,6 +428,28 @@ operators belong to), besides the job's
 artifact; the newest 100 runs stay. Forgejo's API offers neither the
 job logs nor the artifacts, so this is where a failed run is read.
 
+`hil/trend.py [N]` lists the failures of the last N runs (default 10) by
+check and board, with the runs each came in: a failure that comes back
+is a bug, also when each run on its own looked explainable. Read it
+before calling CI green.
+
+A suite ends in one of three ways besides PASS: FAIL (a check failed),
+**BOARD FAILURE** (the board stopped answering on a link the rig does
+not break, its USB console or its web interface; exit 1, a failed run)
+and RIG FAILURE (the rig itself: the probe busy, a lock not free, no
+adapter, a privileged helper refused; exit 2). A board that does not
+answer on the lab network is a FAIL.
+
+## USB device check (PLT-100)
+
+`hil/usbcheck.sh OUTDIR` is the last step of each board's job. The
+smoke suite writes the start time and the board's USB port
+(`OUTDIR/started`, `OUTDIR/usbport`); the check reads the host's kernel
+log since then and fails on any `reset`, failed descriptor read or other
+enumeration error on that port, and when the board is not on the bus at
+the end. Flashing and restarts only disconnect and connect the device;
+a reset means the host gave up on a request the board did not answer.
+
 ## Board lock
 
 Each board with its debug probe and RTT, and for the `rp2040` board the

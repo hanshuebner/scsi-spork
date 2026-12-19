@@ -37,7 +37,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import check, raw  # noqa: E402
-from wifi import RigFailure, board_set, priv, restart  # noqa: E402
+from wifi import RigFailure, board_set, failure_row, priv, restart  # noqa: E402
 
 TRACK1 = 300
 TRACK2 = 200
@@ -280,5 +280,4 @@ if __name__ == '__main__':
     try:
         sys.exit(main())
     except RigFailure as e:
-        print(f'| CD audio suite | RIG FAILURE | {e} |')
-        sys.exit(2)
+        sys.exit(failure_row('CD audio suite', e))
