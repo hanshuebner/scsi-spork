@@ -320,6 +320,25 @@ answer from a new start with that version. `log.txt` must hold
 afterwards. A failed installation leaves the board in BOOTSEL;
 `hil/flash.sh` restores it over USB.
 
+## CD audio suite (TST-10, PLT-140 to PLT-144)
+
+`hil/audio.sh FW OUTDIR` runs last on the RP2350 in CI (the RP2040
+skips). It flashes the loopback build from
+`FW/audio-loop/thumbv8m.main-none-eabihf/release/spork` (built with
+`SPORK_AUDIO_LOOPBACK=1 cargo fw-rp2350 --target-dir target/audio-loop`),
+which plays CD audio over I2S on GPIO 16 and 17 and reads its own output
+back with a second state machine; nothing is wired to the pins. Once the
+output has been silent for a second after audio, the build logs the frame
+count and a CRC-32 of what it read back. `hil/audio.py` puts a disc of
+two audio tracks of random samples on the card (`CD5.cue`, `CD5.bin`),
+plays it at ID 5 and compares each logged count and CRC with those of the
+samples, routed as the drive's mode page 0Eh says. It plays track 1
+whole, with the status and position of READ SUB-CHANNEL, then track 1
+with a pause and resume, track 2 with the channels swapped and one port
+at half volume, and a play stopped after a second. At the end
+`audio.sh` writes the board configuration back and flashes FW's build
+again.
+
 ## Performance (TST-14)
 
 The smoke suite writes `perf.json` (MB/s): `ramdisk-<read|write>-<bytes>`

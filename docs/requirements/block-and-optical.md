@@ -826,9 +826,11 @@ fallback for CD-ROM commands not handled in section 9.
 ### 9.5 CD audio
 
 - CDR-41: Audio playback shall be available on builds with an audio output
-  (I2S DAC on Ultra/Ultra Wide, S/PDIF on audio Pico builds) and only while
-  `[SCSI] EnableCDAudio=1` (default: on for RP2350 and S/PDIF builds, off for
-  other RP2040 builds).
+  (the I2S DAC of the scsi-spork board, HW-42, and of Ultra/Ultra Wide;
+  the Pico 2's loopback build, PLT-140) and only while
+  `[SCSI] EnableCDAudio=1` (default: on for RP2350, off for RP2040).
+  The v2 Desktop boards have no audio output: S/PDIF is not planned
+  (PLT-140).
 - CDR-42: When audio is unavailable, PLAY AUDIO(10) 45, PLAY AUDIO(12) A5,
   PLAY AUDIO MSF 47 (including zero length), PLAY AUDIO TRACK/INDEX 48 and
   PAUSE/RESUME 4B shall fail with `05/0000`.

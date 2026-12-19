@@ -106,7 +106,7 @@ their `spork.toml` equivalents (SCF-30).
 | `MapLunsToIDs` | bool | No | Map LUN n of the selected ID to SCSI ID n (Atari Mega STE style). |
 | `EnableParity` | bool | Yes | Check parity on data received from the host. |
 | `UseFATAllocSize` | bool | No | Report capacity from the contiguous FAT allocation instead of the file length (DSK-25). |
-| `EnableCDAudio` | bool | RP2040: No, except Yes on S/PDIF builds; RP2350: Yes | Enable CD audio playback output. |
+| `EnableCDAudio` | bool | RP2040: No; RP2350: Yes | Enable CD audio playback output. |
 | `MaxVolume` | int 0–100 | 100 | Master audio volume in percent. Applied on top of the per-device CD volume. |
 | `EnableUSBMassStorage` | bool | No | Allow USB card-reader mode at power-up (PLT-USB, OQ-PLT-26). |
 | `USBMassStorageWaitPeriod` | int ms | 1000 | How long to wait for USB enumeration before giving up on card-reader mode. |

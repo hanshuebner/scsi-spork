@@ -321,6 +321,11 @@ SECTIONS {
          * recorded at the speed of the card. */
         *(.text._R*5spork8printers*)
         *(.text._R*13spork_printer*)
+        /* The CD audio output (module `audio`): a sector between
+         * commands, played by DMA. */
+        *(.text._R*5spork5audio*)
+        /* PIO 2 raises no interrupts: the audio output runs it without. */
+        *(.text.PIO2_IRQ_0)
         /* The speed grade (module `speed`), once at start-up. */
         *(.text._R*5spork5speed*)
         *(.text._R*10embassy_rp6clocks11reclock_sys*)

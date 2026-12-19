@@ -4,6 +4,8 @@
 #![no_main]
 
 mod agreements;
+#[cfg(feature = "rp2350")]
+mod audio;
 mod bcf;
 mod board;
 mod boot;
@@ -75,6 +77,8 @@ use spork_config::identity::Platform;
 bind_interrupts!(struct Irqs {
     PIO0_IRQ_0 => pio::InterruptHandler<PIO0>;
     PIO1_IRQ_0 => pio::InterruptHandler<PIO1>;
+    #[cfg(feature = "rp2350")]
+    PIO2_IRQ_0 => pio::InterruptHandler<embassy_rp::peripherals::PIO2>;
     DMA_IRQ_0 => dma::InterruptHandler<DMA_CH0>, dma::InterruptHandler<DMA_CH1>,
         dma::InterruptHandler<DMA_CH5>;
 });
@@ -83,8 +87,9 @@ bind_interrupts!(struct Irqs {
 /// firmware's own buffers.
 #[cfg(feature = "rp2040")]
 const RAMDISK_BYTES: usize = 64 * 1024;
+/// The audio output's buffers come out of it (PLT-143).
 #[cfg(feature = "rp2350")]
-const RAMDISK_BYTES: usize = 128 * 1024;
+const RAMDISK_BYTES: usize = 128 * 1024 - if audio::BUILT { audio::BYTES } else { 0 };
 
 /// Zero-initialized in place, so the image never passes through the stack.
 /// Highest SD clock in high speed.
@@ -410,7 +415,8 @@ async fn startup() -> &'static mut Running {
     }
     // GPIO17 is the RST input with reset sensing mode 1, else eject
     // button 1 (PLT-090).
-    let (reset_sense, button1) = match bcf::board().reset_sensing(HW) {
+    #[cfg_attr(feature = "rp2040", allow(unused_mut))]
+    let (reset_sense, mut button1) = match bcf::board().reset_sensing(HW) {
         1 => (ResetSense::Gpio17(p.PIN_17), None),
         2 => (ResetSense::Off, Some(p.PIN_17)),
         _ => (ResetSense::Shared, Some(p.PIN_17)),
@@ -421,7 +427,8 @@ async fn startup() -> &'static mut Running {
     // SPORK_UART_LOOPBACK: the rig's check of the UART log on a newer
     // board, with the output looped back inside the UART.
     let loopback = option_env!("SPORK_UART_LOOPBACK").is_some();
-    let button2 = if loopback || !initiator::supported() {
+    #[cfg_attr(feature = "rp2040", allow(unused_mut))]
+    let mut button2 = if loopback || !initiator::supported() {
         uartlog::start(p.UART0, p.PIN_16, loopback);
         textlog::log_debug!("I2C not supported on this rev of hardware");
         if !loopback {
@@ -436,7 +443,32 @@ async fn startup() -> &'static mut Running {
         log_info!("I2C Supported");
         Some(p.PIN_16)
     };
+    // The CD audio output's loopback build plays on GPIO 16 and 17
+    // (PLT-140).
+    #[cfg(feature = "rp2350")]
+    let audio_parts = if audio::BUILT {
+        match (button2.take(), button1.take()) {
+            (Some(data), Some(bclk)) => Some(audio::Parts {
+                pio: p.PIO2,
+                data,
+                bclk,
+                dma: (p.DMA_CH6, p.DMA_CH7, p.DMA_CH8, p.DMA_CH9),
+            }),
+            _ => {
+                log_warn!(
+                    "CD audio: GPIO 16 and 17 are taken (reset sensing, UART log); no output"
+                );
+                None
+            }
+        }
+    } else {
+        None
+    };
     let buttons = buttons::Buttons::new(button1, button2);
+    #[cfg(feature = "rp2350")]
+    if let Some(parts) = audio_parts {
+        audio::start(parts);
+    }
 
     let pio::Pio {
         mut common,
@@ -620,6 +652,18 @@ async fn startup() -> &'static mut Running {
 /// themselves. Polled through [`OutOfLine`], so the start-up's frame is
 /// gone while it runs; on the RP2350 it runs from RAM with the rest of
 /// the SCSI path.
+/// When the CD audio output next needs a step (PLT-143).
+#[cfg(feature = "rp2350")]
+fn audio_deadline() -> Instant {
+    audio::deadline()
+}
+
+/// The RP2040 has no audio output.
+#[cfg(feature = "rp2040")]
+fn audio_deadline() -> Instant {
+    Instant::MAX
+}
+
 async fn serve_bus(running: &'static mut Running) -> ! {
     let Running {
         phy,
@@ -695,6 +739,15 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 web::publish(card, targets);
                 away.done(Step::Background, t);
                 break 'work true;
+            }
+            // CD audio: the next sector of the playing drive (PLT-143).
+            #[cfg(feature = "rp2350")]
+            {
+                let t = Instant::now();
+                if audio::step(targets.targets) {
+                    away.done(Step::Audio, t);
+                    break 'work true;
+                }
             }
             // The card slot is checked at the next moment the bus
             // is free, also while commands keep arriving (PLT-058).
@@ -841,6 +894,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                 .min(bcf::cmd::line_deadline())
                 .min(buttons.deadline(targets.buttons_on))
                 .min(led_at)
+                .min(audio_deadline())
         };
         let selected = if let Some((data, _)) = early {
             Ok(data)

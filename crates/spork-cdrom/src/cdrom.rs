@@ -21,7 +21,8 @@ use crate::msf::{lba_to_msf, msf, msf_to_lba, to_bcd};
 /// and a full TOC of 99 tracks.
 pub const MIN_BUFFER: usize = 2 * (RAW_SECTOR + Q_LEN);
 
-const RAW_SECTOR: usize = 2352;
+/// Bytes of a raw CD sector: 588 stereo samples of CD audio.
+pub const RAW_SECTOR: usize = 2352;
 const USER_DATA: usize = 2048;
 const Q_LEN: usize = 16;
 
@@ -806,6 +807,23 @@ impl<F: CdFiles, T: Delay, B: Buffer> CdRom<F, T, B> {
     /// Channel selection and volume of the output ports (CDR-54, CDR-55).
     pub fn audio_ports(&self) -> Ports {
         self.audio.ports
+    }
+
+    /// The audio output dropped what it had queued from the sector at
+    /// `lba` on (a pause, CDR-47): the play operation goes on from there.
+    pub fn audio_seek(&mut self, lba: u32) {
+        if self.audio.is_active() {
+            self.audio.position = lba;
+            self.audio.next = lba;
+        }
+    }
+
+    /// The audio output plays the sector at `lba` (CDR-53): its buffer
+    /// runs behind the sectors [`Self::next_audio_sector`] handed out.
+    pub fn audio_played(&mut self, lba: u32) {
+        if self.audio.is_active() {
+            self.audio.position = lba;
+        }
     }
 
     /// The next sector of a play operation for the audio output: the

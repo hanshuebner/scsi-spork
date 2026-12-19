@@ -129,8 +129,12 @@ Checked against what the firmware reads, in this order:
      buttons (PLT-021).
 7. Not planned: WiFi access-point mode (WEB-31, decided 2026-12-19); the
    card, the USB console and the USB link set up WiFi.
-8. CD audio output (CDR-50, PLT-140 to PLT-144, `max-volume`), RP2350:
-   203.2 MHz and a state machine.
+8. CD audio output (CDR-41 to CDR-55, PLT-140 to PLT-144, `max-volume`):
+   I2S for the scsi-spork board's DAC (HW-42), the playback engine
+   between commands, and the Pico 2 loopback build that plays on GPIO 16
+   and 17 and reads its output back; the CD audio suite runs it on the
+   rig. S/PDIF is not planned (decided 2026-12-19). Open: the sound
+   itself on a scsi-spork board sample, through a sound card's CD input.
 9. Sector-format cards (SCF-95 to SCF-98; `RAW:` ranges are read,
    `sector-sd-begin` / `sector-sd-end` and the SCSI2SD layout are not).
 
@@ -430,8 +434,7 @@ gaps, in this order:
      `05/0000` on these boards (no audio output, CDR-42). Run against
      the Linux host in the CD-ROM suite (TST-10): ISO images, a cue sheet
      with audio tracks, eject and the next disc of an image directory.
-   - Open: the audio outputs (I2S, S/PDIF) and the one-player rule
-     across targets (CDR-50); a CD-ROM beside a tape; removable, MO and
+   - Open: a CD-ROM beside a tape; removable, MO and
      floppy; the SASI
      geometry file next to the image, read at mount and written on the
      disk's `geometry_set` event (SAS-3a); several drives as LUNs (SAS-4,

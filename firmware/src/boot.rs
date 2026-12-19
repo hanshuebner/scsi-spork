@@ -1516,14 +1516,21 @@ fn plan(
             continue;
         }
         if slot.device_type == DeviceType::Optical {
-            // The board has no audio output (CDR-41).
+            // CD audio plays where the build has an output (CDR-41).
+            #[cfg(feature = "rp2350")]
+            let audio = {
+                crate::audio::set_max_volume(system.max_volume);
+                crate::audio::present()
+            };
+            #[cfg(feature = "rp2040")]
+            let audio = false;
             let config = CdConfig::from_settings(
                 system,
                 device,
                 slot.block_size,
                 ident,
                 crate::firmware_id(),
-                false,
+                audio,
             );
             let _ = plan
                 .images

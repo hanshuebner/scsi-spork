@@ -38,6 +38,8 @@ jobs:
         run: |
           cargo fw-rp2040 --locked
           cargo fw-rp2350 --locked
+          # The CD audio suite's loopback build (hil/audio.sh).
+          SPORK_AUDIO_LOOPBACK=1 cargo fw-rp2350 --locked --target-dir target/audio-loop
           cargo run --locked -p spork-cli --bin spork-board -- image hil/board.toml target/board-config.bin
 
       - uses: actions/upload-artifact@v3
@@ -46,6 +48,7 @@ jobs:
           path: |
             target/thumbv6m-none-eabi/release/spork
             target/thumbv8m.main-none-eabihf/release/spork
+            target/audio-loop/thumbv8m.main-none-eabihf/release/spork
             target/board-config.bin
 
   smoke:
@@ -104,6 +107,12 @@ jobs:
       - name: Web installation suite
         if: success() || failure()
         run: HIL_LOCK_WAIT=2700 hil/install.sh fw hil-out/install
+
+      # CD audio over I2S, read back by the loopback build (PLT-140 to
+      # PLT-143); the RP2040 skips. Flashes the build back at its end.
+      - name: CD audio suite
+        if: success() || failure()
+        run: HIL_LOCK_WAIT=2700 hil/audio.sh fw hil-out/audio
 
       - uses: actions/upload-artifact@v3
         if: always()

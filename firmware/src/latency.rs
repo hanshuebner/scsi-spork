@@ -53,9 +53,15 @@ pub enum Step {
     ReadAhead,
     /// Free space and blank images (WEB-161, WEB-163).
     Background,
+    /// A sector of CD audio (PLT-143).
+    #[cfg(feature = "rp2350")]
+    Audio,
 }
 
+#[cfg(feature = "rp2040")]
 const STEPS: usize = 10;
+#[cfg(feature = "rp2350")]
+const STEPS: usize = 11;
 
 /// The stretch of the main loop since it last waited for a selection.
 pub struct Away {

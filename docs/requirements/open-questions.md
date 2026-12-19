@@ -934,10 +934,11 @@ before implementing the affected requirement.
   4 MHz PLL reference (VCO 1016 MHz, post dividers 5 and 1); the datasheet
   minimum is 5 MHz, and no legal divider set reaches 203.2 MHz. The RP2040
   base clock is 200 MHz (reference 12 MHz, VCO 1200 MHz, 1.15 V), measured
-  working on hardware 2026-12-02. Open: what `AudioSPDIF`, `AudioI2S` and
-  `Base203` map to; the audio work decides it from the sample-rate dividers
-  it needs. Recommendation: the nearest legal clock that gives the audio
-  dividers, or 200 MHz with fractional PIO dividers for the audio clock.
+  working on hardware 2026-12-02. Decided 2026-12-19: S/PDIF is not
+  planned (PLT-140), so nothing needs 203.2 MHz. The I2S output takes a
+  16.8 fractional divider from any clock (PLT-046); on the scsi-spork
+  board 200.4 MHz (reference 6 MHz) divides to 44.1 kHz within 0.01 %.
+  `AudioSPDIF`, `AudioI2S` and `Base203` keep the base clock.
 - Document: target-core.md (TGT-98)
 - Question: INQUIRY returns exactly allocation-length bytes, zero-padded beyond the INQUIRY data. SCSI-2 8.2.5 ends the data phase at min(allocation length, available data). No host that needs the padding is known.
 - Options: a) return min(allocation length, data length) as the standard says; b) keep the zero padding for all hosts; c) pad only under a quirk once a host that needs it is identified.

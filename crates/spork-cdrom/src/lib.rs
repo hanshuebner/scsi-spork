@@ -14,6 +14,6 @@ pub mod files;
 pub mod msf;
 
 pub use audio::{AudioFrame, AudioStatus, Port, Ports};
-pub use cdrom::{CdConfig, CdRom, Events, MIN_BUFFER};
+pub use cdrom::{CdConfig, CdRom, Events, MIN_BUFFER, RAW_SECTOR};
 pub use cue::{CueError, CueErrorKind, CueParser, CueSheet, FileType, Track, TrackMode};
 pub use files::{CdFiles, Disc, Layout, SingleImage};
