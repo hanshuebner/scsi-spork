@@ -451,6 +451,11 @@ not break, its USB console or its web interface; exit 1, a failed run)
 and RIG FAILURE (the rig itself: the probe busy, a lock not free, no
 adapter, a privileged helper refused; exit 2). A board that does not
 answer on the lab network is a FAIL.
+A board failure appends the board's RAM log, as soon as its web
+interface answers within 30 s, to `hil-out/board-failure.log` (network
+names and passwords left out), whose `Start:` line (PLT-003) tells
+whether a restart in the run was the firmware's own, a watchdog timeout
+or a reset.
 
 ## USB device check (PLT-100)
 

@@ -39,6 +39,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import kernlog  # noqa: E402
+import wifi  # noqa: E402
 from wifi import BoardFailure, RigFailure, board_set, failure_row, priv, restart, sh  # noqa: E402
 
 BOARD = 'http://' + os.environ.get('BOARD_IP', '10.99.0.2')
@@ -83,6 +84,14 @@ def wait_restarted(limit=90):
             pass
         time.sleep(1)
     raise RigFailure(f'the board did not answer for {limit} s after restarting to load')
+
+
+def board_log():
+    st, j = web('/api/log', timeout=10)
+    return (j or {}).get('text') if st == 200 else None
+
+
+wifi.BOARD_LOG = board_log
 
 
 def call(path, data=b''):

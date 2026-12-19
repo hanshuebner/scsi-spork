@@ -58,11 +58,38 @@ class BoardFailure(RigFailure):
     its firmware, which fails the run, not the rig."""
 
 
+# The suite's way to read the board's RAM log (`/api/log` with its
+# password), set by hil/cdrom.py; failure_row keeps the log of a board
+# failure in hil-out/board-failure.log, for its `Start:` line (PLT-003).
+BOARD_LOG = None
+
+
+def keep_board_log(suite):
+    if BOARD_LOG is None:
+        return
+    end = time.time() + 30
+    while time.time() < end:
+        try:
+            text = BOARD_LOG()
+        except Exception:
+            text = None
+        if text:
+            os.makedirs('hil-out', exist_ok=True)
+            with open('hil-out/board-failure.log', 'a') as f:
+                f.write(f'---- {suite}, {time.strftime("%H:%M:%S")} ----\n')
+                for line in text.splitlines():
+                    if not re.search(r'ssid|pass|psk|join|network "|"spork-', line, re.I):
+                        f.write(line + '\n')
+            return
+        time.sleep(2)
+
+
 def failure_row(suite, e):
     """The summary row of a suite that stopped on `e`, and its exit
     code: 1 for a board failure, 2 for a rig failure."""
     if isinstance(e, BoardFailure):
         print(f'| {suite} | **BOARD FAILURE** | {e} |', flush=True)
+        keep_board_log(suite)
         return 1
     print(f'| {suite} | RIG FAILURE | {e} |', flush=True)
     return 2
