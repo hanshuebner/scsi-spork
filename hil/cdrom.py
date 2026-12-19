@@ -617,3 +617,7 @@ if __name__ == '__main__':
         sys.exit(main())
     except RigFailure as e:
         sys.exit(failure_row('CD-ROM suite', e))
+    except (OSError, ValueError, KeyError) as e:
+        # A request that ran into a restart or a reset connection, or an
+        # answer without the expected fields: the board's, with a row.
+        sys.exit(failure_row('CD-ROM suite', BoardFailure(f'{type(e).__name__}: {e}')))

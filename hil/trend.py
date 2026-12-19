@@ -40,7 +40,13 @@ def main(argv):
                     missing.append(f'{run} {board}')
                 continue
             for f in glob.glob(f'{d}{board}/**/summary.md', recursive=True):
-                for line in open(f, errors='replace'):
+                text = open(f, errors='replace').read()
+                if 'Result: FAIL' in text and not BAD.search(text.replace('**Result: FAIL', '')):
+                    # A suite that stopped without a failing row (an
+                    # exception, a killed step).
+                    title = next((l[3:].strip() for l in text.splitlines() if l.startswith('## ')), f)
+                    seen[(title, 'NO ROW')][board].add(run_number(d))
+                for line in text.splitlines():
                     cells = [c.strip() for c in line.split('|')]
                     if len(cells) < 4 or not BAD.search(cells[2]):
                         continue

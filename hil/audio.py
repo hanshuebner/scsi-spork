@@ -37,7 +37,7 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import check, raw  # noqa: E402
-from wifi import RigFailure, board_set, failure_row, priv, restart  # noqa: E402
+from wifi import BoardFailure, RigFailure, board_set, failure_row, priv, restart  # noqa: E402
 
 TRACK1 = 300
 TRACK2 = 200
@@ -281,3 +281,7 @@ if __name__ == '__main__':
         sys.exit(main())
     except RigFailure as e:
         sys.exit(failure_row('CD audio suite', e))
+    except (OSError, ValueError, KeyError) as e:
+        # A request that ran into a restart or a reset connection, or an
+        # answer without the expected fields: the board's, with a row.
+        sys.exit(failure_row('CD audio suite', BoardFailure(f'{type(e).__name__}: {e}')))

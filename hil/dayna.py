@@ -32,7 +32,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cdrom  # noqa: E402
 from cdrom import call, delete, entries, host, rename, upload, wait_web  # noqa: E402
-from wifi import RigFailure, Trace, board_mac, board_set, failure_row, priv, restart, sh  # noqa: E402
+from wifi import BoardFailure, RigFailure, Trace, board_mac, board_set, failure_row, priv, restart, sh  # noqa: E402
 
 ID = 6
 IMAGE = f'/NE{ID}.hda'
@@ -384,3 +384,7 @@ if __name__ == '__main__':
         sys.exit(main())
     except RigFailure as e:
         sys.exit(failure_row('network device suite', e))
+    except (OSError, ValueError, KeyError) as e:
+        # A request that ran into a restart or a reset connection, or an
+        # answer without the expected fields: the board's, with a row.
+        sys.exit(failure_row('network device suite', BoardFailure(f'{type(e).__name__}: {e}')))
