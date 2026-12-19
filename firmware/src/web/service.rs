@@ -1023,6 +1023,37 @@ pub fn restarting_now() -> bool {
     RESTARTING.load(core::sync::atomic::Ordering::Relaxed)
 }
 
+/// An answer that says the board restarts has reached the client
+/// (its data acknowledged), so the restart may come (WEB-132).
+static ANSWER_SENT: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// The HTTP worker sent an answer while a restart is pending.
+pub fn answer_sent() {
+    ANSWER_SENT.store(true, core::sync::atomic::Ordering::Relaxed);
+}
+
+/// Core 0 before a restart to load: a restart the web interface asked
+/// for waits until its answer has reached the client, at most 3 s;
+/// another waits 0.3 s for answers that leave meanwhile. A fixed 0.3 s
+/// lost the answer over WiFi at times, and the client waited for its
+/// timeout (the rig's card mode suite, 60 s).
+pub fn wait_before_restart() {
+    let t = embassy_time::Instant::now();
+    let limit = if restarting_now() {
+        embassy_time::Duration::from_secs(3)
+    } else {
+        embassy_time::Duration::from_millis(300)
+    };
+    while t.elapsed() < limit {
+        if restarting_now() && ANSWER_SENT.load(core::sync::atomic::Ordering::Relaxed) {
+            // The FIN and the client's last ACK follow at once.
+            crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 20);
+            return;
+        }
+        crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 1000);
+    }
+}
+
 fn failed(error: &'static str) -> Done {
     Done {
         error,

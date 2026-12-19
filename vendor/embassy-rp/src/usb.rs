@@ -664,7 +664,12 @@ pub struct ControlPipe<'d, T: Instance> {
 /// to the reset and still at its old address. `Bus::poll` handles the
 /// reset once the transfer has ended.
 fn bus_reset_pending<T: Instance>() -> bool {
-    let reset = T::regs().sie_status().read().bus_reset();
+    // scsi-spork: a new SETUP ends the transfer as well: a host that gave
+    // up on a transfer starts the next one with a SETUP (USB 2.0 8.5.3),
+    // and a pipe still waiting for the old one's stages never read it, so
+    // every further request timed out until the host reset the device.
+    let status = T::regs().sie_status().read();
+    let reset = status.bus_reset() || status.setup_rec();
     if reset {
         // The buffers of the abandoned transfer go back to the device; the
         // next SETUP sets them up anew.
@@ -726,6 +731,7 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
         });
 
         trace!("control: data_out len={} first={} last={}", buf.len(), first, last);
+        T::regs().inte().write_set(|w| w.set_setup_req(true));
         let val = poll_fn(|cx| {
             EP_OUT_WAKERS[0].register(cx.waker());
             BUS_WAKER.register(cx.waker());
@@ -778,8 +784,10 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
             w.set_available(0, true);
         });
 
+        T::regs().inte().write_set(|w| w.set_setup_req(true));
         let reset = poll_fn(|cx| {
             EP_IN_WAKERS[0].register(cx.waker());
+            EP_OUT_WAKERS[0].register(cx.waker());
             BUS_WAKER.register(cx.waker());
             let bufcontrol = T::dpram().ep_in_buffer_control(0);
             if bus_reset_pending::<T>() {
@@ -836,8 +844,10 @@ impl<'d, T: Instance> driver::ControlPipe for ControlPipe<'d, T> {
         // set_address() doesn't happen early.
         // scsi-spork: or until a bus reset, which ends the transfer the
         // host abandoned.
+        T::regs().inte().write_set(|w| w.set_setup_req(true));
         poll_fn(|cx| {
             EP_IN_WAKERS[0].register(cx.waker());
+            EP_OUT_WAKERS[0].register(cx.waker());
             BUS_WAKER.register(cx.waker());
             if bus_reset_pending::<T>() || !bufcontrol.read().available(0) {
                 Poll::Ready(())

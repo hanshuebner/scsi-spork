@@ -14,6 +14,14 @@ The RP2040/RP2350 HAL of the Embassy project (crates.io `embassy-rp`
   -62 or -71) until the board restarted (PLT-101). `data_in` and
   `data_out` return `EndpointError::Disabled`, `accept` returns; the next
   `Bus::poll` handles the reset (address 0, endpoints disabled).
+- A new SETUP ends those waits too (USB 2.0 8.5.3: a SETUP always starts
+  a new control transfer): a host that gave up on a transfer (its 5 s
+  control timeout) sends the next request's SETUP, which a pipe still
+  waiting for the old transfer's data or status stage never read, so
+  every further request timed out until the host reset the device (the
+  rig's RP2040 console, CI runs 623 to 641). The waits enable the SETUP
+  interrupt and return as for a bus reset; `setup` then reads the new
+  request.
 - `lib.rs` allows the warnings `deprecated` (cortex-m-rt's `pre_init`)
   and `unstable_name_collisions` (`BITS` in the float module), which the
   toolchain in use reports for the crate as a path dependency.

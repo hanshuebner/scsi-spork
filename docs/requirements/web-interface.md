@@ -1024,7 +1024,10 @@ Hence:
   `restarting…` and reconnects by itself, as after WEB-134. Every target
   comes back as after a power-on, with the transfer agreements kept
   (TGT-42a). The same holds for every other request that changes what
-  the board loads from the card (PLT-057b).
+  the board loads from the card (PLT-057b). The answer's connection is
+  closed, and the board restarts once the client has acknowledged the
+  answer, at most 3 s after it; a fixed 0.3 s lost answers over WiFi at
+  times, and the client waited for its timeout.
 - WEB-133: For changes to device type, identity, capacity or block size the
   page notes: "The host reads this at start-up; it may need a rescan or a
   reboot to see the change."

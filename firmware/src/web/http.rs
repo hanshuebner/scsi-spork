@@ -1559,7 +1559,9 @@ pub async fn worker<const RX: usize, const TX: usize>(
             match result {
                 Ok((what, keep)) => {
                     say_debug!("HTTP #{} {}", n, what.as_str());
-                    if !keep {
+                    // WEB-132: an answer before a restart closes the
+                    // connection, whose flush below tells core 0 it left.
+                    if !keep || super::service::restarting_now() {
                         break;
                     }
                 }
@@ -1576,6 +1578,9 @@ pub async fn worker<const RX: usize, const TX: usize>(
         sock.close();
         let closed = with_timeout(CLOSE_TIMEOUT, async {
             let _ = sock.flush().await;
+            if super::service::restarting_now() {
+                super::service::answer_sent();
+            }
             loop {
                 match sock.read(&mut header[..]).await {
                     Ok(0) => return true,

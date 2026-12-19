@@ -898,8 +898,8 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             if early.is_some() {
                 phy.release_bus();
             }
-            // A web answer leaves on core 1 meanwhile (as for WEB-134).
-            crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
+            // A web answer leaves on core 1 meanwhile (WEB-132, WEB-134).
+            web::service::wait_before_restart();
             bcf::restart(bcf::Restart::Normal);
         }
         away.back();
