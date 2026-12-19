@@ -777,6 +777,7 @@ fn slot_crc(slot: &Slot) -> u32 {
         Source::List(_) => 1,
         Source::Scan => 0x40,
         Source::RawFallback => 0x41,
+        Source::SectorRange => 0x42,
     };
     spork_config::board_flash::crc32_update(crc, &[source])
 }
@@ -1406,6 +1407,7 @@ fn plan(
                 initiator: false,
                 ramdisk: ram_id,
                 passthrough: passthrough.enabled.then_some(passthrough.id),
+                volume: Some((vol.partition().start, vol.partition().sectors)),
             };
             if discover(found, vol, handle, settings, hw, opts) {
                 log_not_presented(settings, config);
@@ -1436,11 +1438,19 @@ fn plan(
         .filter(|(_, s)| s.as_ref().is_some_and(|s| !s.rom))
         .fold(0u16, |m, (id, _)| m | 1 << id);
     let mut rom_table = None;
-    plan.raw = found
-        .slots
-        .iter()
-        .flatten()
-        .any(|slot| slot.source == Source::RawFallback || slot.path.starts_with(b"RAW:"));
+    plan.raw = found.slots.iter().flatten().any(|slot| {
+        // A sector range lies clear of the file system (SCF-95), so
+        // the card's files stay writable beside it.
+        slot.source == Source::RawFallback
+            || (slot.path.starts_with(b"RAW:") && slot.source != Source::SectorRange)
+    });
+    crate::convert::note_sector_format(
+        found
+            .slots
+            .iter()
+            .flatten()
+            .any(|slot| slot.source == Source::SectorRange),
+    );
     // The image lists stay for moving to the next image on eject
     // (CFG-095).
     let lists = crate::media::lists();
@@ -1962,6 +1972,28 @@ fn log_event(e: &Event<'_>) {
             id
         ),
         Event::RawFallback => log_info!("No images found, enabling RAW fallback partition"),
+        Event::SectorRange { id, first, last } => log_info!(
+            "SCSI ID {}: card sectors {} to {} (SectorSDBegin, SectorSDEnd)",
+            id,
+            first,
+            last
+        ),
+        Event::SectorRangeRefused {
+            id,
+            first,
+            last,
+            overlaps,
+        } => log_warn!(
+            "SCSI ID {}: card sectors {} to {} not presented: {}",
+            id,
+            first,
+            last,
+            if *overlaps {
+                "the range overlaps the card's file system"
+            } else {
+                "the range ends before it begins"
+            }
+        ),
         Event::NoImages => {}
         Event::RamDiskId { path, id } => log_info!(
             "SCSI ID {}: {} skipped, the RAM disk has this ID",

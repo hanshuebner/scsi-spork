@@ -326,6 +326,9 @@ SECTIONS {
         *(.text._R*5spork5audio*)
         /* PIO 2 raises no interrupts: the audio output runs it without. */
         *(.text.PIO2_IRQ_0)
+        /* heapless vectors built from iterators: configuration and
+         * discovery, never on the bus path. */
+        *(.text._R*8heapless3vec*12FromIterator*)
         /* The speed grade (module `speed`), once at start-up. */
         *(.text._R*5spork5speed*)
         *(.text._R*10embassy_rp6clocks11reclock_sys*)

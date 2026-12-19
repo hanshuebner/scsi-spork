@@ -125,6 +125,7 @@ pub fn note_image(id: u8, slot: &Slot) {
             Source::List(index) => Some(Origin::Configured { index }),
             Source::Directory(_) => Some(Origin::Directory),
             Source::Scan => Some(Origin::Name),
+            Source::SectorRange => Some(Origin::Range),
             Source::RawFallback => None,
         };
         n.no_room = false;
@@ -188,6 +189,7 @@ pub fn open_slots(out: &mut [Option<Slot>; 16], answers: &mut u16) {
                 spork_config::discovery::Path::from_slice(dir).unwrap_or_default(),
             ),
             Origin::Name => Source::Scan,
+            Origin::Range => Source::SectorRange,
         };
         if !off {
             *answers |= 1 << id;
@@ -422,7 +424,7 @@ async fn card_part(shared: &'static SharedCard, out: &mut String<768>) {
         outcome: outcome.as_bytes(),
         journal: crate::convert::journal_stuck(),
     };
-    status::conversion(out, crate::convert::mode().toml_name(), &c);
+    status::conversion(out, crate::convert::mode_name(), &c);
     let _ = out.push('}');
 }
 

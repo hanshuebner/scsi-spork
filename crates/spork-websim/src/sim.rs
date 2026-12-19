@@ -1610,6 +1610,7 @@ impl Sim {
                 initiator: false,
                 ramdisk: ram_id,
                 passthrough: pt.enabled.then_some(pt.id),
+                volume: self.volume().map(card::Volume::sectors),
             };
             let v = self
                 .card
@@ -1708,6 +1709,7 @@ impl Sim {
                         Source::List(index) => Some(Origin::Configured { index }),
                         Source::Directory(_) => Some(Origin::Directory),
                         Source::Scan => Some(Origin::Name),
+                        Source::SectorRange => Some(Origin::Range),
                         Source::RawFallback => None,
                     },
                     off: Some(slot.device_type),
@@ -1721,6 +1723,7 @@ impl Sim {
                 Source::List(index) => Some(Origin::Configured { index }),
                 Source::Directory(_) => Some(Origin::Directory),
                 Source::Scan => Some(Origin::Name),
+                Source::SectorRange => Some(Origin::Range),
                 Source::RawFallback => None,
             };
             if slot.rom {
@@ -1785,7 +1788,8 @@ impl Sim {
                     },
                 )
             } else if let Some((first, last)) = discovery::parse_raw(&slot.path) {
-                raw = true;
+                // A sector range lies clear of the file system (SCF-95).
+                raw |= slot.source != Source::SectorRange;
                 let (medium, sectors) = if slot.source == Source::RawFallback {
                     (
                         OwnedMedium::Passthrough {
@@ -1946,7 +1950,18 @@ impl Sim {
             outcome: self.conv.outcome.as_bytes(),
             journal: self.conv.stuck,
         };
-        status::conversion(out, self.mode.toml_name(), &c);
+        // SCF-96: devices on ranges of card sectors.
+        let mode = if self
+            .slots
+            .iter()
+            .flatten()
+            .any(|s| s.source == discovery::Source::SectorRange)
+        {
+            "sector format"
+        } else {
+            self.mode.toml_name()
+        };
+        status::conversion(out, mode, &c);
         let _ = out.write_str("}");
     }
 
@@ -2603,6 +2618,22 @@ fn event_line(e: &Event<'_>) -> Option<String> {
             id
         ),
         Event::RawFallback => "No images found, enabling RAW fallback partition".into(),
+        Event::SectorRange { id, first, last } => {
+            format!("SCSI ID {id}: card sectors {first} to {last} (SectorSDBegin, SectorSDEnd)")
+        }
+        Event::SectorRangeRefused {
+            id,
+            first,
+            last,
+            overlaps,
+        } => format!(
+            "SCSI ID {id}: card sectors {first} to {last} not presented: {}",
+            if *overlaps {
+                "the range overlaps the card's file system"
+            } else {
+                "the range ends before it begins"
+            }
+        ),
         Event::NoImages => return None,
         Event::RamDiskId { path, id } => format!(
             "SCSI ID {id}: {} skipped, the RAM disk has this ID",

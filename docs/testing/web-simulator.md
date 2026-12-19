@@ -65,6 +65,7 @@ pictures that changed (`.forgejo/workflows/ci.yml`).
 | `spork-toml` | `spork.toml` with a system preset, `[defaults]`, an image list, an image directory of tapes and comments |
 | `ini` | only `bluescsi.ini`: the SD card tab shows it converted, read-only, with Convert |
 | `both` | `spork.toml` and `bluescsi.ini`: the ini file is ignored |
+| `sector-format` | `bluescsi.ini` with IDs 5 and 6 on ranges of card sectors behind a 4 GiB file system (SCF-95, SCF-96) |
 | `errors` | `spork.toml` with an unknown key, a value out of range and an image that is missing |
 | `empty` | a card without image files: not presented unless passthrough is on (CFG-110) |
 | `many` | 200 image files in two folders, for the paged image list (WEB-160) |

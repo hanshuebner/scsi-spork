@@ -303,7 +303,12 @@ it sets `enabled = false` for ID 5, removes its table and names the file
 with its data). At the end it deletes the test disk, renames the card's
 images back, writes the card configuration back (or removes the one the
 conversions wrote) and checks that the card has the same files and
-devices as before. udev gives group `spork` the disk at ID 5 too.
+devices as before. Last, a `[device.5]` table with `sector-sd-begin = 2048`
+and `sector-sd-end = 4095` puts ID 5 on card sectors in the alignment gap
+before the file system (SCF-95): the status must say sector format mode,
+the host must see 2048 sectors and read back 1 MiB it wrote, and a
+conversion request must be refused (SCF-98); the configuration then goes
+back. udev gives group `spork` the disk at ID 5 too.
 
 ## Web installation suite (TST-13)
 

@@ -62,7 +62,7 @@ fn new_volume(slot: &Slot) -> Option<Path> {
     let scanned = match slot.source {
         Source::Directory(_) => false,
         Source::Scan => true,
-        Source::List(_) | Source::RawFallback => return None,
+        Source::List(_) | Source::RawFallback | Source::SectorRange => return None,
     };
     let (dir, name) = split_path(&slot.path);
     let keep = if scanned {

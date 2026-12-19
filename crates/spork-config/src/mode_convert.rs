@@ -1392,7 +1392,10 @@ fn to_native<F: Fs + Files>(
         let Some(slot) = found.slots[usize::from(id)].as_ref() else {
             continue;
         };
-        if slot.source != SlotSource::RawFallback {
+        if !matches!(
+            slot.source,
+            SlotSource::RawFallback | SlotSource::SectorRange
+        ) {
             native_id(plan, fs, id, slot, &info[usize::from(id)], input);
         }
     }
@@ -1476,7 +1479,7 @@ fn native_id<F: Fs>(
         SlotSource::Directory(_) | SlotSource::List(_) => {
             plan.warn(NoteKind::Configured, Some(id), &slot.path);
         }
-        SlotSource::RawFallback => {}
+        SlotSource::RawFallback | SlotSource::SectorRange => {}
     }
     let mut n = String::<16>::new();
     let _ = write!(n, "\"{}\"", type_name(slot.device_type));
@@ -1953,7 +1956,10 @@ fn compatible_id<F: Fs>(
         }
         return;
     };
-    if slot.source == SlotSource::RawFallback {
+    if matches!(
+        slot.source,
+        SlotSource::RawFallback | SlotSource::SectorRange
+    ) {
         return;
     }
     set_dev(plan, id, 0, &slot_device(slot));

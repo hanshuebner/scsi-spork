@@ -9,6 +9,15 @@ Changes collect under `Unreleased` until the release renames it to
 
 ## Unreleased
 
+### New
+
+- Cards in sector format: a device whose `SectorSDBegin` and
+  `SectorSDEnd` (`sector-sd-begin`, `sector-sd-end` in `spork.toml`)
+  name a range of card sectors outside the file system is presented on
+  those sectors. The status names the card mode "sector format"; such a
+  card is not converted. A range over the card's file system is refused
+  with a log line.
+
 ### Fixed
 
 - The Pico 2 recognizes boards from revision 2023_09a on again. It had

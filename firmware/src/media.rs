@@ -26,6 +26,7 @@ enum Kind {
     List(u8),
     Scan,
     Raw,
+    SectorRange,
 }
 
 /// The image a target holds.
@@ -47,6 +48,7 @@ impl Holding {
                 Source::List(i) => Kind::List(i as u8),
                 Source::Scan => Kind::Scan,
                 Source::RawFallback => Kind::Raw,
+                Source::SectorRange => Kind::SectorRange,
             },
             device_type: slot.device_type,
             block_size: slot.block_size,
@@ -63,6 +65,7 @@ impl Holding {
             Kind::List(i) => Source::List(usize::from(i)),
             Kind::Scan => Source::Scan,
             Kind::Raw => Source::RawFallback,
+            Kind::SectorRange => Source::SectorRange,
         };
         Slot {
             path: self.path.clone(),

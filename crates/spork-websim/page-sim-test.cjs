@@ -153,6 +153,19 @@ test("web_104_web_140_card_forms", ["--scenario", "ini"], async (base) => {
   assert.match(t, /ID 0/);
 });
 
+test("scf_95_scf_96_scf_97_sector_format_card", ["--scenario", "sector-format"], async (base) => {
+  const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
+  assert.strictEqual(s.config.mode, "sector format");
+  const c = await cardModel(base);
+  assert.ok(c.readonly);
+  const t = text(page.renderCardForm(schema, c, s, "system"));
+  assert.match(t, /Sector format\. Devices lie on ranges of card sectors/);
+  assert.doesNotMatch(t, /Convert to/);
+  const d = text(page.renderCardForm(schema, c, s, "6"));
+  assert.match(d, /8600000/);
+  assert.match(d, /RANGE6/);
+});
+
 test("cfg_110_web_104_passthrough_panel", ["--scenario", "empty"], async (base) => {
   await api(base, "/sim/passthrough?on=1", {method: "POST"});
   await api(base, "/api/reload", {method: "POST"});

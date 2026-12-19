@@ -140,6 +140,7 @@ const PASSTHROUGH: Options = Options {
     initiator: false,
     ramdisk: None,
     passthrough: Some(1),
+    volume: None,
 };
 
 fn run_with(card: &mut Card, ini: &'static str, opts: Options) -> (Discovery, Vec<String>) {
@@ -174,6 +175,13 @@ fn render(e: Event<'_>) -> String {
         Event::RamDiskId { path, id } => format!("ram disk {} {id}", s(path)),
         Event::PassthroughOnRamDisk(id) => format!("passthrough on ram disk {id}"),
         Event::PathTooLong(n) => format!("too long {}", s(n)),
+        Event::SectorRange { id, first, last } => format!("range {id} {first} {last}"),
+        Event::SectorRangeRefused {
+            id,
+            first,
+            last,
+            overlaps,
+        } => format!("range refused {id} {first} {last} overlaps {overlaps}"),
     }
 }
 
@@ -816,4 +824,52 @@ fn plt_161_discovery_reads_the_root_three_times_and_skips_other_directories() {
         "a directory without an image name is not read"
     );
     assert_eq!(card.passes["/CD2 Game"], 1);
+}
+
+/// A card whose file system lies at sectors 8192 to 8192 + 65535.
+const VOLUME: Options = Options {
+    initiator: false,
+    ramdisk: None,
+    passthrough: None,
+    volume: Some((8192, 65536)),
+};
+
+#[test]
+fn scf_95_sector_ranges_present_ids_without_images() {
+    let mut card = Card::new(&["/HD0.img", "/HD2.img"]);
+    let ini = "[SCSI1]\nSectorSDBegin=100000\nSectorSDEnd=199999\n\
+               [SCSI2]\nSectorSDBegin=200000\nSectorSDEnd=299999\nIMG0=HD2.img\n\
+               [SCSI3]\nSectorSDBegin=300000\nSectorSDEnd=0x5FFFF\nType=2\n";
+    let (d, events) = run_with(&mut card, ini, VOLUME);
+    assert_eq!(path(&d, 0), "/HD0.img");
+    // A range takes its ID; an image list of the same ID comes first.
+    assert_eq!(path(&d, 1), "RAW:100000:199999");
+    assert_eq!(slot(&d, 1).source, Source::SectorRange);
+    assert_eq!(slot(&d, 1).device_type, DeviceType::Fixed);
+    assert_eq!(path(&d, 2), "HD2.img");
+    assert_eq!(path(&d, 3), "RAW:300000:393215");
+    assert_eq!(slot(&d, 3).device_type, DeviceType::Optical);
+    assert!(
+        events.contains(&"range 1 100000 199999".to_string()),
+        "{events:?}"
+    );
+}
+
+#[test]
+fn scf_95_sector_ranges_clear_of_the_file_system_and_in_order() {
+    let mut card = Card::new(&["/HD0.img"]);
+    // The ST32430N preset maps sectors 0 to 4397055, over the volume.
+    let ini = "[SCSI1]\nDevice=ST32430N\n[SCSI2]\nSectorSDBegin=500\nSectorSDEnd=400\n\
+               [SCSI3]\nSectorSDBegin=73728\nSectorSDEnd=80000\n";
+    let (d, events) = run_with(&mut card, ini, VOLUME);
+    assert!(d.slots[1].is_none() && d.slots[2].is_none());
+    assert_eq!(path(&d, 3), "RAW:73728:80000");
+    assert!(
+        events.contains(&"range refused 1 0 4397055 overlaps true".to_string()),
+        "{events:?}"
+    );
+    assert!(
+        events.contains(&"range refused 2 500 400 overlaps false".to_string()),
+        "{events:?}"
+    );
 }

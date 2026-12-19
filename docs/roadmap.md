@@ -135,8 +135,12 @@ Checked against what the firmware reads, in this order:
    and 17 and reads its output back; the CD audio suite runs it on the
    rig. S/PDIF is not planned (decided 2026-12-19). Open: the sound
    itself on a scsi-spork board sample, through a sound card's CD input.
-9. Sector-format cards (SCF-95 to SCF-98; `RAW:` ranges are read,
-   `sector-sd-begin` / `sector-sd-end` and the SCSI2SD layout are not).
+9. Sector-format cards (SCF-95 to SCF-98): done for the layout of
+   `bluescsi.ini` cards, `SectorSDBegin`/`SectorSDEnd` and
+   `sector-sd-begin`/`sector-sd-end`, checked by the card mode suite on
+   a range in the card's alignment gap before the file system. Open: the
+   SCSI2SD layout (OQ-CFG-14), which needs cards written by SCSI2SD
+   devices.
 
 Hardware tests of features that exist: initiator mode on a bus without
 another host, Atari ACSI through an ICD adapter (ACS-1), the Linux USB

@@ -69,6 +69,9 @@ pub enum Source {
     Scan,
     /// The RAW fallback (CFG-110).
     RawFallback,
+    /// The ID's range of card sectors, `SectorSDBegin` to `SectorSDEnd`
+    /// (SCF-95).
+    SectorRange,
 }
 
 /// The image chosen for one SCSI ID.
@@ -165,6 +168,16 @@ pub enum Event<'a> {
     PassthroughOnRamDisk(u8),
     /// A path longer than [`PATH_MAX`].
     PathTooLong(&'a [u8]),
+    /// SCF-95: the ID takes card sectors `first` to `last`.
+    SectorRange { id: u8, first: u64, last: u64 },
+    /// SCF-95: the ID's range ends before it begins or overlaps the
+    /// card's file system volume, and is not presented.
+    SectorRangeRefused {
+        id: u8,
+        first: u64,
+        last: u64,
+        overlaps: bool,
+    },
 }
 
 /// Board facts discovery depends on.
@@ -186,6 +199,9 @@ pub struct Options {
     pub ramdisk: Option<u8>,
     /// The passthrough ID while SD card passthrough is on (BCF-45).
     pub passthrough: Option<u8>,
+    /// The card sectors of the file system volume, first and count: a
+    /// sector range of SCF-95 stays clear of them.
+    pub volume: Option<(u64, u64)>,
 }
 
 /// The image of every ID.
@@ -381,7 +397,9 @@ pub fn discover_in<F: Fs>(
     for id in 0..hw.ids {
         let slot = match image_directory(fs, settings, hw, id, &mut root_dirs, &mut event) {
             Some(slot) => Some(slot),
-            None => image_list(settings, id),
+            None => {
+                image_list(settings, id).or_else(|| sector_range(settings, id, opts, &mut event))
+            }
         };
         let Some(slot) = slot else { continue };
         found.any = true;
@@ -877,6 +895,45 @@ fn directory_image<F: Fs>(
     best
 }
 
+/// The ID's range of card sectors (SCF-95): `SectorSDBegin` to
+/// `SectorSDEnd` when the end is set, clear of the file system volume.
+fn sector_range(
+    settings: &Settings<'_>,
+    id: u8,
+    opts: Options,
+    event: &mut impl FnMut(Event<'_>),
+) -> Option<Slot> {
+    let device = &settings.devices[usize::from(id)];
+    let (first, last) = (device.sector_sd_begin, device.sector_sd_end);
+    if last == 0 {
+        return None;
+    }
+    let overlaps = opts
+        .volume
+        .is_some_and(|(start, count)| first < start + count && start <= last);
+    if last < first || overlaps {
+        event(Event::SectorRangeRefused {
+            id,
+            first,
+            last,
+            overlaps,
+        });
+        return None;
+    }
+    let mut text = heapless::String::<48>::new();
+    core::fmt::Write::write_fmt(&mut text, format_args!("RAW:{first}:{last}")).ok()?;
+    let path = path_of(text.as_bytes())?;
+    let device_type = device.device_type.unwrap_or(DeviceType::Fixed);
+    event(Event::SectorRange { id, first, last });
+    Some(Slot {
+        path,
+        device_type,
+        block_size: block_size_of(device, device_type, None),
+        source: Source::SectorRange,
+        rom: false,
+    })
+}
+
 /// The first non-empty `IMGn` entry (CFG-095).
 fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
     image_list_of(settings, &settings.devices[usize::from(id)])
@@ -948,7 +1005,7 @@ pub fn following_image<F: Fs>(fs: &mut F, slot: &Slot, wide: bool, wrap: bool) -
             let (first, next) = scan_set(fs, slot, wide)?;
             join(dir, &next.or(if wrap { first } else { None })?)
         }
-        Source::List(_) | Source::RawFallback => None,
+        Source::List(_) | Source::RawFallback | Source::SectorRange => None,
     }
 }
 
@@ -995,7 +1052,7 @@ fn first_of_set<F: Fs>(fs: &mut F, slot: &Slot, wide: bool) -> Option<Path> {
             let (dir, _) = split_path(&slot.path);
             join(dir, &scan_set(fs, slot, wide)?.0?)
         }
-        Source::List(_) | Source::RawFallback => None,
+        Source::List(_) | Source::RawFallback | Source::SectorRange => None,
     }
 }
 

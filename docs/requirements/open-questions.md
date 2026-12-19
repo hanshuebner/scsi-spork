@@ -357,6 +357,12 @@ Questions raised while implementing, with the source that resolved them.
   measurements of cards written by real SCSI2SD devices; its source
   code is not a source (clean-room rule). Until this is resolved,
   SCF-95 to SCF-98 cover the layout of `bluescsi.ini` cards alone.
+  Decided 2026-12-19 for those: a range applies when `SectorSDEnd` is
+  above 0 and the ID has no image directory or list; a range over the
+  file system volume is refused, since a preset's range (`ST32430N`,
+  sectors 0 to 4397055) would otherwise put a disk over the card's own
+  partition table and files; and the card's files stay writable beside
+  the ranges (SCF-97).
 - OQ-CFG-15 (CFG-105, PLT-057b): kiosk restore and the board's own
   restarts. The requirement came from a firmware that restarted only
   at power-up or on request; here applying a configuration, a

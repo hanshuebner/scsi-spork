@@ -6,7 +6,7 @@
 use core::fmt::Write as _;
 
 use spork_config::card_files::{self, Open};
-use spork_config::discovery::{Hardware, Options};
+use spork_config::discovery::{self, Hardware, Options};
 use spork_config::mode_convert::{
     self, Completion, Files, IoError, Journal, Plan, Progress, Rename, Runner, Source,
 };
@@ -212,9 +212,24 @@ impl Sim {
             .slots
             .iter()
             .flatten()
-            .any(|s| s.path.starts_with(b"RAW:"))
+            .any(|s| s.path.starts_with(b"RAW:") && s.source != discovery::Source::SectorRange)
         {
             return Err("a RAW mapping of the card is presented (CFG-111)".into());
+        }
+        Ok(())
+    }
+
+    /// [`Sim::files_busy`] for a conversion, which a sector format card
+    /// does not take (SCF-98).
+    fn convert_busy(&self) -> Result<(), String> {
+        self.files_busy()?;
+        if self
+            .slots
+            .iter()
+            .flatten()
+            .any(|s| s.source == discovery::Source::SectorRange)
+        {
+            return Err("the card is in sector format (SCF-98)".into());
         }
         Ok(())
     }
@@ -238,7 +253,7 @@ impl Sim {
             Some("compatible") => CardMode::Compatible,
             _ => return Err("to=native or to=compatible".into()),
         };
-        self.files_busy()?;
+        self.convert_busy()?;
         let mut text = vec![0u8; mode_convert::TEXT_BYTES];
         let source = self.conversion_source(target, &mut text)?;
         let keep_names = all(q, "keep");
@@ -254,6 +269,7 @@ impl Sim {
                 initiator: false,
                 ramdisk: board.ramdisk(self.hw).map(|r| r.id),
                 passthrough: pt.enabled.then_some(pt.id),
+                volume: self.volume().map(card::Volume::sectors),
             },
             platform: PLATFORM,
             keep_protocol: query(q, "keep-protocol") == Some("1"),
@@ -278,7 +294,7 @@ impl Sim {
     /// `POST /api/convert/plan` (SCF-81, PLT-057b): the plan, computed
     /// in the start-up after a restart.
     pub fn convert_ask(&mut self, q: &str) -> Done {
-        if let Err(e) = self.files_busy() {
+        if let Err(e) = self.convert_busy() {
             return Done::failed(&e);
         }
         self.conv.request = Some((q.to_string(), None));
@@ -323,7 +339,7 @@ impl Sim {
         let Some(shown) = query(q, "fingerprint").and_then(|f| f.parse::<u32>().ok()) else {
             return Done::failed("fingerprint= names the plan shown");
         };
-        if let Err(e) = self.files_busy() {
+        if let Err(e) = self.convert_busy() {
             return Done::failed(&e);
         }
         self.conv.request = Some((q.to_string(), Some(shown)));

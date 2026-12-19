@@ -47,6 +47,8 @@ pub enum Origin {
     Directory,
     /// Found by its file name.
     Name,
+    /// The ID's range of card sectors (SCF-95).
+    Range,
 }
 
 /// The medium of a target (WEB-82).
@@ -299,6 +301,7 @@ fn medium(out: &mut impl Write, m: &Medium<'_>) {
                 }
                 Origin::Directory => out.write_str(",\"from\":\"dir\""),
                 Origin::Name => out.write_str(",\"from\":\"name\""),
+                Origin::Range => out.write_str(",\"from\":\"range\""),
             };
             write!(out, ",\"ro\":{read_only}}}")
         }

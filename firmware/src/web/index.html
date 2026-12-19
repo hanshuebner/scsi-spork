@@ -2936,7 +2936,10 @@ function renderCardForm(schema, c, status, sub) {
     for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, false, status));
     return html.join("");
   }
-  if (c.readonly) html.push(`<div class="alert"><p>This configuration comes from bluescsi.ini. Convert it to a card configuration to edit it.</p>
+  // SCF-97: a sector format card's configuration stays read-only.
+  if (c.readonly && status && status.config && status.config.mode === "sector format")
+    html.push('<div class="alert"><p>This configuration comes from bluescsi.ini on a sector format card: its devices lie on ranges of card sectors, so it is shown read-only.</p></div>');
+  else if (c.readonly) html.push(`<div class="alert"><p>This configuration comes from bluescsi.ini. Convert it to a card configuration to edit it.</p>
     <p><button class="primary" id="cConvert">Convert</button> ${convertButton("native")}</p></div>`);
   else if (c.ini) html.push('<p class="note">bluescsi.ini is on the card and is ignored. <button class="link" id="cShowIni">Show it</button></p>');
   for (const d of c.model.devices || []) if (want(String(d.id))) html.push(devicePanel(schema, c, d, ids, before[d.id] && JSON.stringify(before[d.id]) !== JSON.stringify(d), status));
@@ -2968,7 +2971,7 @@ function renderCardForm(schema, c, status, sub) {
     const sopt = Object.assign({}, opt, {back});
     const led = ledHtml("system", sm["invert-status-led"], sm["disable-status-led"], sopt);
     const one = (m) => (f) => fieldHtml(f, m[f.k], Object.assign({}, sopt, {msgs: per[f.t + "." + f.k]}));
-    html.push(titled("system", (sub ? "" : "<h2>System</h2>") + cardModeGroup(c) + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
+    html.push(titled("system", (sub ? "" : "<h2>System</h2>") + cardModeGroup(c, status) + systemGroups(sfs, one(sm), led, quirkEditor(schema, "system", null, sysQuirks, true),
       !!(status && status.board && status.board.sca))));
   }
   // Initiator (WEB-106c): the [initiator] keys the firmware acts on; the
@@ -3202,8 +3205,11 @@ const MODE_TEXT = {
 const otherMode = (m) => m === "native" ? "compatible" : "native";
 const convertButton = (to) => `<button data-convert="${to}">Convert to ${to} mode…</button>`;
 // The System sub-tab's first group (WEB-144).
-function cardModeGroup(c) {
+function cardModeGroup(c, s) {
   const m = cardMode(c);
+  // SCF-96, SCF-98: a card with ranges of card sectors stays as it is.
+  if (s && s.config && s.config.mode === "sector format")
+    return group("Card mode", "<p><b>Sector format.</b> Devices lie on ranges of card sectors (SectorSDBegin, SectorSDEnd); the card configuration is shown read-only and the card is not converted.</p>");
   return group("Card mode", `<p><b>${m === "native" ? "Native" : "Compatible"} mode.</b> ${esc(MODE_TEXT[m])}</p><p>${convertButton(otherMode(m))}</p>`);
 }
 // The query of a plan and of its run (SCF-81, SCF-88).

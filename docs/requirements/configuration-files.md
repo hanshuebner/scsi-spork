@@ -186,8 +186,8 @@ n is the SCSI ID in decimal, `0`–`7`, or `0`–`15` on Ultra Wide.
 | `ReinsertAfterEject` | bool | Yes | Reinsert media automatically after eject. |
 | `StartEjected` | bool | No | Optical devices start with the tray open. |
 | `DisableMacSanityCheck` | bool | No | Skip the Apple-image sanity warnings (DSK-47). |
-| `SectorSDBegin` | int | 0 | Raw SD start sector for the device preset raw mapping (§6). |
-| `SectorSDEnd` | int | 0 | Raw SD end sector for the same mapping. |
+| `SectorSDBegin` | int | 0 | First card sector of the device's range (SCF-95). |
+| `SectorSDEnd` | int | 0 | Last card sector of the device's range; 0 for none (SCF-95). |
 | `VendorExtensions` | int bitmask | 0 | Bit 0: Plextor 0xD8 CD-DA read command (CDR-). |
 | `TapeCapacityMB` | int | 0 | Tape capacity limit in MB. 0 = unlimited (TAP-). |
 | `TapeEarlyWarningKB` | int | 1 MiB or 1 % of the capacity, at most half of it | Early-warning zone before the capacity limit, in KiB, at most the capacity (TAP-8, TAP-96). |
@@ -1169,22 +1169,34 @@ writes it.
     target mode and the plan's fingerprint in RAM; the plan, the new
     configuration and the journal stay on the card.
 
-### 15.11 Sector format cards (later)
+### 15.11 Sector format cards
 
-Not in the first version; `docs/roadmap.md` lists it as later work.
-
-- SCF-95: A sector format card holds its devices as ranges of card
-  sectors (`RAW:` ranges, CFG-085; `SectorSDBegin` and `SectorSDEnd` per
-  ID of `bluescsi.ini`) where the other modes hold them as image files.
-  Two layouts are read: the layout of `bluescsi.ini` cards with sector
-  ranges per ID, and the SCSI2SD layout (OQ-CFG-14).
-- SCF-96: The card mode of such a card is "sector format", a mode of its
-  own beside compatible and native (SCF-50). The firmware presents its
-  devices from the ranges; the status and the SD card tab name the mode
-  and the layout.
-- SCF-97: The configuration of a sector format card is imported
-  read-only: the SD card tab shows each device with its range, type,
-  block size and identity, and offers no edits and no conversion.
-- SCF-98: Conversion to native mode (SCF-80) is offered for cards with a
-  FAT or exFAT file system and image files; a sector format card stays
-  in its mode.
+- SCF-95: A sector format card holds devices as ranges of card sectors
+  where the other modes hold image files: `SectorSDBegin` and
+  `SectorSDEnd` per ID of `bluescsi.ini`, `sector-sd-begin` and
+  `sector-sd-end` per device table of `spork.toml` (decided 2026-12-19):
+  - an ID whose `SectorSDEnd` is above 0 and that has no image
+    directory and no image list is presented on card sectors
+    `SectorSDBegin` to `SectorSDEnd` inclusive, as with
+    `RAW:<first>:<last>` (CFG-085), with its type and block size from
+    its keys; it takes the ID before discovery by file name, and logs
+    `SCSI ID <n>: card sectors <first> to <last> (SectorSDBegin,
+    SectorSDEnd)`;
+  - a range that ends before it begins, or that overlaps the card's file
+    system volume, is not presented and logs `SCSI ID <n>: card sectors
+    <first> to <last> not presented: <reason>` (warning); so the
+    `ST32430N` preset's range (CFG-045) on a card whose file system
+    starts within it presents nothing.
+  The SCSI2SD layout is not read (OQ-CFG-14).
+- SCF-96: A card with a device on a range is in the mode "sector format"
+  beside compatible and native (SCF-50): the start-up logs `Card mode:
+  sector format (devices on ranges of card sectors)`, the status reports
+  `"mode":"sector format"` and the System sub-tab's card mode group says
+  so without a conversion button.
+- SCF-97: A range lies clear of the file system, so CFG-111 does not
+  apply to it: the board writes its log, saves and file operations on
+  the card as in the other modes, and a `spork.toml` stays editable. A
+  `bluescsi.ini` card is shown read-only as always (WEB-140), with a
+  note that names the sector format instead of the offer to convert.
+- SCF-98: A sector format card stays in its mode: a conversion request
+  (SCF-80) is refused with `the card is in sector format (SCF-98)`.

@@ -56,6 +56,28 @@ pub fn note_load(mode: CardMode, source: Source) {
     log_info!("Card mode: {}", mode.toml_name());
 }
 
+/// The last load presents a device from a range of card sectors: the
+/// card is in sector format (SCF-96).
+static SECTOR_FORMAT: portable_atomic::AtomicBool = portable_atomic::AtomicBool::new(false);
+
+/// Records whether the load presents a sector range (SCF-96).
+pub fn note_sector_format(on: bool) {
+    SECTOR_FORMAT.store(on, Ordering::Relaxed);
+    if on {
+        log_info!("Card mode: sector format (devices on ranges of card sectors)");
+    }
+}
+
+/// The name of the card's mode in the status: `sector format` for a card
+/// with sector ranges (SCF-96), else that of [`mode`].
+pub fn mode_name() -> &'static str {
+    if SECTOR_FORMAT.load(Ordering::Relaxed) {
+        "sector format"
+    } else {
+        mode().toml_name()
+    }
+}
+
 /// The card mode of the last load.
 pub fn mode() -> CardMode {
     if MODE.load(Ordering::Relaxed) == 1 {
@@ -230,6 +252,9 @@ pub fn request(
     }
     if crate::bcf::raw_active() {
         return Err("a RAW mapping of the card is presented (CFG-111)");
+    }
+    if SECTOR_FORMAT.load(Ordering::Relaxed) {
+        return Err("the card is in sector format (SCF-98)");
     }
     if journal_stuck() {
         return Err("a conversion journal is on the card; complete it first");
@@ -482,6 +507,7 @@ fn plan<R>(
             initiator: false,
             ramdisk: board.ramdisk(crate::HW).map(|r| r.id),
             passthrough: passthrough.enabled.then_some(passthrough.id),
+            volume: Some((vol.partition().start, vol.partition().sectors)),
         },
         platform: crate::PLATFORM,
         keep_protocol: req.keep_protocol,

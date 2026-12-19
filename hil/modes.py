@@ -367,6 +367,7 @@ def main():
                 return 1
             # The second round compares its names with the first's.
             to_native = {}
+        sector_format()
     finally:
         try:
             restore(start_targets, start_source, cfg)
@@ -385,6 +386,54 @@ def main():
         return f'compatible mode, the same files and devices as before: {sorted(t)}'
     check('TST-12 the card as before the suite', end)
     return 1 if cdrom.failures else 0
+
+
+# Card sectors before the file system, where SD cards keep the 4 MiB
+# alignment gap: a 1 MiB disk there (SCF-95).
+RANGE = (2048, 4095)
+
+
+def sector_format():
+    """SCF-95 to SCF-98: ID 5 on a range of card sectors before the file
+    system, from a `[device.5]` table with `sector-sd-begin` and
+    `sector-sd-end`. The range lies clear of the file system, so the card
+    configuration stays editable and puts the card back; a conversion is
+    refused."""
+    before = config()
+    if before.get('source') != 'spork.toml':
+        raise RigFailure(f'the card configuration comes from {before.get("source")}, not spork.toml')
+    first, last = RANGE
+    try:
+        def ranged():
+            put_config(before['text'] + f'\n[device.5]\nsector-sd-begin = {first}\nsector-sd-end = {last}\n')
+            # The test disk answers at ID 5 before: wait for the mode.
+            end = time.time() + 60
+            while (mode := status()['config']['mode']) != 'sector format' and time.time() < end:
+                time.sleep(1)
+            assert mode == 'sector format', f'{mode} mode'
+            dev = disk(5)
+            n = sectors(dev)
+            assert n == last - first + 1, f'ID 5: {n} sectors, expected {last - first + 1}'
+            data = os.urandom((last - first + 1) * 512)
+            cdrom.dd_id(5, 'bs=65536', 'oflag=direct', data_in=data)
+            got = cdrom.dd_id(5, 'bs=65536', 'iflag=direct')
+            assert got == data, 'the range reads back different'
+            st, j = web('/api/convert/plan?to=native', b'', timeout=60)
+            refused = st != 200 or not j or not j.get('restarting')
+            assert refused, f'a conversion was accepted: HTTP {st} {j}'
+            return (f'ID 5 on card sectors {first} to {last}, sector format mode, '
+                    f'1 MiB written and read back, conversion refused ({(j or {}).get("error", st)})')
+        check('SCF-95 SCF-96 SCF-98 TST-12 sector format: ID 5 on a range of card sectors', ranged)
+    finally:
+        try:
+            priv('--id', '5', 'delete')
+        except RigFailure:
+            pass
+        put_config(before['text'])
+        call('/api/reload')
+        time.sleep(2)
+        if status()['config']['mode'] != 'compatible':
+            raise RigFailure('the card is not back in compatible mode after the sector format check')
 
 
 def restore(start_targets, start_source, cfg):

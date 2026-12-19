@@ -57,6 +57,12 @@ fn parent(path: &str) -> &str {
 }
 
 impl Volume {
+    /// Where the volume lies on the card, first sector and count: the
+    /// first partition at 4 MiB, as SD cards come formatted.
+    pub fn sectors(&self) -> (u64, u64) {
+        (8192, self.bytes / 512)
+    }
+
     pub fn new(kind: &'static str, bytes: u64) -> Self {
         let cluster = if kind == "exFAT" { 128 * KIB } else { 32 * KIB };
         Volume {
@@ -271,7 +277,7 @@ impl discovery::Fs for DiscoveryFs<'_> {
 
 /// The cards the simulator offers; `--scenario` and the control page
 /// pick one by name.
-pub const SCENARIOS: [(&str, &str); 10] = [
+pub const SCENARIOS: [(&str, &str); 11] = [
     (
         "disks",
         "image files found by their names: three hard disks (one read-only), a CD-ROM, a tape and a disk in a folder that is not scanned; no configuration file",
@@ -287,6 +293,10 @@ pub const SCENARIOS: [(&str, &str); 10] = [
     (
         "both",
         "spork.toml and bluescsi.ini: the ini file is ignored",
+    ),
+    (
+        "sector-format",
+        "bluescsi.ini with ranges of card sectors behind the file system (SectorSDBegin, SectorSDEnd)",
     ),
     (
         "errors",
@@ -333,6 +343,10 @@ device = "tz30"
 "#;
 
 const INI: &str = "[SCSI]\r\nSystem=Mac\r\nSelectionDelay=255\r\nEnableSCSI2=1\r\nWiFiSSID=lab\r\nWiFiPassword=secret123\r\n\r\n[SCSI0]\r\nVendor=QUANTUM\r\nProduct=FIREBALL1080S\r\n\r\n[SCSI2]\r\nIMG0=CD2_2048.iso\r\nIMG1=extra/Tools.iso\r\n";
+
+/// SCF-95: two disks on ranges of card sectors past the simulated
+/// card's 4 GiB volume, which starts at sector 8192.
+const SECTOR_INI: &str = "[SCSI]\r\nSystem=Mac\r\n\r\n[SCSI5]\r\nSectorSDBegin=8400000\r\nSectorSDEnd=8599999\r\n\r\n[SCSI6]\r\nSectorSDBegin=8600000\r\nSectorSDEnd=8799999\r\nProduct=RANGE6\r\n";
 
 const ERRORS_TOML: &str = r#"[system]
 selction-delay = 255
@@ -414,6 +428,13 @@ pub fn scenario(name: &str) -> Option<Option<Card>> {
             v.image("HD0_512.hda", 1024 * MIB, false);
             v.image("CD2_2048.iso", 600 * MIB, true);
             v.image("extra/Tools.iso", 90 * MIB, true);
+        }
+        "sector-format" => {
+            // The card's first 4 GiB hold the file system, the rest the
+            // ranges.
+            v.bytes = 4 << 30;
+            v.write("bluescsi.ini", SECTOR_INI.as_bytes());
+            v.image("HD0_512.hda", 100 * MIB, false);
         }
         "both" => {
             v.write("spork.toml", SPORK_TOML.as_bytes());
