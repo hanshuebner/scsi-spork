@@ -142,20 +142,21 @@ configuration (`board-configuration.md`).
   DHCP and sends its host name with the request (DHCP option 12), so routers
   list it by name. `[web] wifi-address`, `wifi-netmask` and `wifi-gateway` set a
   static address instead.
-- WEB-31: Access-point mode for first-time setup: with no `[wifi] ssid`
-  configured (BCF-32), and on request from the console or the application, the
-  device opens its own network named `spork-XXXX` (XXXX from WEB-41) with
-  the device at `10.84.0.1`. Its DNS server answers every name with the
-  device address, so the operating system's captive-portal check opens the
-  application.
+- WEB-31: Not planned (decided 2026-12-19): the device opens no access
+  point of its own. First-time setup goes over the SD card's `[wifi]` keys
+  (BCF-32) or `spork-board-import.toml`, the USB console, or, on the
+  RP2350, the page over the USB link (WEB-45, WEB-156). An access point
+  would add only setup from a phone with the USB port and the card out of
+  reach, against an open or weakly secured configuration network in radio
+  range (OQ-WEB-3), a DHCP and a catch-all DNS server, and a WiFi client
+  on the test rig.
 - WEB-32: Over WiFi the server is off unless `[web] password` is set; every
   request then needs it, except that the backup requests also take the
   backup password (BAK-53). A password saved over the web interface applies
   at once; a removed one at the next restart, so the page that removed
-  it can still restart the board. Access-point mode for first-time setup follows
-  OQ-WEB-3.
-- WEB-33: Losing the configured network does not switch the device into
-  access-point mode; it keeps retrying the configured network.
+  it can still restart the board.
+- WEB-33: Losing the configured network leaves the device retrying the
+  configured network.
 
 ### 4.1 WiFi on the RP2040 (Pico W)
 
@@ -167,8 +168,7 @@ shares the XIP cache and PIO 0 with the SCSI path.
 - WEB-34: The RP2040 joins the network of the board's `[wifi] ssid` at
   boot (BCF-52) and offers station mode (WEB-30), the password rule of
   WEB-32, mDNS and DNS-SD with both names (WEB-40, WEB-41, WEB-44) and
-  the URL report of WEB-42. Access-point mode (WEB-31) follows the RAM
-  budget of WEB-35.
+  the URL report of WEB-42.
 - WEB-35: RAM budget: the CYW43439 driver with its packet buffers, the
   network stack with three sockets (two HTTP workers, mDNS), the HTTP
   workers' buffers and the core-0 mailbox (WEB-56) fit in the 64 KiB

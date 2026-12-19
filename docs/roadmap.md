@@ -127,8 +127,8 @@ Checked against what the firmware reads, in this order:
      the probe reads the divisors and the received bytes.
    - Not planned: the pre-09a pin map in the PHY and the option-switch
      buttons (PLT-021).
-7. WiFi access-point mode for first-time setup (WEB-31), RP2350: its DHCP
-   server does not fit beside WiFi on the Pico W.
+7. Not planned: WiFi access-point mode (WEB-31, decided 2026-12-19); the
+   card, the USB console and the USB link set up WiFi.
 8. CD audio output (CDR-50, PLT-140 to PLT-144, `max-volume`), RP2350:
    203.2 MHz and a state machine.
 9. Sector-format cards (SCF-95 to SCF-98; `RAW:` ranges are read,
@@ -456,7 +456,7 @@ gaps, in this order:
 8. **Web interface** (WEB-, RP2350 first, WEB-1) on core 1: the USB network link
    and HTTP server first, on the design the USB network spike confirmed
    (`docs/research/usb-network-spike.md`); then WiFi with DaynaPORT
-   emulation (NET-), station and access-point mode.
+   emulation (NET-) in station mode (no access-point mode, WEB-31).
    - Done (first version, `docs/testing/web-interface.md`): the USB
      composite device (CDC-NCM, CDC ACM console with the text log and
      `i`, launch drive), DHCP server, mDNS with IPv6 link-local, and an
@@ -595,8 +595,7 @@ gaps, in this order:
      suite on both. The RP2040's WiFi region is full (65,404 of 65,536
      bytes in use).
      Open: the RP2040 has no generated USB drive yet (USB-1 to USB-51),
-     so `OPEN-SPORK.html` and `README.TXT` with the WiFi URL wait for it;
-     access-point mode (WEB-31) is not built.
+     so `OPEN-SPORK.html` and `README.TXT` with the WiFi URL wait for it.
    - Later, on the same base (not yet specified): the network device
      (NET-) on the Pico 1 W, NTP time.
 9. **Initiator mode** on the v2 board (INI-), then tracing (TRC-) and

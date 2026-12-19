@@ -380,12 +380,12 @@ Questions raised while implementing, with the source that resolved them.
   spike's `subnet-from-id` build: measure what each host OS does with two
   devices on the same subnet and with a colliding VPN route. Not yet
   measured.
-- OQ-WEB-3 (WEB-31, WEB-32): access-point security for first-time setup.
-  An open access point lets anyone in radio range edit the configuration
-  while it is up. Options: open network, up only for a limited time after
-  power-on; WPA2 with a passphrase derived from the board ID and printed
-  in the log and on the panel (unreadable without console or panel);
-  access-point mode only on request from the USB console or a button.
+- OQ-WEB-3 (WEB-31, WEB-32): resolved 2026-12-19: no access-point mode.
+  An open access point would let anyone in radio range edit the
+  configuration, and a WPA2 passphrase derived from the board ID is only
+  readable over the console or the card, which already set up WiFi
+  without it. First-time setup goes over the card, the USB console or the
+  USB link (WEB-31).
 - OQ-WEB-4 (WEB-40): multicast DNS resolution of `.local` names in Firefox
   on Windows 10/11 over the USB link, and whether hosts send mDNS queries
   on an interface without a router. The spike shows that macOS sends mDNS
@@ -451,11 +451,8 @@ Questions raised while implementing, with the source that resolved them.
   TODO: measure on a Pico W (static allocation from the linker map,
   stack high-water marks of both cores with the page open) and record
   the figures here, with the main stack headroom of the WEB-56 table.
-  Also open: whether access-point mode (WEB-31, its DHCP server and
-  catch-all DNS) fits beside it. Recommended: station mode first;
-  access-point mode on the RP2040 once the measurement leaves room for
-  it, otherwise first-time setup over the console and
-  `spork-board-import.toml`.
+  First-time setup goes over the console and `spork-board-import.toml`
+  (no access-point mode, WEB-31).
   Measured from the linker output (2026-12-02, RP2040 build with the
   WiFi web interface): static data 173,524 bytes (`.data` 7,196,
   `.bss` 165,304 with the 64 KiB region, `.uninit` 1,024), against
