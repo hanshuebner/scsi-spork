@@ -41,14 +41,29 @@ enter_bootsel() {
     bootsel_present && return 0
     zero=$(mktemp)
     head -c 256 /dev/zero > "$zero"
-    timeout 20 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address 0x10000000 "$zero" 2>&1 | tail -3 >&2
-    local rc=${PIPESTATUS[0]}
+    # The probe misses a chip that has just restarted: a few tries.
+    local rc try
+    for try in 1 2 3; do
+        timeout 20 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address 0x10000000 "$zero" 2>&1 | tail -3 >&2
+        rc=${PIPESTATUS[0]}
+        [ "$rc" = 0 ] && break
+        sleep 2
+    done
     rm -f "$zero"
     [ "$rc" = 0 ] || return 1
-    probe_reset || return 1
-    for _ in $(seq 1 30); do
-        bootsel_present && return 0
-        sleep 0.5
+    # The firmware's own restart (chip_restart in lib.sh), the probe's
+    # reset as the fallback: after the probe's reset the chip stayed in the
+    # flash loader at times, no BOOTSEL device came, and the flash over SWD
+    # held the chip halted for minutes, which stalled the other board on
+    # the shared host controller (CI run 645).
+    local attempt
+    for attempt in 1 2; do
+        if [ "$attempt" = 1 ]; then chip_restart; else probe_reset || return 1; fi
+        for _ in $(seq 1 20); do
+            bootsel_present && return 0
+            sleep 0.5
+        done
+        log "no BOOTSEL device after the $([ "$attempt" = 1 ] && echo "chip's restart" || echo "probe's reset")"
     done
     return 1
 }
