@@ -21,7 +21,7 @@ summary=$out/usb/summary.md
 } > "$summary"
 started=$(cat "$out/started" 2>/dev/null) || rig_fail "no $out/started: the smoke suite did not run"
 port=$(cat "$out/usbport" 2>/dev/null)
-[ -n "$port" ] || rig_fail "no $out/usbport: the smoke suite did not find the board on the USB bus"
+[ -n "$port" ] || port=$(usb_port) || rig_fail "the board was not on the USB bus at the start or the end of the run"
 lines=$(journalctl -k -q --no-pager -o short-iso --since "@$started" 2>/dev/null \
     | grep -E "usb $port: (reset |device descriptor read|device not accepting address|unable to enumerate|.*error -)" )
 n=$(printf '%s' "$lines" | grep -c .)

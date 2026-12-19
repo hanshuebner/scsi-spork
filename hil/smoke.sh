@@ -146,8 +146,12 @@ else
     log "board configuration not saved; the rig's stays on the board, the card is not prepared"
 fi
 "$HIL_DIR/flash.sh" "$elf" "$board" || exit 2
-# The board's USB port, for hil/usbcheck.sh at the end of the run.
-usb_port > "$out/usbport"
+# The board's USB port, for hil/usbcheck.sh at the end of the run; the
+# firmware enumerates a moment after the flash.
+for _ in $(seq 1 40); do
+    usb_port > "$out/usbport" && break
+    sleep 0.5
+done
 "$HIL_DIR/rtt.sh" start "$elf" "$work/rtt.log" "$rttpid" || exit 2
 sleep 2
 
@@ -279,7 +283,8 @@ host_errors() {
     local e w
     # Selection timeouts of ID 3 while the probe stopped the cores for the
     # console line under load (board_save) are the rig's, not the board's;
-    # the host retries a read failed there up to 2.5 s after (run 521).
+    # the host retries a read failed there up to 2.5 s after (run 521),
+    # and the kernel may note how many of those lines it left out (run 629).
     w=$(cat "$work/probe-window" 2>/dev/null)
     e=$(kernel_log | python3 -c '
 import re, sys
@@ -287,7 +292,7 @@ w = sys.argv[1].split()
 a, b = (float(w[0]), float(w[1]) + 3.0) if len(w) == 2 else (0, -1)
 for l in sys.stdin:
     m = re.match(r"\[\s*([0-9.]+)\]", l)
-    if m and a <= float(m.group(1)) <= b and re.search(r"DID_NO_CONNECT|CDB: |I/O error", l):
+    if m and a <= float(m.group(1)) <= b and re.search(r"DID_NO_CONNECT|CDB: |I/O error|callbacks suppressed", l):
         continue
     sys.stdout.write(l)' "$w" | grep -iE 'parity|busfree|offline|dropping|timed out|timeout|error' | grep -v usb)
     if [ -n "$e" ]; then echo "$e"; echo "$(echo "$e" | wc -l) SCSI error lines in the kernel log"; return 1; fi
