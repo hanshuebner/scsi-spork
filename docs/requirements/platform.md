@@ -64,6 +64,11 @@ prerequisites for mixed initiator/target operation are in
   - `Flash chip size: <n> kB`, from the flash JEDEC ID;
   - after initialization, `Clock set to: <MHz>MHz` and
     `Initialization complete!`.
+  - `Start: <cause>`, from the watchdog's reason register: `restart by
+    the firmware` (its own restarts trigger the watchdog), `watchdog
+    timeout` (a restart that did not come within its 5 s or a hang), or
+    `power-on, reset or debugger`; an unexplained restart in a test then
+    shows which it was.
 
 ## 2. Board and revision detection
 

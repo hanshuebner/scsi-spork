@@ -44,7 +44,11 @@ export HIL_BOARD SCSI_PCI PROBE BOARD_SERIAL BOARD_IP TTY
 HIL_LOCK=${HIL_LOCK:-$lock}
 HIL_LOCK_WAIT=${HIL_LOCK_WAIT:-3600}
 
-PROBE_RS=${PROBE_RS:-$(command -v probe-rs || echo /usr/local/bin/probe-rs)}
+PROBE_RS_REAL=${PROBE_RS_REAL:-${PROBE_RS:-$(command -v probe-rs || echo /usr/local/bin/probe-rs)}}
+# Every call goes through probe-rs.sh, which records when the probe
+# stopped the cores (hil/usbcheck.sh).
+PROBE_RS=$HIL_DIR/probe-rs.sh
+export PROBE_RS_REAL
 # The probe-rs chip name of the board; detect_chip checks it against the
 # chip that answers.
 CHIP=${CHIP:-$BOARD_CHIP}
@@ -148,6 +152,9 @@ probe_free() {
     local p
     pids=
     for p in $(pgrep -x probe-rs || true); do
+        # `probe-rs list` opens no probe (the next run's smoke suite asks
+        # it before taking its lock; CI run 629's WiFi job stopped on it).
+        tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -qE '^[^ ]*probe-rs list( |$)' && continue
         if tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q -- "--probe" &&
             ! tr '\0' ' ' < "/proc/$p/cmdline" | grep -q -- "$PROBE"; then
             continue

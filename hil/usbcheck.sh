@@ -22,16 +22,39 @@ summary=$out/usb/summary.md
 started=$(cat "$out/started" 2>/dev/null) || rig_fail "no $out/started: the smoke suite did not run"
 port=$(cat "$out/usbport" 2>/dev/null)
 [ -n "$port" ] || port=$(usb_port) || rig_fail "the board was not on the USB bus at the start or the end of the run"
-lines=$(journalctl -k -q --no-pager -o short-iso --since "@$started" 2>/dev/null \
-    | grep -E "usb $port: (reset |device descriptor read|device not accepting address|unable to enumerate|.*error -)" )
+# Errors in the windows where a probe-rs call stopped the cores, and 15 s
+# after, are the rig's (hil/probe-rs.sh).
+windows=$HIL_STATE/probe-$HIL_BOARD-$(id -un)
+journal=$(journalctl -k -q --no-pager -o short-unix --since "@$started" 2>/dev/null \
+    | grep -E "usb $port: (reset |device descriptor read|device not accepting address|unable to enumerate|.*error -)")
+lines=$(printf '%s\n' "$journal" | python3 -c '
+import sys
+w = []
+try:
+    for l in open(sys.argv[1]):
+        a, b = l.split()
+        w.append((float(a) - 1, float(b) + 15))
+except OSError:
+    pass
+skipped = 0
+for l in sys.stdin:
+    if not l.strip():
+        continue
+    t = float(l.split()[0])
+    if any(a <= t <= b for a, b in w):
+        skipped += 1
+        continue
+    sys.stdout.write(l)
+sys.stderr.write(f"{skipped}\n")' "$windows" 2>"$out/usb/skipped")
+skipped=$(cat "$out/usb/skipped" 2>/dev/null || echo 0)
 n=$(printf '%s' "$lines" | grep -c .)
 mins=$(( ($(date +%s) - started) / 60 ))
 if [ "$n" = 0 ]; then
-    echo "| PLT-100 TST-7 no USB resets or enumeration errors of the board | PASS | port $port, $mins min |" >> "$summary"
+    echo "| PLT-100 TST-7 no USB resets or enumeration errors of the board | PASS | port $port, $mins min; $skipped while the probe stopped the cores |" >> "$summary"
     rc=0
 else
-    first=$(printf '%s\n' "$lines" | head -3 | sed -E 's/^([^ ]+) [^ ]+ kernel: /\1 /' | tr '\n' ';' | sed 's/|/\//g')
-    echo "| PLT-100 TST-7 no USB resets or enumeration errors of the board | **FAIL** | $n on port $port in $mins min: $first |" >> "$summary"
+    first=$(printf '%s\n' "$lines" | head -3 | while read -r t _ _ rest; do printf '%s %s; ' "$(date -d "@${t%.*}" +%T)" "$rest"; done | sed 's/|/\//g')
+    echo "| PLT-100 TST-7 no USB resets or enumeration errors of the board | **FAIL** | $n on port $port in $mins min (besides $skipped while the probe stopped the cores): $first |" >> "$summary"
     rc=1
 fi
 if usb_port > /dev/null; then

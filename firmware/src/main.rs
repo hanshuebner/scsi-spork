@@ -350,6 +350,25 @@ struct Running {
     initiator_extra: &'static mut [u8],
 }
 
+/// PLT-003: why the chip started, from the watchdog's reason register: the
+/// firmware's own restarts trigger the watchdog (`bcf::restart`), a
+/// watchdog timeout means a restart that did not come in time or a hang,
+/// and neither is power-on, the reset pin or a debugger's reset.
+#[inline(never)]
+fn log_start_cause() {
+    let r = embassy_rp::pac::WATCHDOG.reason().read();
+    log_info!(
+        "Start: {}",
+        if r.force() {
+            "restart by the firmware"
+        } else if r.timer() {
+            "watchdog timeout"
+        } else {
+            "power-on, reset or debugger"
+        }
+    );
+}
+
 /// Start-up: the chip, the board configuration, the PHY, the card and
 /// its targets, the web interface. Polled through [`OutOfLine`], so it
 /// runs from the flash on the RP2350 (`memory/rp2350.x`) and its frame
@@ -370,6 +389,7 @@ async fn startup() -> &'static mut Running {
         "System clock {} kHz",
         embassy_rp::clocks::clk_sys_freq() / 1000
     );
+    log_start_cause();
     let mut pin29 = p.PIN_29;
     #[cfg(feature = "diag-bootsel")]
     diag::stage(20);

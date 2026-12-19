@@ -461,6 +461,13 @@ log since then and fails on any `reset`, failed descriptor read or other
 enumeration error on that port, and when the board is not on the bus at
 the end. Flashing and restarts only disconnect and connect the device;
 a reset means the host gave up on a request the board did not answer.
+Every probe-rs call of the scripts goes through `hil/probe-rs.sh`, which
+records when it ran in `$HIL_STATE/probe-<board>-<user>`: each call
+stops the cores for a moment, and a host request that falls in it goes
+unanswered too. The check leaves out what falls in those windows and
+15 s after, and names how many. The firmware's `Start:` line (PLT-003)
+tells whether a restart in between was its own, a watchdog timeout or a
+reset.
 
 ## Board lock
 

@@ -18,8 +18,6 @@ out=${2:?usage: smoke.sh ELF|FWDIR OUTDIR}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 summary=$out/summary.md
-# The start of the board's run, for hil/usbcheck.sh at its end.
-date +%s > "$out/started"
 work=$(mktemp -d)
 rttpid=$work/rtt.pid
 failures=0
@@ -99,6 +97,10 @@ done
 sudo -n -l /usr/local/libexec/spork-hil-priv > /dev/null 2>&1 || rig_fail "no sudo for spork-hil-priv"
 
 hil_lock
+# The start of the board's run under its lock, for hil/usbcheck.sh at its end, and a
+# fresh record of the probe's calls (hil/probe-rs.sh).
+date +%s > "$out/started"
+: > "$HIL_STATE/probe-$HIL_BOARD-$(id -un)" 2>/dev/null
 start=$(date +%s)
 log "board lock held"
 

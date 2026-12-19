@@ -329,6 +329,8 @@ SECTIONS {
         /* heapless vectors built from iterators: configuration and
          * discovery, never on the bus path. */
         *(.text._R*8heapless3vec*12FromIterator*)
+        /* The start-up's line on why the chip started. */
+        *(.text._R*5spork15log_start_cause*)
         /* The speed grade (module `speed`), once at start-up. */
         *(.text._R*5spork5speed*)
         *(.text._R*10embassy_rp6clocks11reclock_sys*)
