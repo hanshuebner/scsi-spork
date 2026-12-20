@@ -48,6 +48,14 @@ timeout "$IMAGE_WRITE_SECS" "$PROBE_RS" download --reset --speed "$SWD_KHZ" --pr
     --binary-format hex "$hex" 2>&1 | tail -3 >&2
 [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "writing $image over SWD failed or took longer than $IMAGE_WRITE_SECS s"
 if [ "${image%.uf2}" = "$image" ]; then
-    usb_new_enum "$before" "$ENUM_SECS" || rig_fail "the firmware did not enumerate on USB within $ENUM_SECS s of the restart"
+    if ! usb_new_enum "$before" "$ENUM_SECS"; then
+        # Where the chip is, into the job log: the RP2040 came up after
+        # 12 s instead of 1.3 s in 2 of about 25 flashes (2026-12-20).
+        out=$(mktemp -d)
+        board_dump "$image"
+        cat "$out/board-dump.txt" >&2 2>/dev/null
+        rm -rf "$out"
+        rig_fail "the firmware did not enumerate on USB within $ENUM_SECS s of the restart"
+    fi
 fi
 log "flashed over SWD in $(( $(date +%s) - t0 )) s and started"

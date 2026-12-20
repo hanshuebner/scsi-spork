@@ -189,7 +189,10 @@ disk_dev() {
 # hil/board.toml's image with the firmware (hil/flash.sh); the suites on
 # the lab network write hil/board-lab.toml with the rig's part, LAB_BOARD:
 # the lab access point and a web password (lab_board).
-LAB_BOARD=${LAB_BOARD:-/var/lib/spork-hil/lab-board.toml}
+# The rig's state: the probe's call records (hil/probe-rs.sh,
+# hil/usbcheck.sh) and the lab configuration's rig part.
+HIL_STATE=${HIL_STATE:-/var/lib/spork-hil}
+LAB_BOARD=${LAB_BOARD:-$HIL_STATE/lab-board.toml}
 # A board joins the lab network within this long of its restart (7 s on
 # the rig, 17 s when its first attempt fails and the next follows 10 s on).
 LAB_JOIN_SECS=30
@@ -250,10 +253,11 @@ lab_board() {
 # board_dump: both cores' state over the probe (gdb halts them while it
 # reads, then detaches) into $out/board-dump.txt, for a board that stopped
 # answering: where it hangs, before a flash resets it. The ELF
-# comes from $HIL_FW (the CI job's firmware directory, default fw).
+# is the argument, else from $HIL_FW (the CI job's firmware directory,
+# default fw).
 board_dump() {
-    local elf port=3337 srv dump=$out/board-dump.txt
-    case $CHIP in
+    local elf=${1:-} port=3337 srv dump=$out/board-dump.txt
+    [ -n "$elf" ] || case $CHIP in
         RP2040) elf=${HIL_FW:-fw}/thumbv6m-none-eabi/release/spork ;;
         *) elf=${HIL_FW:-fw}/thumbv8m.main-none-eabihf/release/spork ;;
     esac

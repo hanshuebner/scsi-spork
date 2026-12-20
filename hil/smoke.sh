@@ -57,7 +57,7 @@ finish() {
     kernel_log > "$out/kernel.log" 2>&1
     {
         echo "commit: ${GITHUB_SHA:-$(git -C "$HIL_DIR" rev-parse HEAD 2>/dev/null || echo unknown)}"
-        echo "firmware sha256: $(sha256sum < "$elf" | cut -d' ' -f1)"
+        echo "firmware sha256: $(sha256sum < "${elf:-/dev/null}" | cut -d' ' -f1)"
         echo "kernel: $(uname -r)"
         echo "probe-rs: $("$PROBE_RS" --version 2>/dev/null | head -1)"
         for a in period offset min_period; do echo "spi $a: $(cat "$SPI/$a" 2>/dev/null)"; done
