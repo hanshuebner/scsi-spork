@@ -16,7 +16,7 @@ out = os.path.join(ROOT, data['name'] + '.kicad_pcb')
 if os.path.exists(out):
     os.remove(out)
 board = pcbnew.NewBoard(out)
-board.SetCopperLayerCount(4)
+board.SetCopperLayerCount(data.get('layers', 4))
 
 
 def at(x, y):

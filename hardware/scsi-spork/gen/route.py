@@ -286,6 +286,8 @@ class Router:
         self.b.SynchronizeNetsAndNetClasses(True)
 
     def planes(self):
+        if self.b.GetCopperLayerCount() < 4:  # two layers: ground is poured on both by finish
+            return
         self.b.SetLayerType(IN1, pcbnew.LT_POWER)
         self.b.SetLayerType(IN2, pcbnew.LT_POWER)
         edge = pcbnew.SHAPE_POLY_SET()
@@ -540,6 +542,7 @@ def prepare(src, dst):
     pcbnew.SaveBoard(dst, r.b)
 
 
+UNROUTED = ()  # nets the autorouter leaves to the pours
 FAST = ('QSPI_', 'PSRAM_CS', 'SD_CLK', 'SD_CMD_C', 'SD_D0', 'SD_D1', 'SD_D2', 'SD_D3', 'USB_C_D', 'USB_D', 'ETH_TX', 'ETH_RX', 'ETH_RD', 'XIN', 'XTAL_O', 'XOUT', 'ETH_X')
 
 
@@ -556,6 +559,9 @@ def dsn(src, dst, only='', *extra):
                 n = p.GetNetname()
                 if not n.startswith(FAST):
                     p.SetNetCode(0)
+        for p in f.Pads():
+            if p.GetNetname() in UNROUTED:
+                p.SetNetCode(0)
     pcbnew.SaveBoard(dst + '.kicad_pcb', b)
     pcbnew.ExportSpecctraDSN(b, dst + '.dsn')
 

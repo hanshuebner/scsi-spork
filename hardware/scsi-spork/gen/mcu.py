@@ -41,7 +41,7 @@ def button(value, net):
 
 
 def build(pr, gpio=GPIO, basic=False):
-    """basic: the low-cost board, with PSRAM and headers as footprints and without I/O expanders."""
+    """basic: the low-cost board, with PSRAM and headers as footprints, without I/O expanders and ESD arrays."""
     s = pr.sheet('mcu', 'MCU', 'A3')
     d = Drawing(s)
     pr.boxed |= {'PSRAM_CS'}
@@ -60,7 +60,7 @@ def build(pr, gpio=GPIO, basic=False):
                    'scsi-spork:QFN-80-1EP_10x10mm_P0.4mm_EP3.4x3.4mm', 'C42415655', 'RP2350B'))
     d.put(u, 78, 38, fields=(-9, 23.2))
     for p in u.sym.pins:
-        if p['name'].startswith('GPIO'):
+        if p['name'].startswith('GPIO') and u.nets[p['number']]:
             net = u.nets[p['number']]
             d.label(net, f"U1.{p['number']}", sch.pin_dir(p['angle'], 0),
                     'input' if net in INPUTS else 'bidirectional' if net in BIDIR else 'output')
@@ -94,16 +94,17 @@ def build(pr, gpio=GPIO, basic=False):
         d.power('GND', r.ref + '.2', 'R')
     d.wire('J22.A7', (22, None), (None, 28), 'J22.B7')
     d.wire('J22.A6', (22, None), (None, 30), 'J22.B6')
-    esd = d.add(Part(ref('U'), 'Power_Protection:SRV05-4', 'SRV05-4A',
-                     {'IO1': 'USB_C_DM', 'IO2': 'USB_C_DP', 'IO3': 'USB_CC1', 'IO4': 'USB_CC2', 'VN': 'GND',
-                      'VP': 'USB_VBUS'},
-                     'Package_TO_SOT_SMD:SOT-23-6', 'C20615829', 'SRV05-4A', note='Next to the USB connector'))
-    d.put(esd, 25, 55, fields=(3.6, 3.0))
-    for pin, side in (('IO1', 'L'), ('IO2', 'L'), ('IO3', 'R'), ('IO4', 'R')):
-        d.label(esd.nets[next(p['number'] for p in esd.sym.pins if p['name'] == pin)], f'{esd.ref}.{pin}', side)
-    d.wire(esd.ref + '.VP', (21, None))
-    d.label('USB_VBUS', (21, 50), 'L', 'input')
-    d.gnd(esd.ref + '.VN')
+    if not basic:  # the Basic board has no ESD arrays (HWB-4)
+        esd = d.add(Part(ref('U'), 'Power_Protection:SRV05-4', 'SRV05-4A',
+                         {'IO1': 'USB_C_DM', 'IO2': 'USB_C_DP', 'IO3': 'USB_CC1', 'IO4': 'USB_CC2', 'VN': 'GND',
+                          'VP': 'USB_VBUS'},
+                         'Package_TO_SOT_SMD:SOT-23-6', 'C20615829', 'SRV05-4A', note='Next to the USB connector'))
+        d.put(esd, 25, 55, fields=(3.6, 3.0))
+        for pin, side in (('IO1', 'L'), ('IO2', 'L'), ('IO3', 'R'), ('IO4', 'R')):
+            d.label(esd.nets[next(p['number'] for p in esd.sym.pins if p['name'] == pin)], f'{esd.ref}.{pin}', side)
+        d.wire(esd.ref + '.VP', (21, None))
+        d.label('USB_VBUS', (21, 50), 'L', 'input')
+        d.gnd(esd.ref + '.VN')
     for a, b, x, y in (('USB_C_DM', 'USB_DM', 50, 28), ('USB_C_DP', 'USB_DP', 58, 29)):
         r = d.add(R('27', a, b, size='0603'))
         d.put(r, x, y, 90, fields='inline')
@@ -287,7 +288,7 @@ def build(pr, gpio=GPIO, basic=False):
     d.label('BOOTSEL_SW', (119.5, 71))
     d.wire(sw.ref + '.2', (133, None))
     d.gnd((133, 71))
-    pu, cr, sw = d.add(R('10k', '+3V3', 'RUN'), C('100n', 'RUN'), front_button('RESET', 'RUN'))
+    pu, cr, sw = d.add(R('10k', '+3V3', 'RUN'), C('100n', 'RUN'), (button if basic else front_button)('RESET', 'RUN'))
     d.label('RUN', (109, 79), 'L', 'output')
     d.put(pu, 111, 77.5)
     d.power('+3V3', (111, 76))

@@ -84,7 +84,8 @@ def build(pr):
 
 
 # ---------------------------------------------------------------------------
-def data(pr, address='expander'):
+def data(pr, address='expander', esd=True):
+    """esd=False: no ESD arrays on the bus lines (Basic, HWB-4)."""
     s = pr.sheet('scsi_data', 'SCSI connector and data bus', 'A3')
     d = Drawing(s)
 
@@ -128,21 +129,21 @@ def data(pr, address='expander'):
     d.text('Pin 25 is open in SCSI cabling.', 62, 31)
     d.text('The ACSI adapter grounds it (HW-43).', 62, 32.2)
 
-    # HW-19
-    d.block('ESD protection, 1 pF per line (HW-19)', 86, 8, 158, 43)
-    nets = ['SCSI_' + n for n in lines.values()] + ['SCSI_PIN25', None]
-    for k in range(5):
-        a, b, c, e = nets[4 * k:4 * k + 4]
-        u = d.add(Part(ref('U'), 'Power_Protection:SRV05-4', 'SRV05-4A',
-                       {'IO1': a, 'IO2': b, 'IO3': c, 'IO4': e, 'VN': 'GND', 'VP': None},
-                       'Package_TO_SOT_SMD:SOT-23-6', 'C20615829', 'SRV05-4A'))
-        d.put(u, 99 + 23 * (k % 3), 17 + 16 * (k // 3), fields=(0.7, -5.5))
-        for pin, net in zip(('IO1', 'IO2', 'IO3', 'IO4'), (a, b, c, e)):
-            if net:
-                d.label(net, f'{u.ref}.{pin}', 'L' if pin in ('IO1', 'IO2') else 'R', local=True)
-        d.gnd(u.ref + '.VN')
-    d.text('VP stays open: tied to a board rail it would', 136, 31)
-    d.text('clamp the bus while the board is off.', 136, 32.2)
+    if esd:  # HW-19
+        d.block('ESD protection, 1 pF per line (HW-19)', 86, 8, 158, 43)
+        nets = ['SCSI_' + n for n in lines.values()] + ['SCSI_PIN25', None]
+        for k in range(5):
+            a, b, c, e = nets[4 * k:4 * k + 4]
+            u = d.add(Part(ref('U'), 'Power_Protection:SRV05-4', 'SRV05-4A',
+                           {'IO1': a, 'IO2': b, 'IO3': c, 'IO4': e, 'VN': 'GND', 'VP': None},
+                           'Package_TO_SOT_SMD:SOT-23-6', 'C20615829', 'SRV05-4A'))
+            d.put(u, 99 + 23 * (k % 3), 17 + 16 * (k // 3), fields=(0.7, -5.5))
+            for pin, net in zip(('IO1', 'IO2', 'IO3', 'IO4'), (a, b, c, e)):
+                if net:
+                    d.label(net, f'{u.ref}.{pin}', 'L' if pin in ('IO1', 'IO2') else 'R', local=True)
+            d.gnd(u.ref + '.VN')
+        d.text('VP stays open: tied to a board rail it would', 136, 31)
+        d.text('clamp the bus while the board is off.', 136, 32.2)
 
     # HW-14
     d.block('Data transceiver (HW-14)', 7, 45, 68, 111)
@@ -237,11 +238,114 @@ def data(pr, address='expander'):
     d.text(f'{address} and are set before ARB_EN.', 110, 86.4)
 
 
+def open_drain(d, name, x, y, drv, dk, rcv, rk):
+    """Wired-OR line: the enable asserts it, a separate GPIO reads the bus."""
+    d.put(drv, x, y, unit=dk + 1, fields='gate')
+    d.put(rcv, x, y + 6.5, mirror=True, unit=rk + 1, fields='gate')
+    oe, a, out = gate_pins(drv, dk)
+    roe, ra, rout = gate_pins(rcv, rk)
+    d.wire(a, (x - 4, None))
+    d.gnd((x - 4, y))
+    d.wire(out, (x + 7, None))
+    d.label('SCSI_' + name, (x + 7, y), 'R', 'bidirectional')
+    d.wire((x + 6, y), (None, y + 6.5), ra)
+    d.wire(oe, (x - 12, None))
+    d.label(name + '_OUT', (x - 12, y + 2.5), 'L', 'input')
+    pu, tp, tp2 = d.add(R('4.7k', '+3V3', name + '_OUT'), TP(name + '_OUT'), TP(name + '_IN'))
+    d.put(pu, x - 11, y + 1)
+    d.power('+3V3', (x - 11, y - 0.5))
+    d.put(tp, x - 8, y + 2.5, fields='tp')
+    d.gnd(roe)
+    d.wire(rout, (x - 8, None))
+    d.put(tp2, x - 6, y + 6.5, fields='tp')
+    d.label(name + '_IN', (x - 8, y + 6.5), 'L', 'output')
+
+
+def probe_ground(d, x, y):
+    """Block with the ground loop for a probe's ground clip, its top left corner at (x, y)."""
+    d.block('Probe ground', x, y, x + 35, y + 17)
+    gl = d.add(Part('TP50', 'Connector:TestPoint', 'GND loop', {1: 'GND'}, 'TestPoint:TestPoint_Keystone_5000-5004_Miniature',
+                    'C238122', '5001', note='Black test loop for the ground clip of a probe, among the test points'))
+    d.put(gl, x + 17, y + 7, fields=(2.0, -1.0))
+    d.gnd(gl.ref + '.1')
+    d.text('Ground clip of a probe or logic analyzer.', x + 2, y + 14)
+
+
+def control_transceiver(d, phase):
+    """Basic (HWB-3): one 16-bit transceiver, a half per role, whose direction is the role enable."""
+    d.block('Role transceiver: IO, CD, MSG, REQ; ACK, ATN (HWB-3)', 7, 8, 68, 74)
+    role = {1: ('TGT_DIR', phase), 2: ('INI_DIR', ('ACK', 'ATN'))}
+    pins = {'VCC': '+3V3', 'GND': 'GND', '1~{OE}': 'GND', '2~{OE}': 'GND'}
+    for h, (dirnet, lines) in role.items():
+        pins[f'{h}DIR'] = dirnet
+        for k in range(8):
+            pins[f'{h}A{k}'], pins[f'{h}B{k}'] = (lines[k] + '_T', 'SCSI_' + lines[k]) if k < len(lines) else (None, None)
+    u = d.add(Part(ref('U'), LVTH16245, '74LVTH16245', pins, 'Package_SO:TSSOP-48_6.1x12.5mm_P0.5mm', 'C549074',
+                   '74LVTH16245BDGG,11', note='Role transceiver; ten channels unused (bus hold)'))
+    d.put(u, 36, 22.5, fields=(-3, -10.9))
+    d.put(u, 36, 41.5, unit=2, fields=(-3, -7.9))
+    d.put(u, 22, 64, unit=3, fields=(5.6, -0.5))
+    for h, (dirnet, lines) in role.items():
+        x, y = d.pin(f'{u.ref}.{h}DIR')
+        d.wire((16, y), (x, y))
+        d.label(dirnet, (16, y), 'L', 'input')
+        pd, tp = d.add(R('4.7k', dirnet, 'GND'), TP(dirnet))
+        d.put(pd, 18, y + 1.5)
+        d.gnd((18, y + 3))
+        d.put(tp, 25, y, fields='tp')
+        oe = f'{u.ref}.{h}~{{OE}}'
+        d.wire(oe, (42, None))
+        d.gnd((42, d.pin(oe)[1]))
+        for k, n in enumerate(lines):
+            r, tp = d.add(R('330', n, n + '_T'), TP(n + '_T'))
+            x, y = d.pin(f'{u.ref}.{h}A{k}')
+            d.put(r, 56, y, 270, fields='inline')
+            d.put(tp, 44.5, y, fields='tp')
+            d.wire((x, y), r.ref + '.2')
+            d.label(n + '_T', (48.5, y))
+            d.label(n, r.ref + '.1', 'R', 'bidirectional')
+            d.label('SCSI_' + n, f'{u.ref}.{h}B{k}', 'L', 'bidirectional')
+    d.text('x_DIR high drives the bus; low receives (default).', 9, 51)
+    d.text('A line the board does not drive is received.', 9, 52.2)
+    top = [d.pin(f'{u.ref}.{p}') for p in ('7', '42')]
+    bot = [d.pin(f'{u.ref}.{p}') for p in ('4', '45')]
+    d.wire(top[0], (top[0][0], 59), (61, 59))
+    for p in ('18', '31', '42'):
+        d.wire(f'{u.ref}.{p}', (None, 59))
+    d.power('+3V3', (top[0][0], 59))
+    d.wire(bot[0], bot[1])
+    d.gnd(bot[0])
+    for k in range(4):
+        c = d.add(C('100n', '+3V3'))
+        d.put(c, 46 + 5 * k, 60.5)
+        d.gnd((46 + 5 * k, 62))
+
+    drv = d.add(lvth125([('BSY_OUT', 'GND', 'SCSI_BSY'), ('SEL_OUT', 'GND', 'SCSI_SEL'), ('RST_OUT', 'GND', 'SCSI_RST')],
+                        'BSY, SEL, RST drivers'))
+    rcv = d.add(lvth125([('GND', 'SCSI_BSY', 'BSY_IN'), ('GND', 'SCSI_SEL', 'SEL_IN'), ('GND', 'SCSI_RST', 'RST_IN')],
+                        'BSY, SEL, RST receivers'))
+    d.block('Wired-OR lines: BSY, SEL, RST (HW-12)', 70, 8, 158, 42)
+    for k, (name, x, y) in enumerate((('BSY', 92, 14.5), ('SEL', 130, 14.5), ('RST', 92, 30.5))):
+        open_drain(d, name, x, y, drv, k, rcv, k)
+    d.text('SCSI_x and the GPIOs are active low.', 112, 30)
+    d.text('x_OUT low asserts the line.', 112, 31.2)
+    d.text('Receivers are enabled in every role.', 112, 32.4)
+    d.block('Supply', 70, 44, 121, 61)
+    supply(d, [drv, rcv], 75, 49)
+    d.block('Unused gates', 123, 44, 158, 61)
+    unused(d, drv, 3, 131, 51)
+    unused(d, rcv, 3, 145, 51)
+    probe_ground(d, 70, 63)
+
+
 # ---------------------------------------------------------------------------
-def control(pr):
+def control(pr, transceiver=False):
     s = pr.sheet('scsi_ctrl', 'SCSI control lines', 'A3')
     d = Drawing(s)
     phase = ('IO', 'CD', 'MSG', 'REQ')
+    if transceiver:
+        control_transceiver(d, phase)
+        return
     tgt = d.add(lvth125([('TGT_EN', n, 'SCSI_' + n) for n in phase], 'Target-role drivers'))
     ini = d.add(lvth125([('INI_EN', 'ACK', 'SCSI_ACK'), ('INI_EN', 'ATN', 'SCSI_ATN'), ('BSY_OUT', 'GND', 'SCSI_BSY'),
                          ('SEL_OUT', 'GND', 'SCSI_SEL')], 'Initiator-role drivers; BSY, SEL drivers'))
@@ -271,28 +375,6 @@ def control(pr):
         d.put(tp, x - 5.5, y + 5.5, fields='tp')
         d.label(name + '_R', (x - 8.5, y + 5.5))
 
-    def open_drain(name, x, y, drv, dk, rcv, rk):
-        """Wired-OR line: the enable asserts it, a separate GPIO reads the bus."""
-        d.put(drv, x, y, unit=dk + 1, fields='gate')
-        d.put(rcv, x, y + 6.5, mirror=True, unit=rk + 1, fields='gate')
-        oe, a, out = gate_pins(drv, dk)
-        roe, ra, rout = gate_pins(rcv, rk)
-        d.wire(a, (x - 4, None))
-        d.gnd((x - 4, y))
-        d.wire(out, (x + 7, None))
-        d.label('SCSI_' + name, (x + 7, y), 'R', 'bidirectional')
-        d.wire((x + 6, y), (None, y + 6.5), ra)
-        d.wire(oe, (x - 12, None))
-        d.label(name + '_OUT', (x - 12, y + 2.5), 'L', 'input')
-        pu, tp, tp2 = d.add(R('4.7k', '+3V3', name + '_OUT'), TP(name + '_OUT'), TP(name + '_IN'))
-        d.put(pu, x - 11, y + 1)
-        d.power('+3V3', (x - 11, y - 0.5))
-        d.put(tp, x - 8, y + 2.5, fields='tp')
-        d.gnd(roe)
-        d.wire(rout, (x - 8, None))
-        d.put(tp2, x - 6, y + 6.5, fields='tp')
-        d.label(name + '_IN', (x - 8, y + 6.5), 'L', 'output')
-
     cols = (28, 65, 102, 139)
     d.block('Target role: IO, CD, MSG, REQ (HW-11, HW-13)', 7, 8, 158, 26)
     for k, n in enumerate(phase):
@@ -312,9 +394,9 @@ def control(pr):
     d.text('Low enables. The role does not depend on BSY.', 88, 41)
     d.text('Pull-ups use the rail of the drivers, so no line is asserted while the supplies start.', 88, 42.2)
     d.block('Wired-OR lines: BSY, SEL, RST (HW-12)', 7, 48, 121, 67)
-    open_drain('BSY', cols[0], 54.5, ini, 2, rst, 1)
-    open_drain('SEL', cols[1], 54.5, ini, 3, rst, 2)
-    open_drain('RST', cols[2], 54.5, rst, 0, rst, 3)
+    open_drain(d, 'BSY', cols[0], 54.5, ini, 2, rst, 1)
+    open_drain(d, 'SEL', cols[1], 54.5, ini, 3, rst, 2)
+    open_drain(d, 'RST', cols[2], 54.5, rst, 0, rst, 3)
     d.block('Supply', 7, 69, 92, 86)
     supply(d, [tgt, ini, rst, rx, rx2], 12, 74)
     d.block('Unused gates', 94, 69, 121, 86)
@@ -323,12 +405,7 @@ def control(pr):
     d.text('SCSI_x and the GPIOs are active low.', 125, 52)
     d.text('x_OUT low asserts the line.', 125, 53.2)
     d.text('Receivers are enabled in every role.', 125, 54.4)
-    d.block('Probe ground', 123, 69, 158, 86)
-    gl = d.add(Part('TP50', 'Connector:TestPoint', 'GND loop', {1: 'GND'}, 'TestPoint:TestPoint_Keystone_5000-5004_Miniature',
-                    'C238122', '5001', note='Black test loop for the ground clip of a probe, among the test points'))
-    d.put(gl, 140, 76, fields=(2.0, -1.0))
-    d.gnd(gl.ref + '.1')
-    d.text('Ground clip of a probe or logic analyzer.', 125, 83)
+    probe_ground(d, 123, 69)
 
 
 # ---------------------------------------------------------------------------

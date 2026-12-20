@@ -13,7 +13,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(os.path.join(HERE, '..', '..', 'scsi-spork', 'gen'))
 
 import mcu  # noqa: E402
-import protection  # noqa: E402
 import parts  # noqa: E402
 import sch  # noqa: E402
 import scsi  # noqa: E402
@@ -27,9 +26,14 @@ sch.PROJECT = NAME
 parts._counters['U'] = 1  # U1 is the RP2350B
 sch.POWER_NETS.update({'GND': 'gnd', '+3V3': 'up', '+1V1': 'up', 'VSYS': 'up', '+2V85': 'up', 'TERMPWR': 'up'})
 
-# The bus, the SD card, I2C, the radio and the PSRAM are on the same GPIOs as on Luxus. 45 and 46 are ADC inputs.
-GPIO = {**mcu.GPIO, 31: 'SD_CD_N', 33: 'SD_WP', 34: 'ARB_A0', 35: 'ARB_A1', 36: 'ARB_A2', 37: 'LED_STATUS_N', 43: 'WL_ON',
-        44: 'LED_ACT_N', 45: 'TPWR_SENSE', 46: 'ACSI_ID_N'}
+# The bus GPIOs follow the processor's pins in the order of the bus chips' pins above it: the control lines from
+# GPIO 0 at the right, towards the role transceiver, the data lines up to GPIO 24 at the left, towards the data
+# transceiver. The SD card, I2C, the radio and the PSRAM are on the same GPIOs as on Luxus.
+# The role enables are the directions of the role transceiver (HWB-3). 46 is an ADC input.
+BUS = ('TGT_DIR', 'IO', 'CD', 'MSG', 'REQ', 'ACK', 'ATN', 'INI_DIR', 'RST_IN', 'SEL_IN', 'BSY_IN', 'RST_OUT', 'SEL_OUT',
+       'BSY_OUT', 'ARB_EN', 'DB_DIR', 'DB0', 'DB1', 'DB2', 'DB3', 'DB4', 'DB5', 'DB6', 'DB7', 'DBP')
+GPIO = {**mcu.GPIO, **dict(enumerate(BUS)), 31: 'SD_CD_N', 33: 'SD_WP', 34: 'ARB_A0', 35: 'ARB_A1', 36: 'ARB_A2',
+        37: 'LED_STATUS_N', 43: 'WL_ON', 44: 'LED_ACT_N', 45: None, 46: 'ACSI_ID_N'}
 
 pr = sch.Project(NAME, 'A', '2026-12-16', 'scsi-spork project, CERN-OHL-S v2',
                  comments=['Bus interface after BlueSCSI v2 Desktop, Tech by Androda',
@@ -43,14 +47,6 @@ def header(name, n, value, pins, **kw):
                 f'Connector_PinHeader_2.54mm:PinHeader_1x{n:02}_P2.54mm_Vertical', lcsc, mpn, **kw)
 
 
-def fuse(a, b):
-    return Part(ref('F'), 'Device:Polyfuse', '2A', {1: a, 2: b}, 'scsi-spork:Fuse_1812_4532Metric', 'C18198340', '1812L200/16GR')
-
-
-def clamp(net):
-    return Part(ref('D'), 'Diode:SMAJ5.0A', 'SMAJ5.0A', {1: net, 2: 'GND'}, 'Diode_SMD:D_SMA', 'C19077523', 'SMAJ5.0A')
-
-
 def schottky(a, k):
     return Part(ref('D'), 'Device:D_Schottky', 'SS34', {'A': a, 'K': k}, 'Diode_SMD:D_SMA', 'C8678', 'SS34')
 
@@ -60,47 +56,35 @@ def power():
     d = Drawing(pr.sheet('power', 'Power', 'A3'))
 
     d.block('Drive power and USB (HWB-40)', 7, 8, 98, 42)
-    d.add(Part('J10', 'Connector_Generic:Conn_01x04', 'Drive power', {1: 'DRV_5V_IN', 2: 'GND', 3: 'GND', 4: None},
+    d.add(Part('J10', 'Connector_Generic:Conn_01x04', 'Drive power', {1: 'DRV_5V', 2: 'GND', 3: 'GND', 4: None},
                'scsi-spork:Power_Berg_Molex', 'C590635', '171826-4',
                note='Berg (3.5" floppy style) or Molex (TE 641737-1, 5.25" style), one fitted by hand; 12 V is unused'))
     d.put('J10', 11, 15, mirror=True, fields=(-1, -3.2))
     d.wire((13, 15), (15, 15), (15, 16), (13, 16))
     d.power('GND', (15, 16), 'R')
-    for y, src, net in ((14, 'DRV_5V_IN', 'DRV_5V'), (29, 'USB_VBUS', 'USB_5V')):
-        raw = 'USB_FUSED' if src == 'USB_VBUS' else net
-        f, z = d.add(fuse(src, raw), clamp(raw))
-        d.put(f, 22, y, 90)
-        if src == 'USB_VBUS':
-            d.wire((17, y), f.ref + '.1')
-            d.label(src, (17, y), 'L', 'input')
-        else:
-            d.wire('J10.1', f.ref + '.1')
-            d.label(src, (17, y), 'U')
-        d.put(z, 27, y + 1.5, 270)
-        d.gnd((27, y + 3))
-        hang(d, C('10u/25V', net), 34, y)
-        d.put(d.add(flag(raw)), 29, y)
-        d.label(net, (39, y), 'U')
-        main, bus = d.add(schottky(net, 'VSYS'), schottky(net, 'TPWR_D'))
+    d.wire('J10.1', (34, None))
+    d.label('DRV_5V', (17, 14), 'U')
+    d.wire((24, 29), (34, 29))
+    d.label('USB_VBUS', (24, 29), 'L', 'input')
+    for y, net in ((14, 'DRV_5V'), (29, 'USB_VBUS')):
+        hang(d, C('10u/25V', net), 28, y)
+        main = d.add(schottky(net, 'VSYS'))
         d.put(main, 50, y, 180)
-        if raw != net:
-            d.wire(f.ref + '.2', (30, y))
-            d.label(raw, (30, y), 'U')
-            d.wire((34, y), main.ref + '.A')
-            bus.dnp = True  # USB alone must not supply the cable
-        else:
-            d.wire(f.ref + '.2', main.ref + '.A')
-        d.put(bus, 50, y + 6, 180)
-        d.wire((44, y), (44, y + 6), bus.ref + '.A')
-        d.label('TPWR_D', bus.ref + '.K')
+        d.wire((34, y), main.ref + '.A')
         d.wire(main.ref + '.K', (66, y))
+    d.put(d.add(flag('DRV_5V')), 22, 14)
+    bus = d.add(schottky('DRV_5V', 'TPWR_D'))
+    d.put(bus, 50, 20, 180)
+    d.wire((44, 14), (44, 20), bus.ref + '.A')
+    d.label('TPWR_D', bus.ref + '.K')
     d.wire((66, 14), (66, 29))
     d.wire((66, 14), (90, 14))
     hang(d, C('22u', 'VSYS'), 74, 14)
     hang(d, C('22u', 'VSYS'), 80, 14)
+    d.put(d.add(flag('VSYS')), 85, 14)
     d.power('VSYS', (90, 14))
     d.text('The higher input feeds VSYS; no input feeds another.', 69, 24)
-    d.text('SS34: 0.4 V at 0.5 A. TERMPWR from its own diodes: D6 not fitted.', 46, 39.5)
+    d.text('SS34: 0.4 V at 0.5 A. Only drive power supplies TERMPWR.', 46, 39.5)
 
     d.block('TERMPWR: supply to the bus or supply of the board (HWB-11, HWB-40)', 7, 44, 98, 74)
     jp = d.add(header('JP1', 3, 'TERMPWR OUT/IN', {1: 'TPWR_D', 2: 'TPWR_J', 3: 'TPWR_IN'},
@@ -116,68 +100,37 @@ def power():
     hang(d, C('10u/25V', 'TERMPWR', note='SCSI-2 5.4.3: at least 2.2 uF'), 39, 52)
     d.put(d.add(flag('TERMPWR')), 44, 52)
     d.power('TERMPWR', (48, 52))
-    rt, rb = d.add(R('20k', 'TERMPWR', 'TPWR_RAW'), R('10k', 'TPWR_RAW', 'GND'))
-    d.put(rt, 56, 53.5)
-    d.put(rb, 56, 56.5)
-    d.gnd((56, 58))
-    d.wire((56, 55), (66, 55))
-    hang(d, C('100n', 'TPWR_RAW'), 61, 55)
-    d.label('TPWR_RAW', (66, 55), 'R', 'output')
-    d.text('TERMPWR / 3, to an ADC input of U1.', 70, 57.5)
-    d.wire('JP1.3', (23, None), (None, 64), (53, 64))
-    z = d.add(clamp('TPWR_IN'))
-    d.put(z, 31, 65.5, 270)
-    d.gnd((31, 67))
-    hang(d, C('1u/25V', 'TPWR_IN'), 38, 64)
-    d.put(d.add(flag('TPWR_IN')), 42, 64)
-    d.label('TPWR_IN', (44, 64), 'U')
-    u = d.add(Part(ref('U'), 'Power_Management:LM66100DCK', 'LM66100DCKR',
-                   {'VIN': 'TPWR_IN', 'VOUT': 'VSYS', '~{CE}': 'VSYS', 'ST': None, 'GND': 'GND', 'NC': None},
-                   'Package_TO_SOT_SMD:SOT-363_SC-70-6', 'C2869734', 'LM66100DCKR', note='Ideal diode, CE at VOUT'))
-    d.put(u, 58, 65, fields='above')
-    d.wire((53, 64), u.ref + '.VIN')
-    d.power('VSYS', u.ref + '.~{CE}', 'L')
-    d.gnd(u.ref + '.GND')
-    d.wire(u.ref + '.VOUT', (68, None))
-    d.power('VSYS', (68, 64))
-    d.text('JP1 1-2: drive power to bus. Open by default.', 72, 66)
-    d.text('JP1 2-3: the bus supplies the board; more than', 72, 67.2)
-    d.text('the 1 mA of SCSI-2 5.4.3, so only where the host allows it.', 72, 68.4)
+    d.wire('JP1.3', (23, None), (None, 64), (40, 64))
+    d.put(d.add(flag('TPWR_IN')), 30, 64)
+    d.label('TPWR_IN', (34, 64), 'U')
+    dt = d.add(schottky('TPWR_IN', 'VSYS'))
+    d.put(dt, 46, 64, 180)
+    d.wire((40, 64), dt.ref + '.A')
+    d.wire(dt.ref + '.K', (58, None))
+    d.power('VSYS', (58, 64))
+    d.text('JP1 1-2: drive power to bus. Open by default.', 62, 64)
+    d.text('JP1 2-3: the bus supplies the board; more than', 62, 65.2)
+    d.text('the 1 mA of SCSI-2 5.4.3, so only where the host allows it.', 62, 66.4)
 
-    d.block('3.3 V, 2 A buck (HW-52)', 100, 8, 158, 27)
-    u = d.add(Part(ref('U'), 'Regulator_Switching:TLV62569DBV', 'TLV62569DBVR',
-                   {'VIN': 'VSYS', 'EN': 'VSYS', 'SW': 'BUCK_SW', 'FB': 'BUCK_FB', 'GND': 'GND'},
-                   'Package_TO_SOT_SMD:SOT-23-5', 'C141836', 'TLV62569DBVR'))
+    d.block('3.3 V linear regulator (HWB-40)', 100, 8, 158, 27)
+    u = d.add(Part(ref('U'), 'Regulator_Linear:AMS1117-3.3', 'AMS1117-3.3', {'VI': 'VSYS', 'VO': '+3V3', 'GND': 'GND'},
+                   'Package_TO_SOT_SMD:SOT-223-3_TabPin2', 'C6186', 'AMS1117-3.3'))
     d.put(u, 113, 16, fields='above')
-    d.wire((104, 15), u.ref + '.VIN')
-    d.power('VSYS', (104, 15))
-    hang(d, C('10u/25V', 'VSYS'), 104, 15)
-    d.wire(u.ref + '.EN', (109, None), (None, 15))
+    d.wire((104, 16), u.ref + '.VI')
+    d.power('VSYS', (104, 16))
+    hang(d, C('22u', 'VSYS'), 104, 16)
     d.gnd(u.ref + '.GND')
-    ind = d.add(Part(ref('L'), 'Device:L', '2.2u', {1: 'BUCK_SW', 2: '+3V3'}, 'Inductor_SMD:L_Changjiang_FNR4030S', 'C167869',
-                     'FNR4030S2R2MT'))
-    d.put(ind, 121.5, 15, 90)
-    d.wire(u.ref + '.SW', ind.ref + '.1')
-    d.label('BUCK_SW', (116, 15))
-    d.wire(ind.ref + '.2', (152, 15))
-    cf, rt, rb = d.add(C('22p', '+3V3', 'BUCK_FB'), R('100k', '+3V3', 'BUCK_FB'), R('22k', 'BUCK_FB', 'GND'))
-    d.put(cf, 125, 16.5)
-    d.put(rt, 130, 16.5)
-    d.wire(u.ref + '.FB', (117.5, None), (None, 18), (130, None))
-    d.label('BUCK_FB', (118, 18))
-    d.put(rb, 130, 19.5)
-    d.gnd((130, 21))
-    hang(d, C('22u', '+3V3'), 135, 15)
-    hang(d, C('22u', '+3V3'), 140, 15)
-    d.put(d.add(flag('+3V3')), 144, 15)
-    d.power('+3V3', (147, 15))
+    d.wire(u.ref + '.VO', (152, 16))
+    hang(d, C('22u', '+3V3'), 128, 16)
+    hang(d, C('22u', '+3V3'), 134, 16)
+    d.power('+3V3', (145, 16))
     r, led = d.add(R('1k', '+3V3', 'LED_PWR_A'), LED('yellow', 'LED_PWR_A'))
-    d.put(r, 152, 16.5)
-    d.put(led, 152, 20.5, 90)
+    d.put(r, 152, 17.5)
+    d.put(led, 152, 21.5, 90)
     d.wire(r.ref + '.2', led.ref + '.A')
-    d.gnd((152, 22))
-    d.label('LED_PWR_A', (152, 18.5), 'L')
-    d.text('0.6 V x (1 + 100k / 22k) = 3.33 V', 112, 25.5)
+    d.gnd((152, 23))
+    d.label('LED_PWR_A', (152, 19.5), 'L')
+    d.text('1.1 V dropout: 3.3 V from VSYS of 4.4 V or more.', 102, 25.5)
 
     d.block('2.85 V for the terminators (HWB-10)', 100, 29, 158, 44)
     u = d.add(Part(ref('U'), 'Regulator_Linear:AMS1117-2.85', 'AMS1117-2.85', {'VI': 'VSYS', 'VO': '+2V85', 'GND': 'GND'},
@@ -287,11 +240,10 @@ def inout():
 pr.boxed.update({'LED_STATUS_N', 'LED_ACT_N', 'UART_TX'})
 power()
 mcu.build(pr, GPIO, basic=True)
-scsi.data(pr, 'MCU')
-scsi.control(pr)
+scsi.data(pr, 'MCU', esd=False)
+scsi.control(pr, transceiver=True)
 inout()
 scsi.termination(pr, firmware=False)
-protection.build(pr, basic=True)
 # JLCPCB fits the SMD parts; the through-hole connectors and headers are soldered by hand (HWB-52).
 HAND = ('Connector_PinHeader_2.54mm:', 'Connector_IDC:', 'scsi-spork:Power_Berg_Molex', 'TestPoint:TestPoint_Keystone')
 for _s in pr.sheets:
