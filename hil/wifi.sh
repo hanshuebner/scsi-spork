@@ -6,12 +6,12 @@
 # case runs on all of them at once, on one test network, so the access
 # point is taken once for both boards. Holds the boards' locks (in the
 # order of WIFI_BOARDS's names sorted, then the access point, as every
-# script takes them), saves each board's configuration, runs hil/wifi.py,
-# then writes the configurations back, so the boards return to the lab
-# network. A board that does not answer on the lab network fails the
-# suite (the rig's boards are wireless; one that is not there is broken);
-# the suite skips (exit 0) when the lab access point is not set up.
-# Writes summary.md into OUTDIR.
+# script takes them), writes each board's lab configuration (lab_board in
+# hil/lib.sh) and runs hil/wifi.py; the boards end on its test networks,
+# and the next suite writes its own configuration. A board that does not
+# join the lab network fails the suite (the rig's boards are wireless; one
+# that is not there is broken); a stopped lab access point is a rig
+# failure. Writes summary.md into OUTDIR.
 #
 # Exit code: 0 all checks pass or skipped, 1 a check failed, 2 rig failure.
 set -u
@@ -48,7 +48,7 @@ on_board() {
     (HIL_BOARD=$b; unset HIL_LOCK TTY CHIP; . "$HIL_DIR/lib.sh"; HIL_LOCK_HELD=1; work=$work/$b; mkdir -p "$work"; "$@")
 }
 
-systemctl is-active -q spork-lab-ap || skip "the lab access point (spork-lab-ap.service) is not running"
+systemctl is-active -q spork-lab-ap || rig_fail "the lab access point (spork-lab-ap.service) is not running"
 
 boards=$(echo ${WIFI_BOARDS:-$HIL_BOARD} | tr ' ' '\n' | sort -u)
 for b in $boards; do
@@ -64,32 +64,20 @@ ap_lock exclusive
 
 on=()
 spec=
-saved=()
-finish() {
-    local b
-    for b in "${saved[@]}"; do on_board "$b" restore_board; done
-    rm -rf "$work"
-}
-trap finish EXIT
+trap 'rm -rf "$work"' EXIT
 
 for b in $boards; do
     on_board "$b" probe_free || exit 2
     on_board "$b" detect_chip || exit 2
     ip=$(board_var "$b" BOARD_IP)
-    # Right after the smoke suite a board is still starting.
-    up=
-    for _ in $(seq 1 60); do
-        if ping -c 1 -W 1 "$ip" > /dev/null 2>&1; then up=1; break; fi
-    done
-    if [ -z "$up" ]; then
-        # A rig board belongs on the lab network; one that does not answer
-        # there is broken, not a board without WiFi.
-        echo "| WiFi suite ($b) | **FAIL** | the board does not answer at $ip on the lab network |" >> "$summary"
+    on_board "$b" lab_board
+    rc=$?
+    [ "$rc" = 2 ] && exit 2
+    if [ "$rc" != 0 ]; then
+        echo "| WiFi suite ($b) | **FAIL** | the board does not answer at $ip within $LAB_JOIN_SECS s of the lab configuration |" >> "$summary"
         unreachable=1
         continue
     fi
-    on_board "$b" save_board || rig_fail "$b: board configuration not saved; not changing it"
-    saved+=("$b")
     on+=("$b")
     spec="$spec$b,$(board_var "$b" TTY),$ip;"
 done

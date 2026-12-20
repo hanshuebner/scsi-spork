@@ -48,14 +48,10 @@ kernel_log() {
     fi | python3 "$HIL_DIR/kernlog.py" "$HOST"
 }
 
-# The board configuration the board had before the run is saved into the
-# private work directory and written back after the suite (save_board,
-# restore_board in lib.sh); the copy never reaches OUTDIR.
 finish() {
     local rc=$?
     $PRIV umount 2>/dev/null
     "$HIL_DIR/rtt.sh" stop "$rttpid"
-    restore_board
     # The results are uploaded: WiFi network names stay out of them.
     sed -E '/[Ww]i-?[Ff]i|ssid|network/ s/"[^"]*"/"…"/g' "$work/rtt.log" > "$out/rtt.log" 2>/dev/null
     kernel_log > "$out/kernel.log" 2>&1
@@ -138,15 +134,11 @@ if [ -z "$board" ] && command -v cargo > /dev/null; then
 fi
 [ -n "$board" ] && [ -r "$board" ] || rig_fail "no board configuration image (board-config.bin)"
 
-if save_board; then
-    # The card wiped and its 64 MB image at ID 4 (hil/cardprep.py), through
-    # the web interface while the board still has its own configuration
-    # with WiFi; the run's configuration has none. sd_image reports a card
-    # without it.
-    timeout 1200 python3 "$HIL_DIR/cardprep.py" 2>&1 | while IFS= read -r line; do log "card: $line"; done
-else
-    log "board configuration not saved; the rig's stays on the board, the card is not prepared"
-fi
+# The card wiped and its 64 MB image at ID 4 (hil/cardprep.py), through
+# the web interface with the lab configuration; the run's configuration
+# (hil/board.toml) has no WiFi. sd_image reports a card without it.
+lab_board || test_fail "the board does not answer at $BOARD_IP within $LAB_JOIN_SECS s of the lab configuration"
+timeout 1200 python3 "$HIL_DIR/cardprep.py" 2>&1 | while IFS= read -r line; do log "card: $line"; done
 "$HIL_DIR/flash.sh" "$elf" "$board" || exit 2
 # The board's USB port, for hil/usbcheck.sh at the end of the run; the
 # firmware enumerates a moment after the flash.

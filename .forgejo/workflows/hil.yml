@@ -30,7 +30,7 @@ jobs:
           . "$HOME/.cargo/env" 2>/dev/null || true
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           rustup toolchain install stable --profile minimal
-          rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf
+          rustup target add thumbv6m-none-eabi thumbv8m.main-none-eabihf x86_64-unknown-linux-musl
 
       # Both chips: the smoke suite flashes the one on the board, after
       # the board configuration region image of hil/board.toml (TST-7).
@@ -41,6 +41,10 @@ jobs:
           # The CD audio suite's loopback build (hil/audio.sh).
           SPORK_AUDIO_LOOPBACK=1 cargo fw-rp2350 --locked --target-dir target/audio-loop
           cargo run --locked -p spork-cli --bin spork-board -- image hil/board.toml target/board-config.bin
+          # The lab PC makes the lab configuration's image (hil/lib.sh,
+          # lab_board) with this one, static: it has no Rust.
+          cargo build --locked --release -p spork-cli --bin spork-board --target x86_64-unknown-linux-musl
+          cp target/x86_64-unknown-linux-musl/release/spork-board target/spork-board
 
       - uses: actions/upload-artifact@v3
         with:
@@ -50,6 +54,7 @@ jobs:
             target/thumbv8m.main-none-eabihf/release/spork
             target/audio-loop/thumbv8m.main-none-eabihf/release/spork
             target/board-config.bin
+            target/spork-board
 
   smoke:
     needs: build
@@ -141,7 +146,7 @@ jobs:
 
   # The boards' WiFi client against test networks on the lab access point
   # (TST-9), both boards in every case at once, with the firmware the
-  # board jobs left on them; a board not on the lab network is skipped.
+  # board jobs left on them, each started from the lab configuration.
   wifi:
     needs: smoke
     if: ${{ !cancelled() }}
@@ -149,6 +154,11 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v3
+
+      - uses: actions/download-artifact@v3
+        with:
+          name: hil-firmware
+          path: fw
 
       - name: WiFi suite
         run: WIFI_BOARDS="rp2040 rp2350" HIL_LOCK_WAIT=2700 hil/wifi.sh hil-out/wifi

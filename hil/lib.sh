@@ -33,7 +33,7 @@ esac
 # The board's USB console, for hil/wifi.py and the suites built on it.
 TTY=${TTY:-/dev/serial/by-id/usb-scsi-spork_scsi-spork_$BOARD_SERIAL-*}
 export HIL_BOARD SCSI_PCI PROBE BOARD_SERIAL BOARD_IP TTY
-# Loading firmware (hil/flash.sh, restore_board): one probe-rs session
+# Loading firmware (hil/flash.sh, board_write): one probe-rs session
 # writes at SWD_KHZ and restarts the chip (probe-rs's default of 1 MHz
 # wrote the RP2350's firmware in 256 s, 10 MHz in 41 s). The timeouts are
 # the normal times and about half again; a step that overruns them is a
@@ -184,21 +184,17 @@ disk_dev() {
     ls "$SDEV/block" 2>/dev/null || true
 }
 
-# The board configuration region (BCF-1), read before a run into
-# $work/board-before.bin and written back after it, so the board leaves
-# the rig with the configuration it came with (its WiFi network among
-# it). Callers set work to a private directory. HIL_KEEP_BOARD=1 leaves
-# the run's configuration on the board.
-#
-# A copy waits in $HIL_STATE/board-<board>.bin until the restore has
-# written it back. A run that finds a copy there follows a run that was
-# stopped before its restore (a killed shell runs no EXIT trap): the
-# board holds that run's test configuration, so the copy, not the board,
-# is what this run restores.
-HIL_STATE=${HIL_STATE:-/var/lib/spork-hil}
-PENDING_BOARD=$HIL_STATE/board-$HIL_BOARD.bin
+# The board configuration (BCF-1): every suite starts with a complete one
+# and keeps nothing of what the board held before. The smoke suite writes
+# hil/board.toml's image with the firmware (hil/flash.sh); the suites on
+# the lab network write hil/board-lab.toml with the rig's part, LAB_BOARD:
+# the lab access point and a web password (lab_board).
+LAB_BOARD=${LAB_BOARD:-/var/lib/spork-hil/lab-board.toml}
+# A board joins the lab network within this long of its restart (7 s on
+# the rig, 17 s when its first attempt fails and the next follows 10 s on).
+LAB_JOIN_SECS=30
 
-# INT, TERM and HUP end the script through its EXIT trap, which restores.
+# INT, TERM and HUP end the script through its EXIT trap.
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -210,42 +206,50 @@ board_region() {
     esac
 }
 
-save_board() {
-    local words
-    if [ -s "$PENDING_BOARD" ]; then
-        cp "$PENDING_BOARD" "$work/board-before.bin" || return 1
-        log "board configuration of a stopped run's start taken from $PENDING_BOARD for the end of the run"
-        return 0
+# board_image TOML OUT: the region image of TOML, made with spork-board
+# from $HIL_FW (the build job's artifact) or, outside CI, with cargo.
+board_image() {
+    local tool=${HIL_FW:-fw}/spork-board
+    if [ -f "$tool" ]; then
+        # The artifact keeps no file modes.
+        install -m 755 "$tool" "$work/spork-board" && "$work/spork-board" image "$1" "$2"
+    else
+        (cd "$HIL_DIR/.." && cargo run -q --locked -p spork-cli --bin spork-board -- image "$1" "$2")
     fi
-    words=$(timeout 30 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 "$(board_region)" 2048 2>/dev/null) || return 1
-    python3 -c '
-import struct, sys
-w = [int(x, 16) for line in sys.stdin for x in line.split(":", 1)[1].split()]
-assert len(w) == 2048
-sys.stdout.buffer.write(struct.pack("<2048I", *w))
-' <<< "$words" > "$work/board-before.bin" || return 1
-    if [ -w "$HIL_STATE" ]; then
-        cp "$work/board-before.bin" "$PENDING_BOARD.tmp" && chmod 664 "$PENDING_BOARD.tmp" \
-            && mv "$PENDING_BOARD.tmp" "$PENDING_BOARD"
-    fi
-    log "board configuration saved for the end of the run"
 }
 
-restore_board() {
-    [ -s "$work/board-before.bin" ] && [ -z "${HIL_KEEP_BOARD:-}" ] || return 0
-    log "restoring the board configuration the board came with"
+# board_write BIN: writes the region image BIN over SWD and restarts the
+# chip in the same probe-rs session (hil/flash.sh); the firmware
+# enumerates anew on USB.
+board_write() {
     local before
     before=$(usb_devnum)
     timeout "$BOARD_WRITE_SECS" "$PROBE_RS" download --reset --speed "$SWD_KHZ" --probe "$PROBE" --chip "$CHIP" --binary-format bin \
-        --base-address "$(board_region)" "$work/board-before.bin" 2>&1 | tail -3 >&2
-    [ "${PIPESTATUS[0]}" = 0 ] || { log "RIG FAILURE: writing the board configuration over SWD failed or took longer than $BOARD_WRITE_SECS s"; return 1; }
-    usb_new_enum "$before" "$ENUM_SECS" || { log "RIG FAILURE: the firmware did not enumerate on USB within $ENUM_SECS s of the restore"; return 1; }
-    rm -f "$PENDING_BOARD"
+        --base-address "$(board_region)" "$1" 2>&1 | tail -3 >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "writing the board configuration over SWD failed or took longer than $BOARD_WRITE_SECS s"
+    usb_new_enum "$before" "$ENUM_SECS" || rig_fail "the firmware did not enumerate on USB within $ENUM_SECS s of writing the board configuration"
+}
+
+# lab_board: the lab configuration written, the board on the lab network.
+# Callers set work to a private directory. Fails (1) when the board does
+# not answer at BOARD_IP within LAB_JOIN_SECS.
+lab_board() {
+    local end
+    systemctl is-active -q spork-lab-ap || rig_fail "the lab access point (spork-lab-ap.service) is not running"
+    cat "$HIL_DIR/board-lab.toml" "$LAB_BOARD" > "$work/board-lab.toml" || rig_fail "no lab board configuration ($LAB_BOARD)"
+    board_image "$work/board-lab.toml" "$work/board-lab.bin" > /dev/null || rig_fail "spork-board failed"
+    log "lab board configuration written"
+    board_write "$work/board-lab.bin"
+    end=$(( $(date +%s) + LAB_JOIN_SECS ))
+    until ping -c 1 -W 1 "$BOARD_IP" > /dev/null 2>&1; do
+        [ "$(date +%s)" -lt "$end" ] || return 1
+    done
+    log "on the lab network"
 }
 
 # board_dump: both cores' state over the probe (gdb halts them while it
 # reads, then detaches) into $out/board-dump.txt, for a board that stopped
-# answering: where it hangs, before a restore or flash resets it. The ELF
+# answering: where it hangs, before a flash resets it. The ELF
 # comes from $HIL_FW (the CI job's firmware directory, default fw).
 board_dump() {
     local elf port=3337 srv dump=$out/board-dump.txt

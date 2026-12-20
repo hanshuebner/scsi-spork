@@ -5,10 +5,9 @@
 # tools/page-uf2-image.cjs) and installed through the web interface
 # (hil/install.py).
 #
-# Holds the board lock, saves the board configuration, runs hil/install.py,
-# then writes the configuration back. Skips (exit 0) when the board is not
-# on the lab network or its USB console is missing. Writes summary.md into
-# OUTDIR.
+# Holds the board lock, writes the lab board configuration (lab_board in
+# hil/lib.sh) and runs hil/install.py; a board that does not join the lab
+# network fails. Writes summary.md into OUTDIR.
 #
 # Exit code: 0 all checks pass or skipped, 1 a check failed, 2 rig failure.
 set -u
@@ -49,24 +48,17 @@ hil_lock
 ap_lock shared
 probe_free
 detect_chip
-up=
-for _ in $(seq 1 60); do
-    if ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1; then up=1; break; fi
-done
-[ -n "$up" ] || unreachable "the board does not answer at $BOARD_IP on the lab network"
-ls $TTY > /dev/null 2>&1 || skip "no USB console of the board"
+lab_board || unreachable "the board does not answer at $BOARD_IP within $LAB_JOIN_SECS s of the lab configuration"
 
-save_board || rig_fail "board configuration not saved; not changing it"
 finish() {
     # An installation that may still write the flash (PLT-115) ends
-    # before the probe touches the chip: a reset during it leaves the
-    # first sector erased and the board in its USB bootloader.
+    # before the next suite's probe touches the chip: a reset during it
+    # leaves the first sector erased and the board in its USB bootloader.
     local i
     for i in $(seq 1 90); do
         ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1 && break
         sleep 1
     done
-    restore_board
     rm -rf "$work"
 }
 trap finish EXIT
@@ -84,7 +76,7 @@ else
 fi
 python3 "$HIL_DIR/install.py" "$work/page.bin" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
-# A board that stopped answering: where it hangs, before the restore.
+# A board that stopped answering: where it hangs.
 [ "$rc" = 1 ] && grep -q 'BOARD FAILURE' "$summary" && board_dump
 case $rc in
     0) verdict=PASS ;;

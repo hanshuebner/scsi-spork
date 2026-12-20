@@ -5,9 +5,9 @@
 # GPIO 16 and 17 and reads it back, runs hil/audio.py against it, then
 # flashes the build FWDIR holds for the chip again. The RP2040 skips.
 #
-# Holds the board lock, saves the board configuration and writes it back.
-# Skips (exit 0) when the board is not on the lab network or its USB
-# console is missing. Writes summary.md into OUTDIR.
+# Holds the board lock and writes the lab board configuration (lab_board
+# in hil/lib.sh) after the loopback build; a board that does not join the
+# lab network fails. Writes summary.md into OUTDIR.
 #
 # Exit code: 0 all checks pass or skipped, 1 a check failed, 2 rig failure.
 set -u
@@ -42,32 +42,22 @@ probe_free
 detect_chip
 
 "$HIL_DIR/flash.sh" "$loop" || exit 2
-restored=
 finish() {
-    [ -n "$restored" ] && restore_board
     "$HIL_DIR/flash.sh" "$normal" || log "RIG FAILURE: the build did not go back onto the board"
     rm -rf "$work"
 }
 trap finish EXIT
 
-up=
-for _ in $(seq 1 90); do
-    if ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1; then up=1; break; fi
-done
-if [ -z "$up" ]; then
-    echo "| CD audio suite | **FAIL** | the loopback build does not answer at $BOARD_IP |" >> "$summary"
+if ! lab_board; then
+    echo "| CD audio suite | **FAIL** | the loopback build does not answer at $BOARD_IP within $LAB_JOIN_SECS s of the lab configuration |" >> "$summary"
     { echo; echo "**Result: FAIL**"; } >> "$summary"
     cat "$summary"
     exit 1
 fi
-ls $TTY > /dev/null 2>&1 || skip "no USB console of the board"
-
-save_board || rig_fail "board configuration not saved; not changing it"
-restored=1
 
 python3 "$HIL_DIR/audio.py" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
-# A board that stopped answering: where it hangs, before the restore.
+# A board that stopped answering: where it hangs.
 [ "$rc" = 1 ] && grep -q 'BOARD FAILURE' "$summary" && board_dump
 case $rc in
     0) verdict=PASS ;;

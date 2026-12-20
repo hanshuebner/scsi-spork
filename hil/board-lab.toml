@@ -1,0 +1,4 @@
+# Board configuration of the HIL suites on the lab network (TST-7): the
+# board joins the lab access point; hil/lib.sh (lab_board) appends the
+# rig file LAB_BOARD with its [wifi] section and a web password. The
+# suites set what they test over the console on top of it.

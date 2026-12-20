@@ -91,23 +91,28 @@ each run:
   then restarts the board. See "Loading firmware" below.
   The firmware logs `Board configuration: 2 keys, save 1` at start-up.
 
-`smoke.sh` reads the board configuration region over the probe before it
-flashes and writes it back with a reset when the suite ends, so the board
-leaves the rig with the configuration it came with (its WiFi network, for
-one); the copy stays in the run's private work directory, which is
-removed, and never reaches the results. `HIL_KEEP_BOARD=1` leaves the
-rig's configuration on the board. The other suites do the same.
+Every suite starts with a complete board configuration and keeps
+nothing of what the board held before; what a suite leaves on the board
+does not matter to the next one.
 
-A second copy, `/var/lib/spork-hil/board-<board>.bin` (group `spork`),
-stays until the restore has written the configuration back. A run
-stopped in between leaves the board with the test configuration (no
-WiFi network, no web password); the next run finds the copy, restores
-that instead of what the board holds, and so puts the board back on the
-lab network. INT, TERM and HUP end a suite through its restore; a
-killed shell (SIGKILL) leaves the copy for the next run. The restore
-writes over the probe into the running firmware and restarts the board
-the same way `flash.sh` does, once; a failure is reported as a rig
-failure.
+- The smoke suite writes `hil/board.toml`'s image with the firmware
+  (`flash.sh ELF BOARD_BIN`): the RAM disk at ID 3, no WiFi (the RAM disk
+  and WiFi share the RAM region, BCF-49).
+- The suites on the lab network (the card preparation before the smoke
+  checks, CD-ROM, network device, debug, card modes, installation, CD
+  audio, WiFi) write `hil/board-lab.toml` with the rig's part appended,
+  `/var/lib/spork-hil/lab-board.toml`: the lab access point's `[wifi]`
+  section and a web password, without which WiFi stays off (WEB-32).
+  That file is not secret on the rig and stays out of the repository,
+  which is mirrored publicly. `lab_board` in `hil/lib.sh` makes the image
+  with `spork-board` (a static build in the build job's artifact; with
+  cargo outside CI), writes it over SWD with a restart (0.6 s), waits
+  for USB (1.3 s) and for the board on the lab network (7 s, 17 s when
+  its first attempt fails; at most `LAB_JOIN_SECS`, 30 s). A stopped lab
+  access point is a rig failure; a board that does not join fails the
+  suite. The suites set their own web password and test settings over
+  the console on top.
+- `refbench.sh` runs this firmware with `hil/board.toml`.
 
 ### Loading firmware
 
@@ -122,10 +127,10 @@ The rig loads firmware one way, over SWD (`hil/flash.sh`):
 3. The firmware enumerates on USB with a new device number, 1 to 2 s
    after the restart.
 
-The restore of the board configuration takes the same way.
+`lab_board` writes the lab configuration the same way.
 
 Each step runs once with a timeout of its normal time and about half
-again (`IMAGE_WRITE_SECS`, `BOARD_WRITE_SECS` for the restore,
+again (`IMAGE_WRITE_SECS`, `BOARD_WRITE_SECS` for the lab configuration,
 `ENUM_SECS` in `hil/lib.sh`). A step that fails or overruns is a rig failure: a
 hardware fault to look at, not something to retry.
 
@@ -240,10 +245,10 @@ look for the test network: over WiFi while joined, with a web password
 the case sets, and with no network set over the board's USB network link,
 which `spork-hil-priv usb-link SERIAL` brings up at 10.83.0.2/24 and
 `curl --interface` binds to, since every board answers at 10.83.0.1.
-`wifi.sh` saves each board's configuration
-before and writes it back after, and `ap-restore` starts the lab access
-point again, so the boards return to the lab network. Network names of
-the lab access point and its password never appear in the output. The
+`wifi.sh` writes each board's lab configuration
+before (`lab_board`), and `ap-restore` starts the lab access point again
+after; the boards stay on the last test network until the next suite
+writes its configuration. The
 suite takes about fourteen minutes, for one board or two.
 
 ## CD-ROM suite (TST-10)
@@ -272,8 +277,7 @@ MEDIUM REMOVAL. At the end the `hilcd-` entries are deleted, and so is
 any other tape or CD entry in the card root (the card's own are held at
 that point, so it is a test file a failed check left), and the
 `hilheld-` entries are renamed back; a run that died leaves them for the
-next run to clean up first. `cdrom.sh` writes the board configuration
-back, which restores the web password. The last check reads the host's
+next run to clean up first. The last check reads the host's
 kernel log since the start of the suite: a bus free, parity error,
 time-out or bus reset fails it. Lines of the Linux driver reading ahead
 into the audio tracks (`critical target error`, `Buffer I/O error` on
@@ -473,7 +477,7 @@ or a reset.
 When a suite ends because the board does not answer (BOARD FAILURE,
 or no answer on the lab network), `board_dump` in `hil/lib.sh` first
 reads both cores' backtraces and registers over the probe with gdb into
-`hil-out/<suite>/board-dump.txt`, before the restore or the next flash
+`hil-out/<suite>/board-dump.txt`, before the next configuration or flash
 resets the board: where a hang sits (CI run 637 lost a hung Pico 2 to the
 next run's flash).
 

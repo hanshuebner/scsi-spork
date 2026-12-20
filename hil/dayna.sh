@@ -4,10 +4,9 @@
 # host with raw commands against the lab network (hil/dayna.py). On the
 # RP2350 (NET-54); the RP2040 skips.
 #
-# Holds the board lock, saves the board configuration, runs hil/cdrom.py,
-# then writes the configuration back. Skips (exit 0) when the board is not
-# on the lab network or its USB console is missing. Writes summary.md into
-# OUTDIR.
+# Holds the board lock, writes the lab board configuration (lab_board in
+# hil/lib.sh) and runs hil/dayna.py; a board that does not join the lab
+# network fails. Writes summary.md into OUTDIR.
 #
 # Exit code: 0 all checks pass or skipped, 1 a check failed, 2 rig failure.
 set -u
@@ -48,23 +47,12 @@ hil_lock
 ap_lock shared
 probe_free
 detect_chip
-up=
-for _ in $(seq 1 60); do
-    if ping -c 1 -W 1 $BOARD_IP > /dev/null 2>&1; then up=1; break; fi
-done
-[ -n "$up" ] || unreachable "the board does not answer at $BOARD_IP on the lab network"
-ls $TTY > /dev/null 2>&1 || skip "no USB console of the board"
-
-save_board || rig_fail "board configuration not saved; not changing it"
-finish() {
-    restore_board
-    rm -rf "$work"
-}
-trap finish EXIT
+lab_board || unreachable "the board does not answer at $BOARD_IP within $LAB_JOIN_SECS s of the lab configuration"
+trap 'rm -rf "$work"' EXIT
 
 python3 "$HIL_DIR/dayna.py" | tee -a "$summary"
 rc=${PIPESTATUS[0]}
-# A board that stopped answering: where it hangs, before the restore.
+# A board that stopped answering: where it hangs.
 [ "$rc" = 1 ] && grep -q 'BOARD FAILURE' "$summary" && board_dump
 case $rc in
     0) verdict=PASS ;;

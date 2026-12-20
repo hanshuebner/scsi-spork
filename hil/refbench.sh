@@ -6,10 +6,11 @@
 # compatible mode) with hil/cardbench.py, then flashes REF_UF2 (another
 # firmware for the same board that serves HD4.hda at ID 4, such as
 # BlueSCSI's universal UF2; hil/flash.sh takes the blocks of the board's
-# chip) and measures the same image the same way, then flashes ELF again
-# and writes the board configuration back. Both run at the fastest
-# transfer agreement the adapter offers (min_period 12: Fast-20 on the
-# 2940UW, Fast-10 on the 2940). The image's contents are lost.
+# chip) and measures the same image the same way, then flashes ELF again.
+# ELF runs with the rig's board configuration (hil/board.toml). Both run
+# at the fastest transfer agreement the adapter offers (min_period 12:
+# Fast-20 on the 2940UW, Fast-10 on the 2940). The image's contents are
+# lost.
 #
 # Writes OUTDIR/spork.json, OUTDIR/reference.json (hil/cardbench.py's
 # metrics), their text output and OUTDIR/summary.md with the table.
@@ -31,10 +32,11 @@ hil_lock
 probe_free
 detect_chip
 adapter_paths
-save_board || rig_fail "board configuration not saved; not changing it"
+# The rig's board configuration (hil/board.toml) with this firmware; the
+# reference firmware keeps its own on the card.
+board_image "$HIL_DIR/board.toml" "$work/board-config.bin" > /dev/null || rig_fail "spork-board failed"
 finish() {
-    "$HIL_DIR/flash.sh" "$elf" > /dev/null 2>&1 || log "flashing $elf back failed"
-    restore_board
+    "$HIL_DIR/flash.sh" "$elf" "$work/board-config.bin" > /dev/null 2>&1 || log "RIG FAILURE: flashing $elf back failed"
     rm -rf "$work"
 }
 trap finish EXIT
@@ -105,7 +107,7 @@ PY
 }
 
 log "this firmware: $elf"
-"$HIL_DIR/flash.sh" "$elf" >&2 || rig_fail "flashing $elf failed"
+"$HIL_DIR/flash.sh" "$elf" "$work/board-config.bin" >&2 || rig_fail "flashing $elf failed"
 sleep 10
 measure spork
 log "reference firmware: $ref"
