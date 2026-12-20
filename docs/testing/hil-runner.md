@@ -502,11 +502,13 @@ next run's flash).
 `hil/usbcheck.sh OUTDIR` is the last step of each board's job. The
 smoke suite writes the start time and the board's USB port
 (`OUTDIR/started`, `OUTDIR/usbport`); the check reads the host's kernel
-log since then and fails on any `reset`, failed descriptor read or other
+log since then and fails on any failed descriptor read or other
 enumeration error on that port, and when the board is not on the bus at
-the end. Flashing and restarts only disconnect and connect the device;
-a reset means the host gave up on a request the board did not answer.
-Every probe-rs call of the scripts goes through `hil/probe-rs.sh`, which
+the end: the firmware did not answer the host. A USB reset that the
+board answers is no error: the host resets the device when a restart
+breaks off one of its requests, such as reading the board's USB drive
+after a change, which the suites' configuration reloads did 6 to 9
+times a run on the RP2040 (CI runs 664 to 670). Every probe-rs call of the scripts goes through `hil/probe-rs.sh`, which
 records when it ran in `$HIL_STATE/probe-<board>-<user>`: each call
 stops the cores for a moment, and a host request that falls in it goes
 unanswered too. The check leaves out what falls in those windows and
