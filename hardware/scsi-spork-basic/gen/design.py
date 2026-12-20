@@ -22,6 +22,9 @@ from peripherals import flag, hang, wifi  # noqa: E402
 from sch import Part  # noqa: E402
 
 NAME = 'scsi-spork-basic'
+# Board revision, in the title blocks and on the bottom silkscreen. Each ordered revision has the tag
+# basic-rev-<REV>; production.sh refuses a revision that is tagged at another commit.
+REV, REV_DATE = 'B', '2026-12-20'
 sch.PROJECT = NAME
 parts._counters['U'] = 1  # U1 is the RP2350B
 sch.POWER_NETS.update({'GND': 'gnd', '+3V3': 'up', '+1V1': 'up', 'VSYS': 'up', '+2V85': 'up', 'TERMPWR': 'up'})
@@ -55,7 +58,7 @@ def check_bus_gpios(gpio):
 
 check_bus_gpios(GPIO)
 
-pr = sch.Project(NAME, 'A', '2026-12-16', 'scsi-spork project, CERN-OHL-S v2',
+pr = sch.Project(NAME, REV, REV_DATE, 'scsi-spork project, CERN-OHL-S v2',
                  comments=['Bus interface after BlueSCSI v2 Desktop, Tech by Androda',
                            'MCU circuit after the Raspberry Pi Pico 2 W and the RP2350 minimal design (Raspberry Pi Ltd).',
                            'Requirements: docs/hardware/basic-board-requirements.md. Notes: hardware/scsi-spork-basic/README.md.'])

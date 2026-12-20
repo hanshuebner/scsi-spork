@@ -169,6 +169,7 @@ if missing:
     missing = tp_labels(True)
     print('test points labelled with their designators; no room for the signal names')
 print('test point labels:', 'no room at ' + ' '.join(missing) if missing else 'all placed')
-text(data['name'] + ' rev A', 50, 60, pcbnew.B_SilkS, 1.2)
+# The revision label; gen/production.sh adds the commit to it in the production files.
+text(f"{data['name']} rev {data['rev']}", 50, 60, pcbnew.B_SilkS, 1.2)
 pcbnew.SaveBoard(out, board)
 print(len(data['parts']), 'footprints,', len(nets), 'nets')

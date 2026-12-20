@@ -1,4 +1,4 @@
-# scsi-spork Basic, rev A
+# scsi-spork Basic
 
 KiCad 10 schematic and board of the low-cost board specified in
 `docs/hardware/basic-board-requirements.md` (HWB-n). Licence: CERN-OHL-S v2
@@ -20,6 +20,22 @@ freerouting 2.6.0 as its argument. `3dmodels` links to the models of Luxus.
 left and right edges, each held by three tabs with mouse bites, with three fiducials and
 four 2 mm tooling holes. The connectors reach beyond the front and rear edges, so those
 stay free. The board keeps its coordinates, so its placement file also serves the panel.
+
+## Revisions and production files
+
+`REV` in `gen/design.py` is the board revision: it is in the title blocks and in the
+label `scsi-spork-basic rev <REV>` on the bottom silkscreen. `gen/production.sh [dir]`
+writes `scsi-spork-basic-rev<REV>-<commit>.zip` for JLCPCB: the panel's gerbers
+(`gerbers.zip`), `bom.csv` and `cpl.csv`. In those files the label also names the commit,
+so the working tree of the board must be committed. The script needs the JLCPCB
+Fabrication Toolkit plugin for KiCad (`JLC_PLUGIN`).
+
+Each ordered revision is tagged `basic-rev-<REV>` at the commit its files came from; then
+`REV` is raised, and `gen/production.sh` refuses a revision tagged at another commit.
+
+| Tag | Ordered | Notes |
+|---|---|---|
+| `basic-rev-A` | 2026-12-20, 2 boards | first samples, two layers |
 
 ## GPIO map
 

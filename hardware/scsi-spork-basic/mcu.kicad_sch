@@ -6,8 +6,8 @@
 	(paper "A3")
 	(title_block
 		(title "scsi-spork-basic — MCU")
-		(date "2026-12-16")
-		(rev "A")
+		(date "2026-12-20")
+		(rev "B")
 		(company "scsi-spork project, CERN-OHL-S v2")
 		(comment 1 "Bus interface after BlueSCSI v2 Desktop, Tech by Androda")
 	)

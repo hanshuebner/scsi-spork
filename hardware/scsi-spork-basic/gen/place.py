@@ -8,7 +8,7 @@ between the SCSI connector and the processor, each below the connector contacts 
 import design
 import placement as P
 
-P.NAME, P.FRAME, P.LAYERS = design.NAME, False, 2
+P.NAME, P.REV, P.FRAME, P.LAYERS = design.NAME, design.REV, False, 2
 P.WIDTH, P.REAR, P.FRONT = 100.0, 0.0, 100.0
 P.SIDE_HOLES = ()
 HOLES = [(x, y) for y in (41.28, 85.73) for x in (2.375, 97.625)]  # SFF-8301, middle of the board = middle of the drive

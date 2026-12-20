@@ -110,6 +110,7 @@ CELL = (24.6, 104.6, 270)
 # Chips between the bus and the processor: their long sides face both.
 BETWEEN = {'U17', 'U18', *(f'U{k}' for k in range(19, 31))}
 NAME, FRAME = 'scsi-spork', True  # project name; printed frame in the 3D model
+REV = 'A'  # board revision, printed on the bottom silkscreen
 LAYERS = 4  # copper layers
 # Parts with a layout rule: (part, net, pin it must be next to), most critical first.
 RULES = """
@@ -410,7 +411,7 @@ def main():
     print('rules:', len(report), ' median', sorted(r[4] for r in report)[len(report) // 2], 'mm; farthest:', far[:22])
     info = {r: dict(b.out[r], footprint=p.footprint, value=p.value, dnp=p.dnp, hand=getattr(p, 'hand', False), sheet=s,
                     nets={k: v for k, v in p.nets.items() if v}) for r, (p, s) in parts.items()}
-    json.dump(dict(name=NAME, frame=FRAME, layers=LAYERS, width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, parts=info, rules=report),
+    json.dump(dict(name=NAME, rev=REV, frame=FRAME, layers=LAYERS, width=WIDTH, rear=REAR, front=FRONT, notch=NOTCH, side_holes=SIDE_HOLES, labels=LABELS, parts=info, rules=report),
               open(os.path.join(os.environ.get('TMPDIR', '/tmp'), 'placement.json'), 'w'), indent=1)
 
 
