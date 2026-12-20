@@ -741,6 +741,13 @@ Both are candidate features (see the introduction).
 
   The firmware shall reconfigure pin directions on entering initiator
   mode. In initiator mode RST cannot be read (GPIO21 drives SEL).
+- **INI-101a** Basic board (HWB-3): initiator mode drives the initiator
+  half of the control transceiver (`INI_DIR` high: ACK and ATN from their
+  GPIOs, ATN held released) and receives the target half (`TGT_DIR` low:
+  IO, C/D, MSG and REQ). BSY and SEL go through their own open-drain
+  drivers (GPIO 13, 12) and receivers (GPIO 10, 9); the data bus is
+  driven through `DB_DIR` (GPIO 15). RST stays readable (GPIO 8). The
+  firmware sets ACK and ATN released before `INI_DIR` goes high.
 - **INI-102** Ultra and Ultra Wide route the initiator outputs (SEL, ACK,
   ATN) through a buffer enabled by I/O expander bit 2 (active low, I2C at
   100 kHz).

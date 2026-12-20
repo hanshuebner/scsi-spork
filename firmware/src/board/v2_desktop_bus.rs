@@ -233,3 +233,29 @@ pub fn assert_bsy_now() {
 pub const fn sel_in(gpio_in: u32) -> bool {
     gpio_in & (1 << OCD_ISEL) == 0
 }
+
+/// Initiator mode's pins (INI-101), jumpered for it (J10 on C/D, J11
+/// closed). Levels are active low.
+pub mod ini {
+    use super::super::{DATA_BASE, DATA_MASK};
+
+    pub const DB0: u32 = DATA_BASE as u32;
+    /// DB0–DB7 and DBP.
+    pub const DB_MASK: u32 = DATA_MASK;
+    /// High: the board drives the data bus.
+    pub const DATA_DIR: u32 = 9;
+    pub const CD: u32 = 18;
+    pub const REQ: u32 = 19;
+    pub const BSY_IN: u32 = 20;
+    pub const SEL_OUT: u32 = 21;
+    pub const IO: u32 = 22;
+    pub const ACK_OUT: u32 = 26;
+    pub const BSY_OUT: u32 = 27;
+    pub const MSG: u32 = 28;
+    /// Outputs held released (high) besides SEL, ACK and BSY: none.
+    pub const HELD_HIGH: u32 = 0;
+    /// Direction GPIOs: low first, high once the outputs hold their
+    /// levels. The v2 Desktop has none; BSY released is its initiator role.
+    pub const ROLE_LOW: u32 = 0;
+    pub const ROLE_HIGH: u32 = 0;
+}

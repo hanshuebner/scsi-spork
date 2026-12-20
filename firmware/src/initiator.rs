@@ -1,4 +1,5 @@
-//! Initiator mode on the v2 board (`docs/requirements/initiator.md`):
+//! Initiator mode (`docs/requirements/initiator.md`) on the board's pins
+//! (`board::current::bus::ini`):
 //! the pins turned around (INI-101), the bus driven by the CPU
 //! (INI-010 to INI-019), and the imaging loop of `spork-initiator` writing
 //! image files to the card.
@@ -24,19 +25,10 @@ use crate::textlog::{log_debug, log_info};
 
 // The pins in initiator mode (PLT-020, INI-101). Levels are active low:
 // a pin reads 0 while its signal is asserted, and writing 0 asserts it.
-const DB0: u32 = crate::board::v2_desktop::DATA_BASE as u32;
-const DB_MASK: u32 = crate::board::v2_desktop::DATA_MASK; // DB0–DB7, DBP
+use crate::board::current::bus::ini::*;
 const DBP: u32 = DB0 + 8;
-const DATA_DIR: u32 = 9; // high: the board drives the data bus
-const CD: u32 = 18;
-const REQ: u32 = 19;
-const BSY_IN: u32 = 20;
-const SEL_OUT: u32 = 21;
-const IO: u32 = 22;
-const ACK_OUT: u32 = 26;
-const BSY_OUT: u32 = 27;
-const MSG: u32 = 28;
-const OUTPUTS: u32 = 1 << DATA_DIR | 1 << SEL_OUT | 1 << ACK_OUT | 1 << BSY_OUT;
+const OUTPUTS: u32 =
+    1 << DATA_DIR | 1 << SEL_OUT | 1 << ACK_OUT | 1 << BSY_OUT | HELD_HIGH | ROLE_LOW | ROLE_HIGH;
 const INPUTS: u32 = 1 << CD | 1 << REQ | 1 << BSY_IN | 1 << IO | 1 << MSG;
 
 #[cfg(feature = "rp2040")]
@@ -158,10 +150,10 @@ fn phase(l: u32) -> Option<Phase> {
 /// the board's I2C pull-ups are fitted, from revision 2023_09a on, the
 /// revisions that can run initiator mode (INI-104).
 pub fn supported() -> bool {
-    // The Basic board's GPIO 16 and 17 are DB0 and DB1; its initiator
-    // initiator mode needs its own PHY, a later stage.
+    // The Basic board has no such revisions; its GPIO 16 and 17 are DB0
+    // and DB1.
     if cfg!(feature = "basic") {
-        return false;
+        return true;
     }
     let pads = [16usize, 17];
     let saved = pads.map(|p| pac::PADS_BANK0.gpio(p).read());
@@ -184,7 +176,7 @@ pub fn supported() -> bool {
 }
 
 /// The bus in initiator mode.
-pub struct V2Bus {
+pub struct InitiatorPins {
     /// Bytes with a parity error count as errors (`InitiatorParity`,
     /// INI-015).
     parity: bool,
@@ -204,7 +196,7 @@ static IMAGE_OPEN: AtomicBool = AtomicBool::new(false);
 /// mount it again before the next file is created.
 static CARD_TOUCHED: AtomicBool = AtomicBool::new(false);
 
-impl V2Bus {
+impl InitiatorPins {
     /// Takes the SCSI pins from the target PHY's state machines and turns
     /// them around (INI-002, INI-101): SEL, ACK and BSY become outputs,
     /// C/D, REQ, BSY, I/O and MSG inputs.
@@ -214,7 +206,7 @@ impl V2Bus {
         targets: &'static mut crate::boot::Targets,
         slots: u32,
         parity_area: &'static mut [u8],
-    ) -> V2Bus {
+    ) -> InitiatorPins {
         // The target PHY's state machines 0 to 2 stop through the atomic
         // clear alias: core 1's WiFi driver uses state machine 3.
         let ctrl = pac::PIO0.ctrl().as_ptr() as usize;
@@ -224,9 +216,17 @@ impl V2Bus {
         // Outputs at their inactive level before they are enabled.
         let out = pac::SIO.gpio_out(0);
         out.value_set()
-            .write_value(1 << SEL_OUT | 1 << ACK_OUT | 1 << BSY_OUT);
-        out.value_clr().write_value(1 << DATA_DIR);
-        for pin in (0..=DATA_DIR).chain([CD, REQ, BSY_IN, SEL_OUT, IO, ACK_OUT, BSY_OUT, MSG]) {
+            .write_value(1 << SEL_OUT | 1 << ACK_OUT | 1 << BSY_OUT | HELD_HIGH);
+        out.value_clr()
+            .write_value(1 << DATA_DIR | ROLE_LOW | ROLE_HIGH);
+        const ROLES: u32 = HELD_HIGH | ROLE_LOW | ROLE_HIGH;
+        let roles = (0..32).filter(|p| (ROLES >> p) & 1 == 1);
+        for pin in (DB0..=DBP)
+            .chain([
+                DATA_DIR, CD, REQ, BSY_IN, SEL_OUT, IO, ACK_OUT, BSY_OUT, MSG,
+            ])
+            .chain(roles)
+        {
             pac::IO_BANK0
                 .gpio(pin as usize)
                 .ctrl()
@@ -240,11 +240,14 @@ impl V2Bus {
         let oe = pac::SIO.gpio_oe(0);
         oe.value_clr().write_value(DB_MASK | INPUTS);
         oe.value_set().write_value(OUTPUTS);
+        // The initiator's drivers take the levels just set (the Basic
+        // board's INI_DIR).
+        out.value_set().write_value(ROLE_HIGH);
         let accel = Accel::new(slots, parity_area);
         if accel.is_none() {
             log_info!("Initiator: no PIO instructions free; DATA IN runs on the CPU");
         }
-        V2Bus {
+        InitiatorPins {
             parity,
             misreads: 0,
             card,
@@ -298,7 +301,7 @@ impl V2Bus {
     }
 }
 
-impl InitiatorBus for V2Bus {
+impl InitiatorBus for InitiatorPins {
     async fn select(&mut self, target: u8, initiator: u8, _atn: bool) -> Result<bool, BusError> {
         // 1. Bus free for a settle plus a bus free delay.
         let start = Instant::now();
@@ -319,7 +322,7 @@ impl InitiatorBus for V2Bus {
         assert(BSY_OUT, true);
         let watch = Instant::now();
         while watch.elapsed() < Duration::from_micros(10) {
-            if !asserted(levels(), 0) && data(levels()).0 != 0 {
+            if !asserted(levels(), DB0) && data(levels()).0 != 0 {
                 log_debug!("Initiator: bus is busy");
                 self.release_all();
                 return Ok(false);
@@ -1107,7 +1110,7 @@ pub async fn run(
         let (main, parity_area) = buf.split_at_mut(buf.len() - PARITY_BYTES);
         (Buffers::one(main), parity_area)
     };
-    let mut bus = V2Bus::enter(parity, card, targets, pio, parity_area);
+    let mut bus = InitiatorPins::enter(parity, card, targets, pio, parity_area);
     log_info!("SCSI Initiator Mode");
     log_info!("InitiatorID set to ID {}", s.cmd.initiator_id);
     if !parity {
@@ -1356,7 +1359,7 @@ impl Accel {
     /// bit per instruction) and configures state machines 0 and 1, which
     /// stay disabled until a transfer.
     fn new(slots: u32, parity: &'static mut [u8]) -> Option<Accel> {
-        use spork_pio::v2_desktop::initiator;
+        use crate::board::current::initiator;
         let mut free = slots;
         let mut origin = [0u8; 2];
         for (sm, p) in [initiator::receive(), initiator::parity()]
@@ -1569,7 +1572,7 @@ impl Accel {
         // The follower first, so it waits for the first REQ in step.
         pac::PIO0.txf(1).write_value(m as u32 - 1);
         pac::PIO0.txf(0).write_value(m as u32 - 1);
-        let stop_pc = self.origin[0] + spork_pio::v2_desktop::initiator::STOP;
+        let stop_pc = self.origin[0] + crate::board::current::initiator::STOP;
         let mut left = words as u32;
         let mut moved_at = Instant::now();
         let ended = loop {

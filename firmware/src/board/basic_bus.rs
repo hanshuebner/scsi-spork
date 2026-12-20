@@ -240,3 +240,33 @@ pub fn assert_bsy_now() {
 pub const fn sel_in(gpio_in: u32) -> bool {
     gpio_in & (1 << SEL_IN) == 0
 }
+
+/// Initiator mode's pins (INI-101): [`INI_DIR`] high drives ACK and ATN
+/// from their GPIOs, [`TGT_DIR`] low receives IO, CD, MSG and REQ; BSY and
+/// SEL through their own drivers and receivers. Levels are active low.
+pub mod ini {
+    use super::super::{
+        ACK, ATN, BSY_OUT as BSY_DRIVER, CD as CD_LINE, DATA_BASE, DATA_MASK, DB_DIR, INI_DIR,
+        IO as IO_LINE, MSG as MSG_LINE, REQ as REQ_LINE, SEL_OUT as SEL_DRIVER, TGT_DIR,
+    };
+
+    pub const DB0: u32 = DATA_BASE as u32;
+    /// DB0–DB7 and DBP.
+    pub const DB_MASK: u32 = DATA_MASK;
+    /// High: the board drives the data bus.
+    pub const DATA_DIR: u32 = DB_DIR as u32;
+    pub const CD: u32 = CD_LINE as u32;
+    pub const REQ: u32 = REQ_LINE as u32;
+    pub const BSY_IN: u32 = super::super::BSY_IN as u32;
+    pub const SEL_OUT: u32 = SEL_DRIVER as u32;
+    pub const IO: u32 = IO_LINE as u32;
+    pub const ACK_OUT: u32 = ACK as u32;
+    pub const BSY_OUT: u32 = BSY_DRIVER as u32;
+    pub const MSG: u32 = MSG_LINE as u32;
+    /// ATN, driven released: initiator mode never asserts it.
+    pub const HELD_HIGH: u32 = 1 << ATN;
+    /// Direction GPIOs: the target half receives (low first), the
+    /// initiator half drives once ACK and ATN hold their levels.
+    pub const ROLE_LOW: u32 = 1 << TGT_DIR;
+    pub const ROLE_HIGH: u32 = 1 << INI_DIR;
+}

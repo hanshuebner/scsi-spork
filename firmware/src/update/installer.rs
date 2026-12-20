@@ -22,6 +22,7 @@ use core::ptr::{read_volatile, write_volatile};
 use embassy_rp::pac;
 use spork_fs::Extent;
 
+use crate::board::current as board;
 use crate::storage::{CardState, SharedCard};
 use crate::textlog::{log_info, log_warn};
 
@@ -50,9 +51,11 @@ struct Params {
     len: u32,
     /// 1 when the card addresses blocks (SDHC, SDXC), 0 for bytes.
     block_addressing: u32,
-    /// The status LED's GPIO bit, 0 without one (on a wireless module it
-    /// is the WiFi chip's, which is off).
+    /// The status LED's GPIO bit in its bank, 0 without one (on a
+    /// wireless module it is the WiFi chip's, which is off), and the SIO
+    /// register that toggles it.
     led: u32,
+    led_xor: u32,
     ranges: u32,
     range: [Range; MAX_RANGES],
     /// 4 KiB, word-aligned.
@@ -89,7 +92,9 @@ const CMD_SM: usize = 0;
 const RX_SM: usize = 1;
 const SIO_GPIO_IN: usize = 0xd000_0004;
 /// DAT0, low while the card is busy.
-const DAT0: u32 = 12;
+const DAT0: u32 = board::SD_D0 as u32;
+/// The SD card's six GPIOs from CLK on.
+const SD_PINS: core::ops::Range<usize> = board::SD_CLK as usize..board::SD_CLK as usize + 6;
 // The chips' own addresses (RP2040 and RP2350 datasheets; the PAC's
 // offsets): the timer, the SIO's GPIO set and toggle registers, the
 // flash's uncached alias, the PSM's watchdog selection without the two
@@ -99,6 +104,9 @@ mod chip {
     pub const TIMERAWL: usize = 0x4005_4028;
     pub const SIO_GPIO_OE_SET: usize = 0xd000_0024;
     pub const SIO_GPIO_OUT_XOR: usize = 0xd000_001c;
+    /// The chip has one bank of GPIOs.
+    pub const SIO_GPIO_HI_OE_SET: usize = SIO_GPIO_OE_SET;
+    pub const SIO_GPIO_HI_OUT_XOR: usize = SIO_GPIO_OUT_XOR;
     pub const XIP_NOCACHE_NOALLOC: u32 = 0x1300_0000;
     pub const PSM_WDSEL: usize = 0x4001_0008;
     /// Every domain but ROSC (bit 0) and XOSC (bit 1).
@@ -113,14 +121,19 @@ mod chip {
     pub const TIMERAWL: usize = 0x400b_0028;
     pub const SIO_GPIO_OE_SET: usize = 0xd000_0038;
     pub const SIO_GPIO_OUT_XOR: usize = 0xd000_0028;
+    /// The same for GPIO 32 to 47.
+    pub const SIO_GPIO_HI_OE_SET: usize = 0xd000_003c;
+    pub const SIO_GPIO_HI_OUT_XOR: usize = 0xd000_002c;
     pub const XIP_NOCACHE_NOALLOC: u32 = 0x1400_0000;
     pub const PSM_WDSEL: usize = 0x4001_8008;
     /// Every domain (bits 0 to 24) but ROSC (bit 2) and XOSC (bit 3).
     pub const WDSEL: u32 = 0x01ff_fff3;
     pub const WATCHDOG_CTRL: usize = 0x400d_8000;
-    /// GPIOs of the RP2350A; the boards with an RP2350B keep the SD card
-    /// on the same pins.
+    /// GPIOs of the RP2350A, and of the RP2350B on the Basic board.
+    #[cfg(not(feature = "basic"))]
     pub const PINS: usize = 30;
+    #[cfg(feature = "basic")]
+    pub const PINS: usize = 48;
     pub const SIO_FUNC: u8 = super::pac::io::vals::Gpio0ctrlFuncsel::SIOB_PROC_0 as u8;
 }
 use chip::*;
@@ -129,19 +142,9 @@ use chip::*;
 /// with the reason, before anything stops, when the file cannot be
 /// installed.
 pub fn install(shared: &'static SharedCard, len: u32, version: &str) -> Result<(), &'static str> {
-    // The installer drives the v2 Desktop's SD and LED pins; the Basic
-    // board's are elsewhere.
-    #[cfg(feature = "basic")]
-    {
-        let _ = (shared, len, version);
-        Err("this firmware does not install updates on the scsi-spork Basic board yet")
-    }
-    #[cfg(not(feature = "basic"))]
-    install_v2(shared, len, version)
-}
-
-#[cfg(not(feature = "basic"))]
-fn install_v2(shared: &'static SharedCard, len: u32, version: &str) -> Result<(), &'static str> {
+    // The board's SD card and status LED (`board::current`).
+    let led_gpio = board::LED_GPIO as usize;
+    let led_hi = led_gpio >= 32;
     let mut p = Params {
         connect: embassy_rp::rom_data::connect_internal_flash::ptr(),
         exit_xip: embassy_rp::rom_data::flash_exit_xip::ptr(),
@@ -151,7 +154,16 @@ fn install_v2(shared: &'static SharedCard, len: u32, version: &str) -> Result<()
         enter_xip: embassy_rp::rom_data::flash_enter_cmd_xip::ptr(),
         len,
         block_addressing: 0,
-        led: if crate::led::on_gpio() { 1 << 25 } else { 0 },
+        led: if crate::led::on_gpio() {
+            1 << (led_gpio % 32)
+        } else {
+            0
+        },
+        led_xor: if led_hi {
+            SIO_GPIO_HI_OUT_XOR
+        } else {
+            SIO_GPIO_OUT_XOR
+        } as u32,
         ranges: 0,
         range: [Range {
             file: 0,
@@ -220,8 +232,7 @@ fn install_v2(shared: &'static SharedCard, len: u32, version: &str) -> Result<()
     // state of a reset, as at a restart.
     pac::PIO0.ctrl().write(|w| w.set_sm_enable(0));
     for pin in 0..PINS {
-        let sd = (10..16).contains(&pin);
-        if sd || (pin == 25 && p.led != 0) {
+        if SD_PINS.contains(&pin) || (pin == led_gpio && p.led != 0) {
             continue;
         }
         pac::IO_BANK0
@@ -231,11 +242,16 @@ fn install_v2(shared: &'static SharedCard, len: u32, version: &str) -> Result<()
     }
     if p.led != 0 {
         pac::IO_BANK0
-            .gpio(25)
+            .gpio(led_gpio)
             .ctrl()
             .write(|w| w.set_funcsel(SIO_FUNC));
+        let oe_set = if led_hi {
+            SIO_GPIO_HI_OE_SET
+        } else {
+            SIO_GPIO_OE_SET
+        };
         // SAFETY: a write to the SIO's output enable set register.
-        unsafe { write_volatile(SIO_GPIO_OE_SET as *mut u32, p.led) };
+        unsafe { write_volatile(oe_set as *mut u32, p.led) };
     }
     card.0.bus().prepare_installer();
 
@@ -364,7 +380,7 @@ fn sector(p: &mut Params, s: u32) -> bool {
             (p.exit_xip)();
         }
         if p.led != 0 {
-            set(SIO_GPIO_OUT_XOR, p.led);
+            set(p.led_xor as usize, p.led);
         }
         if same {
             return true;

@@ -39,9 +39,10 @@ the data direction, and the SEL and RST sensing.
 
 The Basic board's firmware is ported in stages. It runs the SD card, USB,
 the status LED, WiFi when the RM2 module is fitted (found by its bus test
-register) and target mode through the shared PHY. It reports initiator
-mode as not supported and has no reselection yet; the firmware
-installation follows with an installer for its pins.
+register), target mode through the shared PHY, and the firmware
+installation, whose installer takes the SD card's and the LED's pins from
+the board, and initiator mode on its pins (`board::basic::bus::ini`,
+INI-101a). It has no reselection yet.
 
 Everything above the PHY is `no_std` without an allocator and is tested on
 the host with `cargo test`. The PIO programs are tested on the host in
