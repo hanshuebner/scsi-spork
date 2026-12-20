@@ -1,6 +1,6 @@
 # Rev A sample review
 
-Reviewed both routed boards at 5c12571. These are baseline observations.
+Reviewed both routed boards at 5c12571; the Basic figures are for its two-layer routing at 8e9f6df. These are baseline observations.
 
 - Both boards sense live TERMPWR with an ADC whose supply can be off. Luxus also senses a charged cell through 1 kΩ.
 - On Luxus the expander can sink TERM_OE even when Q22 is off. U31 limits only the backed load. HW-58 limits the entire input.
@@ -8,7 +8,7 @@ Reviewed both routed boards at 5c12571. These are baseline observations.
 - The 1.137 V core divider has essentially no upper tolerance margin at 1.16 V. Fit the TPS61094 programming resistors specified by TI.
 - On Luxus, bottom-layer SCSI traces cross In2 power boundaries. On the two-layer Basic they run over ground pours that the other layer's tracks break up. DB5 has 65.1 mm of branched copper on Basic and 73.5 mm on Luxus. The estimated 23 pF device load leaves 2 pF for copper and connectors under HW-17. Measure at J1.
 - The Luxus SD clock has 25.8 mm of copper before R168. Move the resistor to the source.
-- Resolve exposed-pad via filling with the assembler. Confirm drive connector polarity, mating clearance, screw clearance, battery holder polarity and Ethernet jack clearance on physical samples.
+- On Luxus, resolve exposed-pad via filling with the assembler. Confirm drive connector polarity, mating clearance, screw clearance, battery holder polarity and Ethernet jack clearance on physical samples.
 
 ## Sample qualification
 
@@ -43,4 +43,4 @@ The 25 pF budget remains unproven. Measure a populated board at J1 before qualif
 
 The board generators reproduced all approved positions. Independent pin checks against the design found no differences on 792 Basic and 1,598 Luxus pins. The filled boards have no open connections. The only error-level findings are the intended J10/J11 and J60/M1 footprint overlaps on Luxus.
 
-KiCad still reports dangling track and via warnings, silkscreen warnings and differences in net naming, metadata and BOM flags. Use the generated assembly CSVs and check hand-fitted parts separately. Review the remaining copper stubs before release. The board files have only been checked in software.
+KiCad still reports silkscreen warnings and differences in net naming, metadata and BOM flags. Use the generated assembly CSVs and check hand-fitted parts separately. The board files have only been checked in software.

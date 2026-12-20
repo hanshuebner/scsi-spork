@@ -35,6 +35,26 @@ BUS = ('TGT_DIR', 'IO', 'CD', 'MSG', 'REQ', 'ACK', 'ATN', 'INI_DIR', 'RST_IN', '
 GPIO = {**mcu.GPIO, **dict(enumerate(BUS)), 31: 'SD_CD_N', 33: 'SD_WP', 34: 'ARB_A0', 35: 'ARB_A1', 36: 'ARB_A2',
         37: 'LED_STATUS_N', 43: 'WL_ON', 44: 'LED_ACT_N', 45: None, 46: 'ACSI_ID_N'}
 
+
+def check_bus_gpios(gpio):
+    """The firmware's PIO programs rely on these placements of the bus GPIOs."""
+    at = {}
+    for n, net in gpio.items():
+        assert net not in at or net is None, f'{net} on GPIO {at.get(net)} and {n}'
+        at[net] = n
+    missing = [net for net in BUS if net not in at]
+    assert not missing, f'bus signals without a GPIO: {missing}'
+    # One PIO instruction samples the whole bus, and arbitration runs from one PIO block (HW-11, HW-15a, HWB-3):
+    # every bus GPIO lies in one 32-pin PIO window, GPIO 0-31 or 16-47.
+    pins = [at[net] for net in BUS]
+    assert max(pins) <= 31 or min(pins) >= 16, f'bus GPIOs {min(pins)}-{max(pins)} span more than one PIO window'
+    # The data path moves DB0-DB7 and DBP as one 9-bit field from one base pin: consecutive GPIOs, DB0 lowest.
+    data = [at[net] for net in ('DB0', 'DB1', 'DB2', 'DB3', 'DB4', 'DB5', 'DB6', 'DB7', 'DBP')]
+    assert data == list(range(data[0], data[0] + 9)), f'DB0-DB7, DBP on GPIOs {data}, not consecutive in bit order'
+
+
+check_bus_gpios(GPIO)
+
 pr = sch.Project(NAME, 'A', '2026-12-16', 'scsi-spork project, CERN-OHL-S v2',
                  comments=['Bus interface after BlueSCSI v2 Desktop, Tech by Androda',
                            'MCU circuit after the Raspberry Pi Pico 2 W and the RP2350 minimal design (Raspberry Pi Ltd).',
