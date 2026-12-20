@@ -31,11 +31,16 @@ for the BlueSCSI v2 Desktop with a Pico, Pico W, Pico 2 or Pico 2 W;
 holds what differs: the pin tables of `spork-pio`, the SD card's pins and
 PWM slice, the LED, the radio's pins and PIO block, the update family.
 
-The Basic board's firmware is ported in stages. The first stage starts
-with the bus lines released (`phy_basic.rs`), the SD card, USB, the
-status LED, and WiFi when the RM2 module is fitted (found by its bus test
-register). Until the Basic PHY drives the bus, the board answers no
-selection and reports initiator mode as not supported; the firmware
+The target-mode PHY (`phy.rs`) is shared: it runs the board's PIO
+programs and leaves the lines around them to `board::<board>::bus`
+(`v2_desktop_bus.rs`, `basic_bus.rs`): BSY and the role it switches on
+the v2 Desktop, the direction GPIOs of the Basic board, the phase lines,
+the data direction, and the SEL and RST sensing.
+
+The Basic board's firmware is ported in stages. It runs the SD card, USB,
+the status LED, WiFi when the RM2 module is fitted (found by its bus test
+register) and target mode through the shared PHY. It reports initiator
+mode as not supported and has no reselection yet; the firmware
 installation follows with an installer for its pins.
 
 Everything above the PHY is `no_std` without an allocator and is tested on

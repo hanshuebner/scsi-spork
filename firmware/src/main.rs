@@ -3,8 +3,8 @@
 #![no_std]
 #![no_main]
 // The Basic board's build is ported in stages: it compiles the v2
-// Desktop's PHY, audio, UART log, WiFi detection and installer without
-// starting them (`board`, `phy_basic`).
+// Desktop's initiator, audio, UART log and installer without starting
+// them (`board`).
 #![cfg_attr(feature = "basic", allow(dead_code, unused_imports))]
 
 mod agreements;
@@ -31,8 +31,6 @@ mod media;
 mod netdev;
 mod overlays;
 mod phy;
-#[cfg(feature = "basic")]
-mod phy_basic;
 mod printers;
 mod profile;
 mod ram_image;
@@ -77,7 +75,8 @@ use static_cell::ConstStaticCell;
 use textlog::{log_info, log_warn};
 
 #[cfg(not(feature = "basic"))]
-use phy::{Pins, ResetSense, V2TargetPhy};
+use phy::ResetSense;
+use phy::{Pins, PioTargetPhy};
 use spork_config::Board;
 use spork_config::identity::Platform;
 
@@ -369,10 +368,7 @@ fn radio_bus(radio: wifi::Radio, _: &mut pio::Common<'static, PIO0>) -> wifi::Ra
 }
 
 /// The board's bus PHY.
-#[cfg(not(feature = "basic"))]
-type BusPhy = V2TargetPhy<'static>;
-#[cfg(feature = "basic")]
-type BusPhy = phy_basic::BasicTargetPhy<'static>;
+type BusPhy = PioTargetPhy<'static>;
 
 struct Running {
     phy: BusPhy,
@@ -595,7 +591,7 @@ async fn startup() -> &'static mut Running {
             irq0: _irq0,
             ..
         } = pio::Pio::new(p.PIO0, Irqs);
-        let phy = V2TargetPhy::new(
+        let phy = PioTargetPhy::new(
             &mut common,
             (sm0, sm1, sm2),
             dma::Channel::new(p.DMA_CH0, Irqs),
@@ -613,8 +609,8 @@ async fn startup() -> &'static mut Running {
                 ack: p.PIN_26,
                 bsy: p.PIN_27,
                 atn_msg: p.PIN_28,
+                reset: reset_sense,
             },
-            reset_sense,
             // SAFETY: the chunk buffers go to the PHY alone; boot and card
             // insertion use them as scratch only while the bus is free.
             unsafe { storage::phy_words() },
@@ -635,13 +631,49 @@ async fn startup() -> &'static mut Running {
         }
         (common, phy, radio)
     };
-    // The Basic board holds its bus lines released (`phy_basic`) and has
-    // no WiFi chip; its status LED is GPIO37 (HWB-51).
+    // The Basic board's bus on GPIO 0 to 24 (HWB-3, HWB-5); its radio,
+    // when fitted, is on PIO 2, and its status LED is GPIO37 (HWB-51).
     #[cfg(feature = "basic")]
     let (mut common, mut phy, mut radio) = {
-        let pio::Pio { common, .. } = pio::Pio::new(p.PIO0, Irqs);
+        let pio::Pio {
+            mut common,
+            sm0,
+            sm1,
+            sm2,
+            ..
+        } = pio::Pio::new(p.PIO0, Irqs);
+        let phy = PioTargetPhy::new(
+            &mut common,
+            (sm0, sm1, sm2),
+            dma::Channel::new(p.DMA_CH0, Irqs),
+            dma::Channel::new(p.DMA_CH1, Irqs),
+            Pins {
+                db: (
+                    p.PIN_16, p.PIN_17, p.PIN_18, p.PIN_19, p.PIN_20, p.PIN_21, p.PIN_22, p.PIN_23,
+                    p.PIN_24,
+                ),
+                tgt_dir: p.PIN_0,
+                io: p.PIN_1,
+                cd: p.PIN_2,
+                msg: p.PIN_3,
+                req: p.PIN_4,
+                ack: p.PIN_5,
+                atn: p.PIN_6,
+                ini_dir: p.PIN_7,
+                rst_in: p.PIN_8,
+                sel_in: p.PIN_9,
+                bsy_in: p.PIN_10,
+                rst_out: p.PIN_11,
+                sel_out: p.PIN_12,
+                bsy_out: p.PIN_13,
+                arb_en: p.PIN_14,
+                db_dir: p.PIN_15,
+            },
+            // SAFETY: as on the v2 Desktop.
+            unsafe { storage::phy_words() },
+        );
         led::attach_gpio(p.PIN_37);
-        (common, phy_basic::BasicTargetPhy::new(), basic_radio)
+        (common, phy, basic_radio)
     };
 
     #[cfg(not(feature = "basic"))]

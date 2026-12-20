@@ -1,7 +1,8 @@
-//! Target-mode bus PHY of the BlueSCSI v2 Desktop board
-//! (`board::v2_desktop`), jumpered for target mode (J10 on SEL, J11 open).
+//! Target-mode bus PHY of the board the firmware is built for
+//! (`board::current`): the BlueSCSI v2 Desktop or the Basic board.
 //!
-//! PIO0 runs the three programs of `spork_pio::v2_desktop::target`, which
+//! PIO0 runs the three programs of the board's `target` module
+//! (`spork_pio::v2_desktop::target`, `spork_pio::basic::target`), which
 //! the host tests run in the PIO simulator:
 //!
 //! - SM0 sends bytes to the initiator (DATA IN, STATUS, MESSAGE IN): it puts
@@ -20,18 +21,9 @@
 //! MSG, C/D and I/O with a single SIO write, so they change together
 //! (TGT-22), and owns BSY and the data transceiver direction.
 //!
-//! Board behavior this module depends on (from the netlist):
-//!
-//! - Asserting BSY (GPIO 27 low) enables the MSG, C/D, I/O and REQ drivers
-//!   and the ACK and ATN receivers, and disables the MSG, C/D, I/O and REQ
-//!   receivers.
-//! - The BSY and SEL receivers are always enabled. They feed GPIO 20 (MSG
-//!   driver input) and GPIO 18 (C/D driver input) through 1 kΩ, so GPIO 20 is
-//!   driven before BSY is asserted, and GPIO 18 stays an input until SEL is
-//!   released: C/D follows SEL in that interval, and GPIO 18 shows when SEL
-//!   goes away (TGT-14).
-//! - The RST receiver output drives the SEL driver on GPIO 21 (see
-//!   [`ResetSense`]).
+//! The board's lines around the programs (BSY, the role, the phase
+//! lines, the data direction, SEL and RST) are in `board::current::bus`:
+//! the v2 Desktop's and the Basic board's.
 //!
 //! PIO delays count cycles at the PIO clock, which is divided down to at
 //! most [`PIO_MAX_HZ`] so the delays below are minimum times on every clock.
@@ -41,13 +33,9 @@ use core::future::Future;
 use defmt::{debug, info, trace, warn};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
-use embassy_rp::Peri;
 use embassy_rp::dma;
-use embassy_rp::gpio::{Flex, Input, Level, Output, Pull};
-use embassy_rp::peripherals::{
-    PIN_0, PIN_1, PIN_2, PIN_3, PIN_4, PIN_5, PIN_6, PIN_7, PIN_8, PIN_9, PIN_17, PIN_18, PIN_19,
-    PIN_20, PIN_21, PIN_22, PIN_26, PIN_27, PIN_28, PIO0,
-};
+use embassy_rp::gpio::{Flex, Level};
+use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::{
     Common, Config, Direction, FifoJoin, Pin, ShiftConfig, ShiftDirection, StateMachine,
 };
@@ -58,7 +46,11 @@ use scsi_target::{BusDelays, BusError, Phase, TargetPhy};
 use spork_pio::sync::{SyncTiming, sync_timing};
 use spork_pio::{PIO_MAX_HZ, Shift, SmProgram, with_delay};
 
-use crate::board::v2_desktop as pins;
+use crate::board::current as pins;
+use pins::bus::Lines;
+pub use pins::bus::Pins;
+#[cfg(not(feature = "basic"))]
+pub use pins::bus::ResetSense;
 
 /// SEL or RST asserted this long on the free bus is a stuck line: four
 /// times the 250 ms selection time-out SCSI-2 recommends (PLT-161a).
@@ -134,47 +126,7 @@ pub const SYNC_LIMITS: scsi_target::SyncLimits = scsi_target::SyncLimits {
     max_width_exponent: 0,
 };
 
-const PHASE_LINES: u32 = 1 << pins::OCD_ISEL | 1 << pins::OMSG_IBSY | 1 << pins::OIO_IIO;
-
-/// How the board senses bus reset (BRD-1a, `docs/hardware/mixed-initiator-target.md`).
-pub enum ResetSense<'d> {
-    /// GPIO 21 is an input and reads the RST receiver. A bus reset also
-    /// asserts SEL through the shared SEL driver.
-    Shared,
-    /// The RST receiver is wired to GPIO 17; GPIO 21 holds SEL negated.
-    Gpio17(Peri<'d, PIN_17>),
-    /// GPIO 21 holds SEL negated and bus resets go unseen.
-    Off,
-}
-
-/// DB0–DB7 and DBP.
-pub type DataPins<'d> = (
-    Peri<'d, PIN_0>,
-    Peri<'d, PIN_1>,
-    Peri<'d, PIN_2>,
-    Peri<'d, PIN_3>,
-    Peri<'d, PIN_4>,
-    Peri<'d, PIN_5>,
-    Peri<'d, PIN_6>,
-    Peri<'d, PIN_7>,
-    Peri<'d, PIN_8>,
-);
-
-/// The board pins the PHY uses.
-pub struct Pins<'d> {
-    pub db: DataPins<'d>,
-    pub data_dir: Peri<'d, PIN_9>,
-    pub cd_sel: Peri<'d, PIN_18>,
-    pub req: Peri<'d, PIN_19>,
-    pub msg_bsy: Peri<'d, PIN_20>,
-    pub sel_rst: Peri<'d, PIN_21>,
-    pub io: Peri<'d, PIN_22>,
-    pub ack: Peri<'d, PIN_26>,
-    pub bsy: Peri<'d, PIN_27>,
-    pub atn_msg: Peri<'d, PIN_28>,
-}
-
-pub struct V2TargetPhy<'d> {
+pub struct PioTargetPhy<'d> {
     send: StateMachine<'d, PIO0, 0>,
     recv: StateMachine<'d, PIO0, 1>,
     sel: StateMachine<'d, PIO0, 2>,
@@ -206,16 +158,8 @@ pub struct V2TargetPhy<'d> {
     _data: [Pin<'d, PIO0>; 9],
     req: Pin<'d, PIO0>,
     dma: dma::Channel<'d>,
-    dir: Output<'d>,
-    bsy: Output<'d>,
-    cd: Flex<'d>,
-    msg: Flex<'d>,
-    io: Flex<'d>,
-    ack: Input<'d>,
-    atn: Input<'d>,
+    lines: Lines<'d>,
     rst: Option<Flex<'d>>,
-    /// GPIO 21 held high, when it does not sense RST.
-    _sel_negated: Option<Output<'d>>,
     /// A bus reset was reported and RST has not been seen released since.
     rst_held: bool,
     /// Since when SEL or RST has been asserted on the free bus, and
@@ -265,7 +209,7 @@ pub struct V2TargetPhy<'d> {
     phase_done: usize,
 }
 
-impl<'d> V2TargetPhy<'d> {
+impl<'d> PioTargetPhy<'d> {
     /// Takes state machines 0 to 2 of PIO 0 and loads their programs;
     /// state machine 3 and the instructions left stay free (WEB-38).
     pub fn new(
@@ -278,53 +222,9 @@ impl<'d> V2TargetPhy<'d> {
         dma: dma::Channel<'d>,
         dma2: dma::Channel<'d>,
         p: Pins<'d>,
-        reset: ResetSense<'d>,
         words: Words,
     ) -> Self {
-        // Idle: BSY released, transceiver receiving, phase lines read the bus.
-        let bsy = Output::new(p.bsy, Level::High);
-        let dir = Output::new(p.data_dir, Level::Low);
-        let mut cd = Flex::new(p.cd_sel);
-        let mut msg = Flex::new(p.msg_bsy);
-        let mut io = Flex::new(p.io);
-        for f in [&mut cd, &mut msg, &mut io] {
-            f.set_pull(Pull::None);
-            f.set_as_input();
-        }
-        // PLT-023: ACK and ATN with pull-ups. GPIO 26 is also the input of
-        // the ACK driver, enabled while BSY is released when J11 is fitted;
-        // the pull-up holds ACK released then (docs/hardware).
-        let ack = Input::new(p.ack, Pull::Up);
-        let atn = Input::new(p.atn_msg, Pull::Up);
-        let (rst, sel_negated) = match reset {
-            ResetSense::Shared => {
-                let mut f = Flex::new(p.sel_rst);
-                f.set_pull(Pull::None);
-                f.set_as_input();
-                (Some(f), None)
-            }
-            ResetSense::Gpio17(pin) => {
-                let mut f = Flex::new(pin);
-                f.set_pull(Pull::None);
-                f.set_as_input();
-                (Some(f), Some(Output::new(p.sel_rst, Level::High)))
-            }
-            ResetSense::Off => (None, Some(Output::new(p.sel_rst, Level::High))),
-        };
-
-        let (d0, d1, d2, d3, d4, d5, d6, d7, dp) = p.db;
-        let data = [
-            common.make_pio_pin(d0),
-            common.make_pio_pin(d1),
-            common.make_pio_pin(d2),
-            common.make_pio_pin(d3),
-            common.make_pio_pin(d4),
-            common.make_pio_pin(d5),
-            common.make_pio_pin(d6),
-            common.make_pio_pin(d7),
-            common.make_pio_pin(dp),
-        ];
-        let req = common.make_pio_pin(p.req);
+        let (data, req, lines, rst) = pins::bus::split(common, p);
         let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &data[i]);
 
         let sys_hz = embassy_rp::clocks::clk_sys_freq();
@@ -336,7 +236,7 @@ impl<'d> V2TargetPhy<'d> {
         // wait on ACK, and an unsynchronized edge there sends a state
         // machine past its wrap into the next program.
         #[cfg(feature = "rp2350")]
-        let bypass = pins::DATA_MASK | 1 << pins::OACK_IACK;
+        let bypass = pins::DATA_MASK | 1 << pins::bus::ACK_GPIO;
         #[cfg(feature = "rp2040")]
         let bypass = pins::DATA_MASK;
         common.set_input_sync_bypass(bypass, bypass);
@@ -384,15 +284,8 @@ impl<'d> V2TargetPhy<'d> {
             _data: data,
             req,
             dma,
-            dir,
-            bsy,
-            cd,
-            msg,
-            io,
-            ack,
-            atn,
+            lines,
             rst,
-            _sel_negated: sel_negated,
             rst_held: false,
             wanted_since: core::cell::Cell::new(None),
             stuck_logged: core::cell::Cell::new(false),
@@ -460,7 +353,7 @@ impl<'d> V2TargetPhy<'d> {
     }
 
     /// Logs the transfer that made no progress with the bus as it is now,
-    /// before the engines stop (TGT-30a). GPIO 18 and 20 carry C/D and MSG
+    /// before the engines stop (TGT-30a). On the v2 Desktop GPIO 18 and 20 carry C/D and MSG
     /// during a connection, so SEL and BSY are not readable here.
     #[inline(never)]
     fn log_stall(&self) {
@@ -478,10 +371,10 @@ impl<'d> V2TargetPhy<'d> {
             phase,
             done,
             length,
-            req: low(pins::OREQ_IREQ),
-            ack: low(pins::OACK_IACK),
-            atn: low(pins::IATN_IMSG),
-            data: receiving.then(|| bus::byte_of(levels as u16)),
+            req: low(pins::bus::REQ_GPIO),
+            ack: low(pins::bus::ACK_GPIO),
+            atn: low(pins::bus::ATN_GPIO),
+            data: receiving.then(|| bus::byte_of(pins::levels(levels))),
         };
         crate::textlog::log_warn!("{}", stall);
     }
@@ -573,7 +466,7 @@ impl<'d> V2TargetPhy<'d> {
             self.wanted_since.set(None);
             self.stuck_logged.set(false);
         }
-        let sel = self.cd.is_low();
+        let sel = self.lines.sel();
         if !sel && !self.rst.as_ref().is_some_and(|r| r.is_low()) {
             self.wanted_since.set(None);
             self.stuck_logged.set(false);
@@ -671,14 +564,14 @@ impl<'d> V2TargetPhy<'d> {
     /// released (TGT-14).
     pub async fn respond_after_early(&mut self, xebec: bool) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
-        let cd = &self.cd;
+        let lines = &self.lines;
         let hold = if xebec {
             Duration::from_millis(u64::from(scsi_target::XEBEC_SEL_HOLD_MS))
         } else {
             SEL_RELEASE_TIMEOUT
         };
         match select3(
-            until(|| cd.is_high()),
+            until(|| !lines.sel()),
             rst_asserted(&mut self.rst, false, filter),
             Timer::after(hold),
         )
@@ -692,8 +585,7 @@ impl<'d> V2TargetPhy<'d> {
                 return self.fail(BusError::Reset);
             }
         }
-        self.cd.set_high();
-        self.cd.set_as_output();
+        self.lines.sel_released();
         self.phase = None;
         self.phase_end = Instant::now();
         Ok(())
@@ -714,35 +606,31 @@ impl<'d> V2TargetPhy<'d> {
             }
         }
         // The bus as it is now, within the selection abort time of BSY:
-        // GPIO 18 shows SEL until BSY is asserted, the data pins DB0-DB7
+        // the SEL receiver (on the v2 Desktop GPIO 18 until BSY is asserted), the data pins DB0-DB7
         // and DBP.
         let levels = pins::levels(embassy_rp::pac::SIO.gpio_in(0).read());
         if !late
-            && !scsi_target::selection_valid(self.cd.is_low(), levels, target, self.check_parity)
+            && !scsi_target::selection_valid(self.lines.sel(), levels, target, self.check_parity)
         {
             return Ok(None);
         }
 
         self.send.set_pins(Level::High, &[&self.req]);
         self.send.set_pin_dirs(Direction::Out, &[&self.req]);
-        for f in [&mut self.msg, &mut self.io] {
-            f.set_high();
-            f.set_as_output();
-        }
-        self.bsy.set_low();
+        self.lines.assert_bsy();
         crate::spin::cycles(self.cycles_100ns);
-        let atn = self.atn.is_low();
+        let atn = self.lines.atn();
 
         // TGT-14: SEL released, or under `xebec-selection` 10 ms after BSY
         // (TGT-120).
-        let cd = &self.cd;
+        let lines = &self.lines;
         let hold = if xebec {
             Duration::from_millis(u64::from(scsi_target::XEBEC_SEL_HOLD_MS))
         } else {
             SEL_RELEASE_TIMEOUT
         };
         let released = select3(
-            until(|| cd.is_high()),
+            until(|| !lines.sel()),
             rst_asserted(&mut self.rst, false, filter),
             Timer::after(hold),
         )
@@ -756,8 +644,7 @@ impl<'d> V2TargetPhy<'d> {
                 return self.fail(BusError::Reset);
             }
         }
-        self.cd.set_high();
-        self.cd.set_as_output();
+        self.lines.sel_released();
         self.phase = None;
         self.phase_end = Instant::now();
         Ok(Some(atn))
@@ -773,14 +660,7 @@ impl<'d> V2TargetPhy<'d> {
             Phase::MessageOut => (true, true, false),
             Phase::MessageIn => (true, true, true),
         };
-        let asserted = u32::from(msg) << pins::OMSG_IBSY
-            | u32::from(cd) << pins::OCD_ISEL
-            | u32::from(io) << pins::OIO_IIO;
-        let levels = !asserted & PHASE_LINES;
-        let out = embassy_rp::pac::SIO.gpio_out(0);
-        let current = out.value().read();
-        out.value_xor()
-            .write_value((current ^ levels) & PHASE_LINES);
+        pins::bus::set_phase_lines(msg, cd, io);
     }
 
     /// Drives DB0–DB7 and DBP (released levels first) or makes them inputs,
@@ -806,9 +686,9 @@ impl<'d> V2TargetPhy<'d> {
 
     async fn enter_phase(&mut self, phase: Phase) -> Result<(), BusError> {
         let filter = self.cycles_100ns * 5;
-        if self.ack.is_low() {
-            let ack = &self.ack;
-            guarded(until(|| ack.is_high()), &mut self.rst, filter).await?;
+        if self.lines.ack() {
+            let lines = &self.lines;
+            guarded(until(|| !lines.ack()), &mut self.rst, filter).await?;
         }
         if self.phase == Some(phase) {
             return Ok(());
@@ -819,7 +699,7 @@ impl<'d> V2TargetPhy<'d> {
         let was_in = self.phase.is_some_and(to_initiator);
         let is_in = to_initiator(phase);
         if was_in && !is_in {
-            self.dir.set_low();
+            self.lines.drive_data(false);
             self.data_pins(false);
         }
         Self::set_phase_lines(phase);
@@ -829,7 +709,7 @@ impl<'d> V2TargetPhy<'d> {
         crate::spin::cycles(settle * self.cycles_100ns);
         if is_in && !was_in {
             self.data_pins(true);
-            self.dir.set_high();
+            self.lines.drive_data(true);
         }
         // TGT-23, TGT-24: host delays before the first REQ, counted from
         // the end of the previous phase.
@@ -1291,17 +1171,12 @@ impl<'d> V2TargetPhy<'d> {
     /// Releases every bus signal: BSY, and with it the control drivers,
     /// the data bus, REQ and the phase lines.
     fn release_signals(&mut self) {
-        self.dir.set_low();
-        self.bsy.set_high();
+        self.lines.release();
         self.send.set_enable(false);
         self.recv.set_enable(false);
         self.data_pins(false);
         self.send.set_pins(Level::High, &[&self.req]);
         self.send.set_pin_dirs(Direction::In, &[&self.req]);
-        for f in [&mut self.cd, &mut self.msg, &mut self.io] {
-            f.set_high();
-            f.set_as_input();
-        }
         self.phase = None;
     }
 
@@ -1328,7 +1203,7 @@ impl<'d> V2TargetPhy<'d> {
     }
 }
 
-impl TargetPhy for V2TargetPhy<'_> {
+impl TargetPhy for PioTargetPhy<'_> {
     async fn receive(&mut self, phase: Phase, buf: &mut [u8]) -> Result<(), BusError> {
         if phase == Phase::Command && self.moved.2 {
             self.moved = (0, 0, false);
@@ -1402,7 +1277,7 @@ impl TargetPhy for V2TargetPhy<'_> {
     }
 
     fn atn(&self) -> bool {
-        self.atn.is_low()
+        self.lines.atn()
     }
 
     fn set_transfer_mode(&mut self, period: u8, offset: u8, width_exponent: u8) {
@@ -1450,7 +1325,7 @@ impl TargetPhy for V2TargetPhy<'_> {
 }
 
 /// Loads `p` and builds its state machine configuration. `data` are the
-/// PIO pins of DB0–DB7 and DBP (GPIO 0–8).
+/// PIO pins of DB0–DB7 and DBP (from `DATA_BASE`).
 fn configure<'d>(
     common: &mut Common<'d, PIO0>,
     p: &SmProgram,
@@ -1474,7 +1349,7 @@ fn configure<'d>(
     }
     cfg.set_in_pins(&data[usize::from(p.in_base) - from..]);
     if let Some(pin) = p.jmp_pin {
-        // The jump pin may be an SIO pin (GPIO 20 is the MSG driver input).
+        // The jump pin may be an SIO pin (on the v2 Desktop GPIO 20, the MSG driver input).
         let mut exec = cfg.get_exec();
         exec.jmp_pin = pin;
         // SAFETY: only the jump pin changes; wrap and side-set settings come
@@ -1800,8 +1675,8 @@ mod early {
         pac::SIO.gpio_in(0).read()
     }
 
-    /// The first part of `respond`: REQ, MSG and I/O driven released,
-    /// then BSY asserted.
+    /// The first part of `respond`: REQ driven released, then the board's
+    /// lines (`bus::assert_bsy_now`) with BSY asserted.
     fn assert_bsy() {
         let sm = pac::PIO0.sm(0);
         // SM0 pauses through the atomic clear and set aliases of CTRL: the
@@ -1814,7 +1689,7 @@ mod early {
         let execcfg = sm.execctrl().read();
         sm.execctrl().modify(|w| w.set_out_sticky(false));
         sm.pinctrl().write(|w| {
-            w.set_set_base(pins::OREQ_IREQ);
+            w.set_set_base(pins::bus::REQ_GPIO);
             w.set_set_count(1);
         });
         // SET PINS, 1 and SET PINDIRS, 1: REQ released and driven. The
@@ -1829,13 +1704,7 @@ mod early {
         if enabled {
             atomic(ctrl.as_ptr().cast(), 1, true);
         }
-        let lines = 1u32 << pins::OMSG_IBSY | 1u32 << pins::OIO_IIO;
-        pac::SIO.gpio_out(0).value_set().write_value(lines);
-        pac::SIO.gpio_oe(0).value_set().write_value(lines);
-        pac::SIO
-            .gpio_out(0)
-            .value_clr()
-            .write_value(1u32 << pins::OBSY);
+        pins::bus::assert_bsy_now();
     }
 
     #[interrupt]
@@ -1857,13 +1726,13 @@ mod early {
                 crate::spin::cycles(a.delay_cycles);
             }
             let now = input();
-            let sel = now & (1 << pins::OCD_ISEL) == 0;
+            let sel = pins::bus::sel_in(now);
             if !a.late && !scsi_target::selection_valid(sel, pins::levels(now), target, a.parity) {
                 continue;
             }
             assert_bsy();
             crate::spin::cycles(a.cycles_100ns);
-            let atn = input() & (1 << pins::IATN_IMSG) == 0;
+            let atn = input() & (1 << pins::bus::ATN_GPIO) == 0;
             HIT.store(
                 1 << 31 | u32::from(atn) << 16 | u32::from(data),
                 Ordering::Relaxed,
@@ -1878,9 +1747,7 @@ mod early {
     }
 }
 
-/// SEL and RST as the free bus shows them: GPIO 18 and GPIO 21.
-const SEL_GPIO: usize = 18;
-const RST_GPIO: usize = 21;
+use pins::bus::{RST_GPIO, SEL_GPIO};
 
 /// Whether GPIO `pin` rose (its active-low line was released) since the
 /// last call: the GPIO block latches edges in its raw interrupt status

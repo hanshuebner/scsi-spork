@@ -3,6 +3,10 @@
 
 pub use spork_pio::v2_desktop::*;
 
+/// The bus lines around the PIO programs (`crate::phy`).
+#[path = "v2_desktop_bus.rs"]
+pub mod bus;
+
 /// The board's name in the log and the status.
 pub const NAME: &str = "BlueSCSI v2 Desktop";
 

@@ -159,7 +159,7 @@ fn phase(l: u32) -> Option<Phase> {
 /// revisions that can run initiator mode (INI-104).
 pub fn supported() -> bool {
     // The Basic board's GPIO 16 and 17 are DB0 and DB1; its initiator
-    // mode needs its own PHY (a later stage of `phy_basic`).
+    // initiator mode needs its own PHY, a later stage.
     if cfg!(feature = "basic") {
         return false;
     }

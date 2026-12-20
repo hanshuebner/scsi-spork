@@ -3,6 +3,10 @@
 
 pub use spork_pio::basic::*;
 
+/// The bus lines around the PIO programs (`crate::phy`).
+#[path = "basic_bus.rs"]
+pub mod bus;
+
 /// The board's name in the log and the status.
 pub const NAME: &str = "scsi-spork Basic";
 
