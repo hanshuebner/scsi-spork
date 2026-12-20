@@ -336,9 +336,9 @@ impl<'d> V2TargetPhy<'d> {
         // wait on ACK, and an unsynchronized edge there sends a state
         // machine past its wrap into the next program.
         #[cfg(feature = "rp2350")]
-        let bypass = u32::from(bus::WORD_MASK) | 1 << pins::OACK_IACK;
+        let bypass = pins::DATA_MASK | 1 << pins::OACK_IACK;
         #[cfg(feature = "rp2040")]
-        let bypass = u32::from(bus::WORD_MASK);
+        let bypass = pins::DATA_MASK;
         common.set_input_sync_bypass(bypass, bypass);
 
         // The instruction slots of the target programs, which initiator
@@ -714,9 +714,9 @@ impl<'d> V2TargetPhy<'d> {
             }
         }
         // The bus as it is now, within the selection abort time of BSY:
-        // GPIO 18 shows SEL until BSY is asserted, GPIO 0-8 DB0-DB7 and
-        // DBP.
-        let levels = (embassy_rp::pac::SIO.gpio_in(0).read() & 0x1FF) as u16;
+        // GPIO 18 shows SEL until BSY is asserted, the data pins DB0-DB7
+        // and DBP.
+        let levels = pins::levels(embassy_rp::pac::SIO.gpio_in(0).read());
         if !late
             && !scsi_target::selection_valid(self.cd.is_low(), levels, target, self.check_parity)
         {
@@ -1858,8 +1858,7 @@ mod early {
             }
             let now = input();
             let sel = now & (1 << pins::OCD_ISEL) == 0;
-            if !a.late && !scsi_target::selection_valid(sel, (now & 0x1FF) as u16, target, a.parity)
-            {
+            if !a.late && !scsi_target::selection_valid(sel, pins::levels(now), target, a.parity) {
                 continue;
             }
             assert_bsy();

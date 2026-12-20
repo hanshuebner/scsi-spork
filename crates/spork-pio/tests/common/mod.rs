@@ -23,6 +23,10 @@ pub fn load(pio: &mut Pio, p: &SmProgram) -> (Loaded, SmConfig) {
     c.in_base = p.in_base;
     c.side_set_base = p.side_set_base.unwrap_or(0);
     c.jmp_pin = p.jmp_pin.unwrap_or(0);
+    if let Some((base, count)) = p.set_pins {
+        c.set_base = base;
+        c.set_count = count;
+    }
     c.shift_in = shift(p.shift_in);
     c.shift_out = shift(p.shift_out);
     c.join_tx = p.join_tx;

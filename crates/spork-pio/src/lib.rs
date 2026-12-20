@@ -4,6 +4,7 @@
 
 #![no_std]
 
+pub mod basic;
 pub mod i2s;
 pub mod sd;
 pub mod sync;

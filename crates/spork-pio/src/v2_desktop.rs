@@ -18,6 +18,14 @@
 /// DB0–DB7 on GPIO 0–7, DBP on GPIO 8, through 1 kΩ to the data transceivers.
 pub const DATA_BASE: u8 = 0;
 pub const DATA_COUNT: u8 = 9;
+/// DB0–DB7 and DBP in a GPIO bank 0 word.
+pub const DATA_MASK: u32 = 0x1FF << DATA_BASE;
+
+/// The levels of DB0–DB7 and DBP (bits 0–8, `scsi_core::bus`) in a GPIO
+/// bank 0 word.
+pub const fn levels(gpio_in: u32) -> u16 {
+    ((gpio_in & DATA_MASK) >> DATA_BASE) as u16
+}
 
 /// Data transceiver direction: high drives the bus.
 pub const DATA_DIR: u8 = 9;

@@ -24,8 +24,9 @@ use crate::textlog::{log_debug, log_info};
 
 // The pins in initiator mode (PLT-020, INI-101). Levels are active low:
 // a pin reads 0 while its signal is asserted, and writing 0 asserts it.
-const DB_MASK: u32 = 0x1FF; // DB0–DB7, DBP
-const DBP: u32 = 8;
+const DB0: u32 = crate::board::v2_desktop::DATA_BASE as u32;
+const DB_MASK: u32 = crate::board::v2_desktop::DATA_MASK; // DB0–DB7, DBP
+const DBP: u32 = DB0 + 8;
 const DATA_DIR: u32 = 9; // high: the board drives the data bus
 const CD: u32 = 18;
 const REQ: u32 = 19;
@@ -76,7 +77,7 @@ fn drive(byte: u8) {
     // Asserted bits are 0 at the pins; DBP is asserted when the data
     // has an even number of asserted bits, so the total is odd.
     let parity = byte.count_ones() % 2 == 0;
-    let value = !(u32::from(byte) | u32::from(parity) << DBP) & DB_MASK;
+    let value = !((u32::from(byte) | u32::from(parity) << 8) << DB0) & DB_MASK;
     let out = pac::SIO.gpio_out(0);
     out.value_set().write_value(value);
     out.value_clr().write_value(!value & DB_MASK);
@@ -96,7 +97,7 @@ fn release_data() {
 
 /// The byte on the data bus and whether its parity is odd.
 fn data(levels: u32) -> (u8, bool) {
-    let bits = !levels & DB_MASK;
+    let bits = (!levels & DB_MASK) >> DB0;
     ((bits & 0xFF) as u8, bits.count_ones() % 2 == 1)
 }
 
@@ -1440,7 +1441,7 @@ impl Accel {
         } else {
             pac::io::vals::Inover::NORMAL
         };
-        for pin in 0..=DBP as usize {
+        for pin in DB0 as usize..=DBP as usize {
             pac::IO_BANK0
                 .gpio(pin)
                 .ctrl()

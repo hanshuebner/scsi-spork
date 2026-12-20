@@ -1094,6 +1094,12 @@ before implementing the affected requirement.
 - Options: a) none, 61 sectors; b) the end of the RAM region, which Wi-Fi fills to 57,304 of 131,072 bytes.
 - Decision (user, 2026-12-14): b). In initiator mode 64 KiB plus the parity area come off the region's end before Wi-Fi gets the remaining 62,464 bytes. With 128-sector commands the copy took 37.7 s instead of 42.3 s (both with the corrected busy waits), image identical.
 
+### OQ-PLT-31: Instruction slots for the Basic board's reselection program
+- Document: new-board-requirements.md (HW-15a), basic-board-requirements.md (HWB-3)
+- Question: The arbitration and reselection program of `spork_pio::basic::arbitration` takes 29 instructions; the target programs take 23. Both drive the data pins, which belong to one PIO block. How does the firmware run them?
+- Options: a) load the reselection program into the target programs' block for each reselection and the target programs back after it; while it is loaded no selection is latched, and a selection by another device ends the arbitration as lost (the initiator holds its selection until the target answers, within 250 ms); b) the reselection program in a block of its own, the data pins and the role pins switched to that block for the reselection and back after; the target's selection program keeps watching; c) a shorter program that fits beside the target programs, the CPU doing the steps after the win.
+- Recommendation: a). Reselection happens with the target disconnected, when its programs are idle; loading 29 instructions takes about a microsecond. b) needs every switched pin's level carried over between the blocks without a glitch; c) puts the CPU into the reselection timing that HW-15a keeps out of it.
+
 ## Network backup
 
 Raised with the draft of `network-backup.md`, decided 2026-12-16 except
