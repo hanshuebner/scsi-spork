@@ -1,4 +1,4 @@
-//! The SD card in 4-bit SDIO mode (PLT-050): CLK from PWM slice 5, the
+//! The SD card in 4-bit SDIO mode (PLT-050): CLK from the board's PWM slice, the
 //! command and data state machines of `spork_pio::sd` on PIO1, and three
 //! DMA channels for data blocks, their CRCs and the receiver's block
 //! counts. Implements `spork_sd::SdBus`; the protocol is in `spork_sd`.
@@ -13,9 +13,7 @@ use embassy_rp::Peri;
 use embassy_rp::gpio::{Level, Pull};
 use embassy_rp::pac;
 use embassy_rp::pac::dma::vals::{DataSize, TreqSel};
-use embassy_rp::peripherals::{
-    DMA_CH2, DMA_CH3, DMA_CH4, PIN_10, PIN_11, PIN_12, PIN_13, PIN_14, PIN_15, PIO1, PWM_SLICE5,
-};
+use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1};
 use embassy_rp::pio::{
     Common, Config, Direction, FifoJoin, Pin, Pio, ShiftConfig, ShiftDirection, StateMachine,
 };
@@ -58,8 +56,10 @@ static mut COUNT_WORD: u32 = 0;
 static mut TX_HEAD: [u32; 2] = [0; 2];
 static mut TX_CRC: [u32; 2] = [0; 2];
 
+use crate::board::current::sd as board;
+
 /// The PWM slice that drives CLK.
-const SLICE: usize = 5;
+const SLICE: usize = board::PWM_SLICE;
 
 const CMD_SM: usize = 0;
 const RX_SM: usize = 1;
@@ -73,12 +73,12 @@ const READ_TIMEOUT: Duration = Duration::from_millis(100);
 const BUSY_TIMEOUT: Duration = Duration::from_millis(500);
 
 pub struct SdPins<'d> {
-    pub clk: Peri<'d, PIN_10>,
-    pub cmd: Peri<'d, PIN_11>,
-    pub d0: Peri<'d, PIN_12>,
-    pub d1: Peri<'d, PIN_13>,
-    pub d2: Peri<'d, PIN_14>,
-    pub d3: Peri<'d, PIN_15>,
+    pub clk: Peri<'d, board::Clk>,
+    pub cmd: Peri<'d, board::Cmd>,
+    pub d0: Peri<'d, board::D0>,
+    pub d1: Peri<'d, board::D1>,
+    pub d2: Peri<'d, board::D2>,
+    pub d3: Peri<'d, board::D3>,
 }
 
 pub struct Sdio<'d> {
@@ -240,7 +240,7 @@ fn timed_out(deadline: Instant) -> bool {
 impl<'d> Sdio<'d> {
     pub fn new(
         pio: Pio<'d, PIO1>,
-        slice: Peri<'d, PWM_SLICE5>,
+        slice: Peri<'d, board::Pwm>,
         p: SdPins<'d>,
         dma: (Peri<'d, DMA_CH2>, Peri<'d, DMA_CH3>, Peri<'d, DMA_CH4>),
     ) -> Self {
@@ -289,7 +289,7 @@ impl<'d> Sdio<'d> {
             tx.set_pins(Level::High, &[d0, d1, d2, d3]);
             tx.set_pin_dirs(Direction::In, &[d0, d1, d2, d3]);
         }
-        let pwm = Pwm::new_output_a(slice, p.clk, pwm::Config::default());
+        let pwm = board::pwm(slice, p.clk);
         // The state machines follow CLK through its pad input. Fast edges
         // and 8 mA keep CLK, CMD and DAT clean at 25 MHz.
         // OQ-PLT-25 experiment, never released: SPORK_SD_PADS=slow4 for
@@ -907,7 +907,12 @@ impl SdBus for Sdio<'_> {
         self.period = cycles * d;
         let mut cfg = pwm::Config::default();
         cfg.top = (cycles * d - 1) as u16;
-        cfg.compare_a = (if fast { HS_HIGH } else { sd::CYCLES_HIGH } * d) as u16;
+        let high = (if fast { HS_HIGH } else { sd::CYCLES_HIGH } * d) as u16;
+        if board::PWM_CHANNEL_B {
+            cfg.compare_b = high;
+        } else {
+            cfg.compare_a = high;
+        }
         let delay = if fast { HS_RX_DELAY } else { 1 } as u8;
         for (at, code) in self.sample_waits.iter().flatten() {
             pio()

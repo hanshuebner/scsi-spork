@@ -11,6 +11,13 @@ fn main() {
         (false, true) => "rp2350",
         _ => panic!("enable exactly one of the features rp2040, rp2350"),
     };
+    // The RP2350's package comes with the board.
+    assert!(
+        chip != "rp2350"
+            || (env::var_os("CARGO_FEATURE_PICO2").is_some()
+                != env::var_os("CARGO_FEATURE_BASIC").is_some()),
+        "the RP2350 builds for one board: enable the feature pico2 or basic"
+    );
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut memory = fs::read_to_string(format!("memory/{chip}.x")).unwrap();
     // `SPORK_CODE_IN_FLASH` builds an RP2350 firmware whose code runs

@@ -4,7 +4,7 @@
 use core::cell::RefCell;
 
 use embassy_rp::Peri;
-use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1, PWM_SLICE5};
+use embassy_rp::peripherals::{DMA_CH2, DMA_CH3, DMA_CH4, PIO1};
 use embassy_rp::pio;
 use scsi_target::{BusDelays, CoreQuirks, Target, TargetConfig};
 use spork_cdrom::CdConfig;
@@ -82,7 +82,7 @@ pub fn target_config(id: u8, settings: &Settings<'_>) -> TargetConfig {
 /// The peripherals of the SD card.
 pub struct SdPeripherals {
     pub pio: Peri<'static, PIO1>,
-    pub pwm: Peri<'static, PWM_SLICE5>,
+    pub pwm: Peri<'static, crate::board::current::sd::Pwm>,
     pub pins: SdPins<'static>,
     pub dma: (
         Peri<'static, DMA_CH2>,

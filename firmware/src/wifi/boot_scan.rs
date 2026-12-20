@@ -13,18 +13,14 @@ use core::pin::Pin;
 use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU32, Ordering};
 
 use cyw43::{A4, Aligned, ScanOptions, ScanType};
-use cyw43_pio::PioSpi;
 use embassy_futures::select::{Either, select};
-use embassy_rp::gpio::{Level, Output};
-use embassy_rp::peripherals::PIO0;
-use embassy_rp::pio::Common;
+use embassy_rp::gpio::Output;
 use embassy_sync::blocking_mutex::raw::CriticalSectionRawMutex;
 use embassy_sync::signal::Signal;
 use embassy_time::{Duration, Instant, with_timeout};
 use spork_web::wifi::{BootScan, Net, Security};
 
-use super::Parts;
-use super::radio::Spi;
+use super::radio::{Radio, Spi};
 use crate::region::Region;
 use crate::web::{CsCell, note};
 
@@ -62,28 +58,12 @@ static SCANNING: AtomicBool = AtomicBool::new(false);
 /// Results the scan delivered, with each network's repeats.
 static RESULTS: AtomicU32 = AtomicU32::new(0);
 
-/// Loads the gSPI program into PIO 0 state machine 3 and hands the chip
-/// with `work` and `list` to core 1, which scans in [`task`]. Core 0
-/// calls it once at boot; the chip stays off until core 1 starts it.
+/// Hands the chip with `work` and `list` to core 1, which scans in
+/// [`task`]. Core 0 calls it once at boot; the chip stays off until core
+/// 1 starts it.
 #[inline(never)]
-pub fn prepare(
-    common: &mut Common<'static, PIO0>,
-    parts: Parts,
-    work: &'static mut [u8],
-    list: &'static mut [u8],
-) {
-    let pwr = Output::new(parts.pwr, Level::Low);
-    let cs = Output::new(parts.cs, Level::High);
-    let spi = Spi::new(PioSpi::new(
-        common,
-        parts.sm,
-        crate::wifi::spi_divider(),
-        parts.irq,
-        cs,
-        parts.dio,
-        parts.clk,
-        parts.dma,
-    ));
+pub fn prepare(radio: Radio, work: &'static mut [u8], list: &'static mut [u8]) {
+    let Radio { pwr, spi } = radio;
     PREPARED.with(|p| {
         *p = Some(Prepared {
             pwr,

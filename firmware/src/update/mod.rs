@@ -9,7 +9,7 @@ use spork_update::sig::Key;
 pub const CHIP: &str = "rp2040";
 #[cfg(feature = "rp2350")]
 pub const CHIP: &str = "rp2350";
-pub const FAMILY: &str = "v2";
+pub const FAMILY: &str = crate::board::current::FAMILY;
 
 /// The main firmware region (PLT-120).
 pub const REGION_START: u32 = 0x1000_0000;

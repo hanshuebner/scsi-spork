@@ -43,11 +43,14 @@ pub const HTTP_WORKERS: usize = 2;
 
 /// ADC reading of GPIO29 below which the CYW43439's clock line holds the
 /// pin low: a W module (PLT-010).
+#[cfg(not(feature = "basic"))]
 const WIRELESS_BELOW: u16 = 200;
 
 /// Detects a W module by reading GPIO29 on ADC channel 3 once (PLT-010):
 /// on a W module the CYW43439's clock line holds it low, on other modules
-/// it carries VSYS/3. The pad's settings are restored afterwards.
+/// it carries VSYS/3. The pad's settings are restored afterwards. The
+/// Basic board's GPIO29 is an SD data line, no ADC input.
+#[cfg(not(feature = "basic"))]
 pub fn detect(adc: Peri<'_, ADC>, pin: Peri<'_, PIN_29>) -> bool {
     let pad = embassy_rp::pac::PADS_BANK0.gpio(29);
     let saved = pad.read();
@@ -138,18 +141,20 @@ pub fn join_now(board: &BoardConfig, hw: Hw) -> bool {
         j.security = l.security;
     })
 }
-pub use radio::{Parts, prepare, spawn};
+#[cfg(feature = "basic")]
+pub use radio::answers;
+pub use radio::{Parts, Radio, prepare, spawn};
 
 mod radio {
     use core::net::Ipv4Addr;
 
+    use crate::board::current::radio::{self as board, Pio};
     use cyw43::SpiBusCyw43;
     use cyw43_pio::PioSpi;
     use embassy_executor::Spawner;
     use embassy_rp::Peri;
     use embassy_rp::dma;
     use embassy_rp::gpio::{Level, Output};
-    use embassy_rp::peripherals::{PIN_23, PIN_24, PIN_25, PIN_29, PIO0};
     use embassy_rp::pio::{Common, Irq, StateMachine};
     use heapless::String;
     use spork_config::board::WifiLink;
@@ -166,14 +171,14 @@ mod radio {
     /// for it, while a yield lets the network stack and the HTTP workers
     /// run polls of up to a millisecond first, several times per frame
     /// (NET-13e). Longer frames are awaited.
-    pub struct Spi(PioSpi<'static, PIO0, 3>);
+    pub struct Spi(PioSpi<'static, Pio, { board::SM }>);
 
     /// Words of the longest transfer [`Spi`] waits for in place: 256
     /// bytes, about 45 µs on the bus.
     const SHORT_WORDS: usize = 64;
 
     impl Spi {
-        pub fn new(spi: PioSpi<'static, PIO0, 3>) -> Self {
+        pub fn new(spi: PioSpi<'static, Pio, { board::SM }>) -> Self {
             Self(spi)
         }
     }
@@ -204,18 +209,98 @@ mod radio {
         }
     }
 
-    /// PIO 0 state machine 3 with IRQ flag 0, the module's WiFi pins and
-    /// DMA channel 5 (PLT-152, WEB-38).
+    /// The board's radio state machine (`board::current::radio`) with IRQ
+    /// flag 0, the radio's pins and DMA channel 5 (PLT-152, WEB-38).
     pub struct Parts {
-        pub sm: StateMachine<'static, PIO0, 3>,
-        pub irq: Irq<'static, PIO0, 0>,
+        pub sm: StateMachine<'static, Pio, { board::SM }>,
+        pub irq: Irq<'static, Pio, 0>,
         /// WL_ON: powers the chip.
-        pub pwr: Peri<'static, PIN_23>,
+        pub pwr: Peri<'static, board::Pwr>,
         /// gSPI data in and out.
-        pub dio: Peri<'static, PIN_24>,
-        pub cs: Peri<'static, PIN_25>,
-        pub clk: Peri<'static, PIN_29>,
+        pub dio: Peri<'static, board::Dio>,
+        pub cs: Peri<'static, board::Cs>,
+        pub clk: Peri<'static, board::Clk>,
         pub dma: dma::Channel<'static>,
+    }
+
+    /// The gSPI bus to the chip with its power line, the chip off.
+    pub struct Radio {
+        pub pwr: Output<'static>,
+        pub spi: Spi,
+    }
+
+    impl Parts {
+        /// Loads the gSPI program into the radio's PIO block.
+        pub fn radio(self, common: &mut Common<'static, Pio>) -> Radio {
+            let pwr = Output::new(self.pwr, Level::Low);
+            let cs = Output::new(self.cs, Level::High);
+            let spi = Spi::new(PioSpi::new(
+                common,
+                self.sm,
+                crate::wifi::spi_divider(),
+                self.irq,
+                cs,
+                self.dio,
+                self.clk,
+                self.dma,
+            ));
+            Radio { pwr, spi }
+        }
+    }
+
+    /// Whether a CYW43439 answers on the radio's lines: powered up as the
+    /// driver does it, its test register reads 0xFEEDBEAD within a second.
+    /// A board with the radio module's footprint only finds none (HWB-30).
+    /// The check runs on a bus of its own over the borrowed parts, which
+    /// it gives back with the chip off: after a check on the bus the driver
+    /// then gets, the driver's own test read found no answer (Pico 2 W,
+    /// 2026-12-20).
+    #[cfg(feature = "basic")]
+    pub async fn answers(
+        pio: Peri<'_, Pio>,
+        pwr: Peri<'_, board::Pwr>,
+        dio: Peri<'_, board::Dio>,
+        cs: Peri<'_, board::Cs>,
+        clk: Peri<'_, board::Clk>,
+        dma: Peri<'_, embassy_rp::peripherals::DMA_CH5>,
+    ) -> bool {
+        use embassy_time::{Duration, Instant, Timer};
+        const FEEDBEAD: u32 = 0xFEED_BEAD;
+        let embassy_rp::pio::Pio {
+            mut common,
+            sm0,
+            irq0,
+            ..
+        } = embassy_rp::pio::Pio::new(pio, crate::Irqs);
+        let mut pwr = Output::new(pwr, Level::Low);
+        let cs = Output::new(cs, Level::High);
+        let dma = dma::Channel::new(dma, crate::Irqs);
+        let mut spi = PioSpi::new(
+            &mut common,
+            sm0,
+            crate::wifi::spi_divider(),
+            irq0,
+            cs,
+            dio,
+            clk,
+            dma,
+        );
+        // Read, incrementing, function 0 (the bus), register 0x14, 4 bytes;
+        // the chip starts in 16-bit mode, so the halves are swapped.
+        let swap16 = |x: u32| x.rotate_left(16);
+        let cmd = swap16(1 << 30 | 0x14 << 11 | 4);
+        Timer::after_millis(20).await;
+        pwr.set_high();
+        Timer::after_millis(250).await;
+        let end = Instant::now() + Duration::from_secs(1);
+        let mut found = false;
+        while !found && Instant::now() < end {
+            let mut word = [0u32; 1];
+            SpiBusCyw43::cmd_read(&mut spi, cmd, &mut word).await;
+            found = swap16(word[0]) == FEEDBEAD;
+        }
+        pwr.set_low();
+        found
     }
 
     /// The board's WiFi settings, copied at boot: a change takes effect
@@ -253,16 +338,11 @@ mod radio {
         s
     }
 
-    /// Loads the gSPI program into PIO 0, powers the chip and hands the
-    /// link with `buffer` to core 1, which picks it up in [`spawn`]. For
-    /// a board whose region goes to WiFi (`crate::region::decide`).
+    /// Hands the link with `buffer` to core 1, which picks it up in
+    /// [`spawn`] and powers the chip. For a board whose region goes to
+    /// WiFi (`crate::region::decide`).
     #[inline(never)]
-    pub fn prepare(
-        common: &mut Common<'static, PIO0>,
-        parts: Parts,
-        buffer: &'static mut [u8],
-        link: WifiLink<'_>,
-    ) {
+    pub fn prepare(radio: Radio, buffer: &'static mut [u8], link: WifiLink<'_>) {
         let settings = SETTINGS.init(Settings {
             ssid: text(link.ssid),
             passphrase: text(link.passphrase),
@@ -274,23 +354,13 @@ mod radio {
                 .map(|a| a.map(|[a, b, c, d]| Ipv4Addr::new(a, b, c, d))),
             mac: link.mac,
         });
-        let pwr = Output::new(parts.pwr, Level::Low);
-        let cs = Output::new(parts.cs, Level::High);
-        let spi = Spi::new(PioSpi::new(
-            common,
-            parts.sm,
-            crate::wifi::spi_divider(),
-            parts.irq,
-            cs,
-            parts.dio,
-            parts.clk,
-            parts.dma,
-        ));
+        let Radio { pwr, spi } = radio;
         let region = Region::new(buffer);
         super::HOSTNAME.with(|h| h.clone_from(&settings.hostname));
         super::READY.store(true, core::sync::atomic::Ordering::Relaxed);
         log_info!(
-            "WiFi: CYW43439 on PIO 0 state machine 3, network \"{}\"",
+            "WiFi: CYW43439 on {}, network \"{}\"",
+            board::NAME,
             settings.ssid.as_str()
         );
         PREPARED.with(|p| {

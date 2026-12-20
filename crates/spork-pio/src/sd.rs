@@ -25,10 +25,14 @@
 //! CMD and DAT bypass the input synchronizer so a sample is the level at
 //! that cycle.
 
+#[cfg(feature = "basic")]
+use crate::basic as pins;
+#[cfg(not(feature = "basic"))]
 use crate::v2_desktop as pins;
 use crate::{Shift, SmProgram};
 
-/// CLK, driven by PWM slice 5, channel A.
+/// CLK, driven by a PWM slice (slice 5, channel A on the v2 Desktop;
+/// slice 4, channel B on the Basic board).
 pub const CLK: u8 = pins::SD_CLK;
 pub const CMD: u8 = pins::SD_CMD;
 /// DAT0; DAT1–3 follow.
@@ -104,7 +108,7 @@ pub fn cmd_response(words: &[u32], response_bits: usize, out: &mut [u8]) {
 /// response, waits for its start bit and pushes the bits after it (autopush
 /// at 32, the remainder with an explicit push).
 pub fn cmd() -> SmProgram {
-    SmProgram {
+    on_clk(SmProgram {
         program: pio::pio_asm!(
             ".wrap_target",
             "start:",
@@ -145,7 +149,7 @@ pub fn cmd() -> SmProgram {
         },
         join_tx: false,
         set_pins: Some((CMD, 1)),
-    }
+    })
 }
 
 /// The `wait 1 gpio CLK [delay]` instructions of `p`: their indices in
@@ -202,7 +206,7 @@ pub const fn block_nibbles(bytes: usize) -> u32 {
 /// 130 words. For the CRC status token, the count is 7 and the bits are
 /// DAT0 of each nibble: 3 status bits, the end bit and the busy level.
 pub fn data_rx() -> SmProgram {
-    SmProgram {
+    on_clk(SmProgram {
         program: pio::pio_asm!(
             "    wait 1 irq 0",
             ".wrap_target",
@@ -233,7 +237,7 @@ pub fn data_rx() -> SmProgram {
         },
         join_tx: false,
         set_pins: None,
-    }
+    })
 }
 
 /// The word before a block's data for [`data_tx`]: seven nibbles of idle
@@ -257,7 +261,7 @@ pub const fn tx_count(bytes: usize) -> u32 {
 /// FIFO is joined to eight words, 64 clocks of data (about 2.6 µs at
 /// 25 MHz), and its DMA has priority (`firmware/src/sdio.rs`).
 pub fn data_tx() -> SmProgram {
-    SmProgram {
+    on_clk(SmProgram {
         program: pio::pio_asm!(
             ".wrap_target",
             "    out x, 32",
@@ -286,5 +290,17 @@ pub fn data_tx() -> SmProgram {
         },
         join_tx: true,
         set_pins: Some((DAT0, 4)),
+    })
+}
+
+/// The programs are written for CLK on GPIO 10; `wait gpio` takes the
+/// board's CLK instead.
+fn on_clk(mut p: SmProgram) -> SmProgram {
+    for i in p.program.code.iter_mut() {
+        // WAIT: 001, delay/side-set, polarity, source 00 (GPIO), index.
+        if *i >> 13 == 0b001 && (*i >> 5) & 0b11 == 0 && *i & 0x1F == 10 {
+            *i = *i & !0x1F | u16::from(CLK);
+        }
     }
+    p
 }

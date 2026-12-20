@@ -158,6 +158,11 @@ fn phase(l: u32) -> Option<Phase> {
 /// the board's I2C pull-ups are fitted, from revision 2023_09a on, the
 /// revisions that can run initiator mode (INI-104).
 pub fn supported() -> bool {
+    // The Basic board's GPIO 16 and 17 are DB0 and DB1; its initiator
+    // mode needs its own PHY (a later stage of `phy_basic`).
+    if cfg!(feature = "basic") {
+        return false;
+    }
     let pads = [16usize, 17];
     let saved = pads.map(|p| pac::PADS_BANK0.gpio(p).read());
     for p in pads {

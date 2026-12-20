@@ -2,6 +2,10 @@
 
 #![no_std]
 #![no_main]
+// The Basic board's build is ported in stages: it compiles the v2
+// Desktop's PHY, audio, UART log, WiFi detection and installer without
+// starting them (`board`, `phy_basic`).
+#![cfg_attr(feature = "basic", allow(dead_code, unused_imports))]
 
 mod agreements;
 #[cfg(feature = "rp2350")]
@@ -27,6 +31,8 @@ mod media;
 mod netdev;
 mod overlays;
 mod phy;
+#[cfg(feature = "basic")]
+mod phy_basic;
 mod printers;
 mod profile;
 mod ram_image;
@@ -70,6 +76,7 @@ use scsi_target::{BusError, HostMode, Selection, selection_delay_us};
 use static_cell::ConstStaticCell;
 use textlog::{log_info, log_warn};
 
+#[cfg(not(feature = "basic"))]
 use phy::{Pins, ResetSense, V2TargetPhy};
 use spork_config::Board;
 use spork_config::identity::Platform;
@@ -128,10 +135,17 @@ const FIRMWARE_IDS: [&[u8]; 2] = [
     concat!("spork Pico ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
     concat!("spork PicoW ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
 ];
-#[cfg(feature = "rp2350")]
+#[cfg(feature = "pico2")]
 const FIRMWARE_IDS: [&[u8]; 2] = [
     concat!("spork Pico2 ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
     concat!("spork Pico2W ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
+];
+
+/// The Basic board has the WiFi module's footprint, not fitted (HWB-30).
+#[cfg(feature = "basic")]
+const FIRMWARE_IDS: [&[u8]; 2] = [
+    concat!("spork Basic ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
+    concat!("spork BasicW ", env!("SPORK_BUILD_YYMMDD")).as_bytes(),
 ];
 
 /// A Wi-Fi module was detected at start-up.
@@ -337,14 +351,40 @@ impl<F: core::future::Future> core::future::Future for OutOfLine<F> {
 #[cfg_attr(feature = "rp2040", unsafe(link_section = ".scratch_data"))]
 static RUNNING: static_cell::StaticCell<Running> = static_cell::StaticCell::new();
 
+/// The radio until its link starts: the v2 Desktop's parts, whose gSPI
+/// program goes into PIO 0 only when WiFi takes the region; the Basic
+/// board's bus, set up to find the module (`wifi::answers`).
+#[cfg(not(feature = "basic"))]
+type RadioParts = wifi::Parts;
+#[cfg(feature = "basic")]
+type RadioParts = wifi::Radio;
+
+#[cfg(not(feature = "basic"))]
+fn radio_bus(parts: wifi::Parts, common: &mut pio::Common<'static, PIO0>) -> wifi::Radio {
+    parts.radio(common)
+}
+#[cfg(feature = "basic")]
+fn radio_bus(radio: wifi::Radio, _: &mut pio::Common<'static, PIO0>) -> wifi::Radio {
+    radio
+}
+
+/// The board's bus PHY.
+#[cfg(not(feature = "basic"))]
+type BusPhy = V2TargetPhy<'static>;
+#[cfg(feature = "basic")]
+type BusPhy = phy_basic::BasicTargetPhy<'static>;
+
 struct Running {
-    phy: V2TargetPhy<'static>,
+    phy: BusPhy,
     card: boot::Card,
     targets: boot::Targets,
     buttons: buttons::Buttons,
     supply: supply::Supply,
     _common: pio::Common<'static, PIO0>,
-    _radio: Option<wifi::Parts>,
+    _radio: Option<RadioParts>,
+    /// PIO 2, the Basic board's radio block.
+    #[cfg(feature = "basic")]
+    _radio_common: pio::Common<'static, embassy_rp::peripherals::PIO2>,
     _spare: Option<&'static mut [u8]>,
     /// The end of the RAM region in initiator mode (RP2350).
     initiator_extra: &'static mut [u8],
@@ -382,19 +422,65 @@ async fn startup() -> &'static mut Running {
     #[cfg(feature = "diag-bootsel")]
     diag::stage(10);
     log_info!(
-        "scsi-spork {} on BlueSCSI v2 Desktop",
-        env!("SPORK_VERSION")
+        "scsi-spork {} on {}",
+        env!("SPORK_VERSION"),
+        board::current::NAME
     );
     log_info!(
         "System clock {} kHz",
         embassy_rp::clocks::clk_sys_freq() / 1000
     );
     log_start_cause();
+    #[cfg(not(feature = "basic"))]
     let mut pin29 = p.PIN_29;
     #[cfg(feature = "diag-bootsel")]
     diag::stage(20);
+    #[cfg_attr(feature = "basic", allow(unused_mut))]
     let mut adc = p.ADC;
+    #[cfg(not(feature = "basic"))]
     let wireless = wifi::detect(adc.reborrow(), pin29.reborrow());
+    // HWB-30: the Basic board has the RM2 module's footprint; a fitted
+    // module answers on its bus.
+    #[cfg(feature = "basic")]
+    let (wireless, basic_radio, radio_common) = {
+        let mut pio2 = p.PIO2;
+        let (mut pwr, mut dio, mut cs, mut clk, mut dma5) =
+            (p.PIN_43, p.PIN_40, p.PIN_41, p.PIN_42, p.DMA_CH5);
+        let found = wifi::answers(
+            pio2.reborrow(),
+            pwr.reborrow(),
+            dio.reborrow(),
+            cs.reborrow(),
+            clk.reborrow(),
+            dma5.reborrow(),
+        )
+        .await;
+        let pio::Pio {
+            mut common,
+            sm0,
+            irq0,
+            ..
+        } = pio::Pio::new(pio2, Irqs);
+        let radio = if found {
+            log_info!("WiFi: RM2 module found");
+            Some(
+                wifi::Parts {
+                    sm: sm0,
+                    irq: irq0,
+                    pwr,
+                    dio,
+                    cs,
+                    clk,
+                    dma: dma::Channel::new(dma5, Irqs),
+                }
+                .radio(&mut common),
+            )
+        } else {
+            log_info!("WiFi: no RM2 module fitted");
+            None
+        };
+        (found, radio, common)
+    };
     // PLT-077: the first reading goes to the log at start-up.
     let supply = supply::Supply::new(adc, p.ADC_TEMP_SENSOR);
     WIRELESS.store(wireless, core::sync::atomic::Ordering::Relaxed);
@@ -433,125 +519,162 @@ async fn startup() -> &'static mut Running {
     if holder != region::Use::Usb && !card_reader {
         usb::start(usb_parts.take().unwrap(), _serial.clone(), holder, None);
     }
-    // GPIO17 is the RST input with reset sensing mode 1, else eject
-    // button 1 (PLT-090).
-    #[cfg_attr(feature = "rp2040", allow(unused_mut))]
-    let (reset_sense, mut button1) = match bcf::board().reset_sensing(HW) {
-        1 => (ResetSense::Gpio17(p.PIN_17), None),
-        2 => (ResetSense::Off, Some(p.PIN_17)),
-        _ => (ResetSense::Shared, Some(p.PIN_17)),
-    };
-    // PLT-011: from revision 2023_09a on, GPIO16 and GPIO17 have I2C
-    // pull-ups; before it GPIO16 carries the log (PLT-075a), and the bus
-    // has another pin map (PLT-021), which this firmware does not serve.
-    // SPORK_UART_LOOPBACK: the rig's check of the UART log on a newer
-    // board, with the output looped back inside the UART.
-    let loopback = option_env!("SPORK_UART_LOOPBACK").is_some();
-    #[cfg_attr(feature = "rp2040", allow(unused_mut))]
-    let mut button2 = if loopback || !initiator::supported() {
-        uartlog::start(p.UART0, p.PIN_16, loopback);
-        textlog::log_debug!("I2C not supported on this rev of hardware");
-        if !loopback {
-            log_warn!(
-                "Board revision before 2023_09a: its SCSI bus uses another pin map \
-                 (PLT-021), which this firmware does not serve; the log goes to UART0 TX \
-                 on GPIO16 at 115200 baud"
-            );
-        }
-        None
-    } else {
-        log_info!("I2C Supported");
-        Some(p.PIN_16)
-    };
-    // The CD audio output's loopback build plays on GPIO 16 and 17
-    // (PLT-140).
-    #[cfg(feature = "rp2350")]
-    let audio_parts = if audio::BUILT {
-        match (button2.take(), button1.take()) {
-            (Some(data), Some(bclk)) => Some(audio::Parts {
-                pio: p.PIO2,
-                data,
-                bclk,
-                dma: (p.DMA_CH6, p.DMA_CH7, p.DMA_CH8, p.DMA_CH9),
-            }),
-            _ => {
+    #[cfg(not(feature = "basic"))]
+    let (reset_sense, buttons) = {
+        // GPIO17 is the RST input with reset sensing mode 1, else eject
+        // button 1 (PLT-090).
+        #[cfg_attr(feature = "rp2040", allow(unused_mut))]
+        let (reset_sense, mut button1) = match bcf::board().reset_sensing(HW) {
+            1 => (ResetSense::Gpio17(p.PIN_17), None),
+            2 => (ResetSense::Off, Some(p.PIN_17)),
+            _ => (ResetSense::Shared, Some(p.PIN_17)),
+        };
+        // PLT-011: from revision 2023_09a on, GPIO16 and GPIO17 have I2C
+        // pull-ups; before it GPIO16 carries the log (PLT-075a), and the bus
+        // has another pin map (PLT-021), which this firmware does not serve.
+        // SPORK_UART_LOOPBACK: the rig's check of the UART log on a newer
+        // board, with the output looped back inside the UART.
+        let loopback = option_env!("SPORK_UART_LOOPBACK").is_some();
+        #[cfg_attr(feature = "rp2040", allow(unused_mut))]
+        let mut button2 = if loopback || !initiator::supported() {
+            uartlog::start(p.UART0, p.PIN_16, loopback);
+            textlog::log_debug!("I2C not supported on this rev of hardware");
+            if !loopback {
                 log_warn!(
-                    "CD audio: GPIO 16 and 17 are taken (reset sensing, UART log); no output"
+                    "Board revision before 2023_09a: its SCSI bus uses another pin map \
+                     (PLT-021), which this firmware does not serve; the log goes to UART0 TX \
+                     on GPIO16 at 115200 baud"
                 );
-                None
             }
+            None
+        } else {
+            log_info!("I2C Supported");
+            Some(p.PIN_16)
+        };
+        // The CD audio output's loopback build plays on GPIO 16 and 17
+        // (PLT-140).
+        #[cfg(feature = "rp2350")]
+        let audio_parts = if audio::BUILT {
+            match (button2.take(), button1.take()) {
+                (Some(data), Some(bclk)) => Some(audio::Parts {
+                    pio: p.PIO2,
+                    data,
+                    bclk,
+                    dma: (p.DMA_CH6, p.DMA_CH7, p.DMA_CH8, p.DMA_CH9),
+                }),
+                _ => {
+                    log_warn!(
+                        "CD audio: GPIO 16 and 17 are taken (reset sensing, UART log); no output"
+                    );
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let buttons = buttons::Buttons::new(button1, button2);
+        #[cfg(feature = "rp2350")]
+        if let Some(parts) = audio_parts {
+            audio::start(parts);
         }
-    } else {
-        None
+        (reset_sense, buttons)
     };
-    let buttons = buttons::Buttons::new(button1, button2);
-    #[cfg(feature = "rp2350")]
-    if let Some(parts) = audio_parts {
-        audio::start(parts);
-    }
+    // The Basic board has no eject buttons, no shared RST input and no
+    // CD audio output; its UART log is not started (HWB-50).
+    #[cfg(feature = "basic")]
+    let buttons = buttons::Buttons::new(None, None);
 
-    let pio::Pio {
-        mut common,
-        sm0,
-        sm1,
-        sm2,
-        sm3: _sm3,
-        irq0: _irq0,
-        ..
-    } = pio::Pio::new(p.PIO0, Irqs);
-    let mut phy = V2TargetPhy::new(
-        &mut common,
-        (sm0, sm1, sm2),
-        dma::Channel::new(p.DMA_CH0, Irqs),
-        dma::Channel::new(p.DMA_CH1, Irqs),
-        Pins {
-            db: (
-                p.PIN_0, p.PIN_1, p.PIN_2, p.PIN_3, p.PIN_4, p.PIN_5, p.PIN_6, p.PIN_7, p.PIN_8,
-            ),
-            data_dir: p.PIN_9,
-            cd_sel: p.PIN_18,
-            req: p.PIN_19,
-            msg_bsy: p.PIN_20,
-            sel_rst: p.PIN_21,
-            io: p.PIN_22,
-            ack: p.PIN_26,
-            bsy: p.PIN_27,
-            atn_msg: p.PIN_28,
+    #[cfg(not(feature = "basic"))]
+    let (mut common, mut phy, mut radio) = {
+        let pio::Pio {
+            mut common,
+            sm0,
+            sm1,
+            sm2,
+            sm3: _sm3,
+            irq0: _irq0,
+            ..
+        } = pio::Pio::new(p.PIO0, Irqs);
+        let phy = V2TargetPhy::new(
+            &mut common,
+            (sm0, sm1, sm2),
+            dma::Channel::new(p.DMA_CH0, Irqs),
+            dma::Channel::new(p.DMA_CH1, Irqs),
+            Pins {
+                db: (
+                    p.PIN_0, p.PIN_1, p.PIN_2, p.PIN_3, p.PIN_4, p.PIN_5, p.PIN_6, p.PIN_7, p.PIN_8,
+                ),
+                data_dir: p.PIN_9,
+                cd_sel: p.PIN_18,
+                req: p.PIN_19,
+                msg_bsy: p.PIN_20,
+                sel_rst: p.PIN_21,
+                io: p.PIN_22,
+                ack: p.PIN_26,
+                bsy: p.PIN_27,
+                atn_msg: p.PIN_28,
+            },
+            reset_sense,
+            // SAFETY: the chunk buffers go to the PHY alone; boot and card
+            // insertion use them as scratch only while the bus is free.
+            unsafe { storage::phy_words() },
+        );
+
+        let mut radio = Some(wifi::Parts {
+            sm: _sm3,
+            irq: _irq0,
+            pwr: p.PIN_23,
+            dio: p.PIN_24,
+            cs: p.PIN_25,
+            clk: pin29,
+            dma: dma::Channel::new(p.DMA_CH5, Irqs),
+        });
+        // Without a WiFi chip, GPIO25 is the module's LED (PLT-080).
+        if !wireless && let Some(parts) = radio.as_mut() {
+            led::attach_gpio(parts.cs.reborrow());
+        }
+        (common, phy, radio)
+    };
+    // The Basic board holds its bus lines released (`phy_basic`) and has
+    // no WiFi chip; its status LED is GPIO37 (HWB-51).
+    #[cfg(feature = "basic")]
+    let (mut common, mut phy, mut radio) = {
+        let pio::Pio { common, .. } = pio::Pio::new(p.PIO0, Irqs);
+        led::attach_gpio(p.PIN_37);
+        (common, phy_basic::BasicTargetPhy::new(), basic_radio)
+    };
+
+    #[cfg(not(feature = "basic"))]
+    let (sd_pwm, sd_pins) = (
+        p.PWM_SLICE5,
+        sdio::SdPins {
+            clk: p.PIN_10,
+            cmd: p.PIN_11,
+            d0: p.PIN_12,
+            d1: p.PIN_13,
+            d2: p.PIN_14,
+            d3: p.PIN_15,
         },
-        reset_sense,
-        // SAFETY: the chunk buffers go to the PHY alone; boot and card
-        // insertion use them as scratch only while the bus is free.
-        unsafe { storage::phy_words() },
     );
-
-    let mut radio = Some(wifi::Parts {
-        sm: _sm3,
-        irq: _irq0,
-        pwr: p.PIN_23,
-        dio: p.PIN_24,
-        cs: p.PIN_25,
-        clk: pin29,
-        dma: dma::Channel::new(p.DMA_CH5, Irqs),
-    });
-    // Without a WiFi chip, GPIO25 is the module's LED (PLT-080).
-    if !wireless && let Some(parts) = radio.as_mut() {
-        led::attach_gpio(parts.cs.reborrow());
-    }
-
+    #[cfg(feature = "basic")]
+    let (sd_pwm, sd_pins) = (
+        p.PWM_SLICE4,
+        sdio::SdPins {
+            clk: p.PIN_25,
+            cmd: p.PIN_26,
+            d0: p.PIN_27,
+            d1: p.PIN_28,
+            d2: p.PIN_29,
+            d3: p.PIN_30,
+        },
+    );
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
     let (card, mut targets, _spare) = OutOfLine::new(boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
-            pwm: p.PWM_SLICE5,
-            pins: sdio::SdPins {
-                clk: p.PIN_10,
-                cmd: p.PIN_11,
-                d0: p.PIN_12,
-                d1: p.PIN_13,
-                d2: p.PIN_14,
-                d3: p.PIN_15,
-            },
+            pwm: sd_pwm,
+            pins: sd_pins,
             dma: (p.DMA_CH2, p.DMA_CH3, p.DMA_CH4),
         },
         image,
@@ -575,7 +698,7 @@ async fn startup() -> &'static mut Running {
                 let (head, rest) = head.split_at_mut(boot::PROBE_BYTES);
                 let (work, list) = rest.split_at_mut(rest.len() - wifi::boot_scan::LIST_BYTES);
                 if let Some(parts) = radio.take() {
-                    wifi::boot_scan::prepare(&mut common, parts, work, list);
+                    wifi::boot_scan::prepare(radio_bus(parts, &mut common), work, list);
                 }
                 head
             } else {
@@ -602,7 +725,7 @@ async fn startup() -> &'static mut Running {
         Some(buffer) if holder == region::Use::Wifi => {
             if let Some(parts) = radio.take() {
                 let link = wifi::link(bcf::board(), HW);
-                wifi::prepare(&mut common, parts, buffer, link);
+                wifi::prepare(radio_bus(parts, &mut common), buffer, link);
             }
             None
         }
@@ -663,6 +786,8 @@ async fn startup() -> &'static mut Running {
         supply,
         _common: common,
         _radio: radio,
+        #[cfg(feature = "basic")]
+        _radio_common: radio_common,
         _spare,
         initiator_extra,
     })

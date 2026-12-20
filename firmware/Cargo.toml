@@ -18,9 +18,9 @@ default = []
 # The RP2040 adds the USB network link while it holds the RAM region
 # (WEB-25).
 rp2040 = ["embassy-rp/rp2040", "embassy-rp/boot2-w25q080", "dep:embassy-usb", "dep:edge-dhcp", "net"]
-# The RP2350 adds the USB network link (WEB-1).
+# The RP2350 adds the USB network link (WEB-1). Its package comes with
+# the board: `pico2` or `basic`.
 rp2350 = [
-    "embassy-rp/rp235xa",
     "embassy-rp/imagedef-secure-exe",
     "embassy-rp/binary-info",
     "dep:embassy-usb",
@@ -29,6 +29,11 @@ rp2350 = [
     "embassy-net/dhcpv4-client-id",
     "net",
 ]
+# The boards of the RP2350. The BlueSCSI v2 Desktop with a Pico 2 or
+# Pico 2 W (RP2350A); the RP2040 build is always for that board.
+pico2 = ["rp2350", "embassy-rp/rp235xa"]
+# The scsi-spork Basic board (RP2350B, HWB-1).
+basic = ["rp2350", "embassy-rp/rp235xb", "spork-pio/basic"]
 # The flash cache counts and zones of `:profile cache` (BCF-84); off in
 # releases, where the counting code costs throughput even while unused.
 profile-cache = []

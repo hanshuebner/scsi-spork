@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
+[features]
+# The SD card pins of the scsi-spork Basic board (`basic`) in place of
+# the BlueSCSI v2 Desktop's.
+basic = []
+
 [dependencies]
 pio = "0.3"
 

@@ -129,6 +129,19 @@ use chip::*;
 /// with the reason, before anything stops, when the file cannot be
 /// installed.
 pub fn install(shared: &'static SharedCard, len: u32, version: &str) -> Result<(), &'static str> {
+    // The installer drives the v2 Desktop's SD and LED pins; the Basic
+    // board's are elsewhere.
+    #[cfg(feature = "basic")]
+    {
+        let _ = (shared, len, version);
+        Err("this firmware does not install updates on the scsi-spork Basic board yet")
+    }
+    #[cfg(not(feature = "basic"))]
+    install_v2(shared, len, version)
+}
+
+#[cfg(not(feature = "basic"))]
+fn install_v2(shared: &'static SharedCard, len: u32, version: &str) -> Result<(), &'static str> {
     let mut p = Params {
         connect: embassy_rp::rom_data::connect_internal_flash::ptr(),
         exit_xip: embassy_rp::rom_data::flash_exit_xip::ptr(),

@@ -39,7 +39,10 @@ jobs:
         run: python3 tools/release-feed.py check
 
       - name: Test
-        run: cargo test --locked
+        run: |
+          cargo test --locked
+          # The PIO programs with the Basic board's pins (SD card).
+          cargo test --locked -p spork-pio --features basic
 
       # The web page's script against the recorded status JSON and
       # against the web simulator's answers (built by the tests above).
@@ -57,14 +60,17 @@ jobs:
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           cargo clippy --locked -p spork-firmware --target thumbv6m-none-eabi --no-default-features --features rp2040 -- -D warnings
-          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features rp2350 -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features pico2 -- -D warnings
           cargo clippy --locked -p spork-firmware --target thumbv6m-none-eabi --no-default-features --features rp2040,profile-cache -- -D warnings
-          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features rp2350,profile-cache -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features pico2,profile-cache -- -D warnings
+          cargo clippy --locked -p spork-firmware --target thumbv8m.main-none-eabihf --no-default-features --features basic -- -D warnings
 
       - name: Firmware
         run: |
           cargo fw-rp2040 --locked
           cargo fw-rp2350 --locked
+          # Its own target directory: the steps below take the Pico 2's ELF.
+          cargo fw-basic --locked --target-dir target/basic
 
       # The images as a release publishes them (PLT-114a, PLT-119): the
       # identification record covers the whole image, and the RP2040's

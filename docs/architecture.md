@@ -25,6 +25,19 @@ Planned crates, added when their first code lands: further device
 personalities, initiator engine, trace format and decoder, a
 signal-level bus simulator, and a host CLI for traces and images.
 
+The firmware builds for one board. `rp2040` and `pico2` (RP2350A) build
+for the BlueSCSI v2 Desktop with a Pico, Pico W, Pico 2 or Pico 2 W;
+`basic` (RP2350B) builds for the scsi-spork Basic board. `firmware/src/board`
+holds what differs: the pin tables of `spork-pio`, the SD card's pins and
+PWM slice, the LED, the radio's pins and PIO block, the update family.
+
+The Basic board's firmware is ported in stages. The first stage starts
+with the bus lines released (`phy_basic.rs`), the SD card, USB, the
+status LED, and WiFi when the RM2 module is fitted (found by its bus test
+register). Until the Basic PHY drives the bus, the board answers no
+selection and reports initiator mode as not supported; the firmware
+installation follows with an installer for its pins.
+
 Everything above the PHY is `no_std` without an allocator and is tested on
 the host with `cargo test`. The PIO programs are tested on the host in
 `pio-sim`; the CPU side of the PHY (sequencing, DMA, GPIO) is tested on the
@@ -88,6 +101,7 @@ the bus is free (BCF-4, BCF-7).
 cargo test                 # host tests of all library crates
 cargo fw-rp2040            # firmware for RP2040 (Pico, Pico W)
 cargo fw-rp2350            # firmware for RP2350 (Pico 2, Pico 2 W)
+cargo fw-basic             # firmware for the scsi-spork Basic board (RP2350B)
 ```
 
 `cargo run` with one of the firmware targets flashes through `probe-rs`.

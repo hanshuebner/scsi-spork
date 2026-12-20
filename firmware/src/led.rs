@@ -1,5 +1,6 @@
-//! The status LED (PLT-080 to PLT-083b) on the module: GPIO25 on modules
-//! without WiFi, driven by core 0; CYW43 GPIO 0 on wireless modules,
+//! The status LED (PLT-080 to PLT-083b): the board's LED GPIO
+//! (`board::current::LED_GPIO`, GPIO25 of a module without WiFi on the v2
+//! Desktop), driven by core 0; CYW43 GPIO 0 on wireless modules,
 //! driven by core 1 through the WiFi driver while core 0 only records
 //! the state (PLT-081). The patterns and levels come from `spork_led`.
 
@@ -7,14 +8,16 @@ use core::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::Relaxed};
 
 use embassy_rp::Peri;
 use embassy_rp::gpio::Flex;
-use embassy_rp::peripherals::PIN_25;
 use embassy_time::{Duration, Instant};
 use spork_led::{Drive, Led, Mode, Pattern};
 
 use crate::web::CsCell;
 
-/// The module LED's GPIO on modules without WiFi.
-const PIN: u32 = 25;
+use crate::board::current::{LED_ACTIVE_LOW, LED_GPIO, LedPin};
+
+/// The LED's SIO bank and bit.
+const BANK: usize = (LED_GPIO / 32) as usize;
+const BIT: u32 = 1 << (LED_GPIO % 32);
 
 /// How often in ms core 1 looks at the state, and the shortest time
 /// between two changes of the CYW43 LED (PLT-081).
@@ -67,7 +70,7 @@ pub fn on_gpio() -> bool {
 }
 
 /// GPIO25 is the LED: a module without WiFi.
-pub fn attach_gpio(pin: Peri<'_, PIN_25>) {
+pub fn attach_gpio(pin: Peri<'_, LedPin>) {
     // The pin stays an SIO GPIO for the firmware's lifetime; its output
     // enable and level are set through the SIO in [`poll`] and [`active`].
     core::mem::forget(Flex::new(pin));
@@ -120,13 +123,13 @@ fn step(op: Op) -> (u32, u32) {
         (drive, wait, s.led.remaining(now), direct)
     });
     if OUT.load(Relaxed) == GPIO {
-        let oe = embassy_rp::pac::SIO.gpio_oe(0);
+        let oe = embassy_rp::pac::SIO.gpio_oe(BANK);
         match drive {
             Drive::Level(high) => {
                 set(high);
-                oe.value_set().write_value(1 << PIN);
+                oe.value_set().write_value(BIT);
             }
-            Drive::Release => oe.value_clr().write_value(1 << PIN),
+            Drive::Release => oe.value_clr().write_value(BIT),
         }
         DIRECT.store(direct, Relaxed);
     }
@@ -208,12 +211,12 @@ pub fn active(on: bool) {
 }
 
 #[inline(always)]
-fn set(high: bool) {
-    let out = embassy_rp::pac::SIO.gpio_out(0);
-    if high {
-        out.value_set().write_value(1 << PIN);
+fn set(on: bool) {
+    let out = embassy_rp::pac::SIO.gpio_out(BANK);
+    if on != LED_ACTIVE_LOW {
+        out.value_set().write_value(BIT);
     } else {
-        out.value_clr().write_value(1 << PIN);
+        out.value_clr().write_value(BIT);
     }
 }
 

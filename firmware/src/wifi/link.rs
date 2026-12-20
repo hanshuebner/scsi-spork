@@ -269,7 +269,7 @@ fn multicast(mac: [u8; 6]) -> [[u8; 6]; 3] {
 pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
     // The PIO and DMA interrupts that wake the driver also reach core 1,
     // so the driver does not wait while core 0 has interrupts masked.
-    for irq in [interrupt::PIO0_IRQ_0, interrupt::DMA_IRQ_0] {
+    for irq in [crate::board::current::radio::IRQ, interrupt::DMA_IRQ_0] {
         irq.set_priority(Priority::P3);
         // SAFETY: their handlers (main.rs) only wake wakers and clear
         // status bits, which is harmless on either core.
@@ -348,7 +348,9 @@ pub async fn start_task(spawner: Spawner, p: Prepared, id: &'static Identity) {
             return chip_fault(WHY_NO_ANSWER);
         }
     };
-    // The chip's GPIO 0 is the module's LED (PLT-080, NET-14).
+    // The chip's GPIO 0 is the module's LED (PLT-080, NET-14). The Basic
+    // board's LEDs are its own (HWB-51).
+    #[cfg(not(feature = "basic"))]
     crate::led::attach_cyw43();
     crate::led::queue(Pattern::NET_INIT);
     log!(

@@ -175,6 +175,7 @@ off.
 cargo test         # host tests of the protocol crates
 cargo fw-rp2040    # firmware for RP2040 (Pico, Pico W)
 cargo fw-rp2350    # firmware for RP2350 (Pico 2, Pico 2 W)
+cargo fw-basic     # firmware for the scsi-spork Basic board (RP2350B)
 ```
 
 Needs the `thumbv6m-none-eabi` and `thumbv8m.main-none-eabihf` targets
