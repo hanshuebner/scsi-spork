@@ -2172,7 +2172,7 @@ impl Sim {
         self.time_json(&mut w);
         let _ = write!(
             w,
-            "\"via\":\"{}\",\"initiator\":{},\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
+            "\"via\":\"{}\",\"workers\":{},\"initiator\":{},\"firmware\":{{\"version\":\"{}\",\"commit\":\"{COMMIT}\"}},\
              \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
              \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"E6614103E7A2B3C4\",\
              \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"10.83.0.2\",\"leased\":\"10.83.0.2\",\
@@ -2184,6 +2184,7 @@ impl Sim {
             } else {
                 "usb"
             },
+            self.workers(),
             self.initiator.is_some(),
             self.fw.version,
             self.boot_id,

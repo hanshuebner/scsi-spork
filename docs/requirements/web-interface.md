@@ -72,16 +72,18 @@ configuration (`board-configuration.md`).
   every other answer closes it. The server closes a connection by
   sending its FIN and waiting up to 2 s for the browser's, so the
   connection ends without a reset; a browser that does not close in
-  that time gets a reset. Workers per chip:
-  - RP2350: more connections at once than a browser opens to one host,
-    at least eight.
-  - RP2040: two. The page served by an RP2040 keeps at most one request
-    in flight beside the event request (WEB-71): further requests, upload
-    requests among them, wait in the page for their turn, and a
-    request's time limit (WEB-62) starts when it is sent. Until the
-    status names the chip, the page keeps this rule. It retries a refused
-    connection after 1 s without showing `reconnecting…` for the first
-    retry (OQ-WEB-14).
+  that time gets a reset. Workers per link: four over USB on the
+  RP2350, two over USB on the RP2040, two over WiFi on both chips. The
+  status names the workers of the link it was asked over (`workers`).
+  Beside the event request (WEB-71) the page keeps at most that number
+  less two requests in flight, at least one, so a worker stays free for
+  the connections a browser opens ahead of time: further requests,
+  upload requests among them, wait in the page for their turn, and a
+  request's time limit (WEB-62) starts when it is sent. Until the status
+  names the workers, the page takes two. It retries a refused connection
+  after 1 s without showing `reconnecting…` for the first retry
+  (OQ-WEB-14). A connection that finds every worker taken is closed
+  without an answer.
 - WEB-16a: The HTTP server keeps the request line and the header fields it
   uses (`Content-Length`, `Authorization`) and drops every other field
   while it reads the header, so a header of any length is accepted as long

@@ -26,6 +26,10 @@ Changes collect under `Unreleased` until the release renames it to
 - A restart of a Pico 2 board from the web page, the console or after a
   configuration change restarts the whole chip. Since 0.1.0 the
   processor cores were left out of the restart.
+- The web interface sends no more requests at once than the board can
+  answer. On a Pico 2 W over WiFi, and on any board right after a file
+  upload, an action could get no answer or the page briefly showed "not
+  connected".
 
 ## 0.1.9 (2026-12-18)
 

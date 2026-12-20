@@ -996,7 +996,7 @@ pub(crate) fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
     let leased = core::net::Ipv4Addr::from(DHCP_LEASED.load(Ordering::Relaxed));
     let _ = write!(
         w,
-        "{{{}\"via\":\"{}\",\"initiator\":{},\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
+        "{{{}\"via\":\"{}\",\"workers\":{},\"initiator\":{},\"firmware\":{{\"version\":\"{}\",\"commit\":\"{}\"}},\
          \"boot\":\"{:08x}\",\"chip\":\"{}\",\"clock_khz\":{},\"uptime_ms\":{},\
          \"network\":{{\"hostname\":\"{}\",\"unique_name\":\"{}\",\"serial\":\"{}\",\
          \"ip\":\"{}\",\"ipv6\":\"{}\",\"host_ip\":\"{}\",\"leased\":\"{}\",\
@@ -1005,6 +1005,12 @@ pub(crate) fn status_json(id: &Identity, buf: &mut [u8], via: &str) -> usize {
          \"next\":\"{}\",\"usb_off\":",
         crate::clock::StatusJson,
         via,
+        // WEB-16: the page keeps its requests within the link's workers.
+        if via == "wifi" {
+            crate::wifi::HTTP_WORKERS
+        } else {
+            WORKERS
+        },
         crate::initiator::active(),
         env!("SPORK_VERSION"),
         env!("SPORK_COMMIT"),
