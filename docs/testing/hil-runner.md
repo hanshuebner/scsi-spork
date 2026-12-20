@@ -56,6 +56,13 @@ belongs to the host that attached it last before the line: the boards'
 USB drives and the emulated disks take turns with the same `sdX` names
 as the boards restart.
 
+Each board's USB port sits on a USB host controller of its own on the lab
+PC (the Pico 2 on bus 4, the Pico on bus 9, both AMD OHCI): on a shared
+controller, a board the probe held halted, or one that did not answer
+after a restart, stalled the other board's console while the host tried
+to reach it (CI runs 623 to 645). The Etron EJ168 card (bus 5) drops
+status stages and breaks the consoles.
+
 ## Rig power
 
 The v2 board runs from its Molex drive power connector with the `PWR_ON`
