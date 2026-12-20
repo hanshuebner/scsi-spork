@@ -4248,10 +4248,16 @@ async function dialogAction(a) {
   }
 }
 // Blank image progress while its dialog is open (WEB-163), and the free
-// space while it is counted (WEB-164).
+// space while it is counted (WEB-164). Only the latest call's answer
+// counts: the one that opening the dialog asked for can come after the
+// one that Create asked for, and drew the dialog without the result.
 async function filesState() {
+  const seq = files.stateSeq = (files.stateSeq || 0) + 1;
   files.polling = true;
-  try { const j = await api("/api/images/state"); if (!j.error) files.state = j; } catch (e) { files.polling = false; return; }
+  let j;
+  try { j = await api("/api/images/state"); } catch (e) { if (seq === files.stateSeq) files.polling = false; return; }
+  if (seq !== files.stateSeq) return;
+  if (!j.error) files.state = j;
   files.polling = false;
   if (files.state && files.state.free != null && files.free !== files.state.free) { files.free = files.state.free; renderFiles(); }
   const c = files.state && files.state.create, writing = !!c && c.state === "writing";

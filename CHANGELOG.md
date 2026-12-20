@@ -30,6 +30,9 @@ Changes collect under `Unreleased` until the release renames it to
   answer. On a Pico 2 W over WiFi, and on any board right after a file
   upload, an action could get no answer or the page briefly showed "not
   connected".
+- Creating a blank image from the Images tab shows when the image is
+  written. The dialog could stay without the result, though the image
+  was on the card.
 
 ## 0.1.9 (2026-12-18)
 
