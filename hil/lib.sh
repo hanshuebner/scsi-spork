@@ -156,6 +156,34 @@ bench_unlock() {
     exec 7<&-
 }
 
+# write_lock / write_unlock: no probe-rs starts on either board while a
+# firmware or board configuration is written (/run/lock/spork-swd.lock).
+# probe-rs halts the RP2350 for a write only after its firmware ran for
+# about 0.5 s and switched on USB; the host then tries for the whole write
+# to enumerate a device that does not answer and holds that bus's hub
+# locked, so every read of its attributes waits (36 s measured): every
+# probe-rs start, which lists the USB devices, and usb_port. The writer
+# holds the lock from the write to the firmware's enumeration; every other
+# probe-rs call (hil/probe-rs.sh) shares it while it starts.
+SWD_LOCK=/run/lock/spork-swd.lock
+SWD_LOCK_WAIT=$(( IMAGE_WRITE_SECS + ENUM_SECS + 10 ))
+export SWD_LOCK SWD_LOCK_WAIT
+write_lock() {
+    [ -e "$SWD_LOCK" ] || : > "$SWD_LOCK" 2>/dev/null
+    exec 6<"$SWD_LOCK" || rig_fail "cannot open $SWD_LOCK"
+    if ! flock -n -x 6; then
+        log "waiting for the other board's probe"
+        flock -w "$SWD_LOCK_WAIT" -x 6 || rig_fail "SWD lock not free after $SWD_LOCK_WAIT s"
+    fi
+    export HIL_SWD_LOCK_HELD=1
+}
+
+write_unlock() {
+    flock -u 6 2>/dev/null
+    exec 6<&-
+    unset HIL_SWD_LOCK_HELD
+}
+
 # The probe is a single-user USB device: any probe-rs still attached to it
 # keeps flashing and RTT from working. Every probe-rs of the scripts names
 # its probe; one that names another board's probe is not in the way.
@@ -226,11 +254,13 @@ board_image() {
 # enumerates anew on USB.
 board_write() {
     local before
+    write_lock
     before=$(usb_devnum)
     timeout "$BOARD_WRITE_SECS" "$PROBE_RS" download --reset --speed "$SWD_KHZ" --probe "$PROBE" --chip "$CHIP" --binary-format bin \
         --base-address "$(board_region)" "$1" 2>&1 | tail -3 >&2
     [ "${PIPESTATUS[0]}" = 0 ] || rig_fail "writing the board configuration over SWD failed or took longer than $BOARD_WRITE_SECS s"
     usb_new_enum "$before" "$ENUM_SECS" || rig_fail "the firmware did not enumerate on USB within $ENUM_SECS s of writing the board configuration"
+    write_unlock
 }
 
 # lab_board: the lab configuration written, the board on the lab network.
@@ -330,10 +360,14 @@ chip_restart() {
 # number in sysfs; the device leaves the bus at the reset, so the first
 # second does not count).
 # usb_port: the USB port (sysfs name, such as 9-1) of the board's
-# controller, empty while it is not on the bus.
+# controller, empty while it is not on the bus. Reads the serial number
+# only of devices with the firmware's or the boot ROM's vendor: reading it
+# locks the device, and a hub stays locked while the host enumerates a
+# device on it (write_lock); the vendor does not lock.
 usb_port() {
     local d
     for d in /sys/bus/usb/devices/*; do
+        case $(cat "$d/idVendor" 2>/dev/null) in 1209 | 2e8a) ;; *) continue ;; esac
         [ "$(cat "$d/serial" 2>/dev/null)" = "$BOARD_SERIAL" ] && { basename "$d"; return 0; }
     done
     return 1

@@ -43,6 +43,7 @@ args=("$hex" "$image")
 python3 "$HIL_DIR/flash-image.py" "${args[@]}" || rig_fail "no image to write from $image"
 # The device number from before the write: reading sysfs while the host
 # resets the halted device waits for those resets (82 s on the rig).
+write_lock
 before=$(usb_devnum)
 timeout "$IMAGE_WRITE_SECS" "$PROBE_RS" download --reset --speed "$SWD_KHZ" --probe "$PROBE" --chip "$CHIP" \
     --binary-format hex "$hex" 2>&1 | tail -3 >&2
@@ -58,4 +59,5 @@ if [ "${image%.uf2}" = "$image" ]; then
         rig_fail "the firmware did not enumerate on USB within $ENUM_SECS s of the restart"
     fi
 fi
+write_unlock
 log "flashed over SWD in $(( $(date +%s) - t0 )) s and started"

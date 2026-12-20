@@ -129,6 +129,22 @@ The rig loads firmware one way, over SWD (`hil/flash.sh`):
 
 `lab_board` writes the lab configuration the same way.
 
+One board's write at a time, and no probe-rs starts while it runs
+(`write_lock` in `hil/lib.sh`, `/run/lock/spork-swd.lock`). probe-rs
+halts the RP2350 for a write only after its firmware has run for about
+0.5 s and switched on USB. For the rest of the write the host tries to
+enumerate a device that does not answer (descriptor timeouts, then a
+port power cycle) and keeps that bus's hub locked: every read of the
+hub's attributes waits, 36 s measured. That includes the device list
+with which every probe-rs call starts. The other board's configuration
+write then hung or its restart was not seen for 41 to 60 s (2026-12-20).
+The writer holds the lock exclusively from the write to the firmware's
+enumeration. Every other probe-rs call (`hil/probe-rs.sh`) shares it
+while it starts: the whole call, or the first 3 s of `attach` and
+`gdb`. `usb_port` reads serial numbers only of devices with the
+firmware's or the ROM's vendor ID, as the serial number of a hub
+waits for the same lock.
+
 Each step runs once with a timeout of its normal time and about half
 again (`IMAGE_WRITE_SECS`, `BOARD_WRITE_SECS` for the lab configuration,
 `ENUM_SECS` in `hil/lib.sh`). A step that fails or overruns is a rig failure: a
