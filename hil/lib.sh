@@ -323,13 +323,22 @@ usb_devnum() {
     cat "/sys/bus/usb/devices/$port/devnum" 2>/dev/null
 }
 
-# usb_new_enum OLD SECS: the firmware enumerates on USB with a device
-# number other than OLD within SECS seconds.
+# usb_new_enum OLD SECS: the firmware enumerates on USB within SECS
+# seconds of a write's end: with a device number other than OLD, or with
+# OLD after the host reset the port. A host that had a request open when
+# the chip restarted resets the device, which the new firmware answers;
+# the device keeps its number then (CI run 674, the RP2040's lab
+# configuration).
 usb_new_enum() {
-    local n end=$(( $(date +%s) + $2 ))
+    local n port end=$(( $(date +%s) + $2 )) since
+    since=$(date +%s.%N)
     while [ "$(date +%s)" -le "$end" ]; do
         n=$(usb_devnum)
         [ -n "$n" ] && [ "$n" != "$1" ] && return 0
+        if [ -n "$n" ] && port=$(usb_port) &&
+            journalctl -k -q --no-pager --since "@${since%.*}" 2>/dev/null | grep -q "usb $port: reset full-speed"; then
+            return 0
+        fi
         sleep 0.5
     done
     return 1
