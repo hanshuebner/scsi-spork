@@ -33,6 +33,17 @@ esac
 # The board's USB console, for hil/wifi.py and the suites built on it.
 TTY=${TTY:-/dev/serial/by-id/usb-scsi-spork_scsi-spork_$BOARD_SERIAL-*}
 export HIL_BOARD SCSI_PCI PROBE BOARD_SERIAL BOARD_IP TTY
+# Loading firmware (hil/flash.sh, restore_board): one probe-rs session
+# writes at SWD_KHZ and restarts the chip (probe-rs's default of 1 MHz
+# wrote the RP2350's firmware in 256 s, 10 MHz in 41 s). The timeouts are
+# the normal times and about half again; a step that overruns them is a
+# rig failure, not retried.
+SWD_KHZ=${HIL_SWD_KHZ:-10000}
+# Normal times on the rig: the firmware 37 s on the RP2040, 43 s on the
+# RP2350; the board configuration 2 s; USB enumeration 0 to 2 s.
+IMAGE_WRITE_SECS=60
+BOARD_WRITE_SECS=10
+ENUM_SECS=5
 
 # Exclusive use of the board, its debug probe and RTT, its SCSI adapter's
 # rescan and the emulated disk. Everyone working on a board
@@ -223,36 +234,15 @@ sys.stdout.buffer.write(struct.pack("<2048I", *w))
 restore_board() {
     [ -s "$work/board-before.bin" ] && [ -z "${HIL_KEEP_BOARD:-}" ] || return 0
     log "restoring the board configuration the board came with"
-    local attempt before
-    for attempt in 1 2 3; do
-        before=$(usb_devnum)
-        timeout 60 "$PROBE_RS" download --probe "$PROBE" --chip "$CHIP" --binary-format bin --base-address "$(board_region)" \
-            "$work/board-before.bin" 2>&1 | tail -3 >&2
-        if [ "${PIPESTATUS[0]}" = 0 ]; then
-            if firmware_reset "$before"; then
-                rm -f "$PENDING_BOARD"
-                return 0
-            fi
-            # The write runs again, as the loader may have stopped part
-            # way.
-            log "the firmware did not come back on USB after the restore (attempt $attempt)"
-            continue
-        fi
-        sleep 1
-    done
-    log "restoring the board configuration failed"
-    firmware_reset || log "the firmware did not come back on USB after the failed restore"
+    local before
+    before=$(usb_devnum)
+    timeout "$BOARD_WRITE_SECS" "$PROBE_RS" download --reset --speed "$SWD_KHZ" --probe "$PROBE" --chip "$CHIP" --binary-format bin \
+        --base-address "$(board_region)" "$work/board-before.bin" 2>&1 | tail -3 >&2
+    [ "${PIPESTATUS[0]}" = 0 ] || { log "RIG FAILURE: writing the board configuration over SWD failed or took longer than $BOARD_WRITE_SECS s"; return 1; }
+    usb_new_enum "$before" "$ENUM_SECS" || { log "RIG FAILURE: the firmware did not enumerate on USB within $ENUM_SECS s of the restore"; return 1; }
+    rm -f "$PENDING_BOARD"
 }
 
-# probe_reset: resets the chip through the probe. After a flash write the
-# probe's reset at times leaves core 0 where the probe's flash loader
-# stopped (CI runs 589, 593, 597: the RP2350's core 0 in lockup at
-# 0xeffffffe with the loader's stack, core 1 in the boot ROM; on the rig
-# in 1 of 4 rounds of download and reset while the other board's probe
-# worked too). DHCSR then shows lockup (bit 19) or halt (bit 17), and a
-# system reset request written to AIRCR starts the chip again. (The
-# watchdog's trigger does not: the loader leaves the power-on state
-# machine's watchdog selection at 0, so it resets nothing.)
 # board_dump: both cores' state over the probe (gdb halts them while it
 # reads, then detaches) into $out/board-dump.txt, for a board that stopped
 # answering: where it hangs, before a restore or flash resets it. The ELF
@@ -307,71 +297,25 @@ usb_new_enum() {
     return 1
 }
 
-# firmware_reset [DEVNUM]: resets the chip after a flash write; DEVNUM is
-# the firmware's USB device number from before the write. Take it before:
-# probe-rs leaves the chip halted after a write, the host soon resets the
-# silent device, and reading its sysfs attributes then waits for those
-# resets (82 s on the rig), during which the halted chip also stalls the
-# other board on the shared host controller.
-#
-# firmware_reset: resets the chip through the probe after a flash write
-# and waits for the firmware to enumerate anew on USB. CI run 627: the
-# probe's reset left the RP2040's core 0 in a fault inside the probe's
-# flash loader (code at 0x20000000, core 1 in the boot ROM), which DHCSR
-# shows as running, while the host still listed the old enumeration, so
-# neither probe_reset nor the serial number on the bus told. A system
-# reset (AIRCR SYSRESETREQ) brings the firmware back.
 # chip_restart: the restart the firmware itself makes (bcf::restart): the
 # power-on state machine selects everything but the oscillators for the
 # watchdog's reset (WDSEL, which the probe's flash loader leaves at 0),
-# then the watchdog triggers. Unlike AIRCR SYSRESETREQ it resets the USB
-# controller too: after AIRCR the Pico 2 enumerated with timeouts, which
-# stalled the other board's USB on the shared host controller.
+# then the watchdog triggers (hil/refbench.sh, between measurements).
+# Fails when the selection does not read back, as the trigger then
+# resets nothing.
 chip_restart() {
-    local psm wd
+    local psm wd sel got
     case $CHIP in
-        RP2040) psm=0x40010008 wd=0x40058000 ;;
-        *) psm=0x40018008 wd=0x400d8000 ;;
+        # Every domain but ROSC and XOSC (bits 0 and 1 of the RP2040's PSM,
+        # 2 and 3 of the RP2350's, whose cores are bits 23 and 24: the
+        # RP2040's mask left them out).
+        RP2040) psm=0x40010008 wd=0x40058000 sel=0x0001fffc ;;
+        *) psm=0x40018008 wd=0x400d8000 sel=0x01fffff3 ;;
     esac
-    timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 $psm 0x0001fffc > /dev/null 2>&1
+    timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 $psm $sel > /dev/null 2>&1
+    got=$(timeout 10 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 $psm 1 2>/dev/null | awk '{print $2}')
+    [ -n "$got" ] && [ $((0x$got)) = $((sel)) ] || { log "the watchdog selection reads '${got}', not $sel"; return 1; }
     timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 $wd 0x80000000 > /dev/null 2>&1
-}
-
-firmware_reset() {
-    local before=${1-$(usb_devnum)} attempt
-    for attempt in 1 2 3; do
-        chip_restart
-        usb_new_enum "$before" 10 && return 0
-        log "no new USB enumeration of the firmware after the chip's restart (attempt $attempt); resetting through the probe"
-        probe_reset
-        usb_new_enum "$before" 10 && return 0
-    done
-    return 1
-}
-
-probe_reset() {
-    local attempt
-    for attempt in 1 2 3; do
-        timeout 10 "$PROBE_RS" reset --probe "$PROBE" --chip "$CHIP" > /dev/null 2>&1
-        # Core 0 read as running 0.5 s after a reset and was in lockup
-        # later (rig, 2026-12-18); 2 s tell.
-        sleep 2
-        core0_stopped || return 0
-        log "core 0 stopped after the probe's reset (DHCSR $DHCSR, attempt $attempt); requesting a system reset"
-        # VECTKEY and SYSRESETREQ; probe-rs warns that the core runs.
-        timeout 10 "$PROBE_RS" write --probe "$PROBE" --chip "$CHIP" b32 0xE000ED0C 0x05FA0004 > /dev/null 2>&1
-        sleep 2
-        core0_stopped || return 0
-    done
-    log "core 0 stays stopped after resets (DHCSR $DHCSR)"
-    return 1
-}
-
-# Core 0 in lockup or halted; sets DHCSR. A probe that does not answer
-# counts as not stopped: the callers' checks that follow find that.
-core0_stopped() {
-    DHCSR=$(timeout 10 "$PROBE_RS" read --probe "$PROBE" --chip "$CHIP" b32 0xE000EDF0 1 2>/dev/null | awk '{print $2}')
-    [ -n "$DHCSR" ] && (( 0x$DHCSR & (1 << 17 | 1 << 19) ))
 }
 
 # The board's USB device is back within 20 s after a reset (its serial

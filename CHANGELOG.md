@@ -23,6 +23,9 @@ Changes collect under `Unreleased` until the release renames it to
 - The Pico 2 recognizes boards from revision 2023_09a on again. It had
   taken every board for an older revision, so its log went to GPIO16
   instead of the I2C pins being free, and initiator mode was refused.
+- A restart of a Pico 2 board from the web page, the console or after a
+  configuration change restarts the whole chip. Since 0.1.0 the
+  processor cores were left out of the restart.
 
 ## 0.1.9 (2026-12-18)
 

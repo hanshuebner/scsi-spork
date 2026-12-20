@@ -78,7 +78,7 @@ PY
         if [ "$attempt" != 1 ]; then
             # The firmware may keep failing after a failed request: it
             # starts again.
-            probe_reset
+            chip_restart || rig_fail "the chip did not take the watchdog restart"
             sleep 10
         fi
         attach || rig_fail "$name: ID 4 does not answer"

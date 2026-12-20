@@ -28,8 +28,7 @@ and with its own Raspberry Pi Debug Probe. The scripts take `HIL_BOARD`
 its PCI address: the SCSI host numbers follow the order in which the
 adapters come up and change when one is reset), the probe every
 `probe-rs` call names (`--probe`), the USB console
-(`TTY`, by the firmware's USB serial number, which is also the serial of
-the BOOTSEL device `picotool` loads), the address on the lab access
+(`TTY`, by the firmware's USB serial number), the address on the lab access
 point (`BOARD_IP`) and the board lock.
 
 | `HIL_BOARD` | Pico | Adapter (`SCSI_PCI`) | Probe | USB serial | WiFi MAC | Lab AP | Lock |
@@ -89,12 +88,7 @@ each run:
 - `flash.sh ELF BOARD_BIN` writes the image to the last 8 KiB of the
   flash (0x101FE000 on the RP2040, 0x103FE000 on the RP2350;
   `spork-board address rp2040|rp2350` prints them), then the firmware,
-  then restarts the board. It starts the ROM's USB bootloader through
-  the debug probe (the first flash sector overwritten with zeros, then a
-  reset: the chip finds no boot code) and loads both with picotool, about
-  20 s for the RP2040 image. Without picotool or a BOOTSEL device on USB
-  it writes both over SWD (`probe-rs download`), which takes minutes on
-  the RP2040, whose flash routine erases 4 KiB sectors one at a time.
+  then restarts the board. See "Loading firmware" below.
   The firmware logs `Board configuration: 2 keys, save 1` at start-up.
 
 `smoke.sh` reads the board configuration region over the probe before it
@@ -111,33 +105,46 @@ WiFi network, no web password); the next run finds the copy, restores
 that instead of what the board holds, and so puts the board back on the
 lab network. INT, TERM and HUP end a suite through its restore; a
 killed shell (SIGKILL) leaves the copy for the next run. The restore
-writes over the probe into the running firmware and resets the board;
-when the firmware does not enumerate anew on USB (`firmware_reset`
-below), it writes once more (CI run 589 left both boards in the probe's flash
-loader, off USB and WiFi, for the suites after).
+writes over the probe into the running firmware and restarts the board
+the same way `flash.sh` does, once; a failure is reported as a rig
+failure.
 
-Every reset over the probe (`probe_reset` in `hil/lib.sh`, used by the
-restore, `hil/flash.sh` and `hil/refbench.sh`) checks core 0 afterwards:
-probe-rs's reset after a flash write at times leaves core 0 where the
-flash loader stopped, on the RP2350 in lockup at `0xeffffffe` with the
-loader's stack. CI runs 589, 593 and 597 lost boards that way, and on
-the rig it happened in 1 of 4 rounds of write and reset while the other
-board's probe worked too. When DHCSR shows lockup or halt, a system
-reset request written to AIRCR starts the chip again; the watchdog's
-trigger does not, as the loader leaves the power-on state machine's
-watchdog selection at 0.
+### Loading firmware
 
-After a flash write of the board configuration or the firmware over SWD
-(`firmware_reset` in `hil/lib.sh`) that check is not enough: on the
-RP2040 the loader ends in a fault handler that keeps running (core 0 in
-HardFault on code at `0x20000000`, core 1 in the boot ROM), which DHCSR
-shows as running, and the host may still list the old enumeration for a
-minute, so the serial number on the bus does not tell either (CI run 627
-lost the Pico that way). `firmware_reset` therefore waits up to 10 s for
-the firmware to enumerate with a new device number and otherwise writes
-the AIRCR reset, three rounds at most. On the rig, 10 restores on both
-boards at once needed that reset in 7 of the Pico's and none of the
-Pico 2's, and all 20 came back.
+The rig loads firmware one way, over SWD (`hil/flash.sh`):
+
+1. `hil/flash-image.py` puts the firmware (an ELF's loadable segments,
+   or a UF2 file's blocks of the board's chip family) and the board
+   configuration image into one Intel HEX image.
+2. One `probe-rs download --reset` writes it at `SWD_KHZ` (10 MHz) and
+   restarts the chip in the same session: 41 s for the RP2350's
+   firmware. probe-rs's default of 1 MHz took 256 s.
+3. The firmware enumerates on USB with a new device number, 1 to 2 s
+   after the restart.
+
+The restore of the board configuration takes the same way.
+
+Each step runs once with a timeout of its normal time and about half
+again (`IMAGE_WRITE_SECS`, `BOARD_WRITE_SECS` for the restore,
+`ENUM_SECS` in `hil/lib.sh`). A step that fails or overruns is a rig failure: a
+hardware fault to look at, not something to retry.
+
+Earlier ways, and why they are gone:
+
+- The ROM's USB bootloader with picotool, entered by overwriting the
+  first flash sector and resetting through the probe: on the RP2350
+  the ROM turned USB on after such a warm start and then stopped in
+  lockup (PC `0xeffffffe`, HardFault), so the host saw a device that
+  never answered, until a power cycle (CI runs 645 to 656).
+- probe-rs's reset after a write: it left the RP2350's core 0 in lockup
+  in the flash loader (CI runs 589, 593, 597) and the RP2040's core 0 in
+  a fault handler that DHCSR shows as running (CI run 627).
+- Separate probe-rs sessions for the board configuration, the firmware
+  and the restart: after a write core 0 stays in lockup in the flash
+  loader, and every later session waits for its halt. An 8 KiB write
+  then took 34 s, the firmware 115 s, and reads failed.
+- The RP2040's watchdog selection (`0x0001fffc`) on the RP2350, where
+  the cores are bits 23 and 24: it left both cores out of the reset.
 
 `hil/console.sh ELF LINE` runs a console line command (`:set …`,
 `:board`, BCF-80) over the probe: it writes the text into the firmware's
@@ -161,7 +168,7 @@ flashes the given ELF. The suite then:
 | Step | Script | Checks |
 |---|---|---|
 | Rig health | `smoke.sh` | tools present, probe on USB, probe not in use, sudo for the helper, the board's adapter (`SCSI_PCI`) present |
-| Flash | `flash.sh` | board configuration image and firmware: picotool over USB after BOOTSEL entry through the probe, else `probe-rs download`; restart |
+| Flash | `flash.sh` | board configuration image and firmware over SWD, watchdog restart, USB enumeration |
 | Log | `rtt.sh` | defmt over RTT (`probe-rs attach`) into `rtt.log`, stopped at the end |
 | Attach | `rescan.sh` | ID 3 removed and rescanned; vendor QUANTUM, the RAM disk size of the chip |
 | INQUIRY, READ CAPACITY | `sg_inq`, `sg_readcap` | vendor, last LBA 511, 512-byte blocks |
@@ -342,7 +349,7 @@ starts `/api/firmware/install` and waits up to 180 s for `/api/status` to
 answer from a new start with that version. `log.txt` must hold
 `Firmware <version> installed`. The board configuration is written back
 afterwards. A failed installation leaves the board in BOOTSEL;
-`hil/flash.sh` restores it over USB.
+`hil/flash.sh` restores it over SWD.
 
 ## CD audio suite (TST-10, PLT-140 to PLT-144)
 

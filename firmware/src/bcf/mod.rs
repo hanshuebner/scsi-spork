@@ -652,10 +652,17 @@ pub fn restart(r: Restart) -> ! {
     }
     // A watchdog reset restarts the whole chip, the watchdog's own timer
     // included, which a system reset leaves running. Everything resets
-    // except the oscillators.
+    // except the oscillators: ROSC and XOSC are bits 0 and 1 of the
+    // RP2040's PSM, bits 2 and 3 of the RP2350's, whose processors are
+    // bits 23 and 24. The RP2040's mask on the RP2350 reset the clocks
+    // under running cores and left USB unanswered until a power cycle.
+    #[cfg(feature = "rp2040")]
+    const WDSEL: u32 = 0x0001_fffc;
+    #[cfg(feature = "rp2350")]
+    const WDSEL: u32 = 0x01ff_fff3;
     embassy_rp::pac::PSM
         .wdsel()
-        .write_value(embassy_rp::pac::psm::regs::Wdsel(0x0001_fffc));
+        .write_value(embassy_rp::pac::psm::regs::Wdsel(WDSEL));
     watchdog.ctrl().write(|w| w.set_trigger(true));
     loop {
         cortex_m::asm::nop();
