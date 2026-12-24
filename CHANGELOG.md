@@ -33,6 +33,8 @@ Changes collect under `Unreleased` until the release renames it to
 - Creating a blank image from the Images tab shows when the image is
   written. The dialog could stay without the result, though the image
   was on the card.
+- What is typed into the form for a blank image stays when the board
+  reports its free space. A name or size entered at that moment was lost.
 
 ## 0.1.9 (2026-12-18)
 

@@ -3078,10 +3078,25 @@ function blankHtml(dev, st, opt) {
   const last = c && c.state !== "writing" ? `<p class="${c.state === "done" ? "ok" : "warn"}">${filePath(c.path)}: ${c.state === "done" ? "written" : c.state === "cancelled" ? "cancelled, removed" : esc(c.error)}${c.state === "done" && dev ? ` <button class="link" data-pone="${esc(c.path)}">use for ID ${dev.id}</button>` : ""}</p>` : "";
   const name = dev ? suggestedName(dev, o.mode) : "";
   const hint = o.mode === "native" || !name ? "" : nameHints(name);
-  return last + fieldRow("nName", "File name", "", `<input type="text" class="w-m" id="nName" value="${esc(name)}" spellcheck="false"><span class="src" id="nHint">${esc(hint)}</span>`) +
+  return last + '<div id="nForm">' + fieldRow("nName", "File name", "", `<input type="text" class="w-m" id="nName" value="${esc(name)}" spellcheck="false"><span class="src" id="nHint">${esc(hint)}</span>`) +
     fieldRow("nSize", "Size", "Zero-filled, contiguous where the card allows", `<input type="text" class="w-n" id="nSize" value="${dev && dev.type === "cdrom" ? 650 : 100}">
       <select id="nUnit"><option>K</option><option selected>M</option><option>G</option></select>`) +
-    '<p><button id="nCreate">Create</button> <span id="nMsg"></span></p>';
+    '<p><button id="nCreate">Create</button> <span id="nMsg"></span></p></div>';
+}
+// Draws `html` into `el`. An element `id` that is there before and after
+// stays as it is, with its input, the focus and a click under way; what
+// surrounds it is replaced.
+function drawAround(id, el, html) {
+  const t = document.createElement("template");
+  t.innerHTML = html;
+  let old = el.querySelector("#" + id), now = t.content.querySelector("#" + id);
+  if (!old || !now) { el.innerHTML = html; return; }
+  for (; old !== el; old = old.parentNode, now = now.parentNode) {
+    while (old.previousSibling) old.previousSibling.remove();
+    while (old.nextSibling) old.nextSibling.remove();
+    while (now.previousSibling) old.parentNode.insertBefore(now.previousSibling, old.parentNode.firstChild);
+    while (now.nextSibling) old.parentNode.append(now.nextSibling);
+  }
 }
 // The folders of the image candidates (WEB-160): the root, the scan
 // directories and the configured image directories.
@@ -3141,10 +3156,8 @@ async function openPicker(id, lun) {
 function renderPicker() {
   if (!picker) { $("imgPicker").innerHTML = ""; return; }
   $("imgPicker").hidden = cardTextView || String(picker.dev.id) !== cardSub();
-  const keep = $("nName") && [$("nName").value, $("nSize").value, $("nUnit").value];
-  $("imgPicker").innerHTML = pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model),
-    Object.assign({}, picker.state, {create: (status && status.create) || (picker.state && picker.state.create)}), picker.opt);
-  if (keep && $("nName")) { [$("nName").value, $("nSize").value, $("nUnit").value] = keep; $("nHint").textContent = cardMode(card) === "native" ? "" : nameHints(keep[0]); }
+  drawAround("nForm", $("imgPicker"), pickerHtml(picker.list, picker.dev, picker.all, usedPaths(card.model),
+    Object.assign({}, picker.state, {create: (status && status.create) || (picker.state && picker.state.create)}), picker.opt));
 }
 // Free space and creation progress while the picker is open.
 async function pickerState() {
@@ -3167,6 +3180,7 @@ async function createBlank(dir, st, then) {
   msg.textContent = "Creating…";
   const j = await api("/api/images/create", {method: "POST", body: joinPath(dir, name) + "\n" + size}, 30000).catch(() => ({error: "not connected"}));
   if (j.error) { msg.innerHTML = `<span class="bad">${esc(j.error)}</span>`; return; }
+  msg.textContent = "";
   then();
 }
 // Renames a picked file so its name assigns it to the picker's ID
@@ -4109,11 +4123,9 @@ async function loadFiles() {
 function renderFiles() {
   const el = $("cFiles");
   if (el.hidden) return;
-  const dlg = $("fDlg");
   // Uses the working copy changes, marked until Save (WEB-165).
   const pend = cardDirty() ? (p) => ({saved: configUses(cardSaved.model.set, p), work: configUses(card.model.set, p)}) : null;
-  el.innerHTML = filesHtml(files, {mode: cardMode(card), base, msg: files.msg, pend});
-  if (dlg) $("fDlg").replaceWith(dlg);
+  drawAround("fDlg", el, filesHtml(files, {mode: cardMode(card), base, msg: files.msg, pend}));
   renderXfers();
 }
 function renderXfers() {
@@ -4261,11 +4273,7 @@ async function filesState() {
   files.polling = false;
   if (files.state && files.state.free != null && files.free !== files.state.free) { files.free = files.state.free; renderFiles(); }
   const c = files.state && files.state.create, writing = !!c && c.state === "writing";
-  if (files.dialog && files.dialog.kind === "blank" && $("fDlg")) {
-    const keep = $("nName") && [$("nName").value, $("nSize").value, $("nUnit").value];
-    $("fDlg").innerHTML = fileDialogHtml(files.dialog, fileCtx());
-    if (keep && $("nName")) [$("nName").value, $("nSize").value, $("nUnit").value] = keep;
-  }
+  if (files.dialog && files.dialog.kind === "blank" && $("fDlg")) drawAround("nForm", $("fDlg"), fileDialogHtml(files.dialog, fileCtx()));
   if (writing || (files.state && files.state.counting)) { files.wasWriting = files.wasWriting || writing; files.polling = true; setTimeout(filesState, 1000); }
   else if (files.wasWriting) { files.wasWriting = false; loadFiles(); }
 }

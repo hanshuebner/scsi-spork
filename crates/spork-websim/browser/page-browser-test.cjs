@@ -520,6 +520,34 @@ test("web_163_web_171_blank_image_created_and_deleted", {args: ["--scenario", "d
   return problems;
 });
 
+// A state answer that comes while the form is filled leaves its input, the
+// focus and a click under way (WEB-163), and updates what surrounds it.
+test("web_163_state_answer_leaves_the_blank_image_form", {args: ["--scenario", "disks"]}, async ({base, ctx}) => {
+  const {page, problems} = await open(ctx, base, "card/images");
+  await filesLoaded(page);
+  await page.click('button[data-fd="blank"]');
+  const name = await page.waitForSelector("#nName"), create = await page.waitForSelector("#nCreate");
+  const answer = (free) => page.evaluate(async (free) => {
+    const real = api;
+    api = async (...a) => a[0] === "/api/images/state" ? {free, counting: false, create: null} : real(...a);
+    try { await filesState(); } finally { api = real; }
+  }, free);
+  await name.fill("Blank.hda");
+  await answer(5 * MIB);
+  assert.match(await page.textContent("#fDlg"), /5(\.0)? MiB free/);
+  await page.keyboard.type("x");
+  assert.strictEqual(await page.inputValue("#nName"), "Blank.hdax");
+  await page.fill("#nSize", "");
+  await create.hover();
+  await page.mouse.down();
+  await answer(6 * MIB);
+  await page.mouse.up();
+  assert.match(await page.textContent("#nMsg"), /Enter a size/);
+  assert.match(await page.textContent("#fDlg"), /6(\.0)? MiB free/);
+  assert.strictEqual(await page.locator("#fDlg button[data-fd=close]").count(), 1);
+  return problems;
+});
+
 // ---- Page notice (WEB-62a, WEB-75) ----
 
 // The restart notice floats at the top right under the tabs; the content
