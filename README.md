@@ -200,8 +200,8 @@ workspace version builds both firmware images and publishes them with
 their UF2 files and signed images on the releases pages of both
 repositories, and adds the release to the update feed on
 updates.netzhansa.com, which the web interface reads
-(`.forgejo/workflows/release.yml`, PLT-119). The signing and the feed
-need the Actions secrets `RELEASE_SIGNING_KEY_1` (the Ed25519 private
+(`ci/release.ts`, PLT-119). The signing and the feed
+need the secrets `RELEASE_SIGNING_KEY_1` (the Ed25519 private
 key in PEM) and `UPDATES_DEPLOY_KEY`; without them the release has no
 signed images and the feed stays as it is.
 

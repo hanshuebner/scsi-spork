@@ -792,10 +792,10 @@ Questions raised while implementing, with the source that resolved them.
   addresses or headers and is kept without a deletion date, as its privacy statement
   (`/datenschutz.html`) says.
 - OQ-PLT-21 (PLT-114b, PLT-119): where the release signing key lives.
-  The Forgejo instance, its CI orchestrator and the update host share
-  one server (outpost), so a key kept as an Actions secret falls with
-  that server. Decided for now: the key is an Actions secret of the
-  release workflow, separate from the update host's deploy key. That
+  The project's server (code.netzhansa.com) and the update host share
+  one machine (outpost), so a key kept as a secret of the project falls
+  with that machine. Decided for now: the key is a secret of the
+  release pipeline, separate from the update host's deploy key. That
   keeps releases automatic and protects against a read password on the
   WiFi link and against a break-in limited to the update host's files.
   Open: signing on a machine apart from outpost (the owner's computer,

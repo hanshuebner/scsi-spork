@@ -1,7 +1,7 @@
 # Release notes
 
 Each release's notes live in its section of `CHANGELOG.md`. They are read
-in three places: the release pages on GitHub and Forgejo, the web
+in three places: the release pages on GitHub and code.netzhansa.com, the web
 interface's Board → Firmware view (WEB-172), which lists the notes of
 every release newer than the board's, and the support assistant. Readers
 are owners of a board deciding whether to update and what to expect

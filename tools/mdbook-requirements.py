@@ -6,7 +6,7 @@ manual's links into docs/requirements at those pages.
 
 In the repository the manual links to the requirement files themselves
 (`../../requirements/configuration-files.md#scf-1`), so the links work on
-GitHub and Forgejo too; in the book they go to the added pages
+GitHub and code.netzhansa.com too; in the book they go to the added pages
 (`requirements/configuration-files.md#scf-1`). Links of the requirement
 pages to other files of the repository go to the file on GitHub.
 

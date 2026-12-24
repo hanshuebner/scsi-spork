@@ -8,17 +8,18 @@ plan replaces them as the test groups grow.
 
 ## Flow
 
-`.forgejo/workflows/hil.yml`, on push to `main` and `workflow_dispatch`:
+The pipeline `ci/rig.ts`, on push to `main` or started by hand:
 
-1. `build` on `[self-hosted, netzhansa, amd64]`: `cargo fw-rp2040` and
+1. `build` on a throwaway amd64 machine: `cargo fw-rp2040` and
    `cargo fw-rp2350`, and `spork-board image hil/board.toml
-   target/board-config.bin`; both ELFs and the board configuration image
-   uploaded as artifact `hil-firmware`.
-2. `smoke` on `hil-scsi` (the lab PC, host mode): downloads them and runs
-   `hil/smoke.sh fw hil-out`; uploads `hil-out` as artifact
-   `hil-results`, also when the suite fails.
+   target/board-config.bin`; the step keeps both ELFs and the board
+   configuration image as files.
+2. `rp2040` and `rp2350` on `hil-scsi` (the lab PC): each takes these files
+   and runs the suites on its board; it keeps `hil-out` as files, also when
+   a suite fails.
+3. `wifi` on `hil-scsi`, after both.
 
-The concurrency group `hil-rig` queues runs; a running job always finishes.
+The steps on the lab PC are `inTurn`: they wait until older runs are over.
 
 ## Boards
 
@@ -40,13 +41,13 @@ The privileged helper takes the adapter as `--pci` (`PRIV` in
 `hil/lib.sh`); without it, it acts on the `rp2040` board's. Its
 `reset-host` unbinds and binds that adapter alone.
 
-CI tests the two boards in parallel: `hil.yml` has one job per board
+CI tests the two boards in parallel: `ci/rig.ts` has one step per board
 (smoke, CD-ROM, debug, card mode and web installation suites), and the
-lab PC's runner takes two jobs at a time. The boards share the lab
+lab PC's runner takes two steps at a time. The boards share the lab
 access point, whose lock `/run/lock/spork-lab-ap.lock` (`ap_lock` in
 `hil/lib.sh`) these suites share. The WiFi suite takes the access point
 alone, since its test networks change it for both boards; it runs after
-the board jobs in a job of its own (`wifi`), with both boards in every
+the board steps in a step of its own (`wifi`), with both boards in every
 case at once, so neither board waits for the other's WiFi cases. Every
 script takes its board locks first (`rp2040` before `rp2350`) and the
 access point's last. The checks of the host's kernel log count the
@@ -105,7 +106,7 @@ does not matter to the next one.
   section and a web password, without which WiFi stays off (WEB-32).
   That file is not secret on the rig and stays out of the repository,
   which is mirrored publicly. `lab_board` in `hil/lib.sh` makes the image
-  with `spork-board` (a static build in the build job's artifact; with
+  with `spork-board` (a static build among the build step's files; with
   cargo outside CI), writes it over SWD with a restart (0.6 s), waits
   for USB (1.3 s) and for the board on the lab network (7 s, 17 s when
   its first attempt fails; at most `LAB_JOIN_SECS`, 30 s). A stopped lab
@@ -467,12 +468,11 @@ from selection over 100 ms.
 
 ## Results on the lab PC
 
-Each HIL job copies its `hil-out` to
+Each HIL step copies its `hil-out` to
 `/var/lib/spork-hil/results/<run number>-<commit>/<board>` on the lab PC,
-the WiFi job to `…/<run number>-<commit>/wifi` (group `spork`, which the
-operators belong to), besides the job's
-artifact; the newest 100 runs stay. Forgejo's API offers neither the
-job logs nor the artifacts, so this is where a failed run is read.
+the WiFi step to `…/<run number>-<commit>/wifi` (group `spork`, which the
+operators belong to), besides the files the step
+keeps for 30 days; the newest 100 runs stay.
 
 `hil/trend.py [N]` lists the failures of the last N runs (default 10) by
 check and board, with the runs each came in: a failure that comes back
@@ -545,21 +545,22 @@ The lab PC `labrick.huebner.org` is set up with Ansible from the
 `scsi-spork-hil` (packages, user `hil` and group `spork`, udev rules for
 the emulated disks, the debug probe and the Pico in BOOTSEL mode, the
 privileged helper and its sudo rule, the board lock, the watchdog,
-probe-rs and picotool) and `forgejo-runner` (runner `labrick-hil`, label
-`hil-scsi`, service `forgejo-runner.service`, files under
-`/var/lib/forgejo-runner`). `docs/labrick.md` there describes the PC,
+probe-rs and picotool) and `schaufenster-runner` (runner `labrick`, label
+`hil-scsi`, services `schaufenster-runner@1` and `@2`, user `hil`, files
+under `/var/lib/hil`). `docs/labrick.md` there describes the PC,
 access and installation.
 
 ## Running and reading results
 
-- Trigger: push to `main`, or run the `hil` workflow from the repository's
-  Actions page (`workflow_dispatch`).
-- Results: the job log ends with the summary table; the artifact
-  `hil-results` holds all outputs. `cilog hanshuebner/scsi-spork` shows
-  failed jobs.
+- Trigger: push to `main`, or start the pipeline `rig` on the project's
+  builds page (`POST /hanshuebner/scsi-spork/builds` with
+  `{"pipeline": "rig", "ref": "main"}`).
+- Results: the step's log ends with the summary table, and its files are
+  all outputs. `GET /hanshuebner/scsi-spork/results?kind=test&bad=true`
+  lists the failed checks.
 - By hand on the PC, with an ELF at hand:
   `BOARD_CONFIG_BIN=board-config.bin hil/smoke.sh spork.elf out` (as
   `hans` or `hil`), or the single steps `hil/flash.sh ELF BOARD_BIN`,
   `hil/rescan.sh`.
-- Runner state: `systemctl status forgejo-runner`,
-  `journalctl -u forgejo-runner`.
+- Runner state: `systemctl status 'schaufenster-runner@*'`,
+  `journalctl -u 'schaufenster-runner@*'`.

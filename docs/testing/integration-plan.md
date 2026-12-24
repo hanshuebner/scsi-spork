@@ -19,7 +19,7 @@ runner) and feed the coverage report of TST-3.
   setup (jumpers, adapter and mainboard BIOS settings, cabling) is manual and
   recorded in `hil/rig.toml`.
 - **The test PC is host, runner and observer.** It carries the SCSI host
-  adapter, runs the Forgejo runner, and has the debug probe and the logic
+  adapter, runs the pipelines' runner, and has the debug probe and the logic
   analyzer attached. Hangs are recovered by the PC's hardware watchdog and by
   SWD resets of the board.
 - **Defined start state.** Every job resets the board over SWD, reloads the
@@ -34,7 +34,7 @@ runner) and feed the coverage report of TST-3.
 
 | Item | Value | Consequence |
 |---|---|---|
-| Host | `labrick.huebner.org` (Berlin), reached through `gundula.vaxbusters.org` | Runner polls Forgejo over HTTPS |
+| Host | `labrick.huebner.org` (Berlin), reached through `gundula.vaxbusters.org` | Runner polls code.netzhansa.com over HTTPS |
 | Mainboard, CPU | AMD FX on an AM3+ board, 16 GB RAM, legacy BIOS boot | Runs the harness; firmware is built elsewhere |
 | Storage | 256 GB SATA SSD | Debian on the SSD is the test OS |
 | OS | Debian 13 (`aic7xxx`, `scsi_transport_spi` load) | Stock driver stack |
@@ -88,12 +88,12 @@ TERMPWR through F3. The termination regulator runs from +5VP. In the rig:
 ## Rig topology
 
 ```
-   Forgejo (code.netzhansa.com)
+   schaufenster (code.netzhansa.com)
         ▲  HTTPS, runner polls
         │
   ┌─────┴─────────────────────────────────────────────┐
   │ Test PC labrick: Debian 13 on SATA SSD             │
-  │  forgejo-runner (label hil-scsi:host)              │
+  │  schaufenster-runner (label hil-scsi)              │
   │  harness, probe-rs, WaveForms SDK, sg3-utils       │
   │                                                    │
   │  PCI: AHA-2940UW, ID 7, internal 50-pin            │
@@ -112,18 +112,18 @@ TERMPWR through F3. The termination regulator runs from +5VP. In the rig:
 
 ### Runner and harness
 
-`forgejo-runner` runs on the PC in host mode (label `hil-scsi:host`,
-capacity 1) as a dedicated user `hil` in the groups `dialout`, `plugdev` and
+`schaufenster-runner` runs on the PC (label `hil-scsi`, one step at a
+time) as a dedicated user `hil` in the groups `dialout`, `plugdev` and
 `disk` (for `/dev/sg*`), with sudo rights limited to `grub-reboot`,
 `systemctl reboot`, `modprobe`/`rmmod aic7xxx` and writes below
 `/sys/class/spi_transport` and `/sys/class/scsi_host`. It is registered on
-the `scsi-spork` repository only, and only `push` to `main`, `schedule` and
-`workflow_dispatch` reach it. Its `shutdown_timeout` is set so a stopping
-runner finishes the current job before it exits (the reboot sequence below
+the `scsi-spork` repository only, and only pushes to `main`, the schedule and
+runs started by hand reach it. Its stop timeout is set so a stopping
+runner finishes the current step before it exits (the reboot sequence below
 depends on this).
 
 Firmware and boot payloads are built on the existing amd64 runner and handed
-over as workflow artifacts; the PC builds nothing but the harness's Python
+over as the build step's files; the PC builds nothing but the harness's Python
 environment.
 
 The harness is a Python package with pytest (`hil/`). Python gives JUnit
@@ -133,10 +133,10 @@ of the WaveForms SDK. Every external command runs with a timeout.
 ### Test OS state
 
 The installed Debian is the test OS. The `scsi-spork-hil` and
-`forgejo-runner` roles of `netzhansa-infra` bring it to a defined state
+`schaufenster-runner` roles of `netzhansa-infra` bring it to a defined state
 idempotently: package list (`sg3-utils`, `lsscsi`, `fio`,
 `sdparm`, `mt-st`, `python3-venv`, `grub-pc`), WaveForms and Adept runtime,
-`probe-rs` (release binary), `forgejo-runner`, udev rules for the probe, the
+`probe-rs` (release binary), `schaufenster-runner`, udev rules for the probe, the
 analyzer and the SD mux, the systemd units below, the GRUB entries, and
 `/etc/systemd/system.conf` with `RuntimeWatchdogSec=30s` and
 `RebootWatchdogSec=10min`. Kernel and driver packages are held, so updates
@@ -245,10 +245,10 @@ runner. A boot test is therefore two jobs of the same workflow:
    to the emulated disk, verifies LBA 0, writes
    `/var/lib/spork-hil/pending.json` (run ID, test, boot ID, deadline) and
    finishes with `systemctl start --no-block spork-hil-reboot.service`.
-   That unit stops `forgejo-runner` (which first finishes the current job and
+   That unit stops `schaufenster-runner` (which first finishes the current step and
    stops polling, so no further job starts) and reboots.
 2. **Boot:** the payload runs, writes its result block and boots Debian.
-3. **`spork-hil-resume.service`** (ordered before `forgejo-runner.service`):
+3. **`spork-hil-resume.service`** (ordered before `schaufenster-runner@.service`):
    when a pending file exists and the boot ID changed, it attaches to the
    board, saves the RTT log, reads the result block with `sg_dd`, places the
    disk back on ID 3 or halts the board, and writes
@@ -383,29 +383,28 @@ hil/
   images/              generators for emulated-disk and SD contents: configs, pattern images
   payloads/            bootprobe (NASM), DOS test programs
   pc/                  provisioning script, systemd units, GRUB entries, runner config
-.forgejo/workflows/
-  hil.yml              hardware tests
+ci/
+  rig.ts               hardware tests
 ```
 
 ## CI integration
 
-`hil.yml`:
+`ci/rig.ts`:
 
-- **Triggers:** `push` to `main` (smoke suite), `schedule` nightly (full
-  suite and soak), `workflow_dispatch` with inputs for suite and groups.
-- **Jobs:**
-  1. `build` on `[self-hosted, netzhansa, amd64]`: firmware for the board's
-     chip (normal and test builds), boot payload, DOS programs; uploaded as
-     artifacts.
-  2. `hil` on `[hil-scsi]`, `needs: build`: G0, then the selected groups.
-     Timeout 30 min for smoke, 4 h for nightly; the runner's job timeout is
-     raised to match.
+- **Triggers:** push to `main` (smoke suite), nightly on schedule (full
+  suite and soak), by hand with inputs for suite and groups.
+- **Steps:**
+  1. `build` on a throwaway amd64 machine: firmware for the board's
+     chip (normal and test builds), boot payload, DOS programs; kept as
+     the step's files.
+  2. `hil` on `hil-scsi`, `needs: [build]`: G0, then the selected groups.
+     Timeout 30 min for smoke, 4 h for nightly.
   3. `hil-boot-arm` and `hil-boot-check` (nightly, `needs: hil`): the boot
      test across a reboot, as described above.
-- **Concurrency:** one group for the rig; nightly runs are never cancelled.
-  A newer push waits for a running smoke job instead of cancelling it.
-- **Artifacts** (always uploaded, also on failure): JUnit XML, a Markdown
-  summary (also printed to the job log), RTT logs per test, SD-card logs,
+- **Order:** the rig's steps are `inTurn`: a newer push waits until the
+  older runs are over.
+- **Files** (always kept, also on failure): JUnit XML, a Markdown
+  summary (also printed to the step's log), RTT logs per test, SD-card logs,
   kernel log, `/proc/scsi/aic7xxx` snapshots, analyzer captures with decoded
   timing CSV, boot result blocks, recovery log, OS state and firmware commit.
 - **Coverage:** each run writes the requirement IDs of passed tests to

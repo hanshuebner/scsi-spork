@@ -55,7 +55,7 @@ Options for particular pictures and tests (`--help` lists all):
 
 `crates/spork-websim/browser/screenshots.cjs` takes the manual's
 screenshots with these; CI runs it on every push to main and commits the
-pictures that changed (`.forgejo/workflows/ci.yml`).
+pictures that changed (`ci/check.ts`).
 
 ## Scenarios
 
