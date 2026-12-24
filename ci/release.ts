@@ -60,7 +60,15 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
 
   p.step("publish", { needs: [build], publish: true }, async ({ from, glob, release }) => {
     const { version, dir } = from(build);
-    await release({ ...about(version, await Deno.readTextFile(`${dir}/notes.md`)), files: glob(`${dir}/dist/*`), replace: true });
+    const descriptions = {
+      "*-rp2040.uf2": "Firmware for Pico and Pico W, to copy over USB",
+      "*-rp2350.uf2": "Firmware for Pico 2 and Pico 2 W, to copy over USB",
+      "*-rp2040.bin": "Firmware for Pico and Pico W, as the web interface installs it",
+      "*-rp2350.bin": "Firmware for Pico 2 and Pico 2 W, as the web interface installs it",
+      "*-rp2040.elf": "For a debug probe on Pico and Pico W",
+      "*-rp2350.elf": "For a debug probe on Pico 2 and Pico 2 W",
+    };
+    await release({ ...about(version, await Deno.readTextFile(`${dir}/notes.md`)), files: glob(`${dir}/dist/*`), descriptions, replace: true });
   });
 
   // The same release on GitHub, once the commits and the tag are there.
