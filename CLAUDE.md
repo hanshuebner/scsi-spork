@@ -35,7 +35,7 @@ from the BlueSCSI hardware (see `hardware/README.md`).
 - `cargo test`, `cargo clippy --all-targets -- -D warnings` and `cargo fmt`
   for the host crates; `cargo fw-rp2040` / `cargo fw-rp2350` for firmware
   (`cargo fw-basic` for the Basic board).
-  CI (`.forgejo/workflows/ci.yml`) runs all of them.
+  The pipeline `ci/check.ts` runs all of them.
 - Web page tests, after `cargo build -p spork-websim`:
   `node firmware/src/web/page-test.cjs`,
   `node firmware/src/web/offline-test.cjs` (the launch drive's offline
