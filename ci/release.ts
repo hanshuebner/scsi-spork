@@ -61,12 +61,19 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
   p.step("publish", { needs: [build], publish: true }, async ({ from, glob, release }) => {
     const { version, dir } = from(build);
     const descriptions = {
-      "*-rp2040.uf2": "Firmware for Pico and Pico W, to copy over USB",
-      "*-rp2350.uf2": "Firmware for Pico 2 and Pico 2 W, to copy over USB",
-      "*-rp2040.bin": "Firmware for Pico and Pico W, as the web interface installs it",
-      "*-rp2350.bin": "Firmware for Pico 2 and Pico 2 W, as the web interface installs it",
-      "*-rp2040.elf": "For a debug probe on Pico and Pico W",
-      "*-rp2350.elf": "For a debug probe on Pico 2 and Pico 2 W",
+      "Pico, Pico W": {
+        "*-rp2040.uf2": "Install over USB",
+        "*-rp2040.bin": "Install from the web interface",
+        "*-rp2040.elf": "Load with a debug probe",
+      },
+      "Pico 2, Pico 2 W": {
+        "*-rp2350.uf2": "Install over USB",
+        "*-rp2350.bin": "Install from the web interface",
+        "*-rp2350.elf": "Load with a debug probe",
+      },
+      "All boards": {
+        "SHA256SUMS": "Checksums, to verify the downloads",
+      },
     };
     await release({ ...about(version, await Deno.readTextFile(`${dir}/notes.md`)), files: glob(`${dir}/dist/*`), descriptions, replace: true });
   });
