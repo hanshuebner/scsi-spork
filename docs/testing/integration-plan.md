@@ -88,12 +88,12 @@ TERMPWR through F3. The termination regulator runs from +5VP. In the rig:
 ## Rig topology
 
 ```
-   schaufenster (code.netzhansa.com)
+   tresen (code.netzhansa.com)
         ▲  HTTPS, runner polls
         │
   ┌─────┴─────────────────────────────────────────────┐
   │ Test PC labrick: Debian 13 on SATA SSD             │
-  │  schaufenster-runner (label hil-scsi)              │
+  │  tresen-runner (label hil-scsi)              │
   │  harness, probe-rs, WaveForms SDK, sg3-utils       │
   │                                                    │
   │  PCI: AHA-2940UW, ID 7, internal 50-pin            │
@@ -112,7 +112,7 @@ TERMPWR through F3. The termination regulator runs from +5VP. In the rig:
 
 ### Runner and harness
 
-`schaufenster-runner` runs on the PC (label `hil-scsi`, one step at a
+`tresen-runner` runs on the PC (label `hil-scsi`, one step at a
 time) as a dedicated user `hil` in the groups `dialout`, `plugdev` and
 `disk` (for `/dev/sg*`), with sudo rights limited to `grub-reboot`,
 `systemctl reboot`, `modprobe`/`rmmod aic7xxx` and writes below
@@ -133,10 +133,10 @@ of the WaveForms SDK. Every external command runs with a timeout.
 ### Test OS state
 
 The installed Debian is the test OS. The `scsi-spork-hil` and
-`schaufenster-runner` roles of `netzhansa-infra` bring it to a defined state
+`tresen-runner` roles of `netzhansa-infra` bring it to a defined state
 idempotently: package list (`sg3-utils`, `lsscsi`, `fio`,
 `sdparm`, `mt-st`, `python3-venv`, `grub-pc`), WaveForms and Adept runtime,
-`probe-rs` (release binary), `schaufenster-runner`, udev rules for the probe, the
+`probe-rs` (release binary), `tresen-runner`, udev rules for the probe, the
 analyzer and the SD mux, the systemd units below, the GRUB entries, and
 `/etc/systemd/system.conf` with `RuntimeWatchdogSec=30s` and
 `RebootWatchdogSec=10min`. Kernel and driver packages are held, so updates
@@ -245,10 +245,10 @@ runner. A boot test is therefore two jobs of the same workflow:
    to the emulated disk, verifies LBA 0, writes
    `/var/lib/spork-hil/pending.json` (run ID, test, boot ID, deadline) and
    finishes with `systemctl start --no-block spork-hil-reboot.service`.
-   That unit stops `schaufenster-runner` (which first finishes the current step and
+   That unit stops `tresen-runner` (which first finishes the current step and
    stops polling, so no further job starts) and reboots.
 2. **Boot:** the payload runs, writes its result block and boots Debian.
-3. **`spork-hil-resume.service`** (ordered before `schaufenster-runner@.service`):
+3. **`spork-hil-resume.service`** (ordered before `tresen-runner@.service`):
    when a pending file exists and the boot ID changed, it attaches to the
    board, saves the RTT log, reads the result block with `sg_dd`, places the
    disk back on ID 3 or halts the board, and writes

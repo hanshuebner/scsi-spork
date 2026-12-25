@@ -545,8 +545,8 @@ The lab PC `labrick.huebner.org` is set up with Ansible from the
 `scsi-spork-hil` (packages, user `hil` and group `spork`, udev rules for
 the emulated disks, the debug probe and the Pico in BOOTSEL mode, the
 privileged helper and its sudo rule, the board lock, the watchdog,
-probe-rs and picotool) and `schaufenster-runner` (runner `labrick`, label
-`hil-scsi`, services `schaufenster-runner@1` and `@2`, user `hil`, files
+probe-rs and picotool) and `tresen-runner` (runner `labrick`, label
+`hil-scsi`, services `tresen-runner@1` and `@2`, user `hil`, files
 under `/var/lib/hil`). `docs/labrick.md` there describes the PC,
 access and installation.
 
@@ -562,5 +562,5 @@ access and installation.
   `BOARD_CONFIG_BIN=board-config.bin hil/smoke.sh spork.elf out` (as
   `hans` or `hil`), or the single steps `hil/flash.sh ELF BOARD_BIN`,
   `hil/rescan.sh`.
-- Runner state: `systemctl status 'schaufenster-runner@*'`,
-  `journalctl -u 'schaufenster-runner@*'`.
+- Runner state: `systemctl status 'tresen-runner@*'`,
+  `journalctl -u 'tresen-runner@*'`.
