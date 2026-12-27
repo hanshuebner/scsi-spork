@@ -537,7 +537,11 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   specified in DSK-. After a failed write the firmware ends it (CMD12),
   waits while the card is busy and asks its status (CMD13) until the
   card is ready for data, and starts the next write from reset state
-  machines and empty FIFOs.
+  machines and empty FIFOs. A write whose block the card's CRC status
+  token refuses is repeated once and logged; a second refusal is the
+  write's error. Blocks go to the card from RAM: the clock runs on, so
+  a pause of the feed lengthens the block, and a block of zeros then
+  still passes the card's CRC check while its answer is misread.
 - **PLT-060** Writes to the SD card should be issued in 32–64 KiB units,
   8 KiB for the last part, to keep SCSI and SD transfers overlapped.
 - **PLT-060a** A multi-block read (CMD18) that ends at the card's last

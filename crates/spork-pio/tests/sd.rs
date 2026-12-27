@@ -503,6 +503,69 @@ fn plt_050_web_170_a_fifo_that_runs_dry_mid_block_corrupts_the_block() {
     assert_ne!(seen[..1040], data[..]);
 }
 
+/// Sends a block of zeros whose feed pauses for `gap` cycles, to a card
+/// that answers "accepted" two clocks after the block's end as it counts
+/// it; the clocks the sender stalled and the code the receiver read.
+fn zero_block_with_gap(gap: u64) -> (usize, Option<u32>) {
+    let mut rig = Rig::new(1, Launch::AfterRising(2));
+    rig.start_rx(true);
+    rig.pio.push(RX_SM, 7);
+    let mut words: VecDeque<u32> = [sd::tx_count(512), sd::TX_LEAD].into_iter().collect();
+    words.extend([0; 130]);
+    let (mut fed, mut resume, mut answered) = (0, 0, false);
+    let mut status = None;
+    for _ in 0..20_000 {
+        let r = &mut rig;
+        if fed == 40 && resume == 0 {
+            resume = r.cycle + gap;
+        }
+        while (fed < 40 || r.cycle >= resume)
+            && words.front().is_some_and(|&w| r.pio.push(TX_SM, w))
+        {
+            words.pop_front();
+            fed += 1;
+            if fed == 40 {
+                break;
+            }
+        }
+        let start = r.dat_seen.iter().position(|&n| n == 0);
+        if !answered && start.is_some_and(|s| r.dat_seen.len() == s + 1 + 1040 + 1) {
+            answered = true;
+            // Idle clock, start bit, 010, end bit, busy.
+            r.dat_out = [0xF, 0xE, 0xE, 0xF, 0xE, 0xF]
+                .into_iter()
+                .chain([0xE; 20])
+                .collect();
+        }
+        status = r.pio.pull(RX_SM);
+        if status.is_some() {
+            break;
+        }
+        r.step();
+    }
+    let zeros = rig.dat_seen.iter().filter(|&&n| n == 0).count();
+    let code = status.map(|s| {
+        let bit = |i: u32| (s >> (28 - 4 * i)) & 1;
+        bit(0) << 2 | bit(1) << 1 | bit(2)
+    });
+    (zeros - 1041, code)
+}
+
+#[test]
+fn plt_059_a_late_block_of_zeros_is_accepted_and_its_answer_misread() {
+    // The CRC of zeros is zero, so the card takes a block of zeros that a
+    // pause of the feed lengthened, and answers before the sender is done:
+    // the receiver starts within the answer and reads a refusal.
+    let seen: std::collections::BTreeMap<usize, Option<u32>> =
+        (0..700).map(zero_block_with_gap).collect();
+    println!("{seen:?}");
+    assert_eq!(seen[&0], Some(0b010));
+    assert!(
+        seen.iter()
+            .any(|(&stall, &code)| stall > 0 && code == Some(0b100))
+    );
+}
+
 #[test]
 fn plt_050_programs_fit_one_pio_block() {
     let len: usize = [sd::cmd(), sd::data_rx(), sd::data_tx()]

@@ -144,6 +144,8 @@ pub struct Card<B: SdBus> {
     info: CardInfo,
     /// The sector the open multi-block write (CMD25) continues at.
     write_open: Option<u64>,
+    /// The refusal the last write repeated its blocks after.
+    repeated: Option<Error>,
 }
 
 impl<B: SdBus> Card<B> {
@@ -156,6 +158,7 @@ impl<B: SdBus> Card<B> {
                 bus,
                 info,
                 write_open: None,
+                repeated: None,
             }),
             Err(e) => Err((bus, e)),
         }
@@ -225,7 +228,24 @@ impl<B: SdBus> Card<B> {
     /// Writes whole sectors from `buf` at `lba`. Writes run as one open
     /// multi-block write (CMD25) while each starts where the last ended, so
     /// the card programs them together; [`Card::flush`] ends it (CMD12).
+    /// A write with a refused block is written once more, as a new write
+    /// (PLT-059); [`Card::take_repeated`] tells of it.
     pub async fn write(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error> {
+        match self.write_once(lba, buf).await {
+            Err(e @ Error::Bus(BusError::WriteRejected(_))) => {
+                self.repeated = Some(e);
+                self.write_once(lba, buf).await
+            }
+            r => r,
+        }
+    }
+
+    /// The refusal a write since the last call was repeated after.
+    pub fn take_repeated(&mut self) -> Option<Error> {
+        self.repeated.take()
+    }
+
+    async fn write_once(&mut self, lba: u64, buf: &[u8]) -> Result<(), Error> {
         let addr = self.address(lba, buf.len())?;
         let mut out = [0u8; 17];
         let start = self.write_open != Some(lba);
@@ -703,6 +723,36 @@ mod tests {
         let st = (13, 0x1234 << 16);
         assert_eq!(log, [(12, 0), st, st, st, (25, 65514), (12, 0)]);
         assert!((65507..65521).all(|s| sim.sectors[s] == [0x33; 512]));
+    }
+
+    #[test]
+    fn plt_059_a_refused_write_is_repeated_once() {
+        let refused = BusError::WriteRejected(0b101);
+        let mut sim = SimCard::new(1000, true);
+        let mut card = block_on(Card::init(&mut sim, 25_000_000)).ok().unwrap();
+        block_on(card.write(100, &[1; 1024])).unwrap();
+        assert_eq!(card.take_repeated(), None);
+        // Refused once within the open write: a new write at the same
+        // sector lands.
+        card.bus().fail_next_write = Some(refused);
+        let start = card.bus().log.len();
+        block_on(card.write(102, &[2; 1024])).unwrap();
+        assert_eq!(card.take_repeated(), Some(Error::Bus(refused)));
+        assert_eq!(card.take_repeated(), None);
+        assert_eq!(card.open_write(), Some(104));
+        let st = (13, 0x1234 << 16);
+        assert_eq!(card.bus().log[start..], [(12, 0), st, (25, 102)]);
+        // Refused twice: the error is the caller's.
+        card.bus().fail_next_write = Some(refused);
+        card.bus().fail_write_after = Some(refused);
+        assert_eq!(
+            block_on(card.write(104, &[3; 512])),
+            Err(Error::Bus(refused))
+        );
+        assert_eq!(card.open_write(), None);
+        assert_eq!(sim.sectors[101], [1; 512]);
+        assert_eq!(sim.sectors[102..104], [[2; 512]; 2]);
+        assert_eq!(sim.sectors[104], [104; 512]);
     }
 
     #[test]

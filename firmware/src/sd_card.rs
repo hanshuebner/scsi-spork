@@ -17,7 +17,18 @@ fn aligned(buf: &[u8]) -> bool {
     buf.as_ptr() as usize % 4 == 0
 }
 
-/// A sector buffer on a word for transfers of buffers that are not.
+/// The flash's window in the address space.
+const FLASH: core::ops::Range<usize> = 0x1000_0000..0x1100_0000;
+
+/// Whether DMA can feed the card from `data` itself: on a word, and in
+/// RAM. The flash answers DMA too slowly while the other core runs from
+/// it, and the card's clock runs on (PLT-059).
+fn sendable(data: &[u8]) -> bool {
+    aligned(data) && !FLASH.contains(&(data.as_ptr() as usize))
+}
+
+/// A sector buffer in RAM on a word, for transfers of buffers that are
+/// not.
 static mut BOUNCE: [u32; SECTOR / 4] = [0; SECTOR / 4];
 
 fn bounce() -> &'static mut [u8] {
@@ -50,7 +61,7 @@ impl BlockDevice for SdCard<'_> {
     }
 
     async fn write(&mut self, lba: u64, data: &[u8]) -> Result<(), Error> {
-        if !aligned(data) {
+        if !sendable(data) {
             for (i, sector) in data.chunks(SECTOR).enumerate() {
                 let b = bounce();
                 b.copy_from_slice(sector);

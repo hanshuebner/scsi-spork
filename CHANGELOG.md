@@ -55,6 +55,9 @@ console that fell silent.
   answer. On a Pico 2 W over WiFi, and on any board right after a file
   upload, an action could get no answer or the page briefly showed "not
   connected".
+- Creating a folder on the SD card no longer fails now and then on a
+  Pico or Pico W with the message that the folder cannot be made. A write
+  the card refuses is also tried once more, and the log says so.
 - Creating a blank image from the Images tab shows when the image is
   written. The dialog could stay without the result, though the image
   was on the card.
