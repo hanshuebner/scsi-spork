@@ -10,15 +10,23 @@ export const allChips = Object.keys(chips) as Chip[];
 
 const home = () => Deno.env.get("HOME")!;
 
-/** Installs the stable Rust compiler with these targets and components. */
+/**
+ * The Rust compiler of every build. A new one changes the firmware's code,
+ * timing and stack depths: raise it in a commit of its own and look at the
+ * rig's results before the next release.
+ */
+const rustVersion = "1.100.1";
+
+/** Installs the Rust compiler with these targets and components. */
 export async function rust({ $, retry, temp }: Context, add: { targets?: string[]; components?: string[] } = {}): Promise<void> {
   Deno.env.set("PATH", `${home()}/.cargo/bin:${Deno.env.get("PATH")}`);
+  Deno.env.set("RUSTUP_TOOLCHAIN", rustVersion);
   if (!await $`which rustup`.ok()) {
     await retry(3, async () => await $`curl --proto =https --tlsv1.2 -sSfo ${temp}/rustup.sh https://sh.rustup.rs`);
     await $`sh ${temp}/rustup.sh -y --profile minimal --default-toolchain none`;
   }
   const { targets = [], components = [] } = add;
-  await retry(3, async () => await $`rustup toolchain install stable --profile minimal ${targets.flatMap((t) => ["--target", t])} ${components.flatMap((c) => ["--component", c])}`);
+  await retry(3, async () => await $`rustup toolchain install ${rustVersion} --profile minimal ${targets.flatMap((t) => ["--target", t])} ${components.flatMap((c) => ["--component", c])}`);
 }
 
 /** Runs `cargo test` and records every test. */
