@@ -7,10 +7,27 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
-## Unreleased
+## 0.1.10 (2026-12-27)
+
+The Pico 2 W now gives the host computer a network connection over WiFi,
+as a DaynaPORT for the Macintosh or as an Amiga network device, and the
+board configuration can raise the processor's clock. This release also
+fixes the board revision check and restarts on the Pico 2, and a USB
+console that fell silent.
 
 ### New
 
+- On the Pico 2 W, an image file named `NE` and a SCSI ID, such as
+  `NE4.hda`, makes the board a DaynaPORT SCSI/Link network adapter. The
+  host uses the board's WiFi connection, and the web interface stays
+  reachable beside it. One network device is possible per board.
+- On the Pico 2 W, an image file named `AM` and a SCSI ID, such as
+  `AM6.hda`, makes the board an Amiga network device.
+- `speed-grade` in the `[system]` section of the board configuration
+  sets the processor's clock when the board starts. With `TurboMax` a
+  Pico runs at 250 MHz and moves data faster. A Pico 2 is fastest
+  without it, because grades above 156 MHz lose Fast-20; the log says
+  so.
 - Cards in sector format: a device whose `SectorSDBegin` and
   `SectorSDEnd` (`sector-sd-begin`, `sector-sd-end` in `spork.toml`)
   name a range of card sectors outside the file system is presented on
@@ -35,6 +52,12 @@ Changes collect under `Unreleased` until the release renames it to
   was on the card.
 - What is typed into the form for a blank image stays when the board
   reports its free space. A name or size entered at that moment was lost.
+- The USB console and the USB network link keep answering after the
+  computer gives up on a request. They could stay silent until the board
+  was plugged in again.
+- Restarting the board from the web page over WiFi shows the answer
+  before the board restarts. The answer was lost at times, and the page
+  waited until it timed out.
 
 ## 0.1.9 (2026-12-18)
 
