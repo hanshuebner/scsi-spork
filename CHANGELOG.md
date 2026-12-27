@@ -34,6 +34,14 @@ console that fell silent.
   those sectors. The status names the card mode "sector format"; such a
   card is not converted. A range over the card's file system is refused
   with a log line.
+- The firmware builds from source for the scsi-spork Basic board, with
+  `cargo fw-basic`. The board works as a device and as an initiator;
+  disconnecting from the bus during a command is still to come. The
+  files of this release are for BlueSCSI v2 boards.
+- The firmware has CD audio for scsi-spork boards with an audio output:
+  a CD-ROM drive plays the audio tracks of its disc, with pause, volume
+  and channel selection. BlueSCSI v2 boards have no audio output, so the
+  files of this release play no sound.
 
 ### Fixed
 
