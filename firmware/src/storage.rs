@@ -7,6 +7,7 @@ use core::sync::atomic::{AtomicU32, Ordering};
 
 use spork_disk::{Buffer, ImageStore, StoreError};
 use spork_fs::{BlockDevice, FileStore, RawStore};
+use spork_sd::{BusError, Error};
 
 use crate::ram_image::RamImage;
 use crate::sd_card::SdCard;
@@ -72,8 +73,18 @@ impl BlockDevice for SdHandle {
         let r = match &mut *self.0.borrow_mut() {
             CardState::Ready(card) => {
                 continued = card.0.open_write() == Some(lba);
-                let r = card.write(lba, data).await;
-                if let Some(e) = card.0.take_repeated() {
+                // A write with a refused block is written once more, as a
+                // new write (PLT-059).
+                let mut repeated = false;
+                loop {
+                    let r = card.write(lba, data).await;
+                    let Err(e @ Error::Bus(BusError::WriteRejected(_))) = r else {
+                        break r;
+                    };
+                    if repeated {
+                        break r;
+                    }
+                    repeated = true;
                     crate::textlog::log_warn!(
                         "SD write of {} sectors at {} repeated after {:?}",
                         data.len() / 512,
@@ -81,7 +92,6 @@ impl BlockDevice for SdHandle {
                         e
                     );
                 }
-                r
             }
             CardState::Absent(_) => Err(NO_CARD),
         };

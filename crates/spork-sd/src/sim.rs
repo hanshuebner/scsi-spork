@@ -35,8 +35,6 @@ pub struct SimCard {
     /// The next written data fails with this error and leaves the card
     /// out of its write.
     pub fail_next_write: Option<BusError>,
-    /// The write after a failed one fails with this error too.
-    pub fail_write_after: Option<BusError>,
     /// The card is programming (state prg) for this many status answers
     /// after a failed write.
     pub prg_after_fail: u32,
@@ -73,7 +71,6 @@ impl SimCard {
             app: false,
             corrupt_next_block: false,
             fail_next_write: None,
-            fail_write_after: None,
             prg_after_fail: 0,
             prg_polls: 0,
             stop_past_end: false,
@@ -367,7 +364,6 @@ impl SdBus for &mut SimCard {
         }
         if !buf.is_empty() {
             if let Some(e) = self.fail_next_write.take() {
-                self.fail_next_write = self.fail_write_after.take();
                 self.writing = None;
                 self.prg_polls = self.prg_after_fail;
                 return Err(e);
