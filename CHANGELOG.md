@@ -7,7 +7,7 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
-## 0.1.10 (2026-12-27)
+## 0.1.10 (2026-12-28)
 
 The Pico 2 W now gives the host computer a network connection over WiFi,
 as a DaynaPORT for the Macintosh or as an Amiga network device, and the
