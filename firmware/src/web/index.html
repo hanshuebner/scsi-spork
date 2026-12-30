@@ -270,7 +270,15 @@ a.btn { display: inline-block; padding: 4px 12px; border: 1px solid var(--line);
 #fBar { position: sticky; top: calc(var(--toph) + var(--ctlh, 0px) + var(--subh, 0px)); z-index: 3; padding: 6px 0; margin: 4px 0; background: var(--bg); }
 @media (min-width: 701px) { table.files .pick { width: 1.5em; } } table.files .pick input { justify-self: start; } table.files .pick input { margin: 0; } table.files tr.on { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .xfers { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13.5px; }
-#iniDlg progress { width: 100%; height: 1.1em; }
+/* Progress: a slim bar, and figures in columns of fixed width. */
+progress { appearance: none; -webkit-appearance: none; height: 8px; border: 0; border-radius: 4px; overflow: hidden; background: var(--line); }
+progress::-webkit-progress-bar { background: var(--line); } progress::-webkit-progress-value { background: var(--accent); } progress::-moz-progress-bar { background: var(--accent); }
+.bar { display: flex; align-items: center; gap: 12px; margin: 14px 0; } .bar progress { flex: 1; min-width: 0; }
+.bar span { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+.figs { grid-template-columns: 1.7fr 1.1fr 1fr 1fr; gap: 8px 14px; margin: 0 0 18px; } .figs dt { font-size: 12.5px; }
+.figs dd { white-space: nowrap; font-variant-numeric: tabular-nums; }
+@media (max-width: 560px) { .figs { grid-template-columns: 1.4fr 1fr; } }
+#iniDlg > div:focus { outline: none; }
 #iniDlg input[type=text] { width: 22em; max-width: 100%; } #imaging td button { margin-right: 6px; }
 .xfers li { padding: 2px 0; font-variant-numeric: tabular-nums; } .xfers progress { width: 8em; vertical-align: middle; }
 .xfers .xf { display: inline-grid; justify-items: end; margin-left: 1em; white-space: nowrap; vertical-align: middle; }
@@ -2049,26 +2057,40 @@ function iniNameProblem(name, d, names, free) {
   if (d.sectors && free != null && d.sectors * d.sector_size > free) return `The device holds ${bytes(d.sectors * d.sector_size)}; the card has ${bytes(free)} free.`;
   return "";
 }
-// The text of the copy's dialog (WEB-176).
+// `done` of `total` bytes in the unit of the total, with fixed decimals.
+function ofTotal(done, total) {
+  const u = ["bytes", "KiB", "MiB", "GiB", "TiB"];
+  let i = 0;
+  while (total >= 1024 ** (i + 1) && i < u.length - 1) i++;
+  const f = (n) => (n / 1024 ** i).toFixed(i > 2 ? 2 : i ? 1 : 0);
+  return `${f(done)} of ${f(total)} ${u[i]}`;
+}
+// A duration as a clock, m:ss or h:mm:ss.
+function clock(ms) {
+  const t = Math.floor(ms / 1000), two = (n) => String(n).padStart(2, "0"), h = Math.floor(t / 3600);
+  return (h ? h + ":" + two(Math.floor(t / 60) % 60) : Math.floor(t / 60)) + ":" + two(t % 60);
+}
+// A progress bar with its percentage; without a total an empty bar.
+function barHtml(done, total) {
+  return `<div class="bar"><progress max="${total || 1}" value="${total ? done : 0}"></progress><span>${total ? Math.floor(done * 100 / total) + " %" : ""}</span></div>`;
+}
+// The text of the copy's dialog (WEB-176). Each figure has a column of
+// its own, from the preparation to the end, so nothing moves.
 function iniJobHtml(v) {
-  const j = v.job;
-  const end = j.end === "running" ? v.now_ms : j.ended_ms;
-  const ms = Math.max(1, end - j.started_ms), bytesDone = j.done * j.unit;
-  const rate = bytesDone / ms * 1000;
-  if (j.end === "running" && !j.total && !j.done)
-    return `<p>Getting SCSI ID ${j.id} ready to copy to <span class="mono">${esc(j.name)}</span>; a stopped drive takes a while to start…</p>`;
-  const parts = [];
-  if (j.total) parts.push(`${bytes(bytesDone)} of ${bytes(j.total * j.unit)} (${Math.floor(j.done * 100 / j.total)} %)`);
-  else parts.push(`${bytes(bytesDone)} read`);
-  parts.push(`${bytes(rate)}/s`, dur(ms) + " elapsed");
-  if (j.end === "running" && j.total && rate > 0) parts.push("about " + dur((j.total - j.done) * j.unit / rate * 1000) + " left");
-  const head = j.end === "running" ? `Copying SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span>`
-    : j.end === "done" ? `Copied SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span>` + (j.bad ? `, ${plural(j.bad, "sector")} unreadable` : "")
-    : j.end === "stopped" ? `Stopped the copy of SCSI ID ${j.id}; <span class="mono">${esc(j.name)}</span> holds what was copied`
-    : j.end === "deleted" ? `Stopped the copy of SCSI ID ${j.id} and deleted <span class="mono">${esc(j.name)}</span>`
-    : `The copy of SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span> failed; the log says why`;
-  return `<p>${head}</p>` + (j.total && j.end === "running" ? `<progress max="${j.total}" value="${j.done}"></progress>` : "") +
-    `<p class="dim">${parts.join(" · ")}</p>`;
+  const j = v.job, run = j.end === "running", early = run && !j.total && !j.done;
+  const ms = Math.max(1, (run ? v.now_ms : j.ended_ms) - j.started_ms), got = j.done * j.unit;
+  const rate = got / ms * 1000, name = `<span class="mono">${esc(j.name)}</span>`;
+  const head = early ? `Getting SCSI ID ${j.id} ready to copy to ${name}`
+    : run ? `Copying SCSI ID ${j.id} to ${name}`
+    : j.end === "done" ? `Copied SCSI ID ${j.id} to ${name}` + (j.bad ? `, ${plural(j.bad, "sector")} unreadable` : "")
+    : j.end === "stopped" ? `Stopped the copy of SCSI ID ${j.id}; ${name} holds what was copied`
+    : j.end === "deleted" ? `Stopped the copy of SCSI ID ${j.id} and deleted ${name}`
+    : `The copy of SCSI ID ${j.id} to ${name} failed; the log says why`;
+  const cells = [["Copied", early ? "–" : j.total ? ofTotal(got, j.total * j.unit) : bytes(got)],
+    ["Speed", early ? "–" : (rate / 1048576).toFixed(2) + " MiB/s"], ["Elapsed", early ? "–" : clock(ms)],
+    ["Left", run && j.total && rate > 0 ? clock((j.total - j.done) * j.unit / rate * 1000) : "–"]];
+  return `<p>${head}</p>${barHtml(j.done, j.total)}<dl class="figs">` +
+    cells.map(([k, x]) => `<div><dt>${k}</dt><dd>${x}</dd></div>`).join("") + "</dl>";
 }
 // Its buttons: while the copy runs, Hide and Stop, and after Stop what to
 // do with the image (INI-006).
@@ -2092,7 +2114,7 @@ function iniDevRow(v, d, units) {
   const what = me ? "this board, the initiator" : here
     ? `${esc(d.vendor)} ${esc(d.product)}` : esc(DEV_STATE[d.state] || d.state);
   const kind = here ? KIND[d.kind] || d.kind : "";
-  const cap = here && d.sectors ? bytes(d.sectors * d.sector_size) : here ? "–" : "";
+  const cap = here && d.sectors ? bytes(d.sectors * d.sector_size) : here && d.kind === "disk" ? '<span title="The drive names its capacity once it has started">–</span>' : here ? "–" : "";
   const act = me ? "" : mine ? '<button id="iniShow">Show copy…</button>' : v.auto || busy || !here ? ""
     : (d.state === "no-medium" ? "" : `<button data-ini-image="${d.id}">Image…</button>`) + iniUnitHtml(d, units[d.id]);
   return `<tr><td data-l="ID">${d.id}</td><td data-l="Device">${what}</td><td data-l="Type">${esc(kind)}</td>` +
@@ -3161,9 +3183,8 @@ function blankHtml(dev, st, opt) {
   const o = opt || {};
   const c = st && st.create;
   if (c && c.state === "writing") {
-    const pct = c.size ? Math.floor(c.done * 100 / c.size) : 0;
-    return `<p>${filePath(c.path)}: ${bytes(c.done)} of ${bytes(c.size)} written (${pct} %)
-      <progress max="100" value="${pct}"></progress> <button id="bCancel">Cancel</button></p>`;
+    return `<p>Writing ${filePath(c.path)}</p>${barHtml(c.done, c.size)}
+      <p class="dim">${ofTotal(c.done, c.size)}</p><p><button id="bCancel">Cancel</button></p>`;
   }
   const last = c && c.state !== "writing" ? `<p class="${c.state === "done" ? "ok" : "warn"}">${filePath(c.path)}: ${c.state === "done" ? "written" : c.state === "cancelled" ? "cancelled, removed" : esc(c.error)}${c.state === "done" && dev ? ` <button class="link" data-pone="${esc(c.path)}">use for ID ${dev.id}</button>` : ""}</p>` : "";
   const name = dev ? suggestedName(dev, o.mode) : "";

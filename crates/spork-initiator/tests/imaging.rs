@@ -59,6 +59,10 @@ fn disk_config(device_type: DeviceType, block_size: u32) -> DiskConfig {
 type TestDisk = Disk<Mem, NoDelay, [u8; 65536]>;
 
 fn disk(id: u8, device_type: DeviceType, block_size: u32, image: Mem) -> Target<TestDisk> {
+    disk_with(id, disk_config(device_type, block_size), image)
+}
+
+fn disk_with(id: u8, config: DiskConfig, image: Mem) -> Target<TestDisk> {
     Target::new(
         TargetConfig {
             id,
@@ -67,7 +71,7 @@ fn disk(id: u8, device_type: DeviceType, block_size: u32, image: Mem) -> Target<
             report_unit_attention: false,
             delays: BusDelays::default(),
         },
-        Disk::new(disk_config(device_type, block_size), Some(image), NoDelay),
+        Disk::new(config, Some(image), NoDelay),
     )
 }
 
@@ -904,4 +908,30 @@ fn ini_005_stopped_started_and_empty_units_are_told_apart() {
     assert_eq!(lines.seen[1].1, "found Disk 100");
     assert!(lines.has("Stopping the unit on SCSI ID 3"));
     assert!(lines.has("Starting the unit on SCSI ID 3"));
+}
+
+/// INI-005: a stopped drive is asked for its capacity; one that does not
+/// tell shows none.
+#[test]
+fn ini_005_a_stopped_drive_that_tells_its_capacity_shows_it() {
+    for tells in [true, false] {
+        let wire = Wire::default();
+        let mut cfg = disk_config(DeviceType::Fixed, 512);
+        cfg.stopped_unit_serves_media = tells;
+        let t = serve(
+            wire.clone(),
+            3,
+            disk_with(3, cfg, Mem::new(&pattern(100 * 512))),
+        );
+        let mut bus = Bus::new(wire);
+        let mut lines = Lines::default();
+        let s = settings();
+        run(t, async {
+            imaging::unit(&mut bus, &mut lines, &s, 3, false).await;
+            imaging::look(&mut bus, &mut lines, &s, 3).await;
+        });
+        let seen = &lines.seen[0].1;
+        let cap = if tells { "(100, 512)" } else { "(0, 512)" };
+        assert!(seen.contains("Stopped") && seen.contains(cap), "{seen}");
+    }
 }

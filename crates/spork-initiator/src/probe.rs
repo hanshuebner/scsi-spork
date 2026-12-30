@@ -347,8 +347,8 @@ pub enum Look {
     Other(Probe),
     /// Ready; [`Target::sectors`] is 0 where the capacity is not known.
     Ready(Target),
-    /// It answers and is not ready.
-    Waiting(Identity, Kind, NotReady),
+    /// It answers and is not ready, with its capacity as in [`capacity`].
+    Waiting(Identity, Kind, NotReady, (u64, u32)),
 }
 
 /// Why a device is not ready, from the sense of TEST UNIT READY
@@ -379,6 +379,23 @@ impl NotReady {
     }
 }
 
+/// The sectors of `id` and their size from READ CAPACITY; 0 sectors when
+/// the device does not tell.
+async fn capacity<B: InitiatorBus>(bus: &mut B, cfg: &Config, id: u8) -> (u64, u32) {
+    let log = &mut crate::log::NoLog;
+    let mut cap = [0u8; 8];
+    let cdb = [opcode::READ_CAPACITY_10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    if command::run_exact(bus, log, cfg, id, &cdb, Data::In(&mut cap), true)
+        .await
+        .is_err()
+    {
+        return (0, 512);
+    }
+    let last = u32::from_be_bytes([cap[0], cap[1], cap[2], cap[3]]);
+    let size = u32::from_be_bytes([cap[4], cap[5], cap[6], cap[7]]);
+    (u64::from(last) + 1, if size == 0 { 512 } else { size })
+}
+
 /// Looks at `id` with INQUIRY, TEST UNIT READY and READ CAPACITY
 /// (INI-005): no motor starts and no medium is read.
 pub async fn look<B: InitiatorBus>(bus: &mut B, cfg: &Config, id: u8) -> Look {
@@ -402,22 +419,20 @@ pub async fn look<B: InitiatorBus>(bus: &mut B, cfg: &Config, id: u8) -> Look {
     };
     let tur = [opcode::TEST_UNIT_READY, 0, 0, 0, 0, 0];
     if let Err(f) = command::run(bus, log, cfg, id, &tur, Data::None, true).await {
-        return Look::Waiting(identity, kind, NotReady::of(kind, &f));
+        let why = NotReady::of(kind, &f);
+        // Many drives with a fixed medium name it with the motor off.
+        let known = if kind == Kind::Disk {
+            capacity(bus, cfg, id).await
+        } else {
+            (0, 512)
+        };
+        return Look::Waiting(identity, kind, why, known);
     }
-    let (mut sectors, mut sector_size) = (0, 512);
-    if kind != Kind::Tape {
-        let mut cap = [0u8; 8];
-        let cdb = [opcode::READ_CAPACITY_10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
-        if command::run_exact(bus, log, cfg, id, &cdb, Data::In(&mut cap), true)
-            .await
-            .is_ok()
-        {
-            let last = u32::from_be_bytes([cap[0], cap[1], cap[2], cap[3]]);
-            let size = u32::from_be_bytes([cap[4], cap[5], cap[6], cap[7]]);
-            sectors = u64::from(last) + 1;
-            sector_size = if size == 0 { 512 } else { size };
-        }
-    }
+    let (sectors, sector_size) = if kind == Kind::Tape {
+        (0, 512)
+    } else {
+        capacity(bus, cfg, id).await
+    };
     Look::Ready(Target {
         id,
         identity,

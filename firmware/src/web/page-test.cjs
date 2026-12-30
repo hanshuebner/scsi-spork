@@ -655,7 +655,7 @@ test("web_161_web_163_free_space_and_blank_images", () => {
   assert.match(h, /id="nName" value="CD3_2048\.iso"/);
   assert.match(text(page.pickerHtml([], dev, false, {}, {free: null, counting: true})), /free space: counting…/);
   const w = page.blankHtml(dev, {create: {path: "CD3_2048.iso", size: 1000, done: 250, state: "writing"}});
-  assert.match(text(w), /CD3_2048\.iso: 250 bytes of 1000 bytes written \(25 %\)/);
+  assert.match(text(w), /Writing CD3_2048\.iso ?25 % ?250 of 1000 bytes/);
   assert.match(w, /id="bCancel"/);
   const done = page.blankHtml(dev, {create: {path: "CD3_2048.iso", size: 1000, done: 1000, state: "done"}});
   assert.match(text(done), /CD3_2048\.iso: written use for ID 3/);
@@ -1455,8 +1455,8 @@ test("web_176_imaging_shows_found_devices_free_space_and_progress", () => {
   assert.match(h, /1 GiB free on the SD card/);
   assert.match(j, /Copying SCSI ID 4 to <span class="mono">HD40_imaged.hda<\/span>/);
   assert.match(j, /<progress max="131072" value="65536">/);
-  assert.match(j, /32 MiB of 64 MiB \(50 %\)/);
-  assert.match(j, /2 MiB\/s/);
+  assert.match(j, /50 %<[^]*32\.0 of 64\.0 MiB/);
+  assert.match(j, /2\.00 MiB\/s/);
   // The dialog has the progress, the table only leads to it.
   assert.doesNotMatch(h, /<progress|MiB\/s/);
   assert.match(h, /copying<\/td><td><button id="iniShow">/);
@@ -1505,7 +1505,7 @@ test("web_177_manual_start_offers_the_devices_on_the_bus", () => {
   // A running copy hides the start of another.
   const busy = withDevs(iniView({job: {id: 3, name: "t.tap", total: 0, unit: 1, done: 1000, bad: 0, started_ms: 0, ended_ms: 0, end: "running"}}));
   assert.doesNotMatch(page.imagingHtml(busy), /data-ini-image|data-ini-unit/);
-  assert.match(page.iniJobHtml(busy), /1000 bytes read/);
+  assert.match(page.iniJobHtml(busy), /<dt>Copied<\/dt><dd>1000 bytes</);
 });
 
 test("web_165_no_use_at_an_id_for_texts_and_the_setup_in_initiator_mode", () => {
@@ -1571,7 +1571,10 @@ test("web_176_ended_copies_say_how_they_ended", () => {
   assert.match(page.iniJobHtml(job("failed")), /failed/);
   assert.match(page.iniJobHtml(job("deleted")), /and deleted <span class="mono">HD40_imaged.hda/);
   assert.match(page.iniJobActs(job("done"), {}), /id="iniClose"/);
-  assert.doesNotMatch(page.iniJobHtml(job("done")), /<progress/);
+  // The layout is the same from the preparation to the end.
+  const shape = (v) => page.iniJobHtml(v).replace(/^<p>.*?<\/p>/, "").replace(/value="\d+"|max="\d+"|>[^<]*</g, "");
+  const early = withDevs(iniView({job: {id: 4, name: "a.hda", total: 0, unit: 1, done: 0, bad: 0, started_ms: 0, ended_ms: 0, end: "running"}}));
+  assert.strictEqual(shape(early), shape(job("done")));
   assert.strictEqual(page.imagingHtml(iniView({active: false}), null), "");
 });
 

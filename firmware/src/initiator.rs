@@ -777,12 +777,22 @@ impl spork_initiator::Log for TextLog {
                 d.sector_size = t.sector_size;
                 DevState::Found
             }
-            Seen::Waiting(i, kind, why) => {
+            Seen::Waiting(i, kind, why, cap) => {
                 d.device_type = i.device_type;
                 d.kind = Some(kind);
                 d.vendor = i.vendor;
                 d.product = i.product;
-                d.sector_size = 512;
+                (d.sectors, d.sector_size) = cap;
+                // The capacity a fixed medium had when it was ready.
+                let was = critical_section::with(|cs| VIEW.borrow_ref(cs).devs[slot]);
+                if d.sectors == 0
+                    && kind == Kind::Disk
+                    && was.kind == d.kind
+                    && was.vendor == d.vendor
+                    && was.product == d.product
+                {
+                    (d.sectors, d.sector_size) = (was.sectors, was.sector_size);
+                }
                 match why {
                     NotReady::Stopped if starting(id) => DevState::Starting,
                     NotReady::Stopped => DevState::Stopped,

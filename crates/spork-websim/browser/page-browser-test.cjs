@@ -191,6 +191,21 @@ test("web_176_web_177_web_178_manual_imaging_rp2040", {args: ["--chip", "rp2040"
   await page.click("#iniStart");
   await waitFor(page, () => /Copying SCSI ID 4 to My disk\.hda/.test(document.getElementById("iniDlg").textContent));
   await waitFor(page, () => document.querySelector("#iniDlg progress") && document.querySelector("#iniDlg progress").value > 0);
+  // WEB-176: the figures change, the layout stays.
+  const boxes = () => page.evaluate(() => JSON.stringify([...document.querySelectorAll("#iniDlg > div, #iniDlg progress, #iniDlg dt, #iniDlg button")].map((e) => {
+    const r = e.getBoundingClientRect();
+    return [r.left, r.top, e.tagName === "DT" ? 0 : r.width, r.height].map(Math.round);
+  })));
+  for (const width of [1000, 390]) {
+    const was = page.viewportSize();
+    await page.setViewportSize({width, height: 800});
+    const first = await boxes(), said = await text(page, "#iniDlg");
+    await waitFor(page, (t) => document.getElementById("iniDlg").innerText !== t, said);
+    assert.strictEqual(await boxes(), first);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll("#iniDlg dd")].every((e) => e.scrollWidth <= e.clientWidth)), `figures fit at ${width}`);
+    if (process.env.SHOTS) await page.screenshot({path: `${process.env.SHOTS}/copy-${width}.png`});
+    await page.setViewportSize(was);
+  }
   // WEB-178: no configuration while the copy runs.
   assert.ok(await page.locator('nav.tabs a[data-tab="board"]').isHidden());
   assert.ok(await page.locator('nav.tabs a[data-tab="card"]').isHidden());

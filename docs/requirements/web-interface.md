@@ -1634,7 +1634,9 @@ Hence:
   The copy has a modal dialog over the page: the source ID, the
   destination file name, data copied of total, speed, elapsed and
   remaining time, a progress bar, and at the end how it ended with the
-  count of unreadable sectors. It opens when a copy starts or the page
+  count of unreadable sectors. Each figure has a labeled column of its
+  own with fixed decimals, so the layout stays the same while the values
+  change, from the preparation of the drive to the end. It opens when a copy starts or the page
   loads during one, and when a copy started by hand ends. "Hide" and
   Escape close it while the copy goes on, so the page stays usable; "Show
   copy…" in the device's line opens it again. The view and the dialog

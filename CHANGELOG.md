@@ -19,7 +19,7 @@ Changes collect under `Unreleased` until the release renames it to
 - While it waits, the board watches the SCSI bus: a drive shows in the
   Imaging view within a few seconds of being switched on, as ready,
   stopped, starting or without a medium. New buttons start and stop each
-  drive. This replaces the "Scan bus" button.
+  drive. The capacity of a drive stays in the list when it stops. This replaces the "Scan bus" button.
 - A copy in initiator mode has a window of its own, which you can hide
   while it goes on. Stopping the copy deletes the incomplete image
   unless you choose to keep it.

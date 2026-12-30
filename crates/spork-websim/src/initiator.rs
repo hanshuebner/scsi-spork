@@ -190,7 +190,7 @@ impl Initiator {
                     w,
                     "{{\"id\":4,\"state\":\"{}\",\"type\":0,\"vendor\":\"QUANTUM\",\"product\":\"FIREBALL1080S\",\"kind\":\"disk\",\"sectors\":{},\"sector_size\":512,\"name\":\"HD40_imaged.hda\",\"ext\":\".hda\"}}",
                     state(4),
-                    if self.stopped[4] { 0 } else { DISK_SECTORS }
+                    DISK_SECTORS
                 );
             }
         }

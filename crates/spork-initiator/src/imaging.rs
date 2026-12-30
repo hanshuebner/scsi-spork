@@ -130,7 +130,7 @@ pub async fn look<B: InitiatorBus, L: Log>(bus: &mut B, log: &mut L, s: &Setting
         id,
         match &look {
             Look::Ready(t) => Seen::Found(t),
-            Look::Waiting(i, kind, why) => Seen::Waiting(i, *kind, *why),
+            Look::Waiting(i, kind, why, cap) => Seen::Waiting(i, *kind, *why, *cap),
             Look::Other(p) => seen(p),
         },
     );

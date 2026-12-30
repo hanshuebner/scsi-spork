@@ -17,7 +17,7 @@ pub enum Seen<'a> {
     Failed,
     Found(&'a Target),
     /// A device that answers and is not ready (INI-005).
-    Waiting(&'a Identity, Kind, NotReady),
+    Waiting(&'a Identity, Kind, NotReady, (u64, u32)),
 }
 
 /// How an imaging job ended (WEB-176).

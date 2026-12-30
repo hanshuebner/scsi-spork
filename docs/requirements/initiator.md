@@ -36,7 +36,9 @@ requirements do not depend on them.
     IDs 0 to N−1 in turn, without a pause but for serving requests
     (INI-007), with INQUIRY, TEST UNIT READY and, on a ready device other
     than a tape, READ CAPACITY. It sends no START STOP UNIT, so a stopped
-    drive stays stopped. The sense of TEST UNIT READY tells the states of
+    drive stays stopped. A drive with a fixed medium that is not ready is
+    asked for its capacity too; when it does not tell, the list keeps the
+    one the same model had on that ID before, for as long as it answers. The sense of TEST UNIT READY tells the states of
     a device that is not ready apart: no medium (ASC 3Ah), starting (ASC
     04h/01), stopped (ASC 04h/02, and NOT READY without one of these from
     a drive with a fixed medium), else not ready. For 30 s after a start
