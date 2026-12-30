@@ -57,8 +57,9 @@ device table:
 
 A copy has a window of its own, with a progress bar, speed, elapsed time
 and an estimate of the time left. "Hide" closes it while the copy goes
-on; "Show copy…" next to the device brings it back. "Stop…" asks whether
-to keep the part copied so far or to delete it.
+on; "Show copy…" next to the device brings it back. "Stop…" asks first;
+the part copied so far is deleted unless you check "Keep the partial
+image".
 
 The drive spins down when its copy is complete, and when you stop it.
 

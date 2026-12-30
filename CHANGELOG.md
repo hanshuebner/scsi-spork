@@ -21,8 +21,11 @@ Changes collect under `Unreleased` until the release renames it to
   stopped, starting or without a medium. New buttons start and stop each
   drive. This replaces the "Scan bus" button.
 - A copy in initiator mode has a window of its own, which you can hide
-  while it goes on. Stopping the copy asks whether to keep or delete the
-  incomplete image.
+  while it goes on. Stopping the copy deletes the incomplete image
+  unless you choose to keep it.
+- The file list has checkboxes and one row of buttons above it in place
+  of links in every row. You can delete several files and folders in one
+  go.
 - "Use at ID…" and "Rename for ID…" no longer show for logs, configuration
   files and other files that can't be images. In initiator mode the file
   list says that the IDs apply once the mode is switched off.

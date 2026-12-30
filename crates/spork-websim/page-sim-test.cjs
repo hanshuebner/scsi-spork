@@ -406,10 +406,10 @@ test("dsk_44_cfg_077_cfg_071_rom_drive_by_name", ["--chip", "rp2040", "--scenari
 test("web_164_web_170_web_171_images_sub_tab", ["--scenario", "disks"], async (base) => {
   const list = await api(base, "/api/files?dir=&from=0");
   const h = page.filesHtml(Object.assign({}, list, {dir: ""}), {mode: "compatible", base: ""});
-  assert.match(words(h), /HD0_512\.hda 1 GiB ID 0 · by its name · open Download Rename Delete Rename for ID…/);
-  assert.match(h, /data-open="0">Download/);
+  assert.match(words(h), /HD0_512\.hda 1 GiB ID 0 · by its name · open/);
+  assert.match(page.filesHtml(Object.assign({}, list, {dir: "", sel: new Set(["HD0_512.hda"])}), {mode: "compatible", base: ""}), /data-open="0">Download/);
   assert.match(words(h), /^SD card 27\.6 GiB free of 29\.7 GiB/);
-  assert.match(words(h), /log\.txt \d+ bytes – Download notes\.txt/);
+  assert.match(words(h), /log\.txt \d+ bytes – notes\.txt/);
   // Upload in pieces; a name that exists asks to replace it.
   const body = "x".repeat(10000), q = (o, extra) => `/api/files/upload?path=images/up.img&offset=${o}&size=${body.length}${extra || ""}`;
   let j = await api(base, q(0), {method: "POST", body: body.slice(0, 8192)});

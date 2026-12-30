@@ -1056,15 +1056,22 @@ test("plt_001a_firmware_name", () => {
   assert.strictEqual(page.fwName({version: "dev-6018bda298-dirty"}), "development build 6018bda298 with uncommitted changes");
 });
 
+// The labels of the bar's actions that are on for the entry `e` alone.
+const barActs = (e, o, dir) => [...page.fileBarHtml([e], dir || "", o).matchAll(/<(?:button data-fa|a class="btn")[^>]*>([^<]*)</g)].map((m) => m[1]);
+const OVL = ["Discard overlay…", "Consolidate into the image…", "Consolidate into a new file…"];
+
 test("web_175_dsk_112_an_image_with_an_overlay_file", () => {
   const ents = [{n: "HD4.hda", s: 1 << 26, open: 4, uses: ["ID 4 · by its name · open"]}, {n: "HD4.hda.ovl", s: 2242048, open: null, uses: []},
     {n: "HD5.hda", s: 1 << 20, open: null, uses: []}, {n: "hd5.HDA.OVL", s: 1 << 20, open: null, uses: []}, {n: "HD6.hda", s: 512, open: null, uses: []}];
   const st = {overlays: [{id: 4, lun: 0, blocks: 2054}]};
   const rows = page.filesHtml({dir: "", entries: ents, size: 1 << 30, free: 1 << 29}, {mode: "compatible", status: st}).split("<tr>").slice(2);
-  assert.match(words(rows[0]), /^HD4\.hda Overlay active · 2,054 blocks 64 MiB .* Discard overlay Consolidate into the image Consolidate into a new file…$/);
-  assert.match(words(rows[2]), /^HD5\.hda Overlay active · not served 1 MiB .* Consolidate into a new file…$/);
+  assert.match(words(rows[0]), /^HD4\.hda Overlay active · 2,054 blocks 64 MiB ID 4/);
+  assert.match(words(rows[2]), /^HD5\.hda Overlay active · not served 1 MiB/);
+  const has = (n) => ents.some((e) => e.n.toLowerCase() === (n + ".ovl").toLowerCase());
+  assert.deepStrictEqual(barActs(ents[0], {mode: "compatible", ovl: has}).slice(-3), OVL);
+  assert.deepStrictEqual(barActs(ents[4], {mode: "compatible", ovl: has}), ["Download", "Rename…", "Delete…", "Rename for ID…"]);
   assert.doesNotMatch(rows[1], /Overlay active/);
-  assert.doesNotMatch(rows[4], /Overlay active|Discard overlay/);
+  assert.doesNotMatch(rows[4], /Overlay active/);
   assert.strictEqual(page.mergedName("HD4.vhd"), "merged-HD4.vhd");
   const d = text(page.fileDialogHtml({kind: "ovlcopy", p: "HD4.hda"}, {mode: "compatible"}));
   assert.match(d, /Consolidate HD4\.hda into a new file/);
@@ -1088,21 +1095,24 @@ test("web_164_web_165_folder_list", () => {
   assert.match(h, /<a href="#card\/images">SD card<\/a> <span class="dim">\/<\/span> <a href="#card\/images\/discs">discs<\/a> <span class="dim">\/<\/span> <b>old<\/b>/);
   assert.match(h, /id="fHidden" checked/);
   const rows = h.split("<tr>").slice(2);
-  assert.match(words(rows[0]), /^Archive\/ hidden folder ID 5 · image directory Rename Delete$/);
+  assert.match(words(rows[0]), /^Archive\/ hidden folder ID 5 · image directory$/);
   assert.match(rows[0], /href="#card\/images\/discs\/old\/Archive"/);
-  assert.match(words(rows[2]), /^a\.iso read-only 600 MiB ID 2 · list, 1 of 2 ID 3 LUN 1 · not served Download Rename Delete Rename for ID…$/);
-  assert.match(words(rows[3]), /^big\.img\.part incomplete upload 1 KiB – Delete Upload again$/);
-  assert.match(words(rows[5]), /^log\.txt 337 bytes – Download$/);
-  assert.match(rows[6], /data-open="4">Download<\/a>/);
-  assert.match(rows[6], /href="\/api\/files\/download\?path=discs%2Fold%2FTP4\.tap"/);
-  assert.doesNotMatch(h, /Use at ID|Program into ROM drive/);
+  assert.match(words(rows[2]), /^a\.iso read-only 600 MiB ID 2 · list, 1 of 2 ID 3 LUN 1 · not served$/);
+  assert.match(words(rows[3]), /^big\.img\.part incomplete upload 1 KiB –$/);
+  assert.match(words(rows[5]), /^log\.txt 337 bytes –$/);
+  // WEB-171f: the bar has the actions; those that don't apply are off.
+  assert.match(t, /All ?Download ?Rename… ?Delete… ?Rename for ID… ?Nothing selected/);
+  assert.match(h, /<button disabled title="Choose a file first">Delete…/);
+  const e = page.sortEntries(entries), compat = {mode: "compatible", base: ""}, native = {mode: "native", base: "http://10.83.0.1"};
+  assert.deepStrictEqual(barActs(e[0], compat), ["Rename…", "Delete…"]);
+  assert.deepStrictEqual(barActs(e[2], compat), ["Download", "Rename…", "Delete…", "Rename for ID…"]);
+  assert.deepStrictEqual(barActs(e[3], compat), ["Delete…", "Upload again"]);
+  assert.deepStrictEqual(barActs(e[5], compat), ["Download"]);
+  assert.match(page.fileBarHtml([e[6]], "discs/old", compat), /href="\/api\/files\/download\?path=discs%2Fold%2FTP4\.tap"[^>]* data-open="4">Download<\/a>/);
   // Native mode: "Use at ID…" and the ROM drive (WEB-166).
-  const n = page.filesHtml(v, {mode: "native", base: "http://10.83.0.1"});
-  const nrows = n.split("<tr>").slice(2);
-  assert.match(words(nrows[0]), /Rename Delete Use at ID…$/);
-  assert.match(words(nrows[4]), /^boot\.rom 64 KiB – Download Rename Delete Use at ID… Program into ROM drive$/);
-  assert.match(n, /href="http:\/\/10\.83\.0\.1\/api\/files\/download/);
-  assert.doesNotMatch(n, /Rename for ID/);
+  assert.deepStrictEqual(barActs(e[0], native), ["Rename…", "Delete…", "Use at ID…"]);
+  assert.deepStrictEqual(barActs(e[4], native), ["Download", "Rename…", "Delete…", "Use at ID…", "Program into ROM drive…"]);
+  assert.match(page.fileBarHtml([e[2]], "", native), /href="http:\/\/10\.83\.0\.1\/api\/files\/download/);
   assert.match(text(page.filesHtml({dir: "", entries: [], size: 1 << 30, free: null}, {})), /^SD card ?free space: counting… of 1 GiB.*This folder is empty\./);
   assert.match(text(page.filesHtml({dir: "", entries: null, error: "no such folder"}, {})), /no such folder/);
 });
@@ -1452,7 +1462,7 @@ test("web_176_imaging_shows_found_devices_free_space_and_progress", () => {
   assert.match(h, /copying<\/td><td><button id="iniShow">/);
   assert.match(page.iniJobActs(v, {}), /id="iniHide".*id="iniStop"/);
   // INI-006: a stop asks what becomes of the image.
-  assert.match(page.iniJobActs(v, {ask: true}), /id="iniGoOn".*data-ini-stop="1">Stop and delete.*data-ini-stop="0">Stop and keep/);
+  assert.match(page.iniJobActs(v, {ask: true}), /id="iniKeep"> Keep the partial image.*id="iniGoOn">Continue<.*id="iniEnd">Stop copy</);
   // Automatic imaging: no start buttons.
   assert.doesNotMatch(h, /data-ini-image/);
   assert.match(h, /this board, the initiator/);
@@ -1501,12 +1511,30 @@ test("web_177_manual_start_offers_the_devices_on_the_bus", () => {
 test("web_165_no_use_at_an_id_for_texts_and_the_setup_in_initiator_mode", () => {
   const ents = [["log1.txt"], ["spork-board.toml"], ["disk.hda", ["ID 4 · image"]], ["DISK"]].map(([n, uses]) => ({n, s: 1, uses: uses || []}));
   const list = (o) => page.filesHtml({dir: "", entries: ents, size: 1 << 30, free: 1 << 29}, Object.assign({mode: "native"}, o));
-  const rows = list({}).split("<tr>").slice(2);
-  assert.deepStrictEqual(rows.map((h) => /Use at ID/.test(h)).sort(), [false, false, true, true]);
+  assert.deepStrictEqual(ents.map((e) => barActs(e, {mode: "native"}).includes("Use at ID…")), [false, false, true, true]);
   assert.match(list({}), /<th>Used by</);
   const h = list({status: {initiator: true}});
   assert.match(h, /<th>Set up for</);
   assert.match(h, /serves no images/);
+});
+
+test("web_171f_several_entries_are_deleted_in_one_go", () => {
+  const f = (n, s, o) => Object.assign({n, s, uses: []}, o);
+  const log = f("log.txt", 10, {prot: true}), a = f("a.hda", 1024), b = f("b.hda", 2048, {uses: ["ID 4 · image"]}), d = f("old", 0, {d: true});
+  const v = {dir: "", entries: [log, a, b, d], size: 1 << 30, free: 1 << 29, sel: new Set(["a.hda", "b.hda"])};
+  const h = page.filesHtml(v, {mode: "native"});
+  assert.strictEqual((h.match(/<tr class="on">/g) || []).length, 2);
+  assert.match(h, /2 selected, 3 KiB/);
+  // Only Delete takes several.
+  assert.deepStrictEqual([...h.matchAll(/data-fa="([^"]*)"/g)].map((m) => m[1]), ["delete"]);
+  assert.match(h, /<button disabled title="Choose a single file">Rename…/);
+  // The board's own files alone can't be deleted.
+  assert.doesNotMatch(page.fileBarHtml([log], "", {mode: "native"}), /data-fa="delete"/);
+  const q = page.deleteManyQuestion([{p: "a.hda", e: a}, {p: "b.hda", e: b}, {p: "old", e: d, stats: {files: 3, bytes: 1024}}], ["log.txt"]);
+  assert.match(q, /Delete these 3 entries\? They hold 5 files, 4 KiB/);
+  assert.match(q, /b\.hda \(ID 4 · image\)\nold\//);
+  assert.match(q, /references in the card configuration are removed/);
+  assert.match(q, /Not deleted, the board needs them: log\.txt/);
 });
 
 test("web_177_file_names_are_checked_and_numbered", () => {

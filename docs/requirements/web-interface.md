@@ -1481,6 +1481,18 @@ Hence:
   as WEB-170). A file a target has open for writing is copied as it is
   at each moment, with the warning of a download. An image with an
   overlay offers "with its changes" (DSK-109) or "image only".
+- WEB-171f: Each entry of the list has a checkbox, and a bar above the list
+  has the actions as buttons for the entries chosen, with their count and
+  size; it stays in view while the list scrolls. Download, Rename, Delete
+  and the assignment of WEB-166 always show, off when they do not apply,
+  with the reason as the tooltip. Actions few entries have (upload again,
+  the ROM drive, overlays) show when the one entry chosen has them. "All"
+  chooses every entry. Delete takes several entries: it asks once, naming
+  up to 12 of them with their uses, the number of files and their size,
+  and the files of the board (`log.txt`, the card configuration) that
+  stay. It deletes one after the other, those with uses last, waits when
+  a deletion restarts the board, goes on after one that is refused, and
+  names at the end what stayed and why.
 - WEB-175: Overlays: an image with an overlay file shows "Overlay
   active" and the number of blocks it holds, and offers "Discard
   overlay" (DSK-110), "Consolidate into the image" (DSK-107, not for a
@@ -1644,8 +1656,9 @@ Hence:
   button is off and reads "Starting…" or "Stopping…"; after 20 s without a
   change the page says so.
 - WEB-178: While a job runs, the dialog offers "Stop…" (INI-006), which
-  asks: continue copying, stop and delete the image, or stop and keep it;
-  the copy goes on until the answer. The page offers no
+  asks with the buttons "Continue" and "Stop copy" and the checkbox "Keep
+  the partial image", off at first: without it the image is deleted. The
+  copy goes on until the answer. The page offers no
   configuration: the device, settings and board forms, image creation,
   conversion and firmware update are absent until the job ends. Downloads
   of files other than the image being written stay available.

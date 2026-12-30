@@ -80,7 +80,9 @@ each problem.
 ![Files on the card](images/web-files.png)
 
 - browse folders, upload files (a button or drag and drop; an
-  interrupted upload resumes), download, rename, delete, make folders;
+  interrupted upload resumes) and make folders;
+- check one or more files, then use the buttons above the list: download
+  and rename for one file, delete for any number;
 - create a blank disk image of a given size;
 - assign an image to an ID: "Rename for ID…" in compatible card mode,
   "Use at ID…" in native mode; the "Used by" column shows which ID uses

@@ -203,7 +203,13 @@ test("web_176_web_177_web_178_manual_imaging_rp2040", {args: ["--chip", "rp2040"
   await page.click("#iniStop");
   await page.click("#iniGoOn");
   await page.click("#iniStop");
-  await page.click('[data-ini-stop="1"]');
+  assert.ok(!(await page.isChecked("#iniKeep")));
+  // The choice stays through the view's updates.
+  await page.check("#iniKeep");
+  await page.waitForTimeout(1500);
+  assert.ok(await page.isChecked("#iniKeep"));
+  await page.uncheck("#iniKeep");
+  await page.click("#iniEnd");
   await waitFor(page, () => /Stopped the copy of SCSI ID 4 and deleted My disk\.hda/.test(document.getElementById("iniDlg").textContent));
   assert.ok(await page.locator('nav.tabs a[data-tab="board"]').isVisible());
   await page.click("#iniClose");
@@ -369,7 +375,8 @@ test("web_166_web_104_web_165_rename_for_id", {args: ["--scenario", "disks"]}, a
   await filesLoaded(page);
   await cardLoaded(page);
   assert.ok(await page.locator('#cSubs a[data-sub="5"]').evaluate((a) => a.classList.contains("dim")), "ID 5 starts unused");
-  await page.locator("#cFiles tr", {hasText: "HD1_512.hda"}).locator('button[data-fa="renameid"]').click();
+  await page.check('[data-pick="HD1_512.hda"]');
+  await page.click('button[data-fa="renameid"]');
   await page.selectOption("#fId", "5");
   await waitFor(page, () => document.getElementById("fNew") && document.getElementById("fNew").textContent === "HD5.hda");
   await page.click('button[data-fd="renameid-go"]');
@@ -531,12 +538,53 @@ test("web_163_web_171_blank_image_created_and_deleted", {args: ["--scenario", "d
   assert.strictEqual(e.s, 2 * MIB);
   await page.click('button[data-fd="close"]');
   await waitFor(page, () => [...document.querySelectorAll("#cFiles table.files tr")].some((r) => /Blank\.hda/.test(r.textContent)));
-  await page.click('button[data-fa="delete"][data-p="Blank.hda"]');
+  await page.check('[data-pick="Blank.hda"]');
+  await page.click('button[data-fa="delete"]');
   await page.click('#ask button:has-text("Delete")');
   await waitFor(page, () => /Deleted Blank\.hda/.test(document.getElementById("cFiles").textContent), null, 10000);
   e = (await api(base, "/api/files?dir=&from=0")).entries.find((x) => x.n === "Blank.hda");
   assert.ok(!e, "Blank.hda is gone");
   return problems;
+});
+
+// Several files go in one deletion; one a target has open stays and is
+// named, and the board's own files are left out (WEB-171f).
+test("web_171f_several_files_deleted_at_once", {args: ["--scenario", "disks"]}, async ({base, ctx}) => {
+  for (const n of ["one.img", "two.img"]) await fetch(`${base}/api/files/upload?path=${n}&offset=0&size=3`, {method: "POST", body: "abc"});
+  const {page, problems} = await open(ctx, base, "card/images");
+  await filesLoaded(page);
+  assert.ok(await page.isDisabled('#fBar button:has-text("Delete")'));
+  for (const n of ["one.img", "two.img", "HD0_512.hda", "log.txt"]) await page.check(`[data-pick="${n}"]`);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.dataset.pick), "log.txt");
+  assert.match(await text(page, "#fBar"), /4 selected/);
+  await page.click('button[data-fa="delete"]');
+  assert.match(await text(page, "#ask"), /Delete these 3 entries\?[^]*the board needs them: log\.txt/);
+  await page.click('#ask button:has-text("Delete")');
+  await waitFor(page, () => /Deleted 2 of 3 entries[^]*HD0_512\.hda: .*ID 0 has it open/.test(document.getElementById("fMsg").textContent), null, 10000);
+  const names = (await api(base, "/api/files?dir=&from=0")).entries.map((e) => e.n);
+  assert.ok(!names.includes("one.img") && !names.includes("two.img"));
+  assert.ok(names.includes("HD0_512.hda") && names.includes("log.txt"));
+  // All, then none.
+  await page.check("#fAll");
+  assert.strictEqual(await page.locator("[data-pick]:not(:checked)").count(), 0);
+  await page.uncheck("#fAll");
+  assert.strictEqual(await page.locator("[data-pick]:checked").count(), 0);
+  // The bar stays below the header while the list scrolls, and a phone
+  // shows the checkboxes.
+  for (const width of [1000, 390]) {
+    await page.setViewportSize({width, height: 420});
+    await page.locator("[data-pick]").first().scrollIntoViewIfNeeded();
+    assert.ok(await page.locator("[data-pick]").first().isVisible(), `checkbox at ${width}`);
+    await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+    await page.waitForTimeout(200);
+    const at = await page.evaluate(() => {
+      const y = (id) => document.getElementById(id).getBoundingClientRect();
+      return {bar: y("fBar").top, subs: y("cSubs").bottom};
+    });
+    assert.ok(at.bar >= at.subs - 1, `${width}: ${JSON.stringify(at)}`);
+  }
+  // The browser logs the refusal of the open image.
+  return except(problems, /409/);
 });
 
 // A state answer that comes while the form is filled leaves its input, the

@@ -266,7 +266,9 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 .fbar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; margin: 16px 0 10px; }
 .fbar .grow { flex: 1; }
 .crumbs { font-size: 15px; } .crumbs a { text-decoration: none; }
-table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; }
+a.btn { display: inline-block; padding: 4px 12px; border: 1px solid var(--line); border-radius: 6px; color: inherit; text-decoration: none; }
+#fBar { position: sticky; top: calc(var(--toph) + var(--ctlh, 0px) + var(--subh, 0px)); z-index: 3; padding: 6px 0; margin: 4px 0; background: var(--bg); }
+@media (min-width: 701px) { table.files .pick { width: 1.5em; } } table.files .pick input { justify-self: start; } table.files .pick input { margin: 0; } table.files tr.on { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 .xfers { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13.5px; }
 #iniDlg progress { width: 100%; height: 1.1em; }
 #iniDlg input[type=text] { width: 22em; max-width: 100%; } #imaging td button { margin-right: 6px; }
@@ -2073,8 +2075,8 @@ function iniJobHtml(v) {
 function iniJobActs(v, how) {
   if (!iniBusy(v)) return `<p class="acts"><button class="primary" id="iniClose">Close</button></p>`;
   if (how.stopping) return `<p>Stopping…</p>`;
-  if (how.ask) return `<p>Stop the copy? The image is incomplete.</p><p class="acts"><button id="iniGoOn">Continue copying</button>` +
-    `<button data-ini-stop="1">Stop and delete the image</button><button data-ini-stop="0">Stop and keep the image</button></p>`;
+  if (how.ask) return `<p>Stop the copy?</p><p><label class="chk"><input type="checkbox" id="iniKeep"> Keep the partial image</label></p>` +
+    `<p class="acts"><button id="iniGoOn">Continue</button><button class="primary" id="iniEnd">Stop copy</button></p>`;
   return `<p class="acts"><button id="iniHide">Hide</button><button id="iniStop">Stop…</button></p>`;
 }
 // Start or stop of a unit (WEB-177a); a tape is loaded and unloaded.
@@ -2200,10 +2202,11 @@ function imagingEvents() {
     const t = e.target;
     if (t.id === "iniStop") { iniDlg.ask = true; renderImaging(); $("iniGoOn").focus(); }
     else if (t.id === "iniGoOn") { iniDlg.ask = false; renderImaging(); }
-    else if (t.dataset.iniStop != null) {
+    else if (t.id === "iniEnd") {
+      const keep = $("iniKeep").checked;
       iniDlg.stopping = true;
       renderImaging();
-      const r = await iniPost("/api/initiator/stop?delete=" + t.dataset.iniStop);
+      const r = await iniPost("/api/initiator/stop?delete=" + (keep ? 0 : 1));
       if (r.error) { iniDlg.stopping = false; renderImaging(); }
     } else if (t.id === "iniCancel" || t.id === "iniHide" || t.id === "iniClose") hide();
     else if (t.id === "iniStart" && iniForm) {
@@ -2244,7 +2247,7 @@ function show(hash) {
   if (t === "card" && sub === "images") {
     let d = "";
     try { d = parts.slice(2).filter(Boolean).map(decodeURIComponent).join("/"); } catch (e) { d = ""; }
-    if (d !== files.dir) { files.dir = d; files.entries = null; files.error = ""; files.dialog = null; files.msg = ""; }
+    if (d !== files.dir) { files.dir = d; files.entries = null; files.error = ""; files.dialog = null; files.msg = ""; files.sel.clear(); }
     field = null;
   } else if (t === "card" && field === "lun") { cardLun = +parts[3] || 0; field = null; }
   else if (t === "card" && sub) cardLun = 0;
@@ -3546,27 +3549,51 @@ const mergedName = (n) => "merged-" + n;
 // Files that hold text, firmware or an overlay; every other name can be
 // an image of a device (WEB-165a).
 const canBeImage = (n) => !/\.(txt|toml|ini|log|cfg|conf|json|xml|csv|md|html?|css|js|pdf|rtf|uf2|elf|ovl|bak|tmp|zip|gz|7z|rar)$/i.test(n);
+// What can be done with the entry `e` at path `p` (WEB-171f): the
+// actions' names, in the order of the action bar.
+function fileActs(e, o) {
+  if (e.prot) return ["get"];
+  if (e.part) return ["delete", "again"];
+  const native = o.mode === "native";
+  if (e.d) return native ? ["rename", "delete", "use"] : ["rename", "delete"];
+  const acts = ["get", "rename", "delete"];
+  if (canBeImage(e.n)) acts.push(native ? "use" : "renameid");
+  if (native && /\.rom$/i.test(e.n)) acts.push("rom");
+  if (o.ovl && o.ovl(e.n)) acts.push("ovl-discard", "ovl-merge", "ovl-copy");
+  return acts;
+}
+const ACT_LABEL = {get: "Download", rename: "Rename…", delete: "Delete…", use: "Use at ID…", renameid: "Rename for ID…", again: "Upload again",
+  rom: "Program into ROM drive…", "ovl-discard": "Discard overlay…", "ovl-merge": "Consolidate into the image…", "ovl-copy": "Consolidate into a new file…"};
+// The action bar for the chosen entries `sel` of folder `dir`: the common
+// actions always, off when they do not apply; the others with the one
+// entry that has them. Delete takes any number of entries.
+function fileBarHtml(sel, dir, o, all) {
+  const one = sel.length === 1 ? sel[0] : null, can = one ? fileActs(one, o) : [], p = one ? joinPath(dir, one.n) : "";
+  const some = sel.some((e) => fileActs(e, o).includes("delete"));
+  const why = !sel.length ? "Choose a file first" : one ? "Not possible for this " + (one.d ? "folder" : "file") : "Choose a single file";
+  const b = (a) => {
+    const on = a === "delete" ? some : can.includes(a), label = a === "again" && one.resume ? "Resume upload" : ACT_LABEL[a];
+    if (!on) return `<button disabled title="${why}">${label}</button>`;
+    if (a === "get") return `<a class="btn" href="${esc((o.base || "") + "/api/files/download?path=" + encodeURIComponent(p))}" download="${esc(one.n)}"${one.open != null ? ` data-open="${one.open}"` : ""}>${label}</a>`;
+    return `<button data-fa="${a}">${label}</button>`;
+  };
+  const assign = o.mode === "native" ? "use" : "renameid", always = ["get", "rename", "delete", assign];
+  const size = sel.reduce((n, e) => n + (e.d ? 0 : e.s), 0);
+  const count = !sel.length ? "Nothing selected" : `${sel.length} selected${size ? ", " + bytes(size) : ""}`;
+  return `<div class="fbar" id="fBar"><label class="chk"><input type="checkbox" id="fAll"${all ? " checked" : ""}> All</label>${always.concat(can.filter((a) => !always.includes(a))).map(b).join("")}<span class="grow"></span><span class="dim">${count}</span></div>`;
+}
 // One row of the folder list (WEB-164 to WEB-171).
 function fileRow(e, dir, o) {
-  const p = joinPath(dir, e.n), dp = ` data-p="${esc(p)}"`;
-  const b = (a, l) => `<button class="link" data-fa="${a}"${dp}>${l}</button>`;
+  const p = joinPath(dir, e.n), on = !!(o.sel && o.sel.has(e.n));
   const name = e.d ? `<a href="${fileHash(p)}"><b>${esc(e.n)}/</b></a>` : `<span class="mono">${esc(e.n)}</span>`;
   const pills = (e.ro ? ' <span class="pill">read-only</span>' : "") + (e.h ? ' <span class="pill">hidden</span>' : "") +
     (e.part ? ' <span class="pill warn">incomplete upload</span>' : "");
-  const dl = `<a href="${esc((o.base || "") + "/api/files/download?path=" + encodeURIComponent(p))}" download="${esc(e.n)}"${e.open != null ? ` data-open="${e.open}"` : ""}>Download</a>`;
-  const native = o.mode === "native";
-  let acts;
-  if (e.prot) acts = [dl];
-  else if (e.part) acts = [b("delete", "Delete"), b("again", e.resume ? "Resume upload" : "Upload again")];
-  else if (e.d) acts = [b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : ""];
-  else acts = [dl, b("rename", "Rename"), b("delete", "Delete"), !canBeImage(e.n) ? "" : native ? b("use", "Use at ID…") : b("renameid", "Rename for ID…"),
-    native && /\.rom$/i.test(e.n) ? b("rom", "Program into ROM drive") : ""];
   const ovl = !e.d && !e.prot && !e.part && o.ovl && o.ovl(e.n) ? overlayLine(e, o.status) : "";
-  if (ovl) acts.push(b("ovl-discard", "Discard overlay"), b("ovl-merge", "Consolidate into the image"), b("ovl-copy", "Consolidate into a new file…"));
   const uses = usesHtml(e.uses || [], o.pend ? o.pend(p) : null);
   const by = o.status && o.status.initiator ? ["Set up for", " class=\"dim\""] : ["Used by", ""];
-  return `<tr><td data-l="Name">${name}${pills}${ovl}</td><td data-l="Size">${e.d ? '<span class="dim">folder</span>' : bytes(e.s)}</td>` +
-    `<td data-l="${by[0]}"${by[1]}>${uses}</td><td data-l=""><span class="acts">${acts.filter(Boolean).join("")}</span></td></tr>`;
+  return `<tr${on ? ' class="on"' : ""}><td class="pick" data-l="Select"><input type="checkbox" data-pick="${esc(e.n)}" aria-label="Select ${esc(e.n)}"${on ? " checked" : ""}></td>` +
+    `<td data-l="Name">${name}${pills}${ovl}</td><td data-l="Size">${e.d ? '<span class="dim">folder</span>' : bytes(e.s)}</td>` +
+    `<td data-l="${by[0]}"${by[1]}>${uses}</td></tr>`;
 }
 // The Images sub-tab: breadcrumb, card size and free space, actions,
 // uploads, then folders and files (WEB-164). `v` is the folder's state,
@@ -3579,13 +3606,16 @@ function filesHtml(v, o) {
   const space = v.size != null ? `${v.free != null ? bytes(v.free) + " free" : "free space: counting…"} of ${bytes(v.size)}` : "";
   const names = new Set((v.entries || []).map((e) => e.n.toLowerCase()));
   const ro = Object.assign({}, o, {ovl: (n) => names.has((n + ".ovl").toLowerCase())});
+  const sel = v.sel || new Set(), chosen = (v.entries || []).filter((e) => sel.has(e.n));
+  ro.sel = sel;
   const list = v.entries ? sortEntries(v.entries).map((e) => fileRow(e, v.dir, ro)).join("") : "";
+  const all = chosen.length && chosen.length === v.entries.length;
   // In initiator mode no image is served; the column shows the setup.
   const idle = !!(o.status && o.status.initiator);
   const hint = idle && (v.entries || []).some((e) => (e.uses || []).length)
     ? '<p class="note">In initiator mode the board serves no images. The IDs apply once it is switched off.</p>' : "";
   const body = v.error ? `<p class="bad">${esc(v.error)}</p>` : !v.entries ? '<p class="note">Reading the card…</p>'
-    : `<table class="rows files"><thead><tr><th>Name</th><th>Size</th><th>${idle ? "Set up for" : "Used by"}</th><th></th></tr></thead><tbody>${list ||
+    : fileBarHtml(chosen, v.dir, ro, all) + `<table class="rows files"><thead><tr><th class="pick"></th><th>Name</th><th>Size</th><th>${idle ? "Set up for" : "Used by"}</th></tr></thead><tbody>${list ||
       '<tr><td colspan="4" class="dim">This folder is empty.</td></tr>'}</tbody></table>`;
   return `<div class="fbar"><nav class="crumbs">${crumbs.join(' <span class="dim">/</span> ')}</nav><span class="grow"></span><span class="dim">${space}</span></div>
     <div class="fbar"><button id="fUploadBtn">Upload files…</button><input type="file" id="fUpload" multiple hidden><input type="file" id="fAgain" hidden>
@@ -3651,6 +3681,18 @@ function deleteQuestion(p, e, stats) {
   if (e.uses && e.uses.length) out.push("It is used: " + e.uses.join("; ") + ".");
   if ((e.uses || []).some((u) => !/by its name/.test(u))) out.push("Its references in the card configuration are removed with it.");
   if (stats) out.push(stats.files ? `It holds ${plural(stats.files, "file")}, ${bytes(stats.bytes)}.` : "It is empty.");
+  return out.join("\n\n");
+}
+// The question before the deletion of several entries (WEB-171f): `list`
+// of {p, e, stats}, `kept` the names the board needs.
+function deleteManyQuestion(list, kept) {
+  const files = list.reduce((n, x) => n + (x.e.d ? x.stats ? x.stats.files : 0 : 1), 0);
+  const size = list.reduce((n, x) => n + (x.e.d ? x.stats ? x.stats.bytes : 0 : x.e.s), 0);
+  const names = list.slice(0, 12).map((x) => x.p + (x.e.d ? "/" : "") + (x.e.uses && x.e.uses.length ? ` (${x.e.uses.join("; ")})` : ""));
+  if (list.length > 12) names.push(`and ${list.length - 12} more`);
+  const out = [`Delete these ${list.length} entries? They hold ${plural(files, "file")}, ${bytes(size)}.`, names.join("\n")];
+  if (list.some((x) => (x.e.uses || []).some((u) => !/by its name/.test(u)))) out.push("Their references in the card configuration are removed with them.");
+  if (kept.length) out.push(`Not deleted, the board needs them: ${kept.join(", ")}.`);
   return out.join("\n\n");
 }
 const idOptions = (ids, sel) => [...Array(ids).keys()].map((i) => option(String(i), "ID " + i, i === sel)).join("");
@@ -4188,7 +4230,7 @@ async function retryJournal() {
 }
 
 // The Images sub-tab's folder, transfers and dialogs (WEB-164 to WEB-171).
-const files = {dir: "", hidden: false, entries: null, size: null, free: null, error: "", dialog: null, msg: "", state: null};
+const files = {dir: "", hidden: false, entries: null, size: null, free: null, error: "", dialog: null, msg: "", state: null, sel: new Set()};
 const transfers = [];
 const qp = encodeURIComponent;
 const fileCtx = () => ({mode: cardMode(card), base, dir: files.dir, ids: (status && status.bus && status.bus.ids) || 8, state: files.state});
@@ -4210,7 +4252,11 @@ async function loadFiles() {
   } catch (e) { return; }
   if (dir !== files.dir || hidden !== files.hidden) return;
   if (j.error) { files.error = j.error; files.entries = null; }
-  else { files.error = ""; files.entries = all; files.size = j.size; files.free = j.free; }
+  else {
+    files.error = ""; files.entries = all; files.size = j.size; files.free = j.free;
+    const there = new Set(all.map((e) => e.n));
+    files.sel.forEach((n) => { if (!there.has(n)) files.sel.delete(n); });
+  }
   renderFiles();
   // WEB-164: the listing started the count; the state says when it is done.
   if (!j.error && j.free == null && !files.polling) filesState();
@@ -4220,7 +4266,15 @@ function renderFiles() {
   if (el.hidden) return;
   // Uses the working copy changes, marked until Save (WEB-165).
   const pend = cardDirty() ? (p) => ({saved: configUses(cardSaved.model.set, p), work: configUses(card.model.set, p)}) : null;
+  // The checkbox with the focus keeps it.
+  const a = document.activeElement, pick = a && el.contains(a) ? a.id === "fAll" ? "" : a.dataset.pick : undefined;
   drawAround("fDlg", el, filesHtml(files, {mode: cardMode(card), status, base, msg: files.msg, pend}));
+  if (pick !== undefined) {
+    const c = pick ? [...el.querySelectorAll("[data-pick]")].find((x) => x.dataset.pick === pick) : $("fAll");
+    if (c) c.focus();
+  }
+  const n = files.sel.size, some = $("fAll");
+  if (some) some.indeterminate = n > 0 && n < (files.entries || []).length;
   renderXfers();
 }
 function renderXfers() {
@@ -4263,9 +4317,13 @@ async function folderStats(p) {
   }
   return st;
 }
-async function fileAction(a, p) {
-  const e = (files.entries || []).find((x) => joinPath(files.dir, x.n) === p);
-  if (!e) return;
+// Runs action `a` of the bar with the chosen entries (WEB-171f).
+async function fileAction(a) {
+  const chosen = sortEntries((files.entries || []).filter((x) => files.sel.has(x.n)));
+  if (a === "delete" && chosen.length > 1) { deleteMany(chosen); return; }
+  const e = chosen[0];
+  if (!e || chosen.length > 1) return;
+  const p = joinPath(files.dir, e.n);
   if (a === "rename" || a === "use") openDialog({kind: a, p, e});
   if (a === "renameid") {
     const m = /^(HD|CD|RE|MO|TP|FD|ZP)([0-9A-F])?/i.exec(e.n);
@@ -4322,6 +4380,49 @@ async function deleteSteps(p, progress) {
     if (progress) progress(files);
   }
   return {error: "the deletion did not end"};
+}
+// Waits until the board answers again, for a minute at most.
+async function boardBack() {
+  for (let n = 0; n < 60; n++) {
+    await sleep(1000);
+    const s = await api("/api/status").catch(() => null);
+    if (s && !s.error) return true;
+  }
+  return false;
+}
+// Deletes several entries (WEB-171f), those the card configuration names
+// last: each of them can restart the board, which the next one waits for.
+// An entry that can't be deleted stays, and the others go.
+async function deleteMany(chosen) {
+  const all = chosen.map((e) => ({e, p: joinPath(files.dir, e.n)}));
+  const list = all.filter((x) => !x.e.prot), kept = all.filter((x) => x.e.prot).map((x) => x.p);
+  if (!list.length) return;
+  if (list.some((x) => namedByConfig(x.e, x.p)) && (cardDirty() || ramCount())) {
+    fileDone({error: "The card configuration names some of these files: save or discard the SD card tab's changes first."});
+    return;
+  }
+  for (const x of list) x.stats = x.e.d ? await folderStats(x.p) : null;
+  if (!await ask(deleteManyQuestion(list, kept), "Delete", true)) return;
+  openDialog(null);
+  list.sort((x, y) => (x.e.uses || []).length - (y.e.uses || []).length);
+  const failed = [];
+  let gone = 0;
+  for (const [i, x] of list.entries()) {
+    const say = (n) => fileMsg(`<p class="dim">Deleting ${i + 1} of ${list.length}: ${esc(x.p)}${n ? `, ${plural(n, "file")} so far` : ""}…</p>`);
+    say(0);
+    let j = await deleteSteps(x.p, say);
+    if (j.error && /^not connected/.test(j.error) && await boardBack()) {
+      j = await deleteSteps(x.p, say);
+      // Gone already when the answer was lost.
+      if (j.error && /no such file/.test(j.error)) j = {};
+    }
+    if (j.error) failed.push(`${x.p}: ${j.error}`); else gone++;
+  }
+  if (failed.length) {
+    fileMsg(`<p class="bad">Deleted ${gone} of ${list.length} entries. Not deleted:<br>${failed.map(esc).join("<br>")}</p>`);
+    loadFiles();
+    if (cfgLoaded && !cardDirty()) loadConfig();
+  } else fileDone({}, `Deleted ${gone} entries.`);
 }
 async function renameFile(p, e, to) {
   if (!to) return;
@@ -4491,7 +4592,7 @@ function filesEvents() {
       ask(`ID ${d.open} has this file open: a copy made while the host writes to it may be inconsistent. Download it anyway?`, "Download")
         .then((y) => { if (y) { t.dataset.ok = 1; t.click(); delete t.dataset.ok; } });
     }
-    if (d.fa) fileAction(d.fa, d.p);
+    if (d.fa) fileAction(d.fa);
     if (d.fd) dialogAction(d.fd);
     if (d.fx !== undefined) { const x = transfers[+d.fx]; if (x) { if (x.state === "queued") x.state = "cancelled"; else { x.cancel = true; if (x.xhr) x.xhr.abort(); } renderXfers(); } }
     // The list is read again when the image is written, also when that
@@ -4503,6 +4604,13 @@ function filesEvents() {
     const t = e.target;
     if (t.id === "fUpload" && t.files.length) { queueUploads([...t.files]); t.value = ""; }
     if (t.id === "fAgain" && t.files.length) { queueUploads([t.files[0]], files.again); t.value = ""; }
+    if (t.dataset.pick != null || t.id === "fAll") {
+      const names = t.id === "fAll" ? (files.entries || []).map((x) => x.n) : [t.dataset.pick];
+      names.forEach((n) => { if (t.checked) files.sel.add(n); else files.sel.delete(n); });
+      // A dialog about the entry chosen before closes.
+      if (files.dialog && files.dialog.p) openDialog(null);
+      renderFiles();
+    }
     if (t.id === "fHidden") { files.hidden = t.checked; files.entries = null; renderFiles(); loadFiles(); }
     if ((t.id === "fId" || t.id === "fType") && files.dialog && files.dialog.kind === "renameid") {
       Object.assign(files.dialog, {id: +$("fId").value, type: $("fType").value, bs: $("fBs").value.trim()});
@@ -4545,9 +4653,11 @@ function stickyHeights() {
   const ro = new ResizeObserver(() => {
     document.documentElement.style.setProperty("--toph", top.offsetHeight + "px");
     for (const [sec, ctl] of ctls) if (ctl.offsetHeight) sec.style.setProperty("--ctlh", ctl.offsetHeight + "px");
+    if ($("cSubs").offsetHeight) $("card-tab").style.setProperty("--subh", $("cSubs").offsetHeight + "px");
   });
   ro.observe(top);
   for (const [, ctl] of ctls) ro.observe(ctl);
+  ro.observe($("cSubs"));
 }
 function start() {
   document.addEventListener("click", (e) => { if (e.target.dataset && e.target.dataset.restart) restart(); });
@@ -4590,7 +4700,7 @@ if (typeof module === "object" && module.exports) {
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,
     pickerHtml, usedPaths, fitsDevice, nameHints, suggestedName, sizeBytes, blankHtml, importReport, lineValue, cardOverride, presetOpt, passthroughView, passthroughState, ramdiskSection, devicePanel, noCardView, wifiCutQuestion, needRestart, sourceOf, sourceOps, imageSource,
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
-    sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
+    sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, fileBarHtml, fileActs, deleteManyQuestion, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
     tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, imageLength, readCard, feedUrl, fw, fwAvailable, linkIp, installQuestion,
     browserZone, zonePosix, zoneHintHtml, imagingHtml, iniFormHtml, iniJobHtml, iniJobActs, iniNameProblem, iniFreeName};
 } else {
