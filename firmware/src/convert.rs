@@ -215,6 +215,15 @@ fn split(work: &'static mut [u8]) -> Option<Area> {
     })
 }
 
+/// This start-up carried out a conversion request.
+static CARRIED_OUT: AtomicBool = AtomicBool::new(false);
+
+/// This start-up made a plan or ran one, whose result the dialog or the
+/// console shows next (INI-009).
+pub fn carried_out() -> bool {
+    CARRIED_OUT.load(Ordering::Relaxed)
+}
+
 /// The outcome of the last run, for the web interface.
 static OUTCOME: crate::web::CsCell<heapless::String<160>> =
     crate::web::CsCell::new(heapless::String::new());
@@ -304,6 +313,7 @@ pub fn at_load(vol: Volume, handle: SdHandle) {
     let Some(n) = crate::boot::on_idle_stack(None, || take_request(vol, handle, &mut text)) else {
         return;
     };
+    CARRIED_OUT.store(true, Ordering::Relaxed);
     let Some(r) = convert_request::Request::parse(&text[..n]) else {
         log_warn!("Card conversion request not understood; it is not carried out");
         return;

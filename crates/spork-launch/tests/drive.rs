@@ -385,6 +385,31 @@ fn usb_32_at_most_one_cycle_per_10_s() {
 }
 
 #[test]
+fn usb_32_a_held_cycle_starts_when_it_is_released() {
+    let mut f = Fresh::new();
+    f.hold(true);
+    f.mark_due();
+    assert_eq!(f.gate(&TUR, 5000), Gate::Pass);
+    assert_eq!(f.gate(&READ10, 60_000), Gate::Pass);
+    f.hold(false);
+    assert_eq!(f.gate(&TUR, 62_000), Gate::Fail(Sense::NOT_PRESENT));
+}
+
+#[test]
+fn usb_32_a_read_neither_starts_a_cycle_nor_waits_for_ever_in_one() {
+    // macOS sends no TEST UNIT READY while the drive is mounted.
+    let mut f = Fresh::new();
+    f.mark_due();
+    assert_eq!(f.gate(&READ10, 60_000), Gate::Pass);
+    assert_eq!(f.gate(&TUR, 62_000), Gate::Fail(Sense::NOT_PRESENT));
+    assert_eq!(f.gate(&READ10, 66_000), Gate::Fail(Sense::NOT_PRESENT));
+    assert_eq!(f.gate(&READ10, 67_000), Gate::Snapshot);
+    f.snapped();
+    assert_eq!(f.gate(&READ10, 67_000), Gate::Fail(MEDIUM_CHANGED));
+    assert_eq!(f.gate(&READ10, 67_001), Gate::Pass);
+}
+
+#[test]
 fn usb_33_eject_keeps_the_medium_absent_until_reset() {
     let mut f = Fresh::new();
     assert_eq!(f.gate(&EJECT, 0), Gate::Pass);

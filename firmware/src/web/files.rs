@@ -1100,7 +1100,7 @@ fn rename(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
 const DELETE_SLICE: embassy_time::Duration = embassy_time::Duration::from_millis(5);
 
 /// `POST /api/files/delete?path=…` (WEB-171): a file, or a folder with
-/// everything in it, entries removed for at most [`DELETE_SLICE`] per
+/// everything in it, entries removed for [`DELETE_SLICE`], at least one, per
 /// request; the page repeats the request until `done`. The card
 /// configuration's references to what goes are removed first, through a
 /// journal of no renames.
@@ -1181,9 +1181,9 @@ fn delete(vol: Volume, dev: SdHandle, q: &[u8], mb: &mut [u8]) -> Done {
             return Some((1u32, e.size, true));
         }
         let mut t = spork_fs::RemoveTree::<PATH_MAX>::new(&path)?;
-        while !t.done() && start.elapsed() < DELETE_SLICE {
-            t.step(&vol, &mut dev).await.ok()?;
-        }
+        t.steps(&vol, &mut dev, || start.elapsed() >= DELETE_SLICE)
+            .await
+            .ok()?;
         dev_flush(&mut dev).await.ok()?;
         Some((t.files, t.bytes, t.done()))
     });

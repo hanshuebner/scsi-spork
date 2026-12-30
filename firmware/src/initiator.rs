@@ -18,6 +18,7 @@ use spork_initiator::bus::{BusError, InitiatorBus, Next, Phase};
 use spork_initiator::image::{Buffers, Existing, FileError, Files, ImageFile};
 use spork_initiator::imaging::{self, Settings, State};
 use spork_initiator::probe::Kind;
+use spork_initiator::probe::NotReady;
 use spork_initiator::{JobEnd, Seen};
 
 use crate::storage::SdHandle;
@@ -190,8 +191,6 @@ pub struct InitiatorPins {
     accel: Option<Accel>,
 }
 
-/// An image file is open: requests wait until it is closed (INI-007).
-static IMAGE_OPEN: AtomicBool = AtomicBool::new(false);
 /// A request was served since the image files last read the card: they
 /// mount it again before the next file is created.
 static CARD_TOUCHED: AtomicBool = AtomicBool::new(false);
@@ -543,11 +542,10 @@ impl InitiatorBus for InitiatorPins {
     /// Waits `ms` between probes and serves the web interface and the
     /// console meanwhile (INI-007).
     async fn idle_ms(&mut self, ms: u32) {
+        crate::web::open_gate();
         let end = Instant::now() + Duration::from_millis(u64::from(ms));
         loop {
-            if !IMAGE_OPEN.load(Ordering::Relaxed) {
-                serve_requests(self.card, self.targets);
-            }
+            serve_requests(self.card, self.targets);
             let now = Instant::now();
             if now >= end {
                 break;
@@ -558,6 +556,7 @@ impl InitiatorBus for InitiatorPins {
             )
             .await;
         }
+        stop_serving(self.card, self.targets);
     }
 
     fn now_ms(&self) -> u64 {
@@ -704,7 +703,6 @@ impl Files for CardFiles {
             .await
             .map(|store| Output { store, end: 0 })
             .map_err(|_| FileError)?;
-        IMAGE_OPEN.store(true, Ordering::Relaxed);
         Ok(out)
     }
 
@@ -714,9 +712,7 @@ impl Files for CardFiles {
         // The clusters behind the data go and the size is recorded
         // (OQ-PLT-27).
         let cut = f.store.finish(f.end).await.map_err(|_| FileError);
-        let r = f.store.flush().await.map_err(|_| FileError).and(cut);
-        IMAGE_OPEN.store(false, Ordering::Relaxed);
-        r
+        f.store.flush().await.map_err(|_| FileError).and(cut)
     }
 
     fn free(&self) -> u64 {
@@ -781,6 +777,20 @@ impl spork_initiator::Log for TextLog {
                 d.sector_size = t.sector_size;
                 DevState::Found
             }
+            Seen::Waiting(i, kind, why) => {
+                d.device_type = i.device_type;
+                d.kind = Some(kind);
+                d.vendor = i.vendor;
+                d.product = i.product;
+                d.sector_size = 512;
+                match why {
+                    NotReady::Stopped if starting(id) => DevState::Starting,
+                    NotReady::Stopped => DevState::Stopped,
+                    NotReady::Starting => DevState::Starting,
+                    NotReady::NoMedium => DevState::NoMedium,
+                    NotReady::Other => DevState::Waiting,
+                }
+            }
         };
         critical_section::with(|cs| VIEW.borrow_ref_mut(cs).devs[slot] = d);
     }
@@ -790,8 +800,14 @@ impl spork_initiator::Log for TextLog {
         let _ = n.push_str(name);
         let now = Instant::now().as_millis();
         critical_section::with(|cs| {
-            STOP.borrow(cs).set(false);
-            VIEW.borrow_ref_mut(cs).job = Some(Job {
+            let mut v = VIEW.borrow_ref_mut(cs);
+            // A job started from the web page can be stopped while its
+            // device gets ready.
+            if v.job.as_ref().is_none_or(|j| j.end != End::Running) {
+                STOP.borrow(cs).set(false);
+                DISCARD.borrow(cs).set(false);
+            }
+            v.job = Some(Job {
                 id,
                 name: n,
                 total,
@@ -815,7 +831,8 @@ impl spork_initiator::Log for TextLog {
                         j.bad = bad;
                         End::Done
                     }
-                    JobEnd::Stopped => End::Stopped,
+                    JobEnd::Stopped { deleted: false } => End::Stopped,
+                    JobEnd::Stopped { deleted: true } => End::Deleted,
                     JobEnd::Failed => End::Failed,
                 };
             }
@@ -824,6 +841,61 @@ impl spork_initiator::Log for TextLog {
 
     fn stop_requested(&mut self) -> bool {
         critical_section::with(|cs| STOP.borrow(cs).replace(false))
+    }
+
+    fn discard_requested(&mut self) -> bool {
+        critical_section::with(|cs| DISCARD.borrow(cs).replace(false))
+    }
+}
+
+/// The log of looking at the bus while nothing is imaged (INI-005): a
+/// line when a device appears, gets ready or goes.
+struct Watch;
+
+impl spork_initiator::Log for Watch {
+    fn info(&mut self, _: core::fmt::Arguments<'_>) {}
+
+    fn debug(&mut self, _: core::fmt::Arguments<'_>) {}
+
+    fn seen(&mut self, id: u8, seen: Seen<'_>) {
+        let dev = || critical_section::with(|cs| VIEW.borrow_ref(cs).devs[usize::from(id & 7)]);
+        let was = dev();
+        TextLog.seen(id, seen);
+        let is = dev();
+        if is == was {
+            return;
+        }
+        let text = |b| core::str::from_utf8(spork_web::json::trimmed(b)).unwrap_or("?");
+        match is.state {
+            DevState::Found => log_info!(
+                "SCSI ID {}: {} {}, {} MiB",
+                id,
+                text(&is.vendor),
+                text(&is.product),
+                is.sectors * u64::from(is.sector_size) / (1024 * 1024)
+            ),
+            s if s.answers() => log_info!(
+                "SCSI ID {}: {} {}, {}",
+                id,
+                text(&is.vendor),
+                text(&is.product),
+                match s {
+                    DevState::Stopped => "stopped",
+                    DevState::Starting => "starting",
+                    DevState::NoMedium => "no medium",
+                    _ => "not ready",
+                }
+            ),
+            DevState::Unsupported => {
+                log_info!(
+                    "SCSI ID {}: device type {} is not imaged",
+                    id,
+                    is.device_type
+                )
+            }
+            _ if was.state.answers() => log_info!("SCSI ID {} no longer answers", id),
+            _ => {}
+        }
     }
 }
 
@@ -840,9 +912,26 @@ pub enum DevState {
     Unsupported,
     Failed,
     Found,
+    /// It answers and is not ready, for a reason it does not give.
+    Waiting,
+    Stopped,
+    Starting,
+    NoMedium,
 }
 
 impl DevState {
+    /// A device that can be imaged is there.
+    fn answers(self) -> bool {
+        matches!(
+            self,
+            DevState::Found
+                | DevState::Waiting
+                | DevState::Stopped
+                | DevState::Starting
+                | DevState::NoMedium
+        )
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             DevState::Unprobed => "unprobed",
@@ -852,12 +941,16 @@ impl DevState {
             DevState::Unsupported => "unsupported",
             DevState::Failed => "failed",
             DevState::Found => "found",
+            DevState::Waiting => "waiting",
+            DevState::Stopped => "stopped",
+            DevState::Starting => "starting",
+            DevState::NoMedium => "no-medium",
         }
     }
 }
 
 /// What a probe saw at an ID.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Dev {
     pub state: DevState,
     pub device_type: u8,
@@ -884,6 +977,8 @@ pub enum End {
     Running,
     Done,
     Stopped,
+    /// Stopped, and the image deleted.
+    Deleted,
     Failed,
 }
 
@@ -906,10 +1001,8 @@ pub struct Job {
 pub struct View {
     /// Initiator mode runs.
     pub active: bool,
-    /// `[initiator] auto-image` (INI-005).
+    /// Every device found is imaged without being asked (INI-005).
     pub auto: bool,
-    /// A scan of the bus is running.
-    pub scanning: bool,
     pub devs: [Dev; 8],
     pub job: Option<Job>,
     /// Free bytes on the card, `None` without a card.
@@ -921,21 +1014,17 @@ pub static VIEW: critical_section::Mutex<core::cell::RefCell<View>> =
     critical_section::Mutex::new(core::cell::RefCell::new(View {
         active: false,
         auto: true,
-        scanning: false,
         devs: [NO_DEV; 8],
         job: None,
         free: None,
         initiator_id: 7,
     }));
 
-/// A copy or scan the web page asked for (WEB-177).
-pub enum Req {
-    Image {
-        id: u8,
-        name: heapless::String<{ spork_initiator::image::NAME_MAX }>,
-        vhd: bool,
-    },
-    Scan,
+/// A copy the web page asked for (WEB-177).
+pub struct Req {
+    pub id: u8,
+    pub name: heapless::String<{ spork_initiator::image::NAME_MAX }>,
+    pub vhd: bool,
 }
 
 static ASKED: critical_section::Mutex<core::cell::RefCell<Option<Req>>> =
@@ -943,6 +1032,60 @@ static ASKED: critical_section::Mutex<core::cell::RefCell<Option<Req>>> =
 
 static STOP: critical_section::Mutex<core::cell::Cell<bool>> =
     critical_section::Mutex::new(core::cell::Cell::new(false));
+
+/// The image of the job that is stopped is to be deleted (INI-006).
+static DISCARD: critical_section::Mutex<core::cell::Cell<bool>> =
+    critical_section::Mutex::new(core::cell::Cell::new(false));
+
+/// A unit the web page asked to start (`true`) or stop (WEB-177a).
+static UNIT: critical_section::Mutex<core::cell::Cell<Option<(u8, bool)>>> =
+    critical_section::Mutex::new(core::cell::Cell::new(None));
+
+/// The unit started last, and until when a drive that does not say that
+/// it is starting counts as such.
+static STARTED: critical_section::Mutex<core::cell::Cell<(u8, u64)>> =
+    critical_section::Mutex::new(core::cell::Cell::new((0, 0)));
+
+/// The longest start of a drive, in ms.
+const START_MS: u64 = 30_000;
+
+fn starting(id: u8) -> bool {
+    let (unit, until) = critical_section::with(|cs| STARTED.borrow(cs).get());
+    unit == id && Instant::now().as_millis() < until
+}
+
+/// Asks to start or stop the unit of `id` (WEB-177a), refused as [`ask`]
+/// refuses a copy.
+pub fn ask_unit(id: u8, start: bool) -> Result<(), Refused> {
+    critical_section::with(|cs| {
+        idle_device(&VIEW.borrow_ref(cs), id)?;
+        if ASKED.borrow_ref(cs).is_some() || UNIT.borrow(cs).get().is_some() {
+            return Err(Refused::Busy);
+        }
+        UNIT.borrow(cs).set(Some((id, start)));
+        let until = if start {
+            Instant::now().as_millis() + START_MS
+        } else {
+            0
+        };
+        STARTED.borrow(cs).set((id, until));
+        Ok(())
+    })
+}
+
+/// A device answers at `id`, and the web page may use it now.
+fn idle_device(v: &View, id: u8) -> Result<(), Refused> {
+    if !v.active {
+        return Err(Refused::NotInitiator);
+    }
+    if id > 7 || id == v.initiator_id || !v.devs[usize::from(id)].state.answers() {
+        return Err(Refused::BadId);
+    }
+    if v.auto || v.job.as_ref().is_some_and(|j| j.end == End::Running) {
+        return Err(Refused::Busy);
+    }
+    Ok(())
+}
 
 /// Why a request from the web page was refused.
 pub enum Refused {
@@ -953,39 +1096,55 @@ pub enum Refused {
 }
 
 /// Takes a request from the web page (WEB-177): refused outside
-/// initiator mode, while a job or scan runs, or with one pending.
+/// initiator mode, with automatic imaging, while a job runs, or with one
+/// pending.
 pub fn ask(r: Req) -> Result<(), Refused> {
-    if let Req::Image { id, ref name, .. } = r {
-        if id > 7 {
-            return Err(Refused::BadId);
-        }
-        if !spork_fs::valid_name(name.as_bytes()) {
-            return Err(Refused::BadName);
-        }
+    if !spork_fs::valid_name(r.name.as_bytes()) {
+        return Err(Refused::BadName);
     }
     critical_section::with(|cs| {
-        let v = VIEW.borrow_ref(cs);
-        if !v.active {
-            return Err(Refused::NotInitiator);
-        }
-        if let Req::Image { id, .. } = r {
-            if id == v.initiator_id || v.devs[usize::from(id)].state != DevState::Found {
-                return Err(Refused::BadId);
-            }
-        }
-        let busy = v.scanning || v.job.as_ref().is_some_and(|j| j.end == End::Running);
+        idle_device(&VIEW.borrow_ref(cs), r.id)?;
         let mut q = ASKED.borrow_ref_mut(cs);
-        if busy || q.is_some() {
+        if q.is_some() {
             return Err(Refused::Busy);
         }
+        // The job shows from here on: the device may take a while to get
+        // ready (WEB-176).
+        STOP.borrow(cs).set(false);
+        DISCARD.borrow(cs).set(false);
+        VIEW.borrow_ref_mut(cs).job = Some(Job {
+            id: r.id,
+            name: r.name.clone(),
+            total: 0,
+            unit: 1,
+            done: 0,
+            bad: 0,
+            started_ms: Instant::now().as_millis(),
+            ended_ms: 0,
+            end: End::Running,
+        });
         *q = Some(r);
         Ok(())
     })
 }
 
-/// Asks the running job to stop after its batch (INI-006); `false` when
-/// none runs.
-pub fn stop() -> bool {
+/// A job that ended before its copy began failed: the device did not get
+/// ready, or the card has no room for it.
+fn end_job() {
+    let running = critical_section::with(|cs| {
+        let v = VIEW.borrow_ref(cs);
+        v.job
+            .as_ref()
+            .and_then(|j| (j.end == End::Running).then_some(j.id))
+    });
+    if let Some(id) = running {
+        spork_initiator::Log::job_done(&mut TextLog, id, JobEnd::Failed);
+    }
+}
+
+/// Asks the running job to stop after its batch and with `delete` to
+/// delete its image (INI-006); `false` when none runs.
+pub fn stop(delete: bool) -> bool {
     critical_section::with(|cs| {
         let running = VIEW
             .borrow_ref(cs)
@@ -994,6 +1153,7 @@ pub fn stop() -> bool {
             .is_some_and(|j| j.end == End::Running);
         if running {
             STOP.borrow(cs).set(true);
+            DISCARD.borrow(cs).set(delete);
         }
         running
     })
@@ -1004,12 +1164,22 @@ pub fn active() -> bool {
     critical_section::with(|cs| VIEW.borrow_ref(cs).active)
 }
 
-/// A job or scan runs: the web page offers no configuration (WEB-178).
+/// A job runs: the web page offers no configuration (WEB-178).
 pub fn busy() -> bool {
     critical_section::with(|cs| {
         let v = VIEW.borrow_ref(cs);
-        v.active && (v.scanning || v.job.as_ref().is_some_and(|j| j.end == End::Running))
+        v.active && v.job.as_ref().is_some_and(|j| j.end == End::Running)
     })
+}
+
+/// The web page asks for a copy.
+fn asked() -> bool {
+    critical_section::with(|cs| ASKED.borrow_ref(cs).is_some())
+}
+
+/// The web page asks for a unit's start or stop.
+fn unit_asked() -> bool {
+    critical_section::with(|cs| UNIT.borrow(cs).get().is_some())
 }
 
 fn take_request() -> Option<Req> {
@@ -1018,10 +1188,6 @@ fn take_request() -> Option<Req> {
 
 fn set_free(free: Option<u64>) {
     critical_section::with(|cs| VIEW.borrow_ref_mut(cs).free = free);
-}
-
-fn set_scanning(on: bool) {
-    critical_section::with(|cs| VIEW.borrow_ref_mut(cs).scanning = on);
 }
 
 /// The imaging asked for by the card's settings, with `InitiatorParity`.
@@ -1047,15 +1213,28 @@ pub fn requested() -> Option<(Settings, bool)> {
     critical_section::with(|cs| REQUESTED.borrow(cs).get())
 }
 
+/// Closes the gate for the web interface's jobs once the requests let in
+/// are served (INI-007), an upload with all its pieces: until it opens,
+/// core 1 answers without core 0.
+#[inline(always)]
+fn stop_serving(card: &mut crate::boot::Card, targets: &mut crate::boot::Targets) {
+    while !crate::web::close_gate() {
+        serve_requests(card, targets);
+    }
+}
+
 /// Serves the web interface's jobs and the console's line commands that
 /// wait (WEB-3, BCF-80); called between passes, while no image file is
 /// open, so file jobs see the card as the imaging left it. A changed
 /// configuration loads in the start-up (PLT-057b).
-fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targets) {
+/// Returns whether anything waited.
+fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targets) -> bool {
+    let mut served = false;
     loop {
         if crate::web::service::pending() {
+            served = true;
             CARD_TOUCHED.store(true, Ordering::Relaxed);
-            if crate::web::serve_imaging(card, targets) {
+            if crate::web::serve(card, targets) {
                 crate::web::service::restarting(targets);
                 crate::boot::restart_to_load("the changed configuration");
             }
@@ -1064,6 +1243,7 @@ fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targe
         match crate::bcf::cmd::serve_line(false) {
             Some(true) => crate::boot::restart_to_load("the changed configuration"),
             Some(false) => {
+                served = true;
                 CARD_TOUCHED.store(true, Ordering::Relaxed);
                 crate::web::publish(card, targets)
             }
@@ -1081,6 +1261,39 @@ fn serve_requests(card: &mut crate::boot::Card, targets: &mut crate::boot::Targe
     if let Some(r) = restart {
         crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
         crate::bcf::restart(r);
+    }
+    served
+}
+
+/// How long [`run`] serves the web interface and the console before it
+/// goes on.
+enum Until {
+    /// It serves what waits.
+    Now,
+    Time(Instant),
+    /// No request came for [`QUIET`], so a transfer of files has the card
+    /// and this core to itself, or the web page asks for a copy
+    /// (INI-005, WEB-177).
+    Quiet,
+    /// Nothing is left to do.
+    Restart,
+}
+
+/// See [`Until::Quiet`].
+const QUIET: Duration = Duration::from_millis(300);
+
+/// How long it serves at least between two IDs it looks at (INI-005).
+const BETWEEN: Duration = Duration::from_millis(50);
+
+impl Until {
+    /// `quiet` is when [`Until::Quiet`] is reached.
+    fn reached(&self, quiet: Instant) -> bool {
+        match self {
+            Until::Now => true,
+            Until::Time(t) => Instant::now() >= *t,
+            Until::Quiet => Instant::now() >= quiet || asked() || unit_asked(),
+            Until::Restart => false,
+        }
     }
 }
 
@@ -1119,7 +1332,10 @@ pub async fn run(
     bus.reset().await;
     crate::led::show(spork_led::Pattern::code(1));
     // INI-005: every device found, or what the web page starts.
-    let auto = crate::bcf::board().initiator_auto_image(crate::HW);
+    // After a step of a card conversion the web interface goes on with it
+    // (INI-009).
+    let auto = !crate::convert::carried_out()
+        && crate::bcf::board().initiator_auto_image(crate::convert::mode());
     critical_section::with(|cs| {
         let mut v = VIEW.borrow_ref_mut(cs);
         v.active = true;
@@ -1127,12 +1343,47 @@ pub async fn run(
         v.initiator_id = s.cmd.initiator_id;
     });
     if !auto {
-        log_info!("Imaging waits for the web page (auto-image is off)");
+        log_info!("Imaging waits for a start from the web page");
     }
     let mut state = State::default();
     let mut no_card_logged = false;
-    let mut scanned = false;
+    let mut until = Until::Now;
+    let mut quiet = Instant::now();
+    // Manual imaging: the ID to look at next, and when the card is looked
+    // at for its free space.
+    let mut next = 0;
+    let mut card_at = Instant::now();
     loop {
+        // INI-007: the web interface's jobs and the console's lines run
+        // here and in the pass's waits.
+        crate::web::open_gate();
+        quiet = quiet.max(Instant::now() + BETWEEN);
+        loop {
+            if serve_requests(bus.card, bus.targets) {
+                quiet = Instant::now() + QUIET;
+            }
+            if until.reached(quiet) {
+                break;
+            }
+            let _ = embassy_time::with_timeout(BETWEEN, crate::web::service::wait()).await;
+        }
+        // From here on the card is the imaging's.
+        stop_serving(bus.card, bus.targets);
+        if !auto && !asked() && Instant::now() < card_at {
+            // INI-005: one ID after the other, for as long as no copy runs.
+            let unit = critical_section::with(|cs| UNIT.borrow(cs).take());
+            if let Some((id, start)) = unit {
+                crate::OutOfLine::new(imaging::unit(&mut bus, &mut TextLog, &s, id, start)).await;
+                next = id;
+            }
+            if next != s.cmd.initiator_id {
+                // Off the frame the web requests are served on (PLT-154).
+                crate::OutOfLine::new(imaging::look(&mut bus, &mut Watch, &s, next)).await;
+            }
+            next = (next + 1) % s.ids;
+            until = Until::Quiet;
+            continue;
+        }
         // INI-003: imaging needs the card.
         let mut handle = SdHandle(shared);
         let vol = match Volume::mount(&mut handle).await {
@@ -1143,7 +1394,14 @@ pub async fn run(
                     no_card_logged = true;
                 }
                 set_free(None);
-                Timer::after_secs(5).await;
+                take_request();
+                end_job();
+                card_at = Instant::now() + Duration::from_secs(5);
+                until = if auto {
+                    Until::Time(card_at)
+                } else {
+                    Until::Quiet
+                };
                 continue;
             }
         };
@@ -1155,54 +1413,28 @@ pub async fn run(
         if auto {
             done = imaging::pass(&mut bus, &mut files, &mut log, &s, &mut state, &mut bufs).await;
         } else {
-            // INI-005: one scan, then what the web page asks for.
-            match take_request() {
-                Some(Req::Image { id, name, vhd }) => {
-                    let started = imaging::image_one(
-                        &mut bus, &mut files, &mut log, &s, &mut state, &mut bufs, id, &name, vhd,
-                    )
-                    .await;
-                    if !started {
-                        log_info!("SCSI ID {} is not ready, nothing imaged", id);
-                    }
+            // A copy changes the free space, which is counted again.
+            let copied = asked();
+            if let Some(Req { id, name, vhd }) = take_request() {
+                let started = imaging::image_one(
+                    &mut bus, &mut files, &mut log, &s, &mut state, &mut bufs, id, &name, vhd,
+                )
+                .await;
+                if !started {
+                    log_info!("SCSI ID {} is not ready, nothing imaged", id);
                 }
-                Some(Req::Scan) => scanned = false,
-                None => {}
+                end_job();
             }
-            if !scanned {
-                set_scanning(true);
-                imaging::scan(&mut bus, &mut log, &s, &mut bufs).await;
-                set_scanning(false);
-                scanned = true;
-            }
+            card_at = if copied { Instant::now() } else { Instant::MAX };
             set_free(Some(files.free));
         }
         crate::textlog::flush();
-        serve_requests(bus.card, bus.targets);
-        if !auto {
-            // Until the web page asks for something.
-            while critical_section::with(|cs| ASKED.borrow_ref(cs).is_none()) {
-                let _ = embassy_time::with_timeout(
-                    Duration::from_millis(100),
-                    crate::web::service::wait(),
-                )
-                .await;
-                serve_requests(bus.card, bus.targets);
-            }
-            continue;
-        }
-        if done {
-            // Every ID imaged: the rest of the board keeps running and
-            // serves its requests.
-            loop {
-                let _ = embassy_time::with_timeout(
-                    Duration::from_millis(100),
-                    crate::web::service::wait(),
-                )
-                .await;
-                serve_requests(bus.card, bus.targets);
-            }
-        }
+        until = match (auto, done) {
+            (false, _) => Until::Quiet,
+            (true, false) => Until::Now,
+            // Every ID is imaged.
+            (true, true) => Until::Restart,
+        };
     }
 }
 
@@ -1235,15 +1467,15 @@ pub fn settings(s: &spork_config::Settings<'_>) -> Settings {
 }
 
 /// The imaging for `GET /api/initiator` (WEB-176): `{"active","auto",
-/// "scanning","initiator_id","free","now_ms","devs":[{"id","state",…}],
+/// "initiator_id","free","now_ms","devs":[{"id","state",…}],
 /// "job":{…}|null}`.
 pub fn json(w: &mut impl core::fmt::Write) {
     critical_section::with(|cs| {
         let v = VIEW.borrow_ref(cs);
         let _ = write!(
             w,
-            "{{\"active\":{},\"auto\":{},\"scanning\":{},\"initiator_id\":{},\"free\":",
-            v.active, v.auto, v.scanning, v.initiator_id
+            "{{\"active\":{},\"auto\":{},\"initiator_id\":{},\"free\":",
+            v.active, v.auto, v.initiator_id
         );
         spork_web::json::opt(w, v.free);
         let _ = write!(w, ",\"now_ms\":{},\"devs\":[", Instant::now().as_millis());
@@ -1254,10 +1486,10 @@ pub fn json(w: &mut impl core::fmt::Write) {
                 if id == 0 { "" } else { "," },
                 d.state.key()
             );
-            if matches!(d.state, DevState::Found | DevState::Unsupported) {
+            if d.state.answers() || d.state == DevState::Unsupported {
                 let _ = write!(w, ",\"type\":{}", d.device_type);
             }
-            if let (DevState::Found, Some(kind)) = (d.state, d.kind) {
+            if let (true, Some(kind)) = (d.state.answers(), d.kind) {
                 let _ = w.write_str(",\"vendor\":");
                 spork_web::json::string(w, spork_web::json::trimmed(&d.vendor));
                 let _ = w.write_str(",\"product\":");
@@ -1298,6 +1530,7 @@ pub fn json(w: &mut impl core::fmt::Write) {
                         End::Running => "running",
                         End::Done => "done",
                         End::Stopped => "stopped",
+                        End::Deleted => "deleted",
                         End::Failed => "failed",
                     }
                 );
@@ -1305,6 +1538,28 @@ pub fn json(w: &mut impl core::fmt::Write) {
         }
         let _ = w.write_char('}');
     });
+}
+
+/// `STATUS.TXT` of the launch drive while a copy runs (USB-13).
+pub fn status_text(w: &mut impl core::fmt::Write) {
+    critical_section::with(|cs| {
+        let v = VIEW.borrow_ref(cs);
+        let Some(j) = &v.job else { return };
+        let _ = write!(w, "The board is copying SCSI ID {} to {}\r\n", j.id, j.name);
+        let _ = match (j.total, j.done) {
+            (0, 0) => w.write_str("Getting the device ready\r\n"),
+            (0, done) => write!(w, "Copied so far: {} bytes\r\n", done * u64::from(j.unit)),
+            (total, done) => write!(
+                w,
+                "Copied so far: {done} of {total} sectors, {} %\r\n",
+                done * 100 / total
+            ),
+        };
+    });
+    let _ = w.write_str(
+        "\r\nThe web interface shows the progress. The board's status and the\r\n\
+         configuration files can be read here again after the copy.\r\n",
+    );
 }
 
 fn kind_key(k: Kind) -> &'static str {

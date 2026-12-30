@@ -14,7 +14,7 @@ use heapless::Vec;
 
 use crate::image_name::BLOCK_SIZES;
 use crate::scf::{closest, parse_ipv4, size_bytes};
-use crate::settings::{Diagnostic, SystemSettings, WifiSecurity, parse_mac, same_name};
+use crate::settings::{CardMode, Diagnostic, SystemSettings, WifiSecurity, parse_mac, same_name};
 use crate::toml::{self, Document, Value};
 
 /// Facts of the board the configuration is for.
@@ -279,6 +279,8 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         RamdiskId | WebWifiAddress | WebWifiNetmask | WebWifiGateway | WifiMac => return None,
         // Unset until the opt-in question is answered (WEB-172i, WEB-172j).
         WebUpdateCheck | WebUpdateId => return None,
+        // The card mode decides (INI-005, `initiator_auto_image`).
+        InitiatorAutoImage => return None,
         WebUpdateFeed => Val::Str(UPDATE_FEED.as_bytes()),
         WebHelpUrl => Val::Str(HELP_URL.as_bytes()),
         RamdiskSize => Val::Int(hw.ramdisk_max),
@@ -286,8 +288,9 @@ pub fn default_value(k: Key, hw: Hw) -> Option<Val<'static>> {
         RamdiskBlockSize => Val::Int(512),
         PassthroughEnabled | PassthroughReadOnly => Val::Bool(false),
         PassthroughId => Val::Int(1),
-        WebEnabled | WebUsb | ExportOnChange | EnableUsbMassStorage | TimeFromBrowser
-        | InitiatorAutoImage => Val::Bool(true),
+        WebEnabled | WebUsb | ExportOnChange | EnableUsbMassStorage | TimeFromBrowser => {
+            Val::Bool(true)
+        }
         TimeZone => Val::Str(b"UTC0"),
         TimeNtpServers => Val::Str(b""),
         LogTimeOfDay => Val::Bool(false),
@@ -658,9 +661,14 @@ impl BoardConfig {
         self.bool(Key::TimeFromBrowser, hw)
     }
 
-    /// `[initiator] auto-image` (INI-005).
-    pub fn initiator_auto_image(&self, hw: Hw) -> bool {
-        self.bool(Key::InitiatorAutoImage, hw)
+    /// Initiator mode images every device without being asked (INI-005):
+    /// `[initiator] auto-image`, and while it is unset, with a card in
+    /// compatible mode.
+    pub fn initiator_auto_image(&self, mode: CardMode) -> bool {
+        match self.get(Key::InitiatorAutoImage) {
+            Some(Val::Bool(on)) => on,
+            _ => !mode.is_native(),
+        }
     }
 
     /// `[log] time-of-day` (PLT-071).
@@ -1656,6 +1664,18 @@ mod tests {
         let (c, d) = parse("[log]\nfile-size = 65536\nkeep = 20\n");
         assert!(d.is_empty(), "{d:?}");
         assert_eq!((c.log_file_size(HW), c.log_keep(HW)), (64 << 10, 20));
+    }
+
+    #[test]
+    fn ini_005_the_card_mode_decides_automatic_imaging_until_the_board_sets_it() {
+        let auto = |text: &str| {
+            let (c, d) = parse(text);
+            assert!(d.is_empty());
+            [CardMode::Compatible, CardMode::Native].map(|m| c.initiator_auto_image(m))
+        };
+        assert_eq!(auto(""), [true, false]);
+        assert_eq!(auto("[initiator]\nauto-image = true\n"), [true, true]);
+        assert_eq!(auto("[initiator]\nauto-image = false\n"), [false, false]);
     }
 
     #[test]

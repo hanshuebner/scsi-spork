@@ -7,6 +7,7 @@
 
 pub mod auth;
 pub mod events;
+pub mod gate;
 pub mod head;
 pub mod jread;
 pub mod json;

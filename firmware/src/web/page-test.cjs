@@ -1431,7 +1431,7 @@ test("web_172_update_keys_on_the_firmware_sub_tab", () => {
 
 // The imaging answer of a board at ID 7 that found a disk at 4 and a tape
 // at 3 (WEB-176).
-const iniView = (over) => Object.assign({active: true, auto: false, scanning: false, initiator_id: 7, free: 1 << 30, now_ms: 20000,
+const iniView = (over) => Object.assign({active: true, auto: false, initiator_id: 7, free: 1 << 30, now_ms: 20000,
   devs: [...Array(8).keys()].map((id) => ({id, state: "none"})), job: null}, over);
 const disk = {id: 4, state: "found", type: 0, vendor: "QUANTUM", product: "FIREBALL", kind: "disk", sectors: 131072, sector_size: 512, name: "HD40_imaged.hda", ext: ".hda"};
 const tape = {id: 3, state: "found", type: 1, vendor: "ARCHIVE", product: "VIPER", kind: "tape", sectors: 0, sector_size: 512, name: "TP30_imaged.tap", ext: ".tap"};
@@ -1439,35 +1439,74 @@ const withDevs = (v) => { v.devs[3] = tape; v.devs[4] = disk; return v; };
 
 test("web_176_imaging_shows_found_devices_free_space_and_progress", () => {
   const v = withDevs(iniView({auto: true, job: {id: 4, name: "HD40_imaged.hda", total: 131072, unit: 512, done: 65536, bad: 0, started_ms: 4000, ended_ms: 0, end: "running"}}));
-  const h = page.imagingHtml(v, null);
+  const h = page.imagingHtml(v), j = page.iniJobHtml(v);
   assert.match(h, /QUANTUM FIREBALL/);
   assert.match(h, /ARCHIVE VIPER/);
   assert.match(h, /1 GiB free on the SD card/);
-  assert.match(h, /Copying SCSI ID 4 to <span class="mono">HD40_imaged.hda<\/span>/);
-  assert.match(h, /<progress max="131072" value="65536">/);
-  assert.match(h, /32 MiB of 64 MiB \(50 %\)/);
-  assert.match(h, /2 MiB\/s/);
-  assert.match(h, /id="iniStop"/);
+  assert.match(j, /Copying SCSI ID 4 to <span class="mono">HD40_imaged.hda<\/span>/);
+  assert.match(j, /<progress max="131072" value="65536">/);
+  assert.match(j, /32 MiB of 64 MiB \(50 %\)/);
+  assert.match(j, /2 MiB\/s/);
+  // The dialog has the progress, the table only leads to it.
+  assert.doesNotMatch(h, /<progress|MiB\/s/);
+  assert.match(h, /copying<\/td><td><button id="iniShow">/);
+  assert.match(page.iniJobActs(v, {}), /id="iniHide".*id="iniStop"/);
+  // INI-006: a stop asks what becomes of the image.
+  assert.match(page.iniJobActs(v, {ask: true}), /id="iniGoOn".*data-ini-stop="1">Stop and delete.*data-ini-stop="0">Stop and keep/);
   // Automatic imaging: no start buttons.
-  assert.doesNotMatch(h, /data-ini-image|iniScan/);
+  assert.doesNotMatch(h, /data-ini-image/);
   assert.match(h, /this board, the initiator/);
 });
 
-test("web_177_manual_start_offers_found_devices_and_a_scan", () => {
+test("web_177_manual_start_offers_the_devices_on_the_bus", () => {
   const h = page.imagingHtml(withDevs(iniView()), null);
   assert.match(h, /data-ini-image="4"/);
   assert.match(h, /data-ini-image="3"/);
   assert.doesNotMatch(h, /data-ini-image="0"/);
-  assert.match(h, /id="iniScan"/);
+  // Each state has its words and its action (WEB-177a).
+  const row = (d, units) => {
+    const v = withDevs(iniView());
+    v.devs[4] = Object.assign({}, disk, d);
+    return /<tr><td data-l="ID">4.*?<\/tr>/.exec(page.imagingHtml(v, units))[0];
+  };
+  assert.match(row({}), /ready<\/td>.*data-ini-image="4".*data-start="0">Stop</);
+  assert.match(row({state: "stopped", sectors: 0}), /stopped<\/td>.*data-ini-image="4".*data-start="1">Start</);
+  assert.match(row({state: "starting", sectors: 0}), /starting…<\/td>.*data-start="0">Stop</);
+  const empty = row({state: "no-medium", kind: "removable", sectors: 0});
+  assert.match(empty, /no medium<\/td>/);
+  assert.doesNotMatch(empty, /<button/);
+  assert.match(row({state: "no-medium", kind: "tape", sectors: 0}), />Load</);
+  assert.match(row({}, {4: {start: false}}), /<button disabled>Stopping…/);
+  // A stopped drive can be imaged too; the board starts it (INI-005).
+  const v = withDevs(iniView());
+  v.devs[4] = Object.assign({}, disk, {state: "stopped", sectors: 0});
+  assert.match(page.iniFormHtml(v, {id: 4, name: "a.hda", vhd: false, names: [], msg: ""}), /starts the drive first/);
+  // A device that went away can't be copied.
+  assert.match(page.iniFormHtml(iniView(), {id: 4, name: "a.hda", vhd: false, names: [], msg: ""}), /no longer answers.*id="iniStart" disabled/);
+  // From the start until the first sectors arrive.
+  const early = withDevs(iniView({job: {id: 4, name: "a.hda", total: 0, unit: 1, done: 0, bad: 0, started_ms: 0, ended_ms: 0, end: "running"}}));
+  assert.match(page.iniJobHtml(early), /Getting SCSI ID 4 ready/);
+  assert.match(page.iniJobActs(early, {}), /id="iniStop"/);
   const f = {id: 4, name: "HD40_imaged-002.hda", vhd: false, names: ["HD40_imaged.hda"], msg: ""};
-  const form = page.imagingHtml(withDevs(iniView()), f);
+  const form = page.iniFormHtml(withDevs(iniView()), f);
   assert.match(form, /value="HD40_imaged-002.hda"/);
   assert.match(form, /As a VHD image/);
   assert.doesNotMatch(form, /id="iniStart" disabled/);
   // A running copy hides the start of another.
   const busy = withDevs(iniView({job: {id: 3, name: "t.tap", total: 0, unit: 1, done: 1000, bad: 0, started_ms: 0, ended_ms: 0, end: "running"}}));
-  assert.doesNotMatch(page.imagingHtml(busy, f), /data-ini-image|iniScan|iniStart/);
-  assert.match(page.imagingHtml(busy, null), /1000 bytes read/);
+  assert.doesNotMatch(page.imagingHtml(busy), /data-ini-image|data-ini-unit/);
+  assert.match(page.iniJobHtml(busy), /1000 bytes read/);
+});
+
+test("web_165_no_use_at_an_id_for_texts_and_the_setup_in_initiator_mode", () => {
+  const ents = [["log1.txt"], ["spork-board.toml"], ["disk.hda", ["ID 4 · image"]], ["DISK"]].map(([n, uses]) => ({n, s: 1, uses: uses || []}));
+  const list = (o) => page.filesHtml({dir: "", entries: ents, size: 1 << 30, free: 1 << 29}, Object.assign({mode: "native"}, o));
+  const rows = list({}).split("<tr>").slice(2);
+  assert.deepStrictEqual(rows.map((h) => /Use at ID/.test(h)).sort(), [false, false, true, true]);
+  assert.match(list({}), /<th>Used by</);
+  const h = list({status: {initiator: true}});
+  assert.match(h, /<th>Set up for</);
+  assert.match(h, /serves no images/);
 });
 
 test("web_177_file_names_are_checked_and_numbered", () => {
@@ -1485,15 +1524,26 @@ test("web_177_file_names_are_checked_and_numbered", () => {
 
 test("web_179_auto_image_is_on_the_board_settings_sub_tab", () => {
   const schema = data("schema.json"), b = data("board.json");
-  assert.match(page.renderBoardForm(schema, b, null, "settings"), /initiator\.auto-image/);
+  const row = (v) => {
+    const c = JSON.parse(JSON.stringify(b));
+    c.model.find((m) => m.k === "initiator.auto-image").v = v;
+    const h = page.renderBoardForm(schema, c, null, "settings");
+    return h.slice(h.indexOf('data-k="initiator.auto-image"')).split("</select>")[0];
+  };
+  // Unset, the card mode decides (INI-005).
+  assert.match(row(null), /<option selected value="">by card mode<\/option>/);
+  assert.match(row("true"), /<option selected value="true">on<\/option>/);
+  assert.match(row("false"), /<option selected value="false">off<\/option>/);
 });
 
 test("web_176_ended_copies_say_how_they_ended", () => {
   const job = (end, bad) => withDevs(iniView({job: {id: 4, name: "HD40_imaged.hda", total: 131072, unit: 512, done: 1000, bad: bad || 0, started_ms: 0, ended_ms: 1000, end}}));
-  assert.match(page.imagingHtml(job("done", 2), null), /Copied SCSI ID 4 .*2 sectors unreadable/);
-  assert.match(page.imagingHtml(job("stopped"), null), /Stopped the copy of SCSI ID 4/);
-  assert.match(page.imagingHtml(job("failed"), null), /failed/);
-  assert.doesNotMatch(page.imagingHtml(job("done"), null), /iniStop|<progress/);
+  assert.match(page.iniJobHtml(job("done", 2)), /Copied SCSI ID 4 .*2 sectors unreadable/);
+  assert.match(page.iniJobHtml(job("stopped")), /Stopped the copy of SCSI ID 4/);
+  assert.match(page.iniJobHtml(job("failed")), /failed/);
+  assert.match(page.iniJobHtml(job("deleted")), /and deleted <span class="mono">HD40_imaged.hda/);
+  assert.match(page.iniJobActs(job("done"), {}), /id="iniClose"/);
+  assert.doesNotMatch(page.iniJobHtml(job("done")), /<progress/);
   assert.strictEqual(page.imagingHtml(iniView({active: false}), null), "");
 });
 

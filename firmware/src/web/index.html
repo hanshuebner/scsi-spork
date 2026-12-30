@@ -183,10 +183,11 @@ label.chk { display: inline-flex; gap: 6px; align-items: center; }
 .devline { margin: 0 0 14px; }
 /* Quirks (WEB-110): profile name, then its quirks in aligned columns. */
 .qrow { display: grid; grid-template-columns: 7em repeat(4, minmax(0, 1fr)); gap: 2px 12px; align-items: baseline; padding: 3px 0; }
-#ask { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
-#ask[hidden] { display: none; }
-#ask > div { max-width: min(30em, 90vw); padding: 16px 18px 12px; border-radius: 8px; background: var(--bg); box-shadow: 0 4px 20px rgba(0,0,0,.3); }
-#ask p { white-space: pre-wrap; } #ask .acts { text-align: right; }
+.modal { position: fixed; inset: 0; z-index: 50; display: flex; align-items: center; justify-content: center; background: rgba(0,0,0,.35); }
+.modal[hidden] { display: none; }
+#iniDlg { z-index: 40; } #iniDlg > div { width: min(34em, 90vw); max-width: none; } #iniDlg h3 { margin-top: 0; } #iniDlg .acts button { margin-left: 6px; }
+.modal > div { max-width: min(30em, 90vw); padding: 16px 18px 12px; border-radius: 8px; background: var(--bg); box-shadow: 0 4px 20px rgba(0,0,0,.3); }
+#ask p { white-space: pre-wrap; } .modal .acts { text-align: right; }
 .qrow > b { font-weight: 600; font-size: 14px; }
 .qrow > .q:nth-child(4n+2) { grid-column: 2; }
 .qrow .q { display: flex; flex-wrap: wrap; gap: 0 6px; align-items: baseline; font-size: 13.5px; }
@@ -267,8 +268,8 @@ main { background: var(--sheet); padding: 0 var(--sheetpad) 48px; min-height: ca
 .crumbs { font-size: 15px; } .crumbs a { text-decoration: none; }
 table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px; }
 .xfers { list-style: none; margin: 0 0 12px; padding: 0; font-size: 13.5px; }
-#imaging progress { width: 100%; height: 1.1em; }
-#imaging .acts { margin: 6px 0; } #imaging input[type=text] { width: 22em; max-width: 100%; }
+#iniDlg progress { width: 100%; height: 1.1em; }
+#iniDlg input[type=text] { width: 22em; max-width: 100%; } #imaging td button { margin-right: 6px; }
 .xfers li { padding: 2px 0; font-variant-numeric: tabular-nums; } .xfers progress { width: 8em; vertical-align: middle; }
 .xfers .xf { display: inline-grid; justify-items: end; margin-left: 1em; white-space: nowrap; vertical-align: middle; }
 .xfers .xf > span { grid-area: 1 / 1; } .xfers .xg { visibility: hidden; }
@@ -310,7 +311,8 @@ table.files .acts { display: flex; flex-wrap: wrap; gap: 0 10px; font-size: 13px
 </div></div>
 <main>
 <div id="notice" role="status" hidden></div>
-<div id="ask" hidden></div>
+<div id="iniDlg" class="modal" hidden></div>
+<div id="ask" class="modal" hidden></div>
 <section id="status">
   <div class="cols">
     <div class="grp"><h2>This board</h2><dl id="board"></dl></div>
@@ -965,7 +967,7 @@ const option = (v, text, sel) => `<option${sel ? " selected" : ""} value="${esc(
 // them (WEB-127).
 let placedMsgs = null;
 // What applies to a key without any value (WEB-107).
-const NOVAL = {"debug-ids": "all", "wifi-address": "DHCP", "wifi-netmask": "DHCP", "wifi-gateway": "DHCP", "mac-address": "the module's",
+const NOVAL = {"debug-ids": "all", "auto-image": "by card mode", "wifi-address": "DHCP", "wifi-netmask": "DHCP", "wifi-gateway": "DHCP", "mac-address": "the module's",
   ssid: "none", serial: "none", vendor: "by device type", product: "by device type",
   version: "by device type", "sectors-per-track": "by capacity", "heads-per-cylinder": "by capacity"};
 function fieldHtml(f, m, opt) {
@@ -986,6 +988,11 @@ function fieldHtml(f, m, opt) {
       ? `<span class="pw"><input type="password" class="w-m" id="${id}"${df} value="${esc((opt.secrets || {})[key] || "")}" placeholder="new password" autocomplete="new-password" spellcheck="false">${eyeBtn(id)}</span>`
       : `<button class="link" data-change="${esc(key)}">${set || pending ? "change" : "set"}</button>`) +
       (set && !opt.disabled ? clearBtn(`data-clear="${esc(key)}"`, "Remove the password", "×") : "");
+  } else if (f.ty === "bool" && !f.d && NOVAL[f.k]) {
+    // On, off, or unset, whose option says what decides (WEB-179).
+    const cur = set ? plain(m.v) : "";
+    input = `<select id="${id}"${df}${dis}>` +
+      [["", NOVAL[f.k]], ["true", "on"], ["false", "off"]].map(([v, n]) => option(v, n, v === cur)).join("") + "</select>";
   } else if (f.ty === "bool") {
     const on = (set ? plain(m.v) : eff) === "true";
     input = `<input type="checkbox" id="${id}"${df}${on ? " checked" : ""}${dis}>`;
@@ -2006,9 +2013,16 @@ function timers() {
 
 // ---- Initiator mode (WEB-176 to WEB-179) ----
 // `ini` is the last answer of /api/initiator; `iniForm` the copy being
-// set up ({id, name, vhd, names: the card's root names, msg}).
-let ini = null, iniForm = null, iniTimer = null;
-const iniBusy = (v) => !!(v && v.active && (v.scanning || (v.job && v.job.end === "running")));
+// set up ({id, name, vhd, names: the card's root names, msg}); `iniDlg`
+// the copy's dialog ({open, ask: how to stop, stopping, hidden: by the
+// user}); `iniUnits` the units asked to start or stop, by ID ({start,
+// was: the state then, until}).
+let ini = null, iniForm = null, iniTimer = null, iniUnits = {};
+const iniDlg = {open: false, ask: false, stopping: false, hidden: false};
+const iniBusy = (v) => !!(v && v.active && v.job && v.job.end === "running");
+// The states of a device that answers (INI-005).
+const HERE = {found: "ready", stopped: "stopped", starting: "starting…", "no-medium": "no medium", waiting: "not ready"};
+const iniHere = (d) => d.state in HERE;
 const DEV_STATE = {none: "no answer", "not-ready": "not ready; no medium?", "no-device": "no device on LUN 0",
   unsupported: "a device type that is not imaged", failed: "did not answer the probe", unprobed: "not probed yet"};
 const KIND = {disk: "Hard disk", removable: "Removable disk", cdrom: "CD-ROM", mo: "Magneto-optical", tape: "Tape"};
@@ -2033,12 +2047,14 @@ function iniNameProblem(name, d, names, free) {
   if (d.sectors && free != null && d.sectors * d.sector_size > free) return `The device holds ${bytes(d.sectors * d.sector_size)}; the card has ${bytes(free)} free.`;
   return "";
 }
+// The text of the copy's dialog (WEB-176).
 function iniJobHtml(v) {
   const j = v.job;
-  if (!j) return "";
   const end = j.end === "running" ? v.now_ms : j.ended_ms;
   const ms = Math.max(1, end - j.started_ms), bytesDone = j.done * j.unit;
   const rate = bytesDone / ms * 1000;
+  if (j.end === "running" && !j.total && !j.done)
+    return `<p>Getting SCSI ID ${j.id} ready to copy to <span class="mono">${esc(j.name)}</span>; a stopped drive takes a while to start…</p>`;
   const parts = [];
   if (j.total) parts.push(`${bytes(bytesDone)} of ${bytes(j.total * j.unit)} (${Math.floor(j.done * 100 / j.total)} %)`);
   else parts.push(`${bytes(bytesDone)} read`);
@@ -2047,56 +2063,109 @@ function iniJobHtml(v) {
   const head = j.end === "running" ? `Copying SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span>`
     : j.end === "done" ? `Copied SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span>` + (j.bad ? `, ${plural(j.bad, "sector")} unreadable` : "")
     : j.end === "stopped" ? `Stopped the copy of SCSI ID ${j.id}; <span class="mono">${esc(j.name)}</span> holds what was copied`
-    : `The copy of SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span> failed`;
+    : j.end === "deleted" ? `Stopped the copy of SCSI ID ${j.id} and deleted <span class="mono">${esc(j.name)}</span>`
+    : `The copy of SCSI ID ${j.id} to <span class="mono">${esc(j.name)}</span> failed; the log says why`;
   return `<p>${head}</p>` + (j.total && j.end === "running" ? `<progress max="${j.total}" value="${j.done}"></progress>` : "") +
-    `<p class="dim">${parts.join(" · ")}</p>` +
-    (j.end === "running" ? `<p class="acts"><button id="iniStop">Stop</button></p>` : "");
+    `<p class="dim">${parts.join(" · ")}</p>`;
 }
-function iniDevRow(v, d, manual) {
-  const me = d.id === v.initiator_id;
-  const what = me ? "this board, the initiator" : d.state === "found"
+// Its buttons: while the copy runs, Hide and Stop, and after Stop what to
+// do with the image (INI-006).
+function iniJobActs(v, how) {
+  if (!iniBusy(v)) return `<p class="acts"><button class="primary" id="iniClose">Close</button></p>`;
+  if (how.stopping) return `<p>Stopping…</p>`;
+  if (how.ask) return `<p>Stop the copy? The image is incomplete.</p><p class="acts"><button id="iniGoOn">Continue copying</button>` +
+    `<button data-ini-stop="1">Stop and delete the image</button><button data-ini-stop="0">Stop and keep the image</button></p>`;
+  return `<p class="acts"><button id="iniHide">Hide</button><button id="iniStop">Stop…</button></p>`;
+}
+// Start or stop of a unit (WEB-177a); a tape is loaded and unloaded.
+function iniUnitHtml(d, asked) {
+  const tape = d.kind === "tape";
+  if (asked) return `<button disabled>${asked.start ? tape ? "Loading…" : "Starting…" : tape ? "Unloading…" : "Stopping…"}</button>`;
+  const start = d.state !== "found" && d.state !== "starting";
+  if (d.state === "no-medium" && !tape) return "";
+  return `<button data-ini-unit="${d.id}" data-start="${start ? 1 : 0}">${start ? tape ? "Load" : "Start" : tape ? "Unload" : "Stop"}</button>`;
+}
+function iniDevRow(v, d, units) {
+  const me = d.id === v.initiator_id, here = iniHere(d), busy = iniBusy(v), mine = busy && v.job.id === d.id;
+  const what = me ? "this board, the initiator" : here
     ? `${esc(d.vendor)} ${esc(d.product)}` : esc(DEV_STATE[d.state] || d.state);
-  const kind = d.state === "found" ? KIND[d.kind] || d.kind : "";
-  const cap = d.state === "found" ? (d.kind === "tape" ? "–" : bytes(d.sectors * d.sector_size)) : "";
-  const act = manual && d.state === "found" && !me && !iniBusy(v) ? `<button data-ini-image="${d.id}">Image…</button>` : "";
+  const kind = here ? KIND[d.kind] || d.kind : "";
+  const cap = here && d.sectors ? bytes(d.sectors * d.sector_size) : here ? "–" : "";
+  const act = me ? "" : mine ? '<button id="iniShow">Show copy…</button>' : v.auto || busy || !here ? ""
+    : (d.state === "no-medium" ? "" : `<button data-ini-image="${d.id}">Image…</button>`) + iniUnitHtml(d, units[d.id]);
   return `<tr><td data-l="ID">${d.id}</td><td data-l="Device">${what}</td><td data-l="Type">${esc(kind)}</td>` +
-    `<td data-l="Capacity">${cap}</td><td>${act}</td></tr>`;
+    `<td data-l="Capacity">${cap}</td><td data-l="State">${mine ? "copying" : here ? HERE[d.state] : ""}</td><td>${act}</td></tr>`;
 }
 function iniFormHtml(v, f) {
   const d = v.devs[f.id];
-  const problem = iniNameProblem(f.name, d, f.names, v.free);
-  return `<div class="grp"><h3>Copy SCSI ID ${d.id}: ${esc(d.vendor)} ${esc(d.product)}</h3>` +
+  const problem = iniHere(d) ? iniNameProblem(f.name, d, f.names, v.free) : "The device no longer answers.";
+  return `<h3>Copy SCSI ID ${d.id}: ${esc(d.vendor || "")} ${esc(d.product || "")}</h3>` +
+    (iniHere(d) && d.state !== "found" ? `<p>The board starts the drive first if it is stopped.</p>` : "") +
     `<p><label>File name on the SD card <input type="text" id="iniName" value="${esc(f.name)}" spellcheck="false"></label></p>` +
     (d.kind === "disk" ? `<p><label><input type="checkbox" id="iniVhd"${f.vhd ? " checked" : ""}> As a VHD image</label></p>` : "") +
     (problem ? `<p class="bad">${esc(problem)}</p>` : "") + (f.msg ? `<p class="bad">${esc(f.msg)}</p>` : "") +
-    `<p class="acts"><button id="iniCancel">Cancel</button> <button class="primary" id="iniStart"${problem ? " disabled" : ""}>Start copy</button></p></div>`;
+    `<p class="acts"><button id="iniCancel">Cancel</button> <button class="primary" id="iniStart"${problem ? " disabled" : ""}>Start copy</button></p>`;
 }
-function imagingHtml(v, f) {
+function imagingHtml(v, units) {
   if (!v || !v.active) return "";
   const manual = !v.auto;
   const free = v.free == null ? "No SD card: nothing can be copied." : `${bytes(v.free)} free on the SD card.`;
-  const how = manual ? "This board copies the device you start here." : "This board copies every device it finds on the bus (Image automatically is on).";
-  const scan = v.scanning ? "<p>Scanning the bus…</p>"
-    : manual && !iniBusy(v) ? `<p class="acts"><button id="iniScan">Scan bus</button></p>` : "";
-  return `<h2>Imaging</h2><p>Initiator mode. ${how} ${free}</p>` + iniJobHtml(v) +
-    (f && !iniBusy(v) ? iniFormHtml(v, f) : "") +
-    `<table class="rows"><thead><tr><th>ID</th><th>Device</th><th>Type</th><th>Capacity</th><th></th></tr></thead><tbody>` +
-    v.devs.map((d) => iniDevRow(v, d, manual)).join("") + `</tbody></table>` + scan;
+  const how = (manual ? "This board copies the devices you start here; it watches the bus, so a device shows soon after you switch it on." : "This board copies every device it finds on the bus by itself.") +
+    (iniBusy(v) ? "" : ' <a href="#board/settings">Image automatically</a> on the Board tab changes that.');
+  return `<h2>Imaging</h2><p>Initiator mode. ${how} ${free}</p>` +
+    `<table class="rows"><thead><tr><th>ID</th><th>Device</th><th>Type</th><th>Capacity</th><th>State</th><th></th></tr></thead><tbody>` +
+    v.devs.map((d) => iniDevRow(v, d, units || {})).join("") + `</tbody></table>`;
+}
+// Sets the HTML of `el` when it changed, so a button stays the same
+// element under the pointer, and the field with the focus keeps it.
+function setHtml(el, html) {
+  if (el.shown === html) return;
+  const a = document.activeElement, id = a && el.contains(a) ? a.id : "";
+  const at = id === "iniName" ? [a.selectionStart, a.selectionEnd] : null;
+  el.innerHTML = el.shown = html;
+  if (id && $(id)) { $(id).focus(); if (at) $(id).setSelectionRange(at[0], at[1]); }
+}
+// The dialog of the copy: its form, then its progress and its end.
+function renderIniDlg(on) {
+  const d = $("iniDlg"), form = on && iniForm, job = on && !form && iniDlg.open && ini.job;
+  if (!form && !job) { d.hidden = true; d.innerHTML = ""; return; }
+  if (d.hidden || !d.firstChild) d.innerHTML = '<div role="dialog" aria-modal="true" aria-label="Copy a device" tabindex="-1"><div id="iniBody"></div><div id="iniActs"></div></div>';
+  const fresh = d.hidden;
+  d.hidden = false;
+  setHtml($("iniBody"), form ? iniFormHtml(ini, form) : iniJobHtml(ini));
+  setHtml($("iniActs"), form ? "" : iniJobActs(ini, iniDlg));
+  if (fresh) d.firstChild.focus();
 }
 function renderImaging() {
   const on = !!(ini && ini.active);
   $("imaging").hidden = !on;
   $("devsGrp").hidden = on;
-  if (on) $("imaging").innerHTML = imagingHtml(ini, iniForm);
-  // WEB-178: no configuration while a copy or scan runs.
+  if (on) setHtml($("imaging"), imagingHtml(ini, iniUnits));
+  renderIniDlg(on);
+  // WEB-178: no configuration while a copy runs.
   const busy = iniBusy(ini);
   document.querySelectorAll('nav.tabs a[data-tab="board"], nav.tabs a[data-tab="card"]').forEach((a) => { a.hidden = busy; });
   if (busy && (tab === "board" || tab === "card")) location.hash = "#status";
 }
+// What the new answer `v` changes: the dialog opens with a copy, except
+// for the next one of automatic imaging once it was hidden, and with the
+// end of one started by hand; a unit is done when its state changes.
+function iniTurn(was, v) {
+  const before = iniBusy(was), now = iniBusy(v);
+  if (now) iniForm = null; else iniDlg.ask = iniDlg.stopping = false;
+  if (now && !before && !(v.auto && iniDlg.hidden)) iniDlg.open = true;
+  if (before && !now && !v.auto) iniDlg.open = true;
+  for (const [id, u] of Object.entries(iniUnits)) {
+    const d = v.active && v.devs[id];
+    if (d && d.state === u.was && Date.now() < u.until) continue;
+    if (d && d.state === u.was) note(`SCSI ID ${id} did not ${u.start ? "start" : "stop"}; the log may say why.`);
+    delete iniUnits[id];
+  }
+}
 async function loadImaging() {
   clearTimeout(iniTimer);
   const v = await api("/api/initiator");
-  if (!v.error) { ini = v; renderImaging(); }
+  if (!v.error) { iniTurn(ini, v); ini = v; renderImaging(); }
   if (status && status.initiator) iniTimer = setTimeout(loadImaging, document.visibilityState === "visible" ? 1000 : 5000);
 }
 async function iniPost(path) {
@@ -2106,23 +2175,41 @@ async function iniPost(path) {
   return r;
 }
 function imagingEvents() {
-  const el = $("imaging");
-  el.addEventListener("click", async (e) => {
+  const el = $("iniDlg");
+  const hide = () => { iniForm = null; iniDlg.open = iniDlg.ask = false; iniDlg.hidden = iniBusy(ini); renderImaging(); };
+  addEventListener("keydown", (e) => { if (e.key === "Escape" && !el.hidden && $("ask").hidden) { e.preventDefault(); hide(); } });
+  $("imaging").addEventListener("click", async (e) => {
     const t = e.target;
-    if (t.id === "iniStop") { if (await ask("Stop the copy? The file keeps what was copied so far.", "Stop")) iniPost("/api/initiator/stop"); }
-    else if (t.id === "iniScan") iniPost("/api/initiator/scan");
-    else if (t.dataset.iniImage != null) {
+    if (t.id === "iniShow") { iniDlg.open = true; iniDlg.hidden = false; renderImaging(); }
+    else if (t.dataset.iniUnit != null) {
+      const id = +t.dataset.iniUnit, start = t.dataset.start === "1";
+      iniUnits[id] = {start, was: ini.devs[id].state, until: Date.now() + 20000};
+      renderImaging();
+      const r = await iniPost(`/api/initiator/unit?id=${id}&start=${start ? 1 : 0}`);
+      if (r.error) { delete iniUnits[id]; renderImaging(); }
+    } else if (t.dataset.iniImage != null) {
       const id = +t.dataset.iniImage, d = ini.devs[id];
       const list = await api("/api/files?path=%2F");
       const names = (list.entries || []).map((x) => x.n);
       iniForm = {id, vhd: false, names, msg: "", name: iniFreeName(iniName(d, false), names)};
       renderImaging();
       const i = $("iniName"); if (i) i.focus();
-    } else if (t.id === "iniCancel") { iniForm = null; renderImaging(); }
+    }
+  });
+  el.addEventListener("click", async (e) => {
+    const t = e.target;
+    if (t.id === "iniStop") { iniDlg.ask = true; renderImaging(); $("iniGoOn").focus(); }
+    else if (t.id === "iniGoOn") { iniDlg.ask = false; renderImaging(); }
+    else if (t.dataset.iniStop != null) {
+      iniDlg.stopping = true;
+      renderImaging();
+      const r = await iniPost("/api/initiator/stop?delete=" + t.dataset.iniStop);
+      if (r.error) { iniDlg.stopping = false; renderImaging(); }
+    } else if (t.id === "iniCancel" || t.id === "iniHide" || t.id === "iniClose") hide();
     else if (t.id === "iniStart" && iniForm) {
       const f = iniForm;
       const r = await iniPost(`/api/initiator/image?id=${f.id}&name=${encodeURIComponent(f.name)}&vhd=${f.vhd ? 1 : 0}`);
-      if (r.error) { f.msg = r.error; renderImaging(); } else iniForm = null;
+      if (r.error) { f.msg = r.error; renderImaging(); } else { iniForm = null; iniDlg.open = true; iniDlg.hidden = false; }
     }
   });
   el.addEventListener("input", (e) => {
@@ -2984,7 +3071,7 @@ function renderCardForm(schema, c, status, sub) {
     const ifs = schema.fields.filter((f) => f.t === "initiator" && f.s !== "b");
     html.push(titled("initiator", (sub ? "" : "<h2>Initiator</h2>") +
       '<p class="lead">In initiator mode the board is the host and copies the devices on the bus to the SD card; it emulates no devices. ' +
-      '“Save and apply” restarts the board in the mode set here. <a href="#board/settings">Image automatically</a> is a board setting.</p>' +
+      '“Save and apply” restarts the board in the mode set here. <a href="#board/settings">Image automatically</a> is a board setting: unless it is set, a card in compatible mode starts the copies by itself, and in native mode you start them on the Status tab.</p>' +
       group("Initiator mode", ifs.map(one(im)).join(""))));
   }
   return html.join("");
@@ -3456,6 +3543,9 @@ function overlayLine(e, st) {
 // before the image's name, so the name assigns no ID in compatible mode
 // (CFG-073) and the copy is not served in the image's place.
 const mergedName = (n) => "merged-" + n;
+// Files that hold text, firmware or an overlay; every other name can be
+// an image of a device (WEB-165a).
+const canBeImage = (n) => !/\.(txt|toml|ini|log|cfg|conf|json|xml|csv|md|html?|css|js|pdf|rtf|uf2|elf|ovl|bak|tmp|zip|gz|7z|rar)$/i.test(n);
 // One row of the folder list (WEB-164 to WEB-171).
 function fileRow(e, dir, o) {
   const p = joinPath(dir, e.n), dp = ` data-p="${esc(p)}"`;
@@ -3469,13 +3559,14 @@ function fileRow(e, dir, o) {
   if (e.prot) acts = [dl];
   else if (e.part) acts = [b("delete", "Delete"), b("again", e.resume ? "Resume upload" : "Upload again")];
   else if (e.d) acts = [b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : ""];
-  else acts = [dl, b("rename", "Rename"), b("delete", "Delete"), native ? b("use", "Use at ID…") : b("renameid", "Rename for ID…"),
+  else acts = [dl, b("rename", "Rename"), b("delete", "Delete"), !canBeImage(e.n) ? "" : native ? b("use", "Use at ID…") : b("renameid", "Rename for ID…"),
     native && /\.rom$/i.test(e.n) ? b("rom", "Program into ROM drive") : ""];
   const ovl = !e.d && !e.prot && !e.part && o.ovl && o.ovl(e.n) ? overlayLine(e, o.status) : "";
   if (ovl) acts.push(b("ovl-discard", "Discard overlay"), b("ovl-merge", "Consolidate into the image"), b("ovl-copy", "Consolidate into a new file…"));
   const uses = usesHtml(e.uses || [], o.pend ? o.pend(p) : null);
+  const by = o.status && o.status.initiator ? ["Set up for", " class=\"dim\""] : ["Used by", ""];
   return `<tr><td data-l="Name">${name}${pills}${ovl}</td><td data-l="Size">${e.d ? '<span class="dim">folder</span>' : bytes(e.s)}</td>` +
-    `<td data-l="Used by">${uses}</td><td data-l=""><span class="acts">${acts.filter(Boolean).join("")}</span></td></tr>`;
+    `<td data-l="${by[0]}"${by[1]}>${uses}</td><td data-l=""><span class="acts">${acts.filter(Boolean).join("")}</span></td></tr>`;
 }
 // The Images sub-tab: breadcrumb, card size and free space, actions,
 // uploads, then folders and files (WEB-164). `v` is the folder's state,
@@ -3489,14 +3580,18 @@ function filesHtml(v, o) {
   const names = new Set((v.entries || []).map((e) => e.n.toLowerCase()));
   const ro = Object.assign({}, o, {ovl: (n) => names.has((n + ".ovl").toLowerCase())});
   const list = v.entries ? sortEntries(v.entries).map((e) => fileRow(e, v.dir, ro)).join("") : "";
+  // In initiator mode no image is served; the column shows the setup.
+  const idle = !!(o.status && o.status.initiator);
+  const hint = idle && (v.entries || []).some((e) => (e.uses || []).length)
+    ? '<p class="note">In initiator mode the board serves no images. The IDs apply once it is switched off.</p>' : "";
   const body = v.error ? `<p class="bad">${esc(v.error)}</p>` : !v.entries ? '<p class="note">Reading the card…</p>'
-    : `<table class="rows files"><thead><tr><th>Name</th><th>Size</th><th>Used by</th><th></th></tr></thead><tbody>${list ||
+    : `<table class="rows files"><thead><tr><th>Name</th><th>Size</th><th>${idle ? "Set up for" : "Used by"}</th><th></th></tr></thead><tbody>${list ||
       '<tr><td colspan="4" class="dim">This folder is empty.</td></tr>'}</tbody></table>`;
   return `<div class="fbar"><nav class="crumbs">${crumbs.join(' <span class="dim">/</span> ')}</nav><span class="grow"></span><span class="dim">${space}</span></div>
     <div class="fbar"><button id="fUploadBtn">Upload files…</button><input type="file" id="fUpload" multiple hidden><input type="file" id="fAgain" hidden>
     <button data-fd="mkdir">New folder…</button> <button data-fd="blank">Create blank image…</button><span class="grow"></span>
     <label class="chk"><input type="checkbox" id="fHidden"${v.hidden ? " checked" : ""}> Show hidden files</label></div>
-    <ul class="xfers" id="fXfer"></ul><div id="fDlg"></div><div id="fMsg">${o.msg || ""}</div>${body}
+    <ul class="xfers" id="fXfer"></ul><div id="fDlg"></div><div id="fMsg">${o.msg || ""}</div>${hint}${body}
     <p class="note">Drop files here to upload them into this folder.</p>`;
 }
 // A file name's ID character (CFG-073) and the type's default block size (CFG-012).
@@ -4125,7 +4220,7 @@ function renderFiles() {
   if (el.hidden) return;
   // Uses the working copy changes, marked until Save (WEB-165).
   const pend = cardDirty() ? (p) => ({saved: configUses(cardSaved.model.set, p), work: configUses(card.model.set, p)}) : null;
-  drawAround("fDlg", el, filesHtml(files, {mode: cardMode(card), base, msg: files.msg, pend}));
+  drawAround("fDlg", el, filesHtml(files, {mode: cardMode(card), status, base, msg: files.msg, pend}));
   renderXfers();
 }
 function renderXfers() {
@@ -4497,7 +4592,7 @@ if (typeof module === "object" && module.exports) {
     cardModeGroup, convertQuery, convertDialogHtml, mergePlanPage, journalNote, quirkLines, defaultsOps, lunRow, nextLun, cardSubList,
     sortEntries, transferText, uploadLen, UPLOAD_REQUEST, fileRow, filesHtml, overlayLine, mergedName, nativeBase, compatName, typeFor, useOps, deleteQuestion, fileDialogHtml,
     tomlPaths, configUses, usesHtml, assignName, api, verCmp, fwReleases, fwPanel, uf2Image, imageLength, readCard, feedUrl, fw, fwAvailable, linkIp, installQuestion,
-    browserZone, zonePosix, zoneHintHtml, imagingHtml, iniNameProblem, iniFreeName};
+    browserZone, zonePosix, zoneHintHtml, imagingHtml, iniFormHtml, iniJobHtml, iniJobActs, iniNameProblem, iniFreeName};
 } else {
   paletteChoice();
   start();

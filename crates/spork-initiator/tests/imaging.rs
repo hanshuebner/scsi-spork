@@ -316,9 +316,11 @@ fn web_176_probes_and_jobs_are_reported() {
     assert_eq!(lines.ends, [(0, spork_initiator::JobEnd::Done { bad: 0 })]);
 }
 
-/// INI-005: a scan probes every ID and images nothing.
+/// INI-005: looking at the bus shows a drive that is ready and one that
+/// is stopped, starts no motor and logs nothing; a copy started by hand
+/// starts the drive.
 #[test]
-fn ini_005_scan_images_nothing() {
+fn ini_005_a_look_shows_devices_and_leaves_a_stopped_drive_stopped() {
     let data = pattern(100 * 512);
     let wire = Wire::default();
     let t = serve(
@@ -328,19 +330,42 @@ fn ini_005_scan_images_nothing() {
     );
     let mut bus = Bus::new(wire);
     let mut lines = Lines::default();
+    let mut card = Card::new();
     let mut buf = vec![0u8; 64 * 1024];
-    run(t, async {
-        imaging::scan(
+    let s = settings();
+    let imaged = run(t, async {
+        imaging::look(&mut bus, &mut lines, &s, 2).await;
+        imaging::look(&mut bus, &mut lines, &s, 3).await;
+        imaging::unit(&mut bus, &mut lines, &s, 3, false).await;
+        lines.info.clear();
+        imaging::look(&mut bus, &mut lines, &s, 3).await;
+        imaging::look(&mut bus, &mut lines, &s, 3).await;
+        assert!(lines.info.is_empty() && lines.jobs.is_empty());
+        imaging::image_one(
             &mut bus,
+            &mut card,
             &mut lines,
-            &settings(),
+            &s,
+            &mut State::default(),
             &mut Buffers::one(&mut buf),
+            3,
+            "d.img",
+            false,
         )
         .await
+            && {
+                imaging::look(&mut bus, &mut lines, &s, 3).await;
+                true
+            }
     });
-    assert_eq!(lines.seen.len(), 7);
-    assert_eq!(lines.seen[3], (3, "found Disk 100".to_string()));
-    assert!(lines.jobs.is_empty());
+    // The drive is stopped after the copy (INI-052).
+    assert!(lines.seen.last().unwrap().1.contains("Stopped"));
+    assert_eq!(lines.seen[0], (2, "NoResponse".to_string()));
+    assert_eq!(lines.seen[1], (3, "found Disk 100".to_string()));
+    assert!(lines.seen[2].1.contains("Stopped"), "{:?}", lines.seen);
+    assert_eq!(lines.seen[2], lines.seen[3]);
+    assert!(imaged);
+    assert_eq!(card.file("d.img"), data);
 }
 
 /// INI-005, WEB-177: a device imaged on request goes into the name
@@ -412,8 +437,11 @@ fn ini_006_a_stopped_job_keeps_what_it_copied() {
             &mut state,
             &mut Buffers::one(&mut buf),
         )
-        .await
+        .await;
+        imaging::look(&mut bus, &mut lines, &settings(), 0).await;
     });
+    // The drive is stopped (INI-006).
+    assert!(lines.seen.last().unwrap().1.contains("Stopped"));
     let file = card.file("HD00_imaged.hda");
     assert!(!file.is_empty() && file.len() < data.len());
     assert_eq!(file[..], data[..file.len()]);
@@ -421,7 +449,10 @@ fn ini_006_a_stopped_job_keeps_what_it_copied() {
         "Imaging of SCSI ID 0 stopped after {} of 2000 sectors",
         file.len() / 512
     )));
-    assert_eq!(lines.ends, [(0, spork_initiator::JobEnd::Stopped)]);
+    assert_eq!(
+        lines.ends,
+        [(0, spork_initiator::JobEnd::Stopped { deleted: false })]
+    );
     assert!(state.is_imaged(0));
 }
 
@@ -807,4 +838,70 @@ fn ini_020_unit_attention_is_repeated() {
         .await
     });
     assert!(r.is_ok(), "{r:?}");
+}
+
+/// INI-006: a stopped copy's image is deleted when that is asked for.
+#[test]
+fn ini_006_a_stopped_job_deletes_its_image_on_request() {
+    let data = pattern(2000 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        0,
+        disk(0, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut card = Card::new();
+    let mut bus = Bus::new(wire);
+    let mut lines = Lines {
+        stop_after: Some(2),
+        discard: true,
+        ..Lines::default()
+    };
+    let mut buf = vec![0u8; 64 * 1024];
+    run(t, async {
+        imaging::image_one(
+            &mut bus,
+            &mut card,
+            &mut lines,
+            &settings(),
+            &mut State::default(),
+            &mut Buffers::one(&mut buf),
+            0,
+            "d.img",
+            false,
+        )
+        .await
+    });
+    assert!(!card.files.borrow().contains_key("d.img"));
+    assert!(lines.has("Deleted d.img"));
+    assert_eq!(
+        lines.ends,
+        [(0, spork_initiator::JobEnd::Stopped { deleted: true })]
+    );
+}
+
+/// INI-005, WEB-177a: a unit stops and starts on request, and a drive
+/// without a medium differs from a stopped one.
+#[test]
+fn ini_005_stopped_started_and_empty_units_are_told_apart() {
+    let data = pattern(100 * 512);
+    let wire = Wire::default();
+    let t = serve(
+        wire.clone(),
+        3,
+        disk(3, DeviceType::Fixed, 512, Mem::new(&data)),
+    );
+    let mut bus = Bus::new(wire);
+    let mut lines = Lines::default();
+    let s = settings();
+    run(t, async {
+        for start in [false, true] {
+            imaging::unit(&mut bus, &mut lines, &s, 3, start).await;
+            imaging::look(&mut bus, &mut lines, &s, 3).await;
+        }
+    });
+    assert!(lines.seen[0].1.contains("Stopped"), "{:?}", lines.seen);
+    assert_eq!(lines.seen[1].1, "found Disk 100");
+    assert!(lines.has("Stopping the unit on SCSI ID 3"));
+    assert!(lines.has("Starting the unit on SCSI ID 3"));
 }

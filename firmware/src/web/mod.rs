@@ -58,8 +58,7 @@ use heapless::String;
 use portable_atomic::AtomicU32;
 
 pub use service::{
-    bus_reset, keep_images, note_image, note_load, note_no_room, note_off, publish, serve,
-    serve_imaging, wait,
+    bus_reset, keep_images, note_image, note_load, note_no_room, note_off, publish, serve, wait,
 };
 
 /// A value both cores use, each access inside a critical section, which
@@ -354,6 +353,37 @@ pub struct Done {
 
 pub static JOBS: Channel<CriticalSectionRawMutex, Job, 1> = Channel::new();
 pub static DONE: Signal<CriticalSectionRawMutex, Done> = Signal::new();
+
+/// The gate in front of [`JOBS`] (INI-007), closed while the initiator
+/// uses the SCSI bus.
+static GATE: critical_section::Mutex<core::cell::RefCell<spork_web::gate::Gate>> =
+    critical_section::Mutex::new(core::cell::RefCell::new(spork_web::gate::Gate::new()));
+
+/// Runs `f` on the gate; both cores wait for each other here.
+fn with_gate<R>(f: impl FnOnce(&mut spork_web::gate::Gate) -> R) -> R {
+    critical_section::with(|cs| f(&mut GATE.borrow_ref_mut(cs)))
+}
+
+/// Core 0 serves jobs from now on.
+pub fn open_gate() {
+    with_gate(|g| g.open());
+}
+
+/// Core 0 stops serving jobs; `false` while a request is inside, which
+/// core 0 serves first.
+pub fn close_gate() -> bool {
+    with_gate(|g| g.close())
+}
+
+/// A request that needs core 0 comes in, until [`leave_gate`]; `false`
+/// while the gate is closed.
+fn enter_gate() -> bool {
+    with_gate(|g| g.enter())
+}
+
+fn leave_gate() {
+    with_gate(|g| g.leave());
+}
 
 /// A line for the text log, from core 1.
 pub type Note = String<120>;

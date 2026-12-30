@@ -340,6 +340,97 @@ async fn probe_inner<B: InitiatorBus, L: Log>(
     Probe::Ready(target)
 }
 
+/// What [`look`] saw on an ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// The end of a probe other than [`Probe::Ready`].
+    Other(Probe),
+    /// Ready; [`Target::sectors`] is 0 where the capacity is not known.
+    Ready(Target),
+    /// It answers and is not ready.
+    Waiting(Identity, Kind, NotReady),
+}
+
+/// Why a device is not ready, from the sense of TEST UNIT READY
+/// (INI-005).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotReady {
+    /// It waits for START STOP UNIT.
+    Stopped,
+    /// It is getting ready.
+    Starting,
+    NoMedium,
+    Other,
+}
+
+impl NotReady {
+    fn of(kind: Kind, f: &Failure) -> NotReady {
+        let Failure::Sense { sense, .. } = f else {
+            return NotReady::Other;
+        };
+        match sense.asc() {
+            Some((0x3A, _)) => NotReady::NoMedium,
+            Some((0x04, 0x01)) => NotReady::Starting,
+            Some((0x04, 0x02)) => NotReady::Stopped,
+            // A drive with a fixed medium that gives no reason.
+            _ if kind == Kind::Disk && sense.key() == Some(SenseKey::NotReady) => NotReady::Stopped,
+            _ => NotReady::Other,
+        }
+    }
+}
+
+/// Looks at `id` with INQUIRY, TEST UNIT READY and READ CAPACITY
+/// (INI-005): no motor starts and no medium is read.
+pub async fn look<B: InitiatorBus>(bus: &mut B, cfg: &Config, id: u8) -> Look {
+    let log = &mut crate::log::NoLog;
+    let mut inq = [0u8; 36];
+    let cdb = [opcode::INQUIRY, 0, 0, 0, 36, 0];
+    let identity = match command::run(bus, log, cfg, id, &cdb, Data::In(&mut inq), true).await {
+        Ok(out) if out.transferred >= 1 && (inq[0] == 0x7F || inq[0] >> 5 == 3) => {
+            return Look::Other(Probe::NoDevice);
+        }
+        Ok(out) => Identity::parse(&inq[..out.transferred]),
+        Err(Failure::NoResponse) => return Look::Other(Probe::NoResponse),
+        Err(Failure::Sense { .. }) => Identity {
+            scsi1_guess: true,
+            ..Identity::default()
+        },
+        Err(e) => return Look::Other(Probe::Failed(e)),
+    };
+    let Some(kind) = Kind::of(identity.device_type, identity.removable) else {
+        return Look::Other(Probe::Unsupported(identity.device_type));
+    };
+    let tur = [opcode::TEST_UNIT_READY, 0, 0, 0, 0, 0];
+    if let Err(f) = command::run(bus, log, cfg, id, &tur, Data::None, true).await {
+        return Look::Waiting(identity, kind, NotReady::of(kind, &f));
+    }
+    let (mut sectors, mut sector_size) = (0, 512);
+    if kind != Kind::Tape {
+        let mut cap = [0u8; 8];
+        let cdb = [opcode::READ_CAPACITY_10, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        if command::run_exact(bus, log, cfg, id, &cdb, Data::In(&mut cap), true)
+            .await
+            .is_ok()
+        {
+            let last = u32::from_be_bytes([cap[0], cap[1], cap[2], cap[3]]);
+            let size = u32::from_be_bytes([cap[4], cap[5], cap[6], cap[7]]);
+            sectors = u64::from(last) + 1;
+            sector_size = if size == 0 { 512 } else { size };
+        }
+    }
+    Look::Ready(Target {
+        id,
+        identity,
+        kind,
+        start_stop: false,
+        sector_size,
+        sectors,
+        read: Read::Read10,
+        max_sectors: 0,
+        limits: BlockLimits::default(),
+    })
+}
+
 /// TEST UNIT READY, and the START STOP UNIT sequence of INI-031 step 3
 /// for the types that take it.
 async fn ready<B: InitiatorBus, L: Log>(
@@ -371,10 +462,40 @@ async fn ready<B: InitiatorBus, L: Log>(
         }
         Err(_) => {}
     }
-    command::run(bus, log, cfg, id, &tur, Data::None, true)
-        .await
-        .is_ok()
+    // A drive may answer the start before its motor is up to speed, or
+    // take none while the motor still runs down.
+    for half_seconds in 0..START_HALF_SECONDS {
+        let Err(f) = command::run(bus, log, cfg, id, &tur, Data::None, true).await else {
+            return true;
+        };
+        let asc = match &f {
+            Failure::Sense { sense, .. } => sense.asc(),
+            _ => None,
+        };
+        let starting = asc == Some((0x04, 0x01));
+        if f.key() != Some(SenseKey::NotReady)
+            || matches!(asc, Some((0x3A, _)))
+            || !starting && half_seconds >= RESTART_HALF_SECONDS
+        {
+            log.debug(format_args!(
+                "SCSI ID {id} not ready after its start: {} {asc:02X?}",
+                key_name(f.key())
+            ));
+            return false;
+        }
+        bus.delay_ms(500).await;
+        if !starting && half_seconds % 4 == 3 {
+            let _ = start_stop_unit(bus, log, cfg, id, true, false, false).await;
+        }
+    }
+    false
 }
+
+/// How long a drive that says it is starting may take, in half seconds.
+const START_HALF_SECONDS: u32 = 60;
+/// How long one that says nothing of the kind may take; it gets the start
+/// again every 2 s.
+const RESTART_HALF_SECONDS: u32 = 16;
 
 /// START STOP UNIT (1Bh) with Start, Immed and LoEj.
 pub async fn start_stop_unit<B: InitiatorBus, L: Log>(

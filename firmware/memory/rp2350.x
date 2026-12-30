@@ -317,6 +317,11 @@ SECTIONS {
         *(.text._R*9spork_msc*)
         *(.rodata._R*9spork_msc*)
         *(.rodata._R*5spork10cardreader*)
+        /* The launch drive's layout and texts (crate `spork_launch`), read
+         * at USB full speed as well. */
+        *(.text._R*12spork_launch*)
+        *(.rodata._R*12spork_launch*)
+        *(.rodata..Lswitch.table._R*12spork_launch*)
         /* Printers (module `printers`, crate `spork_printer`): a page is
          * recorded at the speed of the card. */
         *(.text._R*5spork8printers*)

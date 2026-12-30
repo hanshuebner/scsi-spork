@@ -369,6 +369,11 @@ pub fn flush() {
             break;
         }
     }
+    // The card takes the last write as part of an open multi-block write;
+    // ending it keeps the write through a restart that follows.
+    if let Some(mut dev) = state().open.as_ref().map(|o| o.dev) {
+        let _ = on_idle_stack(None, || block_on(dev.flush()));
+    }
 }
 
 /// Opens `log.txt` on the card that was just mounted: the first open

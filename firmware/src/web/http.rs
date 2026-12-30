@@ -202,6 +202,14 @@ async fn read(sock: &mut TcpSocket<'_>, buf: &mut [u8], limit: Duration) -> Resu
     }
 }
 
+/// Lets the requests that wait for the mailbox run once its lock is
+/// dropped. The executor may run this task first after a yield, so it
+/// yields twice.
+async fn let_others() {
+    embassy_futures::yield_now().await;
+    embassy_futures::yield_now().await;
+}
+
 async fn write_all(sock: &mut TcpSocket<'_>, mut data: &[u8]) -> Result<()> {
     while !data.is_empty() {
         let n = match with_timeout(IO_TIMEOUT, sock.write(data)).await {
@@ -378,20 +386,43 @@ async fn respond_text(sock: &mut TcpSocket<'_>, prefix: &str, text: &[u8]) -> Re
     write_all(sock, b"\"}").await
 }
 
-/// Runs `job` on core 0 and waits for its answer. The caller holds the
-/// mailbox lock.
+/// How long a request waits for core 0 to serve jobs again: longer than
+/// the probe of an ID without a device.
+const GATE_WAIT: Duration = Duration::from_secs(1);
+const GATE_CHECK: Duration = Duration::from_millis(20);
+
+const IMAGING: &str = "imaging runs; stop it first";
+const PROBING: &str = "the board is examining a device on the SCSI bus; try again shortly";
+
+/// Passes the gate to core 0 (INI-007), or says why core 0 takes no job:
+/// at once during a copy or scan, after [`GATE_WAIT`] during a probe.
+async fn enter_gate() -> core::result::Result<(), &'static str> {
+    let start = Instant::now();
+    while !super::enter_gate() {
+        if crate::initiator::busy() {
+            return Err(IMAGING);
+        }
+        if start.elapsed() >= GATE_WAIT {
+            return Err(PROBING);
+        }
+        Timer::after(GATE_CHECK).await;
+    }
+    Ok(())
+}
+
+/// Runs `job` on core 0 and waits for its answer, or says why core 0
+/// takes none. The caller holds the mailbox lock.
 async fn run_job(job: Job) -> Done {
-    // WEB-178: core 0 copies; its jobs wait for the copy's end.
-    if crate::initiator::busy() {
+    if let Err(error) = enter_gate().await {
         return Done {
-            error: "imaging runs; stop it first",
-            len: 0,
-            a: 0,
-            b: 0,
+            error,
+            ..Done::default()
         };
     }
     JOBS.send(job).await;
-    DONE.wait().await
+    let done = DONE.wait().await;
+    super::leave_gate();
+    done
 }
 
 /// The configuration schema (WEB-100), generated from `spork-config` and
@@ -581,7 +612,7 @@ async fn read_piece(sock: &mut TcpSocket<'_>, have: &mut &[u8], buf: &mut [u8]) 
 /// the mailbox behind the query. Core 1 reads the next piece into one
 /// half while core 0 writes the other to the card; the answer follows the
 /// last piece. After [`upload::HOLD_PIECES`] pieces core 1 lets other
-/// requests use the mailbox. `true` when the whole body was read and the
+/// requests use the mailbox. The caller has passed the gate. `true` when the whole body was read and the
 /// connection can serve the next request.
 async fn upload_route(sock: &mut TcpSocket<'_>, req: &Request<'_>, have: &[u8]) -> Result<bool> {
     let q = req.query.as_bytes();
@@ -701,7 +732,7 @@ async fn upload_pieces(
                 return Ok(true);
             }
             drop(lock);
-            embassy_futures::yield_now().await;
+            let_others().await;
             lock = MAILBOX_LOCK.lock().await;
             // SAFETY: the lock is held and no job is in flight.
             unsafe { mailbox_part(0, q.len()) }.copy_from_slice(q);
@@ -719,7 +750,7 @@ async fn upload_pieces(
                 // The pieces written so far stay; an empty last piece
                 // completes the card's write.
                 if let Some(at) = received {
-                    run_job(Job::Upload {
+                    JOBS.send(Job::Upload {
                         qlen: q.len(),
                         half: upload::half_at(MAILBOX_BYTES, half),
                         len: 0,
@@ -728,6 +759,7 @@ async fn upload_pieces(
                         sent: Instant::now().as_micros(),
                     })
                     .await;
+                    DONE.wait().await;
                 }
                 return Err(cut);
             }
@@ -779,8 +811,27 @@ fn api_of(method: &str, path: &str) -> Option<super::files::Api> {
     })
 }
 
-/// The imaging's routes (WEB-176, WEB-177): its state, a copy or scan to
-/// start, a copy to stop. Kept out of [`route`]'s frame and code.
+/// The answer to a request for a copy or a unit (WEB-177, WEB-177a).
+async fn answer_ask(
+    sock: &mut TcpSocket<'_>,
+    asked: core::result::Result<(), crate::initiator::Refused>,
+) -> Result<()> {
+    use crate::initiator::Refused;
+    let (status, why) = match asked {
+        Ok(()) => return respond(sock, "200 OK", "application/json", b"{\"ok\":true}").await,
+        Err(Refused::NotInitiator) => ("409 Conflict", "the board is not in initiator mode"),
+        Err(Refused::Busy) => (
+            "409 Conflict",
+            "a copy runs, or the board images automatically",
+        ),
+        Err(Refused::BadId) => ("400 Bad Request", "no device at that ID"),
+        Err(Refused::BadName) => ("400 Bad Request", "not a valid file name (up to 64 bytes)"),
+    };
+    json_error(sock, status, why).await
+}
+
+/// The imaging's routes (WEB-176, WEB-177): its state, a copy to start or
+/// stop, a unit to start or stop. Kept out of [`route`]'s frame and code.
 #[inline(never)]
 async fn initiator_route(sock: &mut TcpSocket<'_>, req: &Request<'_>) -> Result<()> {
     match (req.method, req.path) {
@@ -793,19 +844,17 @@ async fn initiator_route(sock: &mut TcpSocket<'_>, req: &Request<'_>) -> Result<
             let n = w.len;
             respond(sock, "200 OK", "application/json", &mb[..n]).await?;
         }
-        ("POST", "/api/initiator/image" | "/api/initiator/scan") => {
-            use crate::initiator::{Refused, Req};
+        ("POST", "/api/initiator/image") => {
+            use crate::initiator::Req;
             let q = req.query.as_bytes();
-            let r = if req.path.ends_with("scan") {
-                Req::Scan
-            } else {
+            let r = {
                 let mut out = [0u8; 256];
                 let name = spork_web::query::text(q, b"name", &mut out)
                     .and_then(|n| core::str::from_utf8(n).ok())
                     .unwrap_or("");
                 let mut n = heapless::String::new();
                 let _ = n.push_str(name);
-                Req::Image {
+                Req {
                     id: spork_web::query::number(q, b"id").map_or(255, |v| v.min(255) as u8),
                     name: if n.len() == name.len() {
                         n
@@ -815,29 +864,17 @@ async fn initiator_route(sock: &mut TcpSocket<'_>, req: &Request<'_>) -> Result<
                     vhd: spork_web::query::number(q, b"vhd") == Some(1),
                 }
             };
-            match crate::initiator::ask(r) {
-                Ok(()) => respond(sock, "200 OK", "application/json", b"{\"ok\":true}").await?,
-                Err(Refused::NotInitiator) => {
-                    json_error(sock, "409 Conflict", "the board is not in initiator mode").await?
-                }
-                Err(Refused::Busy) => {
-                    json_error(sock, "409 Conflict", "a copy or scan runs").await?
-                }
-                Err(Refused::BadId) => {
-                    json_error(sock, "400 Bad Request", "no device to image at that ID").await?
-                }
-                Err(Refused::BadName) => {
-                    json_error(
-                        sock,
-                        "400 Bad Request",
-                        "not a valid file name (up to 64 bytes)",
-                    )
-                    .await?
-                }
-            }
+            answer_ask(sock, crate::initiator::ask(r)).await?;
+        }
+        ("POST", "/api/initiator/unit") => {
+            let n = |k: &[u8]| spork_web::query::number(req.query.as_bytes(), k);
+            let id = n(b"id").map_or(255, |v| v.min(255) as u8);
+            let asked = crate::initiator::ask_unit(id, n(b"start") == Some(1));
+            answer_ask(sock, asked).await?;
         }
         ("POST", "/api/initiator/stop") => {
-            let body: &[u8] = if crate::initiator::stop() {
+            let delete = spork_web::query::number(req.query.as_bytes(), b"delete") == Some(1);
+            let body: &[u8] = if crate::initiator::stop(delete) {
                 b"{\"ok\":true}"
             } else {
                 b"{\"error\":\"no copy runs\"}"
@@ -859,7 +896,7 @@ async fn files_route(
     head_text: &str,
     have: &[u8],
 ) -> Result<()> {
-    let _lock = MAILBOX_LOCK.lock().await;
+    let mut lock = MAILBOX_LOCK.lock().await;
     let q = req.query.as_bytes();
     if q.len() > 512 {
         return json_error(
@@ -920,6 +957,11 @@ async fn files_route(
         mb[qlen - q.len()..qlen].copy_from_slice(q);
         let done = run_job(Job::Api { api, qlen }).await;
         if !done.error.is_empty() {
+            // Once the header is out, the closed connection tells the
+            // client that the file is cut short.
+            if !first {
+                return Err("file gone during the download");
+            }
             return answer_job(sock, done, "404 Not Found").await;
         }
         let size = done.a;
@@ -965,6 +1007,10 @@ async fn files_route(
         if offset > end || want == 0 {
             return Ok(());
         }
+        // Other requests get the mailbox between two pieces (WEB-171a).
+        drop(lock);
+        let_others().await;
+        lock = MAILBOX_LOCK.lock().await;
     }
 }
 
@@ -1156,7 +1202,7 @@ async fn serve(
     // The firmware update's image is an upload of spork-update.bin in the
     // SD root (WEB-172f). One call of the upload route for both, so the
     // task holds one upload's state.
-    // WEB-178: while a copy or scan runs, the card is the imaging's; what
+    // WEB-178: while a copy runs, the card is the imaging's; what
     // changes the configuration or needs the card waits until it ends.
     if crate::initiator::busy()
         && ((req.method == "POST"
@@ -1164,11 +1210,17 @@ async fn serve(
             && req.path != "/api/time")
             || api_of(req.method, req.path).is_some())
     {
-        json_error(sock, "409 Conflict", "imaging runs; stop it first").await?;
+        json_error(sock, "409 Conflict", IMAGING).await?;
         return Ok((what, false));
     }
     let firmware = (req.method, req.path) == ("POST", "/api/firmware/upload");
     if firmware || (req.method, req.path) == ("POST", "/api/files/upload") {
+        // All pieces of an upload pass the gate together, so no copy
+        // starts between them (INI-007).
+        if let Err(error) = enter_gate().await {
+            json_error(sock, "409 Conflict", error).await?;
+            return Ok((what, false));
+        }
         let mut q = String::<{ upload::QUERY_MAX }>::new();
         let up = if firmware {
             let _ = write!(q, "path=/spork-update.bin&replace=1&{}", req.query);
@@ -1179,7 +1231,9 @@ async fn serve(
         } else {
             req
         };
-        let keep = upload_route(sock, &up, body_have).await?;
+        let keep = upload_route(sock, &up, body_have).await;
+        super::leave_gate();
+        let keep = keep?;
         let _ = write!(what, " {} bytes", up.content_length);
         return Ok((what, keep));
     }
@@ -1227,7 +1281,11 @@ async fn serve(
         }
         ("POST", "/api/restart") => {
             let _lock = MAILBOX_LOCK.lock().await;
-            run_job(Job::Restart).await;
+            let done = run_job(Job::Restart).await;
+            if !done.error.is_empty() {
+                json_error(sock, "409 Conflict", done.error).await?;
+                return Ok((what, false));
+            }
             respond(sock, "200 OK", "application/json", b"{\"restarting\":true}").await?;
         }
         ("GET", "/api/wifi/scan") => {
@@ -1273,7 +1331,7 @@ async fn serve(
         }
         // PLT-191a: the browser's clock, `?ms=<UTC milliseconds>`.
         ("GET", "/api/initiator")
-        | ("POST", "/api/initiator/image" | "/api/initiator/scan" | "/api/initiator/stop") => {
+        | ("POST", "/api/initiator/image" | "/api/initiator/unit" | "/api/initiator/stop") => {
             initiator_route(sock, &req).await?;
         }
         ("POST", "/api/time") => {

@@ -1426,10 +1426,9 @@ pub const FIELDS: [Field; 131] = [
         "initiator",
         "auto-image",
         "Image automatically",
-        "In initiator mode, image every device found on the bus; off, the web page starts each copy",
+        "In initiator mode, image every device found on the bus; off, the web page starts each copy. By card mode: on with a card in compatible mode, off in native mode",
         Ty::Bool,
-    )
-    .def("true"),
+    ),
     brd(
         "log",
         "time-of-day",

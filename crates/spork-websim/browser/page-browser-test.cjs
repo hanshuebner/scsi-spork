@@ -184,19 +184,38 @@ test("web_176_web_177_web_178_manual_imaging_rp2040", {args: ["--chip", "rp2040"
   await page.fill("#iniName", "bad:name.hda");
   assert.ok(await page.isDisabled("#iniStart"));
   await page.fill("#iniName", "My disk.hda");
+  // The view's updates leave the cursor in the field.
+  await page.waitForTimeout(1500);
+  assert.strictEqual(await page.evaluate(() => document.activeElement.id), "iniName");
   assert.ok(!(await page.isDisabled("#iniStart")));
   await page.click("#iniStart");
-  await waitFor(page, () => /Copying SCSI ID 4 to My disk\.hda/.test(document.getElementById("imaging").textContent));
-  await waitFor(page, () => document.querySelector("#imaging progress") && document.querySelector("#imaging progress").value > 0);
+  await waitFor(page, () => /Copying SCSI ID 4 to My disk\.hda/.test(document.getElementById("iniDlg").textContent));
+  await waitFor(page, () => document.querySelector("#iniDlg progress") && document.querySelector("#iniDlg progress").value > 0);
   // WEB-178: no configuration while the copy runs.
   assert.ok(await page.locator('nav.tabs a[data-tab="board"]').isHidden());
   assert.ok(await page.locator('nav.tabs a[data-tab="card"]').isHidden());
   assert.strictEqual(await page.locator("[data-ini-image]").count(), 0);
+  // Hidden, the dialog leaves the page usable; the row brings it back.
+  await page.click("#iniHide");
+  assert.ok(await page.locator("#iniDlg").isHidden());
+  await page.click("#iniShow");
+  // INI-006: Stop asks; the copy goes on until the answer.
   await page.click("#iniStop");
-  await page.click('#ask button.primary');
-  await waitFor(page, () => /Stopped the copy of SCSI ID 4/.test(document.getElementById("imaging").textContent));
+  await page.click("#iniGoOn");
+  await page.click("#iniStop");
+  await page.click('[data-ini-stop="1"]');
+  await waitFor(page, () => /Stopped the copy of SCSI ID 4 and deleted My disk\.hda/.test(document.getElementById("iniDlg").textContent));
   assert.ok(await page.locator('nav.tabs a[data-tab="board"]').isVisible());
+  await page.click("#iniClose");
   assert.ok(!!(await page.$('[data-ini-image="3"]')));
+  // WEB-177a: the unit stops and starts.
+  await page.click('[data-ini-unit="4"][data-start="0"]');
+  await waitFor(page, () => /FIREBALL1080S.*stopped/.test(document.getElementById("imaging").textContent));
+  await page.click('[data-ini-unit="4"][data-start="1"]');
+  await waitFor(page, () => !!document.querySelector('[data-ini-unit="4"][data-start="0"]'));
+  // WEB-165a: the file list says that no image is served.
+  await page.evaluate(() => { location.hash = "#card/images"; });
+  await waitFor(page, () => /serves no images[^]*Set up for/.test(document.getElementById("card-tab").textContent));
   return problems;
 });
 
@@ -204,8 +223,8 @@ test("web_176_web_177_web_178_manual_imaging_rp2040", {args: ["--chip", "rp2040"
 test("web_176_automatic_imaging_rp2350", {args: ["--chip", "rp2350", "--scenario", "disks", "--initiator", "auto"]}, async ({base, ctx}) => {
   const {page, problems} = await open(ctx, base, "");
   await connected(page);
-  await waitFor(page, () => /Copying SCSI ID 4 to HD40_imaged\.hda/.test(document.getElementById("imaging").textContent));
-  assert.strictEqual(await page.locator("[data-ini-image], #iniScan").count(), 0);
+  await waitFor(page, () => /Copying SCSI ID 4 to HD40_imaged\.hda/.test(document.getElementById("iniDlg").textContent));
+  assert.strictEqual(await page.locator("[data-ini-image]").count(), 0);
   assert.match(await text(page, "#imaging"), /every device it finds/);
   return problems;
 });

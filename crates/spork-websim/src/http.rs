@@ -430,7 +430,7 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
             Some(i) => i.json(),
             None => "{\"active\":false}".to_string(),
         }),
-        ("POST", "/api/initiator/image" | "/api/initiator/scan" | "/api/initiator/stop") => {
+        ("POST", "/api/initiator/image" | "/api/initiator/unit" | "/api/initiator/stop") => {
             let mut s = shared.lock();
             let Some(i) = s.initiator.as_mut() else {
                 return Some(Reply::error(
@@ -439,13 +439,16 @@ fn route(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Option<Reply
                 ));
             };
             let r = if req.path.ends_with("stop") {
-                if i.stop() {
+                if i.stop(num::<u8>(q, "delete") == Some(1)) {
                     Ok(())
                 } else {
                     Err("no copy runs")
                 }
-            } else if req.path.ends_with("scan") {
-                i.scan()
+            } else if req.path.ends_with("unit") {
+                i.unit(
+                    num::<u8>(q, "id").unwrap_or(255),
+                    num::<u8>(q, "start") == Some(1),
+                )
             } else {
                 let mut out = [0u8; 256];
                 let name = spork_web::query::text(q.as_bytes(), b"name", &mut out)

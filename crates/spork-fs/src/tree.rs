@@ -70,6 +70,22 @@ impl<const N: usize> RemoveTree<N> {
         self.done
     }
 
+    /// Steps until the removal is complete, or until `expired` once an
+    /// entry is gone: a removal that starts again from its path at each
+    /// call reaches its end, however long one step takes.
+    pub async fn steps<D: BlockDevice>(
+        &mut self,
+        vol: &Volume,
+        dev: &mut D,
+        expired: impl Fn() -> bool,
+    ) -> Result<(), Error<D::Error>> {
+        let before = self.files + self.folders;
+        while !self.done && (self.files + self.folders == before || !expired()) {
+            self.step(vol, dev).await?;
+        }
+        Ok(())
+    }
+
     /// Removes one entry, or goes into one folder.
     /// [`Error::NameTooLong`] when a folder's path does not fit `N` bytes;
     /// [`Error::NotADirectory`] when the path names a file.

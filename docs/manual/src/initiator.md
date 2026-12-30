@@ -29,25 +29,38 @@ they are.
 
 ## Automatic and manual imaging
 
-With the board setting **Image automatically** (`[initiator] auto-image`,
-on by default) the board copies every disk, CD and tape it finds, one
-after the other, and logs `imaging complete` at the end.
+With a card in compatible mode the board copies every disk, CD and tape
+it finds, one after the other, and logs `imaging complete` at the end.
 
-With it off, the board looks once at the bus and waits. In the
+With a card in native mode you start the copies. The board watches the
+bus, so a device shows within a few seconds of being switched on. In the
 [Imaging view](#the-imaging-view), "Image…" next to a device copies it:
-choose the file name, and for disks whether to write a VHD image. "Scan
-bus" looks at the bus again.
+choose the file name, and for disks whether to write a VHD image.
+The table says whether a device is ready, stopped, starting or has no
+medium. "Start" and "Stop" next to it spin the drive up and down; a
+stopped drive also starts by itself when you start its copy.
+
+The board setting **Image automatically** (`[initiator] auto-image`)
+overrides this for every card: "on" always copies by itself, "off"
+always waits for you.
+
+You can convert the card to native mode without leaving initiator mode.
+Until its next start the board then waits for you to start the copies.
 
 ## The Imaging view
 
 In initiator mode the web interface's Status tab shows, instead of the
 device table:
 
-- the devices found, with ID, name, type and capacity;
-- the copy that runs: device, file name, a progress bar, speed, elapsed
-  time and an estimate of the time left;
-- the free space on the card;
-- "Stop": ends the copy; the file keeps what was copied so far.
+- the devices found, with ID, name, type, capacity and state;
+- the free space on the card.
+
+A copy has a window of its own, with a progress bar, speed, elapsed time
+and an estimate of the time left. "Hide" closes it while the copy goes
+on; "Show copy…" next to the device brings it back. "Stop…" asks whether
+to keep the part copied so far or to delete it.
+
+The drive spins down when its copy is complete, and when you stop it.
 
 While a copy runs, the SD card and Board tabs are hidden: the
 configuration can't change under a running copy. The log and the

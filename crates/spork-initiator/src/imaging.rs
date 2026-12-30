@@ -4,7 +4,7 @@ use crate::bus::InitiatorBus;
 use crate::command::Config;
 use crate::image::{self, Buffers, CopyEnd, CopyOptions, Existing, Files, ImageFile};
 use crate::log::{JobEnd, Log, Seen};
-use crate::probe::{self, Kind, Options, Probe, Target};
+use crate::probe::{self, Kind, Look, Options, Probe, Target};
 use crate::sense::SenseKey;
 use crate::tape::{self, TapeOptions};
 use crate::vhd;
@@ -102,38 +102,38 @@ async fn probe_id<B: InitiatorBus, L: Log>(
         buffer: bufs.half(),
     };
     let p = probe::probe(bus, log, &s.cmd, &opts, id, bufs.main).await;
-    let seen = match &p {
+    if let Probe::Unsupported(t) = &p {
+        log.info(format_args!(
+            "SCSI Peripheral device type id {t} unsupported. Skipping this device"
+        ));
+    }
+    log.seen(id, seen(&p));
+    p
+}
+
+fn seen(p: &Probe) -> Seen<'_> {
+    match p {
         Probe::NoResponse => Seen::NoResponse,
         Probe::NotReady => Seen::NotReady,
         Probe::NoDevice => Seen::NoDevice,
         Probe::Failed(_) => Seen::Failed,
-        Probe::Unsupported(t) => {
-            log.info(format_args!(
-                "SCSI Peripheral device type id {t} unsupported. Skipping this device"
-            ));
-            Seen::Unsupported(*t)
-        }
+        Probe::Unsupported(t) => Seen::Unsupported(*t),
         Probe::Ready(t) => Seen::Found(t),
-    };
-    log.seen(id, seen);
-    p
+    }
 }
 
-/// Probes every ID once without imaging (INI-005); the results go to
-/// [`Log::seen`].
-pub async fn scan<B: InitiatorBus, L: Log>(
-    bus: &mut B,
-    log: &mut L,
-    s: &Settings,
-    bufs: &mut Buffers<'_>,
-) {
-    for id in 0..s.ids {
-        if id == s.cmd.initiator_id {
-            continue;
-        }
-        log.info(format_args!("Scanning SCSI ID {id}"));
-        probe_id(bus, log, s, bufs, id).await;
-    }
+/// Looks at `id` while nothing is imaged (INI-005) and reports what is
+/// there to [`Log::seen`].
+pub async fn look<B: InitiatorBus, L: Log>(bus: &mut B, log: &mut L, s: &Settings, id: u8) {
+    let look = probe::look(bus, &s.cmd, id).await;
+    log.seen(
+        id,
+        match &look {
+            Look::Ready(t) => Seen::Found(t),
+            Look::Waiting(i, kind, why) => Seen::Waiting(i, *kind, *why),
+            Look::Other(p) => seen(p),
+        },
+    );
 }
 
 /// Images `id` into `name` on request (INI-005, WEB-177): probes it again
@@ -217,10 +217,11 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
         log.job(id, name.as_str(), 0, 1);
         let end = tape::image(bus, log, &s.cmd, t, &mut file, bufs.main, &opts).await;
         let _ = files.close(file).await;
+        let deleted = end.stopped && discard(files, log, name.as_str()).await;
         log.job_done(
             id,
             if end.stopped {
-                JobEnd::Stopped
+                JobEnd::Stopped { deleted }
             } else if end.complete {
                 JobEnd::Done { bad: 0 }
             } else {
@@ -315,11 +316,13 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
                 "Imaging of SCSI ID {id} stopped after {done} of {} sectors",
                 t.sectors - start
             ));
+            let deleted = discard(files, log, name.as_str()).await;
+            spin_down(bus, log, &s.cmd, t, false).await;
             // INI-006: the loop does not image it again.
             if !manual {
                 state.mark(id);
             }
-            log.job_done(id, JobEnd::Stopped);
+            log.job_done(id, JobEnd::Stopped { deleted });
             return;
         }
         CopyEnd::MediumChanged | CopyEnd::Aborted => {
@@ -333,21 +336,7 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
             return;
         }
     };
-    // INI-052.
-    if t.start_stop {
-        if removable {
-            log.info(format_args!("Ejecting media on SCSI ID: {id}"));
-        }
-        match probe::start_stop_unit(bus, log, &s.cmd, id, false, true, removable).await {
-            Ok(()) => {}
-            Err(f) if f.key() == Some(SenseKey::IllegalRequest) => {
-                log.debug(format_args!(
-                    "SCSI ID {id} does not implement START STOP UNIT"
-                ));
-            }
-            Err(f) => image::log_failure(log, "START STOP UNIT", id, &f),
-        }
-    }
+    spin_down(bus, log, &s.cmd, t, removable).await;
     log.info(format_args!("Finished imaging drive with id {id}"));
     if bad > 0 {
         log.info(format_args!(
@@ -372,4 +361,68 @@ async fn image_target<B: InitiatorBus, F: Files, L: Log>(
     let _ = file.flush().await;
     let _ = files.close(file).await;
     log.job_done(id, JobEnd::Done { bad });
+}
+
+/// Deletes the image of a stopped copy when that was asked for
+/// (INI-006); whether it is gone.
+async fn discard<F: Files, L: Log>(files: &mut F, log: &mut L, name: &str) -> bool {
+    if !log.discard_requested() {
+        return false;
+    }
+    let gone = files.delete(name).await.is_ok();
+    if gone {
+        log.info(format_args!("Deleted {name}"));
+    } else {
+        log.info(format_args!("Could not delete {name}"));
+    }
+    gone
+}
+
+/// Starts or stops the unit of `id` on request (WEB-177a), without
+/// waiting for the end of the motor's start.
+pub async fn unit<B: InitiatorBus, L: Log>(
+    bus: &mut B,
+    log: &mut L,
+    s: &Settings,
+    id: u8,
+    start: bool,
+) {
+    let what = if start { "Starting" } else { "Stopping" };
+    log.info(format_args!("{what} the unit on SCSI ID {id}"));
+    match probe::start_stop_unit(bus, log, &s.cmd, id, start, true, false).await {
+        Ok(()) => {}
+        Err(f) if f.key() == Some(SenseKey::IllegalRequest) => log.info(format_args!(
+            "SCSI ID {id} does not implement START STOP UNIT"
+        )),
+        Err(f) => image::log_failure(log, "START STOP UNIT", id, &f),
+    }
+}
+
+/// Stops the drive after its copy ended (INI-006, INI-052), and with
+/// `eject` ejects the medium.
+async fn spin_down<B: InitiatorBus, L: Log>(
+    bus: &mut B,
+    log: &mut L,
+    cmd: &Config,
+    t: &Target,
+    eject: bool,
+) {
+    if !t.start_stop {
+        return;
+    }
+    let id = t.id;
+    if eject {
+        log.info(format_args!("Ejecting media on SCSI ID: {id}"));
+    } else {
+        log.info(format_args!("Stopping the drive on SCSI ID {id}"));
+    }
+    match probe::start_stop_unit(bus, log, cmd, id, false, true, eject).await {
+        Ok(()) => {}
+        Err(f) if f.key() == Some(SenseKey::IllegalRequest) => {
+            log.debug(format_args!(
+                "SCSI ID {id} does not implement START STOP UNIT"
+            ));
+        }
+        Err(f) => image::log_failure(log, "START STOP UNIT", id, &f),
+    }
 }

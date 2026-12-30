@@ -507,7 +507,8 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
   that can change the devices (WEB-169, WEB-171: one that changed the
   configuration's references, or whose path names a card configuration
   file or has a part the image naming rules of CFG-070 to CFG-101
-  recognize, such as an image name or a device folder), a card
+  recognize, such as an image name or a device folder; in initiator
+  mode neither restarts, INI-008), a card
   conversion's plan or run (SCF-81, SCF-85), and the end of programming
   the ROM drive (PLT-122). The transfer agreements outlive the restart (TGT-42a); a
   host sees its targets go away for the restart and come back.
@@ -992,7 +993,9 @@ absent is left out of the snapshot.
   Values that change without a snapshot (the activity counters, the
   last command) are printed in fixed-width fields: counters right-aligned
   in 10 digits, the command name padded to 16 characters; the age of the
-  last command is left out.
+  last command is left out. While a device is copied in initiator mode,
+  the file holds the SCSI ID, the image's name and the progress of the
+  copy; in a snapshot taken during the copy its size is 1024 bytes.
 - USB-14: `spork-board.toml` is the board configuration in the export
   format of BCF-60, with secrets written as BCF-62 writes them for an
   automatic export (never their values). The file is present on every
@@ -1031,18 +1034,22 @@ absent is left out of the snapshot.
   - on boards with a network link, an address assigned or changed
     (WEB-42).
   Log output and activity counters alone do not make a cycle due.
-- USB-32: A change cycle starts when the host has sent no READ command
-  for 1 s and no command is in progress, so a copy in progress finishes
+- USB-32: A change cycle starts at a TEST UNIT READY when the host has
+  sent no READ command for 1 s, so a copy in progress finishes
   on the snapshot it started on; at most one cycle starts per 10 s, and
   the events of that time are covered by the next cycle. A cycle:
   1. reports the medium absent (NOT READY, ASC 3Ah/00 MEDIUM NOT PRESENT)
      to TEST UNIT READY and to media-access commands for 2 s and for at
-     least two TEST UNIT READY commands;
+     least two TEST UNIT READY commands, and at most until the first
+     media-access command after 5 s;
   2. takes the snapshot;
   3. answers the next command with UNIT ATTENTION, ASC 28h/00 NOT READY
      TO READY CHANGE, MEDIUM MAY HAVE CHANGED;
   4. reports ready.
-  INQUIRY and REQUEST SENSE are answered throughout. The behavior of
+  INQUIRY and REQUEST SENSE are answered throughout. Rationale: macOS 27
+  sends no TEST UNIT READY while the drive is mounted and repeats a READ
+  that fails with MEDIUM NOT PRESENT without end, so there the drive
+  keeps its snapshot until it is connected again. The behavior of
   macOS, Windows and Linux is OQ-USB-1.
 - USB-33: START STOP UNIT with LoEj set and Start clear (eject) reports
   the medium absent until the USB device is reset or reconnected;
@@ -1067,6 +1074,11 @@ absent is left out of the snapshot.
   commands, as it serves the web interface (WEB-3). A sector
   core 0 has not delivered within 5 s fails with NOT READY, ASC 04h/01
   LOGICAL UNIT IS IN PROCESS OF BECOMING READY, which hosts retry.
+  While core 0 copies a device in initiator mode, core 1 renders
+  `STATUS.TXT` (USB-13), and a sector of another file of core 0 fails at
+  once with MEDIUM ERROR, ASC 11h/00 UNRECOVERED READ ERROR, which hosts
+  report to the reader. No change cycle starts during the copy; its end
+  makes one due.
 - USB-51: RP2040 budget: the drive's code at most 15 KiB of flash,
   `STATUS.TXT` at most 16 KiB more (measured 2026-12-17: 14 KiB and
   15 KiB, built for size), plus the offline page (USB-12, at most

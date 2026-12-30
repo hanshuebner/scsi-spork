@@ -26,24 +26,54 @@ requirements do not depend on them.
   In initiator mode, no target devices are configured and the RAW fallback
   is suppressed. On v2 boards, `DisableI2C` and automatic eject-button
   assignment are skipped.
-- **INI-005** Automatic and manual imaging: with the board key
-  `[initiator] auto-image` on (default, BCF-21), the imaging loop of §3
-  runs as specified. With it off, the firmware scans IDs 0 to N−1 once
-  when initiator mode starts (INI-031 steps up to READ CAPACITY, no
-  copy), keeps the list of devices found, and images only what the web
-  interface starts (WEB-177): one device at a time, into the file name
-  given there, with the copy loop, error handling and completion of
-  INI-050 to INI-055. A finished or stopped job leaves the device in the
-  list; it can be imaged again. A new scan runs on request (WEB-177).
+- **INI-005** Automatic and manual imaging: the board key `[initiator]
+  auto-image` (BCF-21) turns automatic imaging on or off. While it is
+  unset, the card mode (SCF-53) decides: automatic with a card in
+  compatible mode, manual in native mode. With automatic imaging, the
+  imaging loop of §3 runs as specified. With manual
+  imaging:
+  - The firmware watches the bus for as long as no copy runs: it looks at
+    IDs 0 to N−1 in turn, without a pause but for serving requests
+    (INI-007), with INQUIRY, TEST UNIT READY and, on a ready device other
+    than a tape, READ CAPACITY. It sends no START STOP UNIT, so a stopped
+    drive stays stopped. The sense of TEST UNIT READY tells the states of
+    a device that is not ready apart: no medium (ASC 3Ah), starting (ASC
+    04h/01), stopped (ASC 04h/02, and NOT READY without one of these from
+    a drive with a fixed medium), else not ready. For 30 s after a start
+    asked for (WEB-177a), stopped counts as starting. While requests follow
+    each other within 300 ms, as in a transfer of files, it waits.
+  - It keeps the list of devices, and logs a line when a device appears,
+    gets ready or no longer answers.
+  - It images only what the web interface starts (WEB-177): one device at
+    a time, probed again and started when needed (INI-031), into the file
+    name given there, with the copy loop, error handling and completion of
+    INI-050 to INI-055. A finished or stopped job leaves the device in
+    the list; it can be imaged again.
 - **INI-006** A running imaging job, automatic or manual, can be stopped
   from the web interface: the copy loop ends after the batch in progress,
   the file is flushed and closed with the sectors copied so far, and the
   log says `Imaging of SCSI ID <n> stopped after <done> of <total>
-  sectors`. In automatic mode the stopped ID is marked imaged.
-- **INI-007** Between commands of a job and between probes, the firmware
-  serves the web interface's requests and the console's line commands,
-  so the page and the console stay usable during imaging; file requests
-  that would touch the image being written answer "busy".
+  sectors`. The drive is then stopped with START STOP UNIT as in INI-052;
+  a removable medium stays loaded. The request to stop says whether the
+  image is kept or deleted; the firmware deletes it once the file is
+  closed and logs `Deleted <name>`. In automatic mode the stopped ID is marked imaged.
+- **INI-007** The web interface answers at all times in initiator mode:
+  the page, the status, the RAM log, the imaging's state and progress
+  (WEB-176) and "Stop" (INI-006) are served while a device is probed and
+  copied. Requests that need the SD card or the configuration, and the
+  console's line commands, are served between probes and while no job
+  runs. Such a web request during a job is refused at once, and during a
+  probe after at most 1 s, with an error that says why. A copy starts
+  only after the requests accepted before it, uploads included, are done.
+- **INI-008** A rename or deletion in the web interface (WEB-171) leaves
+  initiator mode running, with its list of devices: no devices are
+  presented, so the names and references on the card take effect at the
+  next start.
+- **INI-009** The card can be converted between the card modes (SCF-80 to
+  SCF-91) in initiator mode. The start-up that computes a plan or runs it
+  is followed by manual imaging, whatever `auto-image` and the card mode
+  say, so the web interface or the console can go on with the conversion;
+  the next start images as INI-005 says.
 - **INI-003** The SD card is needed for imaging. Without one, the firmware
   shall log `No SD card detected, imaging to SD card not possible` and keep
   retrying the mount every 5 s. Imaging starts once a card is present.
@@ -277,10 +307,17 @@ requirements do not depend on them.
      - NOT READY: wait 1 s, send START STOP UNIT with Start = 0 and
        Immed = 1, then Start = 1 again; this helps drives that only start
        after being stopped.
-     - TEST UNIT READY is then repeated; a target still not ready ends the
-       probe and is probed again on the next pass.
+     - Then TEST UNIT READY every 500 ms while it reports NOT READY other
+       than ASC 3Ah: for up to 30 s with ASC 04h/01 (becoming ready), else
+       for up to 8 s with START STOP UNIT, Start = 1, again every 2 s. A
+       drive may answer the start before its motor is up to speed, and one
+       whose motor still runs down may take no start (measured on a
+       Quantum LPS540S, 0.6 s after a stop).
+     - A target still not ready ends the probe and is probed again on the
+       next pass.
      Opcode 1Bh is LOAD UNLOAD on sequential-access devices, STOP PRINT on
-     printers and SCAN on scanners, so it is never sent to those types.
+     printers and SCAN on scanners, so the probe sends it to none of
+     those types.
   4. Ultra Wide only: bus width negotiation (INI-034).
   5. READ CAPACITY(10) for direct-access types (INI-035); READ BLOCK
      LIMITS for tapes (INI-090). Sector count = last LBA + 1.
@@ -438,8 +475,9 @@ requirements do not depend on them.
     sectors already written may come from another medium.
 - **INI-052** Completion:
   - For the device types that take START STOP UNIT (INI-031 step 2), the
-    firmware shall send START STOP UNIT with Start = 0, Immed = 1. For
-    removable media it also sets LoEj (eject), logging `Ejecting media on
+    firmware shall send START STOP UNIT with Start = 0, Immed = 1, so the
+    drive spins down, logging `Stopping the drive on SCSI ID <n>`. For
+    removable media it also sets LoEj (eject), logging instead `Ejecting media on
     SCSI ID: <n>`. ILLEGAL REQUEST (command not implemented) is logged at
     debug level and ignored. A tape is rewound (INI-090) and stays
     loaded.

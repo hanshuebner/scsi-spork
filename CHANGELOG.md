@@ -7,6 +7,51 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
+## Unreleased
+
+### Changed
+
+- In initiator mode, the board now waits for you to start each copy in
+  the web interface when the SD card is in native mode. With a card in
+  compatible mode it still copies every device by itself. "Image
+  automatically" in the board settings turns automatic copying on or off
+  for every card.
+- While it waits, the board watches the SCSI bus: a drive shows in the
+  Imaging view within a few seconds of being switched on, as ready,
+  stopped, starting or without a medium. New buttons start and stop each
+  drive. This replaces the "Scan bus" button.
+- A copy in initiator mode has a window of its own, which you can hide
+  while it goes on. Stopping the copy asks whether to keep or delete the
+  incomplete image.
+- "Use at ID…" and "Rename for ID…" no longer show for logs, configuration
+  files and other files that can't be images. In initiator mode the file
+  list says that the IDs apply once the mode is switched off.
+- The SD card can be converted between compatible and native mode while
+  the board is in initiator mode.
+- A drive now also spins down when you stop its copy, as it does when the
+  copy is complete.
+
+### Fixed
+
+- Reading a file on the board's USB drive no longer hangs on macOS after
+  the board's state has changed, or on any computer while a disk is
+  copied in initiator mode. During a copy `STATUS.TXT` shows its progress,
+  and the configuration files can be read again when it ends.
+- The web page keeps updating while a file downloads. Until now it stood
+  still until the download was complete.
+- Deleting or renaming an image in the web interface no longer restarts
+  the board in initiator mode. The restart began a new copy of the drive
+  each time.
+- Deleting a folder in the web interface removes it also on a card that
+  needs a while to find the folder. The page kept trying, and the folder
+  and its files stayed.
+- `log.txt` keeps the lines written just before the board restarts, such
+  as the reason for the restart.
+- The web interface stays reachable while the board copies a drive in
+  initiator mode, and shows the progress of the copy. When the page was
+  opened while the board was still examining the drive, it stopped
+  answering until the copy was over.
+
 ## 0.1.10 (2026-12-28)
 
 The Pico 2 W now gives the host computer a network connection over WiFi,

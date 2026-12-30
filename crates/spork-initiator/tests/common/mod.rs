@@ -491,6 +491,8 @@ pub struct Lines {
     pub ends: Vec<(u8, spork_initiator::JobEnd)>,
     pub progress: u32,
     pub stop_after: Option<u32>,
+    /// The image of a stopped job is to be deleted.
+    pub discard: bool,
 }
 
 impl Lines {
@@ -530,6 +532,10 @@ impl Log for Lines {
 
     fn stop_requested(&mut self) -> bool {
         self.stop_after.is_some_and(|n| self.progress >= n)
+    }
+
+    fn discard_requested(&mut self) -> bool {
+        self.discard
     }
 }
 

@@ -623,12 +623,23 @@ pub const BECOMING_READY: Sense = Sense {
     ascq: 0x01,
 };
 
+/// MEDIUM ERROR, UNRECOVERED READ ERROR: hosts report it to the reader
+/// at once (USB-50).
+pub const UNREADABLE: Sense = Sense {
+    key: 0x03,
+    asc: 0x11,
+    ascq: 0x00,
+};
+
 /// Silence before a change cycle starts (USB-32).
 pub const QUIET_MS: u64 = 1000;
 /// Least time between the starts of two change cycles.
 pub const CYCLE_GAP_MS: u64 = 10_000;
 /// Time the medium reads absent in a cycle.
 pub const ABSENT_MS: u64 = 2000;
+/// Time after which a cycle ends at any media access, for a host that
+/// does not poll while a read waits.
+pub const ABSENT_MAX_MS: u64 = 5000;
 /// TEST UNIT READY commands the medium answers absent in a cycle.
 pub const ABSENT_TURS: u8 = 2;
 
@@ -655,6 +666,7 @@ pub enum Gate {
 #[derive(Clone, Copy, Debug)]
 pub struct Fresh {
     due: bool,
+    held: bool,
     last_read: Option<u64>,
     last_cycle: Option<u64>,
     phase: Phase,
@@ -681,6 +693,7 @@ impl Fresh {
     pub const fn new() -> Self {
         Fresh {
             due: false,
+            held: false,
             last_read: None,
             last_cycle: None,
             phase: Phase::Ready,
@@ -691,6 +704,11 @@ impl Fresh {
     /// A change happened: a cycle is due (USB-31).
     pub fn mark_due(&mut self) {
         self.due = true;
+    }
+
+    /// While `on`, cycles that are due wait (USB-32).
+    pub fn hold(&mut self, on: bool) {
+        self.held = on;
     }
 
     /// A cycle is due or running.
@@ -734,8 +752,12 @@ impl Fresh {
                 Gate::Pass
             };
         }
+        // Only a host that polls sees the medium go and come back: macOS
+        // does not poll a mounted drive and repeats a failed read.
         if self.phase == Phase::Ready
+            && op == 0x00
             && self.due
+            && !self.held
             && self
                 .last_read
                 .is_none_or(|t| now.saturating_sub(t) >= QUIET_MS)
@@ -762,7 +784,8 @@ impl Fresh {
                 if op == 0x00 {
                     *turs = turs.saturating_add(1);
                 }
-                if now.saturating_sub(*since) >= ABSENT_MS && *turs >= ABSENT_TURS {
+                let absent = now.saturating_sub(*since);
+                if absent >= ABSENT_MS && *turs >= ABSENT_TURS || media && absent >= ABSENT_MAX_MS {
                     Gate::Snapshot
                 } else if media {
                     Gate::Fail(Sense::NOT_PRESENT)

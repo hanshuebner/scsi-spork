@@ -1232,6 +1232,28 @@ fn web_171_folders_are_removed_with_their_content_at_any_depth() {
 }
 
 #[test]
+fn web_171_each_request_removes_an_entry_when_its_time_is_over_at_once() {
+    for name in FIXTURES {
+        let mut card = Card::fixture(name);
+        let cb = cluster_bytes(&mut card);
+        make_tree(&mut card, "/Tree", cb);
+        let vol = mount(&mut card);
+        let mut requests = 0;
+        loop {
+            requests += 1;
+            assert!(requests < 1000, "{name}: no end");
+            let mut t = RemoveTree::<96>::new(b"/Tree").unwrap();
+            block_on(t.steps(&vol, &mut card, || true)).unwrap();
+            assert_eq!(t.files + t.folders, 1, "{name}");
+            if t.done() {
+                break;
+            }
+        }
+        assert!(!names(&vol, &mut card, "/").iter().any(|n| n == "Tree"));
+    }
+}
+
+#[test]
 fn web_171_tree_removal_resumes_and_keeps_bounds() {
     let mut card = Card::fixture("fat32-mbr");
     let cb = cluster_bytes(&mut card);

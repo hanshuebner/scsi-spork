@@ -809,7 +809,7 @@ Hence:
   to the SD card; it emulates no devices. “Save and apply” restarts the
   board in the mode set here." with a link to the Board tab's "Image
   automatically" (`[initiator] auto-image`, WEB-179). With the board in
-  initiator mode the SD card tab stays available while no copy or scan
+  initiator mode the SD card tab stays available while no copy
   runs (WEB-178), so the mode is switched off here as well.
 - WEB-107: Each field is one row: its label, followed by a colon, in a
   column of fixed width, then the input, as wide as its kind of value
@@ -1321,6 +1321,11 @@ Hence:
   compatible mode a file whose name implies an assignment that discovery
   skipped says why ("name gives ID 6; ID 6 is taken by HD6.img",
   CFG-063).
+- WEB-165a: "Use at ID…" and "Rename for ID…" are absent for files that
+  hold text, firmware, an archive or an overlay, by their extension. In
+  initiator mode the mapping column is headed "Set up for" and greyed, and
+  a line above the list says that the board serves no images and the IDs
+  apply once initiator mode is off.
 - WEB-166: Assign. In native mode a file or folder has the action "Use
   at ID…": an ID and a LUN, then for a file "as the image" or "added to
   the list", for a folder "as image directory", or "as the image" for a
@@ -1444,13 +1449,14 @@ Hence:
     unsaved changes. A target with the file open keeps it (SCF-85). In
     compatible mode the dialog shows what the new name implies
     (WEB-162), and when an assignment changes the board restarts to load
-    the configuration (WEB-132, PLT-057b).
+    the configuration (WEB-132, PLT-057b; not in initiator mode,
+    INI-008).
   - Delete asks first, naming the file, its uses and, for a folder, the
     count and size of the files in it, and runs in steps. A folder goes
     with everything in it, its folders at any depth: the firmware removes
     one entry per step, holding only the path of the folder it works in,
-    and each request removes entries for at most 5 ms of card time
-    (WEB-167); the page repeats the request until the firmware reports
+    and each request removes entries for 5 ms of card time (WEB-167),
+    and at least one entry; the page repeats the request until the firmware reports
     the folder gone.
   - References in `spork.toml` to a deleted file, or to anything in a
     deleted folder, that no target has open (a list entry other than the
@@ -1609,29 +1615,43 @@ Hence:
 
 - WEB-176: In initiator mode the page shows an Imaging view in place of
   the device configuration:
-  - the devices found, one line per ID: device type, vendor, product and
-    revision, capacity (sectors × sector size, MiB), removable or not,
-    and the state: not answering, found, imaging, imaged (with the file
-    name and the count of bad sectors), skipped (with the reason);
-  - the running job: the source ID and device, the destination file name
-    on the card, sectors done of total, speed, elapsed and remaining time,
-    bad sectors so far, and a progress bar;
-  - the card's free space, and whether the image of a found device fits;
-  - the last lines of the log that concern imaging.
-  It updates at least once per second while a job runs.
-- WEB-177: With no job running, each found device has an "Image" action:
-  a file name field, prefilled with the INI-040 name (and the next free
-  name of INI-042 when that one exists), the output format (raw or VHD,
-  INI-075), and a start button. The page refuses a name that is invalid
-  on the card's file system, and asks before replacing an existing file.
-  It warns when the image does not fit the free space (INI-043). A "Scan
-  bus" action runs the scan of INI-005 again.
-- WEB-178: While a job runs, the page offers "Stop" (INI-006) and no
+  - one line per ID: vendor and product, device type, capacity (sectors ×
+    sector size) and state: ready, stopped, starting, no medium, not
+    ready (INI-005) or copying; for an ID without a device to image, why;
+  - the card's free space.
+  The copy has a modal dialog over the page: the source ID, the
+  destination file name, data copied of total, speed, elapsed and
+  remaining time, a progress bar, and at the end how it ended with the
+  count of unreadable sectors. It opens when a copy starts or the page
+  loads during one, and when a copy started by hand ends. "Hide" and
+  Escape close it while the copy goes on, so the page stays usable; "Show
+  copy…" in the device's line opens it again. The view and the dialog
+  update once per second.
+- WEB-177: With no job running, each device has an "Image…" action, except
+  one without a medium. It opens the dialog with a file name field,
+  prefilled with the INI-040 name (and the next free name of INI-042 when
+  that one exists), the output format (raw or VHD, INI-075), and a start
+  button. The page refuses a name that is invalid on the card's file
+  system or exists on the card, and an image that does not fit the free
+  space (INI-043). For a device that is not ready the dialog says that the
+  board starts a stopped drive. From the start until the first sectors
+  arrive the dialog says that the device is being made ready.
+- WEB-177a: With no job running, each device has a "Stop" button when it
+  is ready or starting and a "Start" button when it is stopped or not
+  ready; for a tape they are "Unload" and "Load". The firmware sends START
+  STOP UNIT with Immed = 1 and LoEj = 0. A device without a medium has
+  neither, except a tape, which has "Load". Until the state changes the
+  button is off and reads "Starting…" or "Stopping…"; after 20 s without a
+  change the page says so.
+- WEB-178: While a job runs, the dialog offers "Stop…" (INI-006), which
+  asks: continue copying, stop and delete the image, or stop and keep it;
+  the copy goes on until the answer. The page offers no
   configuration: the device, settings and board forms, image creation,
   conversion and firmware update are absent until the job ends. Downloads
   of files other than the image being written stay available.
 - WEB-179: The board form has the setting `[initiator] auto-image`
-  (BCF-21), shown when initiator mode is set; with it on, the Imaging view
+  (BCF-21) as a choice of "by card mode" (unset), "on" and "off", shown
+  when initiator mode is set. With automatic imaging (INI-005) the Imaging view
   shows the automatic loop's state and the "Image" actions are absent
   while the loop images.
 
@@ -1665,7 +1685,9 @@ These are planned after the configuration UI and are not part of it:
   the path up again. Each download request opens the file afresh, so it
   holds the file as it is when the request comes (a growing `log.txt`
   up to its latest line, PLT-073b). Any other file operation, an upload
-  piece, a configuration reload and a card change close it. Rationale: on the rig,
+  piece, a configuration reload and a card change close it, and the next
+  piece opens it again. Other requests are answered between two pieces;
+  a file that is gone by then ends the connection. Rationale: on the rig,
   each 8 KiB piece spent 13.7 ms on core 0, most of it mounting and
   looking up; with the file kept open 7.9 ms, and a download of a tape
   image went from 265 to 360 KB/s over WiFi.

@@ -753,28 +753,22 @@ pub async fn wait() {
     .await
 }
 
+/// Logs the lines from core 1; their buffer is off the jobs' stack paths
+/// (PLT-154).
+#[inline(never)]
+fn log_notes() {
+    while let Ok(line) = NOTES.try_receive() {
+        log_info!("{}", line.as_str());
+    }
+}
+
 /// Logs the lines from core 1 and runs the waiting job. Called from the
 /// main loop while the bus is free; runs to the end before the loop goes
 /// on. `true` when the job is a reload: the main loop then reloads the
 /// card (`Card::reload`) and calls [`reloaded`].
 #[inline(never)]
 pub fn serve(card: &mut Card, targets: &mut Targets) -> bool {
-    serve_with(card, targets, true)
-}
-
-/// [`serve`] in initiator mode (INI-007): a conversion, whose path is
-/// deeper than the imaging's frames leave of the main stack, is refused;
-/// it plans and runs after a restart anyway (PLT-057b).
-#[inline(never)]
-pub fn serve_imaging(card: &mut Card, targets: &mut Targets) -> bool {
-    serve_with(card, targets, false)
-}
-
-#[inline(always)]
-fn serve_with(card: &mut Card, targets: &mut Targets, convert: bool) -> bool {
-    while let Ok(line) = NOTES.try_receive() {
-        log_info!("{}", line.as_str());
-    }
+    log_notes();
     super::drive_files::serve(card.shared());
     let Ok(job) = JOBS.try_receive() else {
         return false;
@@ -794,15 +788,7 @@ fn serve_with(card: &mut Card, targets: &mut Targets, convert: bool) -> bool {
                 | super::files::Api::ConvertRetry),
             qlen,
         } => {
-            if convert {
-                serve_convert(card, targets, api, qlen);
-            } else {
-                let _ = (api, qlen);
-                DONE.signal(super::Done {
-                    error: "the card is converted outside initiator mode",
-                    ..super::Done::default()
-                });
-            }
+            serve_convert(card, targets, api, qlen);
             false
         }
         job => serve_job(card, targets, job),
@@ -896,9 +882,12 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
             // A rename or deletion can change what names assign
             // (WEB-162, WEB-171); a conversion's end applies itself.
             // A deletion reloads when it removed references or ended.
+            // Initiator mode presents no devices, so names and references
+            // take effect at its next start (INI-008).
+            let names = !crate::initiator::active();
             let reload = match api {
-                Api::Rename => done.error.is_empty() && done.a & 1 != 0,
-                Api::Delete => done.a & 1 != 0,
+                Api::Rename => names && done.error.is_empty() && done.a & 1 != 0,
+                Api::Delete => names && done.a & 1 != 0,
                 Api::Overlay => done.error.is_empty() && done.a & 1 != 0,
                 _ => false,
             };

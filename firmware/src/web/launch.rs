@@ -7,7 +7,8 @@
 //! snapshot layout, `README.TXT`, `OPEN-SPORK.html` and `LOG-TAIL.TXT`;
 //! the log ring is copied under a critical section, as the console does.
 //! Core 0 renders the files whose source it owns (`drive_files`), between
-//! SCSI commands.
+//! SCSI commands. While it copies a device in initiator mode, core 1
+//! writes the copy's progress as `STATUS.TXT`.
 
 use core::sync::atomic::Ordering;
 
@@ -21,7 +22,7 @@ use embassy_usb::{Builder, Handler};
 use heapless::Vec;
 use spork_launch::{
     BECOMING_READY, Fresh, Gate, Kind, Layout, MAX_FILES, SECTOR, Sector, Sink, Spec, Stamp,
-    Stamps, TOTAL_SECTORS, idle_stamp, pad, serial,
+    Stamps, TOTAL_SECTORS, UNREADABLE, idle_stamp, pad, serial,
 };
 use spork_msc::{
     Blocks, Cbw, Identity as MscIdentity, Lun, Msc, Plan, REPLY_MAX, Status, Transfer, csw,
@@ -47,6 +48,8 @@ const LOG_TAIL: u64 = 4 * 1024;
 
 /// Time core 0 has for a job before the command fails (USB-50).
 const CORE0_WAIT: Duration = Duration::from_secs(5);
+/// Size of a `STATUS.TXT` whose snapshot is taken during a copy.
+const COPY_STATUS: u32 = 1024;
 /// How often the transport looks for changes of the board's state.
 const WATCH: Duration = Duration::from_millis(250);
 
@@ -202,6 +205,8 @@ struct State {
     /// The board's state at the last look, and when to look again.
     seen: Option<u32>,
     next_watch: Instant,
+    /// Core 0 copies a device and renders no files (USB-50).
+    copying: bool,
 }
 
 impl State {
@@ -211,6 +216,17 @@ impl State {
             crate::wifi::report::urls(s, self.id.unique_name.as_str(), " ");
         });
         drive_files::STATE.load(Ordering::Relaxed) ^ urls.rotate_left(7)
+    }
+
+    /// Holds the change cycles while a copy runs; its end makes one due,
+    /// so `STATUS.TXT` holds the whole status again.
+    fn follow_copy(&mut self) {
+        let copying = crate::initiator::busy();
+        if self.copying && !copying {
+            self.fresh.mark_due();
+        }
+        self.copying = copying;
+        self.fresh.hold(copying);
     }
 
     /// Makes a change cycle due when the board's state changed.
@@ -232,14 +248,18 @@ impl State {
         self.seen = Some(self.board_state());
         let uptime_ms = Instant::now().as_millis();
         let open = web_address(self.id);
-        let measured = match ask(Job::Measure {
-            uptime_ms,
-            offline: open.is_none(),
-        })
-        .await
-        {
-            Some(Done::Measured(m)) => Some(m),
-            _ => None,
+        let measured = if self.copying {
+            None
+        } else {
+            match ask(Job::Measure {
+                uptime_ms,
+                offline: open.is_none(),
+            })
+            .await
+            {
+                Some(Done::Measured(m)) => Some(m),
+                _ => None,
+            }
         };
         if measured.is_none() {
             // Core 0 was busy: the next cycle fills in its files.
@@ -252,8 +272,10 @@ impl State {
         if open.is_some() || measured.is_some_and(|m| m.offline.is_some()) {
             let _ = files.push(Kind::Open);
         }
-        if measured.is_some() {
+        if measured.is_some() || self.copying {
             let _ = files.push(Kind::Status);
+        }
+        if measured.is_some() {
             let _ = files.push(Kind::Board);
         }
         if let Some(c) = card {
@@ -283,6 +305,7 @@ impl State {
                     None => (0, 0),
                 },
                 (Kind::Status, Some(m)) => m.status,
+                (Kind::Status, None) => (COPY_STATUS, uptime_ms as u32),
                 (Kind::Board, Some(m)) => m.board,
                 (Kind::CardToml | Kind::CardIni, _) => card.map_or((0, 0), |c| (c.size, c.hash)),
                 (Kind::LogTail, _) => ((log.1 - log.0) as u32, log.1 as u32),
@@ -344,6 +367,12 @@ impl State {
                 crate::textlog::copy_at(from, &mut buf()[..n]);
                 offset + n as u32
             }
+            (Kind::Status, _) if self.copying => {
+                let mut s = Sink::window(buf(), offset);
+                crate::initiator::status_text(&mut s);
+                s.len()
+            }
+            _ if self.copying => return false,
             (kind, _) => match ask(Job::Render {
                 kind,
                 offset,
@@ -487,6 +516,7 @@ impl LaunchDrive {
         let Some(cbw) = Cbw::parse(&pkt[..n]) else {
             return Ok(());
         };
+        st.follow_copy();
         if st.snap.is_none() {
             // The first snapshot, at USB start (USB-31).
             st.snapshot().await;
@@ -534,8 +564,17 @@ impl LaunchDrive {
                 }
                 let status = msc.finish(cbw.lun, &plan, ok);
                 if !ok {
-                    // Hosts retry a unit becoming ready (USB-50).
-                    msc.reject(cbw.lun, BECOMING_READY);
+                    // Hosts retry a unit becoming ready; during a copy the
+                    // reader gets the error at once (USB-50).
+                    st.follow_copy();
+                    msc.reject(
+                        cbw.lun,
+                        if st.copying {
+                            UNREADABLE
+                        } else {
+                            BECOMING_READY
+                        },
+                    );
                 }
                 (host - moved, status)
             }
@@ -554,6 +593,7 @@ pub async fn launch_task(mut drive: LaunchDrive) -> ! {
         fresh: Fresh::new(),
         seen: None,
         next_watch: Instant::now(),
+        copying: false,
     };
     loop {
         drive.ep_out.wait_enabled().await;

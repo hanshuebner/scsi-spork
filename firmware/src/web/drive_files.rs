@@ -150,6 +150,7 @@ const INI: &[u8] = b"bluescsi.ini";
 
 /// Runs the waiting job, if any. Called from the main loop while the bus
 /// is free.
+#[inline(never)]
 pub fn serve(shared: &'static SharedCard) {
     let Ok((n, job)) = JOBS.try_receive() else {
         return;

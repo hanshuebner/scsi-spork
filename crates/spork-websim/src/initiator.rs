@@ -10,7 +10,7 @@ const RATE: u64 = 4 << 20;
 const DISK_SECTORS: u64 = 131_072;
 /// Bytes on the tape at ID 3.
 const TAPE_BYTES: u64 = 65_536;
-/// A scan takes this long.
+/// The devices show this long after the start.
 const SCAN_MS: u64 = 1500;
 
 struct Job {
@@ -23,8 +23,9 @@ struct Job {
 pub struct Initiator {
     pub auto: bool,
     start: Instant,
-    scan_from: Option<u64>,
     scanned: bool,
+    /// The units stopped on request (WEB-177a).
+    stopped: [bool; 8],
     job: Option<Job>,
     pub free: u64,
     /// The clock stands still here (`--initiator-at`).
@@ -36,8 +37,8 @@ impl Initiator {
         let mut i = Initiator {
             auto,
             start: Instant::now(),
-            scan_from: Some(0),
             scanned: false,
+            stopped: [false; 8],
             job: None,
             free: 3 << 30,
             frozen,
@@ -91,12 +92,7 @@ impl Initiator {
 
     fn settle(&mut self) {
         let now = self.now();
-        if let Some(from) = self.scan_from
-            && now >= from + SCAN_MS
-        {
-            self.scan_from = None;
-            self.scanned = true;
-        }
+        self.scanned |= now >= SCAN_MS;
         if let Some(j) = self.job.as_mut()
             && j.ended.is_none()
             && let (_, Some(end)) = Self::progress(j, now)
@@ -107,13 +103,13 @@ impl Initiator {
 
     pub fn busy(&mut self) -> bool {
         self.settle();
-        self.scan_from.is_some() || self.job.as_ref().is_some_and(|j| j.ended.is_none())
+        self.job.as_ref().is_some_and(|j| j.ended.is_none())
     }
 
     /// `POST /api/initiator/image`.
     pub fn image(&mut self, id: u8, name: &str) -> Result<(), &'static str> {
         if self.busy() {
-            return Err("a copy or scan runs");
+            return Err("a copy runs");
         }
         if !matches!(id, 3 | 4) || !self.scanned {
             return Err("no device to image at that ID");
@@ -128,6 +124,7 @@ impl Initiator {
             return Err("not a valid file name (up to 64 bytes)");
         }
         let now = self.now();
+        self.stopped[usize::from(id)] = false;
         self.job = Some(Job {
             id,
             name: name.into(),
@@ -137,22 +134,25 @@ impl Initiator {
         Ok(())
     }
 
-    /// `POST /api/initiator/scan`.
-    pub fn scan(&mut self) -> Result<(), &'static str> {
-        if self.busy() {
-            return Err("a copy or scan runs");
+    /// `POST /api/initiator/unit`.
+    pub fn unit(&mut self, id: u8, start: bool) -> Result<(), &'static str> {
+        if self.auto || self.busy() {
+            return Err("a copy runs, or the board images automatically");
         }
-        self.scan_from = Some(self.now());
+        if !matches!(id, 3 | 4) || !self.scanned {
+            return Err("no device at that ID");
+        }
+        self.stopped[usize::from(id)] = !start;
         Ok(())
     }
 
     /// `POST /api/initiator/stop`.
-    pub fn stop(&mut self) -> bool {
+    pub fn stop(&mut self, delete: bool) -> bool {
         self.settle();
         let now = self.now();
         match self.job.as_mut() {
             Some(j) if j.ended.is_none() => {
-                j.ended = Some((now, "stopped"));
+                j.ended = Some((now, if delete { "deleted" } else { "stopped" }));
                 true
             }
             _ => false,
@@ -166,11 +166,10 @@ impl Initiator {
         let mut w = String::new();
         let _ = write!(
             w,
-            "{{\"active\":true,\"auto\":{},\"scanning\":{},\"initiator_id\":7,\"free\":{},\"now_ms\":{now},\"devs\":[",
-            self.auto,
-            self.scan_from.is_some(),
-            self.free
+            "{{\"active\":true,\"auto\":{},\"initiator_id\":7,\"free\":{},\"now_ms\":{now},\"devs\":[",
+            self.auto, self.free
         );
+        let state = |id: usize| if self.stopped[id] { "stopped" } else { "found" };
         for id in 0u8..8 {
             if id > 0 {
                 w.push(',');
@@ -181,11 +180,17 @@ impl Initiator {
             } else if !found {
                 let _ = write!(w, "{{\"id\":{id},\"state\":\"none\"}}");
             } else if id == 3 {
-                w.push_str("{\"id\":3,\"state\":\"found\",\"type\":1,\"vendor\":\"ARCHIVE\",\"product\":\"Python 25501\",\"kind\":\"tape\",\"sectors\":0,\"sector_size\":512,\"name\":\"TP30_imaged.tap\",\"ext\":\".tap\"}");
+                let _ = write!(
+                    w,
+                    "{{\"id\":3,\"state\":\"{}\",\"type\":1,\"vendor\":\"ARCHIVE\",\"product\":\"Python 25501\",\"kind\":\"tape\",\"sectors\":0,\"sector_size\":512,\"name\":\"TP30_imaged.tap\",\"ext\":\".tap\"}}",
+                    state(3)
+                );
             } else {
                 let _ = write!(
                     w,
-                    "{{\"id\":4,\"state\":\"found\",\"type\":0,\"vendor\":\"QUANTUM\",\"product\":\"FIREBALL1080S\",\"kind\":\"disk\",\"sectors\":{DISK_SECTORS},\"sector_size\":512,\"name\":\"HD40_imaged.hda\",\"ext\":\".hda\"}}"
+                    "{{\"id\":4,\"state\":\"{}\",\"type\":0,\"vendor\":\"QUANTUM\",\"product\":\"FIREBALL1080S\",\"kind\":\"disk\",\"sectors\":{},\"sector_size\":512,\"name\":\"HD40_imaged.hda\",\"ext\":\".hda\"}}",
+                    state(4),
+                    if self.stopped[4] { 0 } else { DISK_SECTORS }
                 );
             }
         }
