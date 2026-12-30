@@ -52,14 +52,20 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
     const notes = await $`python3 tools/release-feed.py markdown ${version} ${p.run.commit.slice(0, 10)} ${before ? ["--prev", before] : []} ${real ? ["--signed"] : []}`.text();
     await Deno.writeTextFile("notes.md", notes + "\n");
     console.log(notes);
-    return { version };
+    // The tag's message names the release: "scsi-spork <version>", with a
+    // title after it when it has one.
+    const plain = `scsi-spork ${version}`;
+    const subject = real ? (await $`git for-each-ref --format=${"%(contents:subject)"} refs/tags/${tag!}`.text()).trim() : "";
+    const name = subject.startsWith(`${plain}: `) ? subject : plain;
+    console.log(`name: ${name}`);
+    return { version, name };
   });
   if (!real) return;
 
-  const about = (version: string, body: string): Release => ({ tag: tag!, name: `scsi-spork ${version}`, body, prerelease: version.startsWith("0.") });
+  const about = (version: string, name: string, body: string): Release => ({ tag: tag!, name, body, prerelease: version.startsWith("0.") });
 
   p.step("publish", { needs: [build], publish: true }, async ({ from, glob, release }) => {
-    const { version, dir } = from(build);
+    const { version, name, dir } = from(build);
     const descriptions = {
       "Pico, Pico W": {
         "*-rp2040.uf2": "Install over USB",
@@ -75,12 +81,12 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
         "SHA256SUMS": "Checksums, to verify the downloads",
       },
     };
-    await release({ ...about(version, await Deno.readTextFile(`${dir}/notes.md`)), files: glob(`${dir}/dist/*`), descriptions, replace: true });
+    await release({ ...about(version, name, await Deno.readTextFile(`${dir}/notes.md`)), files: glob(`${dir}/dist/*`), descriptions, replace: true });
   });
 
   // The same release on GitHub, once the commits and the tag are there.
   p.step("github", { needs: [build], secrets: ["GH_RELEASE_TOKEN"] }, async ({ from, glob, secrets }) => {
-    const { version, dir } = from(build), api = "https://api.github.com/repos/hanshuebner/scsi-spork";
+    const { version, name: title, dir } = from(build), api = "https://api.github.com/repos/hanshuebner/scsi-spork";
     const call = (method: string, address: string, body?: BodyInit, type = "application/json") =>
       fetch(address, { method, body, headers: { Authorization: `Bearer ${secrets.GH_RELEASE_TOKEN}`, Accept: "application/vnd.github+json", "Content-Type": type } });
     const must = async (what: string, r: Response) => {
@@ -94,7 +100,7 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
     }
     const old = await call("GET", `${api}/releases/tags/${tag}`);
     if (old.ok) await must("delete the old release", await call("DELETE", `${api}/releases/${(await old.json()).id}`));
-    const { tag: tag_name, name, body, prerelease } = about(version, await Deno.readTextFile(`${dir}/notes.md`));
+    const { tag: tag_name, name, body, prerelease } = about(version, title, await Deno.readTextFile(`${dir}/notes.md`));
     const made = await must("release", await call("POST", `${api}/releases`, JSON.stringify({ tag_name, name, body, prerelease })));
     const { id } = await made.json();
     for (const f of glob(`${dir}/dist/*`)) {

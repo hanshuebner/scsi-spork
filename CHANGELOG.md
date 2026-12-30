@@ -7,53 +7,61 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
-## Unreleased
+## 0.1.11 (2026-12-30)
+
+Initiator mode improvements: you start and follow the copy of a drive in
+the web interface, which now stays reachable all the time, and the page
+shows which drives are on the bus and starts and stops them. The file
+list can delete several files at once. Install this release if you copy
+drives with the board.
+
+### Action needed
+
+- With an SD card in native mode, a board in initiator mode no longer
+  copies drives by itself: start each copy in the web interface. To have
+  every drive copied as before, turn on "Image automatically" in the
+  board settings. With a card in compatible mode nothing changes.
+
+### New
+
+- In initiator mode, the web interface shows a drive within a few seconds
+  of being switched on, as ready, stopped, starting or without a medium.
+  Buttons start and stop each drive. This replaces the "Scan bus" button.
+- The file list of the SD card has checkboxes and one row of buttons, so
+  you can delete several files and folders in one go.
 
 ### Changed
 
-- In initiator mode, the board now waits for you to start each copy in
-  the web interface when the SD card is in native mode. With a card in
-  compatible mode it still copies every device by itself. "Image
-  automatically" in the board settings turns automatic copying on or off
-  for every card.
-- While it waits, the board watches the SCSI bus: a drive shows in the
-  Imaging view within a few seconds of being switched on, as ready,
-  stopped, starting or without a medium. New buttons start and stop each
-  drive. The capacity of a drive stays in the list when it stops. This replaces the "Scan bus" button.
-- A copy in initiator mode has a window of its own, which you can hide
-  while it goes on. Stopping the copy deletes the incomplete image
-  unless you choose to keep it.
-- The file list has checkboxes and one row of buttons above it in place
-  of links in every row. You can delete several files and folders in one
-  go.
+- The copy of a drive has a window of its own with its progress, speed
+  and remaining time, which you can hide while the copy goes on. Stopping
+  a copy deletes the incomplete image unless you choose to keep it.
+- A drive now also spins down when you stop its copy, as it does when the
+  copy is complete.
+- The SD card can be converted between compatible and native mode while
+  the board is in initiator mode.
 - "Use at ID…" and "Rename for ID…" no longer show for logs, configuration
   files and other files that can't be images. In initiator mode the file
   list says that the IDs apply once the mode is switched off.
-- The SD card can be converted between compatible and native mode while
-  the board is in initiator mode.
-- A drive now also spins down when you stop its copy, as it does when the
-  copy is complete.
 
 ### Fixed
 
-- Reading a file on the board's USB drive no longer hangs on macOS after
-  the board's state has changed, or on any computer while a disk is
-  copied in initiator mode. During a copy `STATUS.TXT` shows its progress,
-  and the configuration files can be read again when it ends.
-- The web page keeps updating while a file downloads. Until now it stood
-  still until the download was complete.
+- The web interface stays reachable while the board copies a drive in
+  initiator mode. When the page was opened while the board was still
+  examining the drive, it stopped answering until the copy was over.
 - Deleting or renaming an image in the web interface no longer restarts
   the board in initiator mode. The restart began a new copy of the drive
   each time.
+- Reading a file on the board's USB drive no longer hangs on macOS after
+  the board's state has changed, or on any computer while a drive is
+  copied in initiator mode. During a copy `STATUS.TXT` shows its progress,
+  and the configuration files can be read again when it ends.
 - Deleting a folder in the web interface removes it also on a card that
   needs a while to find the folder. The page kept trying, and the folder
   and its files stayed.
+- The web page keeps updating while a file downloads. Until now it stood
+  still until the download was complete.
 - `log.txt` keeps the lines written just before the board restarts, such
   as the reason for the restart.
-- The web interface stays reachable while the board copies a drive in
-  initiator mode, and shows the progress of the copy. When the page was
-  opened while the board was still examining the drive, it stopped
-  answering until the copy was over.
 
 ## 0.1.10 (2026-12-28)
 
