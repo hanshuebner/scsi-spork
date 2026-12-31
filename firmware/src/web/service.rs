@@ -884,7 +884,7 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
             DONE.signal(Done::default());
             // The answer leaves on core 1 while this core waits.
             crate::spin::cycles(embassy_rp::clocks::clk_sys_freq() / 10 * 3);
-            on_idle_stack(None, || block_on(crate::bcf::files::reset("web interface")))
+            on_idle_stack(None, || run_board_reset())
         }
         Job::WifiFromCard => on_idle_stack(None, || super::form::wifi_from_card(mb)),
         Job::Api { api, qlen } => {
@@ -941,7 +941,7 @@ fn serve_job(card: &mut Card, targets: &mut Targets, job: Job) -> bool {
             );
             let answers = targets.ids.iter().fold(0u16, |m, &id| m | 1 << id);
             let done = on_idle_stack(Some("Web card job"), || {
-                block_on(card_job(shared, job, mb, answers))
+                run_card_job(shared, job, mb, answers)
             });
             if writes {
                 super::images::files_changed();
@@ -1089,6 +1089,20 @@ fn present(id: u8, answers: u16) -> spork_config::card_form::Present<'static> {
         off: n.off.is_some(),
         geometry: l.geometry.get(usize::from(id)).copied().flatten(),
     }
+}
+
+/// Resets the board configuration in a frame of its own, as
+/// [`run_card_job`] does.
+#[inline(never)]
+fn run_board_reset() -> ! {
+    block_on(crate::bcf::files::reset("web interface"))
+}
+
+/// Runs [`card_job`] in a frame of its own: its future takes several KiB,
+/// which the other jobs of [`serve_job`] have for their own work (PLT-154).
+#[inline(never)]
+fn run_card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers: u16) -> Done {
+    block_on(card_job(shared, job, mb, answers))
 }
 
 async fn card_job(shared: &'static SharedCard, job: Job, mb: &mut [u8], answers: u16) -> Done {

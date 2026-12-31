@@ -162,6 +162,7 @@ async fn free_json(shared: &'static SharedCard, w: &mut SliceWriter<'_>) {
 
 /// `GET /api/images/state`: the free space and the blank image being
 /// written, `{"free":N|null,"counting":bool,"create":{…}|null}`.
+#[inline(never)]
 pub fn state_job(shared: &'static SharedCard, mb: &mut [u8]) -> Done {
     let mut w = SliceWriter { buf: mb, len: 0 };
     let _ = w.write_str("{");
@@ -210,6 +211,7 @@ pub fn progress_json(w: &mut dyn core::fmt::Write) {
 /// (WEB-163, CFG-100, CFG-101). Refused when a file is being written, the
 /// name has 5 characters or fewer, the file exists, or the card lacks the
 /// space.
+#[inline(never)]
 pub fn create_job(shared: &'static SharedCard, mb: &mut [u8], len: usize) -> Done {
     block_on(create(shared, mb, len))
 }
