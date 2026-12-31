@@ -184,6 +184,51 @@ test("web_153a_passthrough_unformatted", ["--scenario", "unformatted"], async (b
   assert.match(text(page.passthroughView(s)), /appears as a hard disk at ID 1\. The card has no file system the board can read\./);
 });
 
+test("dsk_123_web_82a_web_104g_image_switch", ["--scenario", "switch"], async (base) => {
+  const post = (p) => api(base, p, {method: "POST"});
+  const image = async () => { const s = await api(base, "/api/status"); return [s.targets[0].medium.path, text(page.deviceRows(s))]; };
+  const schema = await api(base, "/api/config/schema"), c = await cardModel(base);
+  const h = page.renderCardForm(schema, c, await api(base, "/api/status"), "0");
+  assert.match(h, /<option selected value="switch">/);
+  assert.match(h, /data-k="device\.0\.switch-on-reset"/);
+  let [p, row] = await image();
+  assert.strictEqual(p, "cpm.img");
+  // Without switch-on-reset a bus reset keeps the image.
+  await post("/sim/switch?closed=1");
+  await post("/sim/bus-reset");
+  [p, row] = await image();
+  assert.strictEqual(p, "cpm.img");
+  assert.match(row, /cpm\.img switch now closed: the other image comes with the next restart of the board/);
+  // With it, the reset after the next load follows the switch.
+  await post("/sim/switch?closed=0");
+  const saved = await api(base, `/api/config?rev=${c.rev}&apply=1`, {method: "PUT", body: page.opsRequest(["set device.0 switch-on-reset true"], c.text)});
+  assert.ok(!saved.error, saved.error);
+  let s;
+  for (let i = 0; i < 40; i++) {
+    s = await api(base, "/api/status").catch(() => null);
+    if (s && s.load && s.load.switch.reset === 1) break;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  assert.strictEqual(s.load.switch.reset, 1);
+  await post("/sim/switch?closed=1");
+  await post("/sim/bus-reset");
+  [p, row] = await image();
+  assert.strictEqual(p, "dos.img");
+  assert.match(row, /dos\.img switch closed/);
+});
+
+test("dsk_120_board_without_the_switch_input", ["--scenario", "switch", "--switch", "none"], async (base) => {
+  const s = await api(base, "/api/status");
+  assert.strictEqual(s.load.switch, null);
+  assert.strictEqual(s.targets[0].medium.path, "cpm.img");
+});
+
+test("dsk_121_closed_switch_at_start", ["--scenario", "switch", "--switch", "closed"], async (base) => {
+  const s = await api(base, "/api/status");
+  assert.strictEqual(s.targets[0].medium.path, "dos.img");
+  assert.deepStrictEqual([s.load.switch.ids, s.load.switch.used], [1, 1]);
+});
+
 test("web_108b_sca_board", ["--scenario", "disks", "--sca"], async (base) => {
   const schema = await api(base, "/api/config/schema"), s = await api(base, "/api/status");
   assert.strictEqual(s.board.sca, true);

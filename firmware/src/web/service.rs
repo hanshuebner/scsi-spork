@@ -536,7 +536,7 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
     let _ = write!(
         s,
         ",\"bus\":{{\"ids\":{},\"hosts\":{},\"resets\":{}}},\
-         \"load\":{{\"messages\":{},\"no_images\":{},\"media_slots\":{},\"unserved\":[",
+         \"load\":{{\"messages\":{},\"no_images\":{},\"media_slots\":{},\"switch\":",
         crate::BOARD.ids,
         l.hosts,
         BUS_RESETS.load(Ordering::Relaxed).saturating_sub(1),
@@ -544,6 +544,22 @@ fn snapshot(l: &mut Local, targets: &Targets, s: &mut String<SNAPSHOT_BYTES>) {
         l.no_images,
         crate::unit::MEDIA_SLOTS
     );
+    let used = l
+        .images
+        .iter()
+        .enumerate()
+        .filter(|(_, x)| x.source == Some(Origin::Configured { index: 1 }))
+        .fold(0u8, |m, (id, _)| m | 1 << id);
+    status::image_switch(
+        s,
+        &status::ImageSwitch {
+            closed: crate::buttons::image_switch(),
+            ids: targets.switched,
+            used_closed: used & targets.switched,
+            on_reset: targets.switch_reset,
+        },
+    );
+    let _ = s.push_str(",\"unserved\":[");
     // Tapes and CD-ROMs without a media slot (WEB-104e, WEB-81a).
     for (n, (id, x)) in l
         .images

@@ -567,6 +567,7 @@ impl Sim {
                 .flatten()
                 .map(|p| (&b"image"[..], *p))
                 .chain(d.img_dir.map(|p| (&b"image-dir"[..], p)))
+                .chain(d.switch_image.map(|p| (&b"switch-image"[..], p)))
             {
                 if on_card(path) {
                     continue;

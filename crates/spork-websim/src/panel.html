@@ -44,6 +44,7 @@ a { color: var(--accent); }
     <div class="row">Passthrough <button data-post="/sim/passthrough?on=1">on</button><button data-post="/sim/passthrough?on=0">off</button></div>
     <div class="row"><input id="bkey" placeholder="web.password" size="14"> = <input id="bval" placeholder='"secret12"' size="12"> <button data-go="board">Set</button></div>
     <div class="row"><button data-post="/sim/restart">Restart</button><button data-post="/sim/bus-reset">Bus reset</button></div>
+    <div class="row">Image switch <button data-post="/sim/switch?closed=0">open</button><button data-post="/sim/switch?closed=1">closed</button></div>
   </section>
   <section class="card"><h2>WiFi</h2>
     <div class="row"><button data-post="/sim/wifi?do=join">Join</button><button data-post="/sim/wifi?do=joined">Joined</button><button data-post="/sim/wifi?do=off">Off</button></div>

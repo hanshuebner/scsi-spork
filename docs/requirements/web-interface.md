@@ -544,6 +544,14 @@ Hence:
   The detail says where the image came from: "configured in
   the card configuration", "found by its file name", "from bluescsi.ini", "board
   configuration".
+- WEB-82a: For an ID with an image switch (DSK-120) the Medium column
+  names the position the image in use belongs to, after the image. When
+  the switch was moved since, it names the position now and what brings
+  the other image: the next restart of the board, or the next bus reset with
+  `switch-on-reset`. The status JSON has the switch in `load.switch`:
+  `null` without the input, else `closed` and, as a bit per ID, `ids`
+  (with a switch), `used` (holding the image of the closed switch) and
+  `reset` (`switch-on-reset`).
 - WEB-83: Transfer is shown per initiator that has negotiated with the
   target: "asynchronous", or "synchronous, 10.0 MB/s" with period in ns
   and offset as detail, and "wide" for 16-bit transfers; before any
@@ -738,6 +746,15 @@ Hence:
   image and no `type` shows the warning of SCF-61. Type and block size
   come from the device table alone; the image menu (WEB-104d), the
   picker (WEB-161) and the Images sub-tab (WEB-166) set the image.
+- WEB-104g: Image switch (DSK-120): for disks, on a board with the input,
+  the image source menu of WEB-104a and WEB-104b also offers "Two images,
+  chosen by a switch". Its fields are the image menus "Switch open"
+  (`image`) and "Switch closed" (`switch-image`) and the checkbox "Switch
+  at bus reset" (`switch-on-reset`), with a note that says where the
+  switch connects. "● now" marks the position the switch is in and
+  follows it. Changing from "one image" keeps the image for the open
+  switch; another source removes `switch-image` and `switch-on-reset`.
+  LUNs from 1 to 7 do not have this source.
 - WEB-104d: Image menu. With the image source "one image" the image is a
   select of the image candidates (WEB-160) that fit the ID's effective
   device type by the rule of WEB-161, one option group per folder, the

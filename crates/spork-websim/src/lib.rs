@@ -106,6 +106,9 @@ pub struct Options {
     pub wifi_chip: bool,
     /// The board has an SCA connector (WEB-108b).
     pub sca: bool,
+    /// The image switch: closed or open; `None` without its input
+    /// (DSK-120).
+    pub switch: Option<bool>,
     pub link: Link,
     pub scenario: String,
     /// Serves CD-ROM images too, which the firmware lists as not served
@@ -145,6 +148,7 @@ impl Default for Options {
             chip: Chip::Rp2350,
             wifi_chip: true,
             sca: false,
+            switch: Some(false),
             link: Link::Usb,
             scenario: "disks".into(),
             all_devices: false,

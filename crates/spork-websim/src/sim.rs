@@ -255,6 +255,10 @@ pub struct CardInfo {
     pub wifi: CardWifi,
 }
 
+/// An ID with an image switch: its images, open and closed, and whether a
+/// bus reset follows the switch.
+type Switched = (u8, [Vec<u8>; 2], bool);
+
 /// The medium of a target, owned.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OwnedMedium {
@@ -455,6 +459,8 @@ pub struct Sim {
     /// Configuration problems of the last load (SCF-10).
     load_messages: u32,
     pub no_images: bool,
+    /// The IDs the image switch selects the image of (DSK-120).
+    switched: Vec<Switched>,
     /// Initiator mode (WEB-176).
     pub initiator: Option<crate::initiator::Initiator>,
     /// The card is presented whole or by range: `log.txt` is not
@@ -657,6 +663,7 @@ impl Sim {
             noted: Default::default(),
             load_messages: 0,
             no_images: false,
+            switched: Vec::new(),
             raw: false,
             reloads: 0,
             hosts: 0,
@@ -1598,6 +1605,14 @@ impl Sim {
         }
         let pt = board.passthrough(hw);
         let ram_id = ram.map(|r| r.id);
+        let switched = (0..BOARD.ids)
+            .filter(|_| self.opts.switch.is_some())
+            .filter_map(|id| {
+                let d = &settings.devices[usize::from(id)];
+                let pair = d.switch_pair()?.map(<[u8]>::to_vec);
+                Some((id, pair, d.switch_on_reset))
+            })
+            .collect();
         let dhw = Hardware {
             wide: false,
             ids: BOARD.ids,
@@ -1611,6 +1626,7 @@ impl Sim {
                 ramdisk: ram_id,
                 passthrough: pt.enabled.then_some(pt.id),
                 volume: self.volume().map(card::Volume::sectors),
+                switch_closed: self.opts.switch == Some(true),
             };
             let v = self
                 .card
@@ -1894,6 +1910,7 @@ impl Sim {
         self.noted = noted;
         self.load_messages = messages;
         self.no_images = no_images;
+        self.switched = switched;
         self.raw = raw;
         for l in lines {
             self.log(&l);
@@ -2040,13 +2057,36 @@ impl Sim {
         let _ = write!(
             s,
             ",\"bus\":{{\"ids\":{},\"hosts\":{},\"resets\":{}}},\
-             \"load\":{{\"messages\":{},\"no_images\":{},\"off\":[",
+             \"load\":{{\"messages\":{},\"no_images\":{},\"switch\":",
             BOARD.ids,
             self.hosts,
             self.bus_resets.saturating_sub(1),
             self.load_messages,
             self.no_images
         );
+        let ids = |f: &dyn Fn(&Switched) -> bool| {
+            self.switched
+                .iter()
+                .filter(|x| f(x))
+                .fold(0u8, |m, x| m | 1 << x.0)
+        };
+        let closed_image = |id: u8| {
+            self.targets.iter().any(|t| {
+                t.id == id
+                    && matches!(&t.medium, OwnedMedium::File { origin, .. }
+                        if *origin == Origin::Configured { index: 1 })
+            })
+        };
+        status::image_switch(
+            &mut s,
+            &status::ImageSwitch {
+                closed: self.opts.switch,
+                ids: ids(&|_| true),
+                used_closed: ids(&|x| closed_image(x.0)),
+                on_reset: ids(&|x| x.2),
+            },
+        );
+        let _ = s.write_str(",\"off\":[");
         // IDs taken off the bus (SCF-15, WEB-104f).
         let off = self
             .noted
@@ -2454,6 +2494,30 @@ impl Sim {
             };
         }
         self.log("Bus reset");
+        // DSK-123: the image of the switch's position.
+        let Some(closed) = self.opts.switch else {
+            return;
+        };
+        for (id, pair, _) in self.switched.clone().into_iter().filter(|x| x.2) {
+            let path = pair[usize::from(closed)].clone();
+            let size = self
+                .volume()
+                .and_then(|v| v.lookup(&String::from_utf8_lossy(&path)))
+                .map(|e| e.size);
+            let (Some(size), Some(t)) = (size, self.targets.iter_mut().find(|t| t.id == id)) else {
+                continue;
+            };
+            if let Capacity::Blocks { blocks, block_size } = &mut t.capacity {
+                *blocks = size / u64::from(*block_size);
+            }
+            t.medium = OwnedMedium::File {
+                path,
+                origin: Origin::Configured {
+                    index: usize::from(closed),
+                },
+                read_only: false,
+            };
+        }
     }
 
     /// Ejects or inserts the medium of a removable target.

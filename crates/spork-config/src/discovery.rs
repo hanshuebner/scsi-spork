@@ -202,6 +202,8 @@ pub struct Options {
     /// The card sectors of the file system volume, first and count: a
     /// sector range of SCF-95 stays clear of them.
     pub volume: Option<(u64, u64)>,
+    /// The image switch is closed (DSK-121).
+    pub switch_closed: bool,
 }
 
 /// The image of every ID.
@@ -397,9 +399,8 @@ pub fn discover_in<F: Fs>(
     for id in 0..hw.ids {
         let slot = match image_directory(fs, settings, hw, id, &mut root_dirs, &mut event) {
             Some(slot) => Some(slot),
-            None => {
-                image_list(settings, id).or_else(|| sector_range(settings, id, opts, &mut event))
-            }
+            None => image_list(settings, id, opts.switch_closed)
+                .or_else(|| sector_range(settings, id, opts, &mut event)),
         };
         let Some(slot) = slot else { continue };
         found.any = true;
@@ -623,6 +624,17 @@ fn claim(
     found: &mut Discovery,
     event: &mut impl FnMut(Event<'_>),
 ) {
+    // DSK-122: the images of a switch belong to its ID, the one not
+    // selected too.
+    if settings
+        .devices
+        .iter()
+        .filter_map(DeviceSettings::switch_pair)
+        .flatten()
+        .any(|p| crate::card_files::same(p, path))
+    {
+        return;
+    }
     // CFG-074: a LUN digit from 1 to 7 makes the image a LUN of its ID;
     // 8 and 9 are no LUN.
     let lun = img.lun.filter(|&l| l != 0);
@@ -935,8 +947,14 @@ fn sector_range(
 }
 
 /// The first non-empty `IMGn` entry (CFG-095).
-fn image_list(settings: &Settings<'_>, id: u8) -> Option<Slot> {
-    image_list_of(settings, &settings.devices[usize::from(id)])
+/// With an image switch, the image of its position: entry 0 open, 1
+/// closed (DSK-121).
+fn image_list(settings: &Settings<'_>, id: u8, closed: bool) -> Option<Slot> {
+    let device = &settings.devices[usize::from(id)];
+    match device.switch_pair().filter(|_| closed) {
+        Some([_, img]) => listed(settings, device, 1, img, 0),
+        None => image_list_of(settings, device),
+    }
 }
 
 /// [`image_list`] for the keys of `device`.
@@ -946,10 +964,27 @@ fn image_list_of(settings: &Settings<'_>, device: &DeviceSettings<'_>) -> Option
         .iter()
         .enumerate()
         .find_map(|(i, p)| p.map(|p| (i, p)))?;
+    listed(
+        settings,
+        device,
+        index,
+        img,
+        device.image_block_sizes[index],
+    )
+}
+
+/// The slot of entry `index`, `img`, with its own block size (0: none).
+fn listed(
+    settings: &Settings<'_>,
+    device: &DeviceSettings<'_>,
+    index: usize,
+    img: &[u8],
+    own: u16,
+) -> Option<Slot> {
     let device_type = device.device_type.unwrap_or(DeviceType::Fixed);
     let name = img.rsplit(|&b| b == b'/').next().unwrap_or(img);
     // An entry's own block size (SCF-61); in compatible mode the name's.
-    let from_entry = Some(u32::from(device.image_block_sizes[index])).filter(|&b| b != 0);
+    let from_entry = Some(u32::from(own)).filter(|&b| b != 0);
     let from_name = if settings.system.card_mode.is_native() {
         None
     } else {
@@ -1096,12 +1131,16 @@ impl ImageLists {
         self.entries.clear();
     }
 
-    /// Keeps the image list of `id` from `settings`, replacing the one
-    /// kept before. `false` when it does not fit; the ID then keeps no
+    /// Keeps the image list of `id` from `settings`, or the two images of
+    /// its image switch (DSK-123), replacing the one kept before. `false` when it does not fit; the ID then keeps no
     /// list.
     pub fn record(&mut self, settings: &Settings<'_>, id: u8) -> bool {
         self.forget(id);
-        let images = &settings.devices[usize::from(id)].images;
+        let device = &settings.devices[usize::from(id)];
+        let mut images = device.images;
+        if let Some([_, closed]) = device.switch_pair() {
+            images[1] = Some(closed);
+        }
         let mark = (self.bytes.len(), self.entries.len());
         for (index, path) in images.iter().enumerate() {
             let Some(path) = path else { continue };

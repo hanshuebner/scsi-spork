@@ -3,7 +3,10 @@
 //! `DisableI2C` is set (PLT-090, PLT-090b). Button 1 is absent while bus
 //! reset sensing takes GPIO17. The main loop samples them between
 //! commands; a press found during a command is acted on after it
-//! (DSK-84).
+//! (DSK-84). GPIO16 is also the input of the image switch (DSK-120),
+//! which connects it to ground while closed.
+
+use core::sync::atomic::{AtomicU8, Ordering};
 
 use embassy_rp::Peri;
 use embassy_rp::gpio::{Input, Pull};
@@ -13,6 +16,18 @@ use spork_disk::eject::{Button, Press};
 
 /// Time between samples; the debounce time is five of them.
 const PERIOD: Duration = Duration::from_millis(10);
+
+/// The image switch as last read: 0 without its input, 1 open, 2 closed.
+static SWITCH: AtomicU8 = AtomicU8::new(0);
+
+/// Whether the image switch is closed (DSK-120); `None` on a board or
+/// build without its input.
+pub fn image_switch() -> Option<bool> {
+    match SWITCH.load(Ordering::Relaxed) {
+        0 => None,
+        s => Some(s == 2),
+    }
+}
 
 pub struct Buttons {
     pins: [Option<Input<'static>>; 2],
@@ -40,10 +55,19 @@ impl Buttons {
         }
     }
 
+    /// Reads the image switch for [`image_switch`].
+    pub fn read_switch(&self) {
+        let state = self.pins[1]
+            .as_ref()
+            .map_or(0, |p| if p.is_low() { 2 } else { 1 });
+        SWITCH.store(state, Ordering::Relaxed);
+    }
+
     /// Samples the buttons when a sample is due and `on`: button 1 or 2 and
-    /// its press when one completes.
+    /// its press when one completes. With `switched` the pin of button 2
+    /// belongs to the image switch (DSK-124).
     #[inline(never)]
-    pub fn poll(&mut self, on: bool) -> Option<(u8, Press)> {
+    pub fn poll(&mut self, on: bool, switched: bool) -> Option<(u8, Press)> {
         if let Some(p) = self.pending.take() {
             return Some(p);
         }
@@ -55,6 +79,9 @@ impl Buttons {
         let ms = now.as_millis() as u32;
         let mut press = None;
         for (i, (pin, state)) in self.pins.iter().zip(&mut self.state).enumerate() {
+            if i == 1 && switched {
+                continue;
+            }
             if let Some(pin) = pin
                 && let Some(p) = state.sample(pin.is_low(), ms)
             {

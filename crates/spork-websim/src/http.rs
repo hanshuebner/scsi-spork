@@ -861,6 +861,10 @@ fn control(shared: &Shared, stream: &mut TcpStream, req: &Request) -> Reply {
             s.bus_reset();
             Ok(())
         }
+        "/sim/switch" => {
+            s.opts.switch = flag("closed").or(s.opts.switch.map(|c| !c));
+            Ok(())
+        }
         "/sim/eject" => s.eject(num(q, "id").unwrap_or(0)),
         _ => Err(format!("no control {}", req.path)),
     };

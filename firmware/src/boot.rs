@@ -168,6 +168,10 @@ pub struct Targets {
     /// DSK-84), and whether the board reads its buttons (PLT-090b).
     pub buttons: [u8; 8],
     pub buttons_on: bool,
+    /// The IDs whose image the image switch selects (DSK-120), and those
+    /// of them that follow it at a bus reset (DSK-123).
+    pub switched: u8,
+    pub switch_reset: u8,
     /// The RAM disk being served (BCF-40).
     ram: Option<RamDisk>,
     /// The RAM disk buffer, `crate::RAMDISK_BYTES` long; null while WiFi
@@ -435,7 +439,11 @@ impl Targets {
         }
         let mut masks = [0u8; 16];
         masks[..8].copy_from_slice(&eject);
-        let (masks, auto) = spork_disk::eject::assign(masks, ejectable);
+        let (mut masks, auto) = spork_disk::eject::assign(masks, ejectable);
+        // DSK-124: the image switch has the pin of button 2.
+        if self.switched != 0 {
+            masks.iter_mut().for_each(|m| *m &= !2);
+        }
         self.buttons.copy_from_slice(&masks[..8]);
         self.buttons_on = disable_i2c;
         if !disable_i2c || ejectable == 0 {
@@ -593,6 +601,8 @@ pub async fn start(
         media: unsafe { MediaSlots::new() },
         buttons: [0; 8],
         buttons_on: false,
+        switched: 0,
+        switch_reset: 0,
         ram: None,
         ram_buf: core::ptr::null_mut(),
         images: [0; 8],
@@ -827,6 +837,9 @@ struct Plan {
     eject: [u8; 8],
     /// `DisableI2C`: GPIO16 and GPIO17 are buttons (PLT-090b).
     disable_i2c: bool,
+    /// DSK-120, DSK-123.
+    switched: u8,
+    switch_reset: u8,
 }
 
 /// Mounts the card, reads the configuration (SCF-2), runs discovery and
@@ -1178,6 +1191,8 @@ async fn run_load(shared: &'static SharedCard, targets: &mut Targets) {
             .iter()
             .fold(no_room | plan.off, |m, &id| m | 1 << id),
     );
+    targets.switched = plan.switched;
+    targets.switch_reset = plan.switch_reset;
     targets.assign_buttons(plan.eject, plan.disable_i2c);
     targets.map_luns();
     if ready {
@@ -1346,6 +1361,23 @@ fn plan(
     for (id, d) in settings.devices.iter().enumerate() {
         crate::led::set_eject(id, d.eject_blink_times, d.eject_blink_period_ms);
     }
+    // DSK-120: the IDs with an image switch, on a board with its input.
+    let ids_with = |f: &dyn Fn(&spork_config::settings::DeviceSettings<'_>) -> bool| {
+        (0..8u8)
+            .filter(|&id| f(&settings.devices[usize::from(id)]))
+            .fold(0u8, |m, id| m | 1 << id)
+    };
+    let mut switched = ids_with(&|d| d.switch_pair().is_some());
+    if switched != 0 {
+        match crate::buttons::image_switch() {
+            Some(closed) => log_info!("Image switch {}", if closed { "closed" } else { "open" }),
+            None => {
+                log_warn!("This board has no input for an image switch; switch-image is not used");
+                switched = 0;
+            }
+        }
+    }
+    crate::media::set_switched(switched);
     let plan = out.write(Plan {
         scsi2: system.enable_scsi2,
         bus: BusQuirks::of(system),
@@ -1364,6 +1396,8 @@ fn plan(
         off: 0,
         eject: core::array::from_fn(|id| settings.devices[id].eject_button),
         disable_i2c: system.disable_i2c,
+        switched,
+        switch_reset: ids_with(&|d| d.switch_on_reset) & switched,
     });
     let board = crate::bcf::board();
     if let Some(ram) = board.ramdisk(crate::HW) {
@@ -1408,6 +1442,7 @@ fn plan(
                 ramdisk: ram_id,
                 passthrough: passthrough.enabled.then_some(passthrough.id),
                 volume: Some((vol.partition().start, vol.partition().sectors)),
+                switch_closed: crate::buttons::image_switch() == Some(true),
             };
             if discover(found, vol, handle, settings, hw, opts) {
                 log_not_presented(settings, config);

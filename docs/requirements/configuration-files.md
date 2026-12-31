@@ -693,7 +693,8 @@ writes it.
   - Bit masks of the CFG- format become arrays of names or numbers
     (`eject-buttons = [1, 2]`, `debug-ids = [0, 3]`).
 - SCF-13: Images for an ID: `image = "path"` for one image, `images = [...]`
-  for an ordered list (CFG-095), `image-dir = "path"` for a directory
+  for an ordered list (CFG-095), `image` with `switch-image` for two
+  images a switch at the board selects (DSK-120), `image-dir = "path"` for a directory
   (CFG-090), `image = "RAW:<first>:<last>"` for a range of card sectors
   (CFG-085). In compatible mode image discovery by file name (CFG-060 to
   CFG-081) fills IDs without a `[device.<id>]` image, and `[system] scan

@@ -415,6 +415,12 @@ pub enum Diagnostic<'a> {
     OverlayNotForType { line: u32, id: u8 },
     /// `kiosk = true` on a device type without overlays (DSK-113).
     KioskNotForType { line: u32, id: u8 },
+    /// `switch-image` without the one image file it alternates with, or
+    /// on a device that is not a disk (DSK-120); it has no effect.
+    SwitchNeedsImage { line: u32, id: u8 },
+    /// Eject button 2 of a device while the image switch has its pin
+    /// (DSK-124); the button has no effect.
+    SwitchTakesButton { line: u32, id: u8 },
     /// A board configuration key in the card configuration (BCF-30,
     /// BCF-32); ignored.
     BoardSetting {
@@ -459,6 +465,8 @@ impl Diagnostic<'_> {
             | BoardSetting { .. }
             | OverlayNotForType { .. }
             | KioskNotForType { .. }
+            | SwitchNeedsImage { .. }
+            | SwitchTakesButton { .. }
             | IncompleteStaticAddress => true,
         }
     }
@@ -483,6 +491,8 @@ impl Diagnostic<'_> {
             | NoType { line, .. }
             | OverlayNotForType { line, .. }
             | KioskNotForType { line, .. }
+            | SwitchNeedsImage { line, .. }
+            | SwitchTakesButton { line, .. }
             | BoardSetting { line, .. } => Some(line),
             _ => None,
         }
@@ -670,6 +680,16 @@ impl<'a> Diagnostic<'a> {
                 "{}[device.{id}] kiosk: only fixed, removable and magneto-optical disks have an overlay to empty",
                 At(line, lines)
             ),
+            SwitchNeedsImage { line, id } => write!(
+                f,
+                "{}[device.{id}] switch-image: needs a disk with one image file in image; ignored",
+                At(line, lines)
+            ),
+            SwitchTakesButton { line, id } => write!(
+                f,
+                "{}[device.{id}] eject button 2 shares its pin with the image switch; ignored",
+                At(line, lines)
+            ),
             BoardSetting { line, table, key } => write!(
                 f,
                 "{}{table}.{}: board setting, ignored on the card",
@@ -832,6 +852,11 @@ pub struct DeviceSettings<'a> {
     /// The `block-size` of each `images` entry given as an inline table
     /// (SCF-61); 0 takes the device's.
     pub image_block_sizes: [u16; 10],
+    /// `switch-image`: the image while the image switch is closed; the
+    /// one of `images` is the image while it is open (DSK-120).
+    pub switch_image: Option<&'a [u8]>,
+    /// `switch-on-reset`: a bus reset follows the image switch (DSK-123).
+    pub switch_on_reset: bool,
     /// The LUNs 1 to 7 with a table of their own (SCF-70), as bits.
     pub luns: u8,
     pub eject_button: u8,
@@ -886,6 +911,8 @@ impl Default for DeviceSettings<'_> {
             img_dir: None,
             images: [None; 10],
             image_block_sizes: [0; 10],
+            switch_image: None,
+            switch_on_reset: false,
             luns: 0,
             eject_button: 0,
             eject_blink_times: 20,
@@ -911,7 +938,30 @@ impl Default for DeviceSettings<'_> {
     }
 }
 
-impl DeviceSettings<'_> {
+impl<'a> DeviceSettings<'a> {
+    /// The images of the image switch, open and closed (DSK-120): a disk
+    /// with one image file in `image` and one in `switch-image`.
+    pub fn switch_pair(&self) -> Option<[&'a [u8]; 2]> {
+        let file = |p: &[u8]| {
+            !p.get(..4)
+                .is_some_and(|s| s.eq_ignore_ascii_case(b"RAW:") || s.eq_ignore_ascii_case(b"ROM:"))
+        };
+        let disk = matches!(
+            self.device_type.unwrap_or(DeviceType::Fixed),
+            DeviceType::Fixed
+                | DeviceType::Removable
+                | DeviceType::Floppy
+                | DeviceType::MagnetoOptical
+                | DeviceType::Zip100
+        );
+        let pair = [self.images[0]?, self.switch_image?];
+        (disk
+            && self.img_dir.is_none()
+            && self.images[1..].iter().all(Option::is_none)
+            && pair.iter().all(|p| file(p)))
+        .then_some(pair)
+    }
+
     /// The profile for code that acts on one profile per device
     /// ([`QuirkSet::profile`]).
     pub fn profile(&self) -> Quirks {

@@ -262,7 +262,7 @@ const fn brd(
     clippy::large_const_arrays,
     reason = "a constant, so only the table of checks derived from it is in the firmware"
 )]
-pub const FIELDS: [Field; 131] = [
+pub const FIELDS: [Field; 133] = [
     // [system] (WEB-106).
     sys(
         "card-mode",
@@ -635,6 +635,24 @@ pub const FIELDS: [Field; 131] = [
         "A directory whose files the eject button steps through",
         Ty::Path,
     ),
+    dev(
+        "switch-image",
+        "image",
+        "Image with the switch closed",
+        "The image while the switch at the board is closed",
+        Ty::Path,
+    )
+    .short("Switch closed")
+    .on(DISK),
+    dev(
+        "switch-on-reset",
+        "image",
+        "Switch at bus reset",
+        "A SCSI bus reset changes to the image the switch selects; otherwise only a start of the board does",
+        Ty::Bool,
+    )
+    .def("false")
+    .on(DISK),
     dev(
         "type",
         "type",

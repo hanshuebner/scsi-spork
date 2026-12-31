@@ -27,6 +27,40 @@ Zip disks (`ZP`) are disks with a removable medium. They can be ejected by
 the host; `reinsert-after-eject` / `ReinsertAfterEject` puts the medium
 back.
 
+### Two images and a switch
+
+A switch at the board can choose between two images of a disk, for
+example one with CP/M and one with MS-DOS. Connect it to the Qwiic
+connector J6 of the BlueSCSI v2 Desktop board, between pin 1 (GND, black
+in most cables) and pin 3 (SDA, blue). Leave pin 2 (3.3 V, red) and pin 4
+(yellow) unconnected and insulated. A front panel uses the same connector
+and cannot be connected together with the switch.
+
+In the web interface, open the ID on the SD card tab and choose the image
+source "Two images, chosen by a switch", or write in `spork.toml`:
+
+```toml
+[device.0]
+image = "cpm.img"            # switch open
+switch-image = "dos.img"     # switch closed
+switch-on-reset = false
+```
+
+The board reads the switch when it starts. Moving it while the computer
+runs changes nothing until the next start; the Status tab then says so.
+With `switch-on-reset = true` a SCSI bus reset changes the image too, for
+computers whose reset button resets the bus. Such a reset while the
+computer writes then changes the disk under it. One switch serves every ID that has a `switch-image`, so two
+drives can change together.
+
+In compatible card mode, an ID whose image is found by its name
+(`HD0.img`) does not offer the choice in the web interface: add the
+`[device.0]` table with "Edit as text".
+
+Install firmware 0.1.12 or later before you connect the switch. Earlier
+versions take a board that starts with the switch closed for an older
+revision and drive the pin against ground.
+
 ### LUNs
 
 A device can have logical units 1 to 7 beside LUN 0, for hosts that use

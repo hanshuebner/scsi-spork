@@ -270,6 +270,7 @@ impl Sim {
                 ramdisk: board.ramdisk(self.hw).map(|r| r.id),
                 passthrough: pt.enabled.then_some(pt.id),
                 volume: self.volume().map(card::Volume::sectors),
+                switch_closed: self.opts.switch == Some(true),
             },
             platform: PLATFORM,
             keep_protocol: query(q, "keep-protocol") == Some("1"),

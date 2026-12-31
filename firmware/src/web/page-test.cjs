@@ -81,6 +81,40 @@ test("web_104_image_source_is_one_choice", () => {
   assert.doesNotMatch(page.imageSource(fs, one, {}, t, "", {prefix: "c1"}), /ROM drive/);
 });
 
+test("web_104g_two_images_chosen_by_a_switch", () => {
+  const v = (x) => ({v: x}), t = "device.1";
+  const m = {image: v('"a.img"'), "switch-image": v('"b.img"')};
+  assert.strictEqual(page.sourceOf(m), "switch");
+  // Chosen, the source holds while only the first image is set.
+  assert.strictEqual(page.sourceOf({image: v('"a.img"')}, "switch"), "switch");
+  assert.deepStrictEqual([...page.sourceOps(t, {image: v('"a.img"')}, "switch")], []);
+  assert.deepStrictEqual([...page.sourceOps(t, m, "image")], ["unset device.1 switch-image"]);
+  const fs = ["image", "image-dir", "switch-image", "switch-on-reset"].map((k) => ({t, k, l: k, g: "image"}));
+  const one = (f) => `[${f.l}]${f.after || ""}`;
+  const opt = (sw) => ({prefix: "c1", sw});
+  const h = page.imageSource(fs, one, m, t, "", opt({closed: true}));
+  assert.match(h, /<option selected value="switch">Two images, chosen by a switch/);
+  assert.match(text(h), /\[Switch open\].*\[switch-image\].*\[switch-on-reset\].*pins 1 \(GND\) and 3 \(SDA\)/);
+  assert.match(h, /data-sw="open" hidden>/);
+  assert.match(h, /data-sw="closed">/);
+  // A board without the input does not offer it; a set one stays shown.
+  assert.doesNotMatch(page.imageSource(fs, one, {image: v('"a.img"')}, t, "", opt(null)), /value="switch"/);
+  assert.match(text(page.imageSource(fs, one, m, t, "", opt(null))), /no input for the switch/);
+  // WEB-165: the mapping column.
+  const set = [[t, "image", '"a.img"', 1], [t, "switch-image", '"b.img"', 2]];
+  assert.deepStrictEqual([...page.configUses(set, "b.img").values()], ["ID 1 · image, switch closed"]);
+  assert.deepStrictEqual([...page.configUses(set, "a.img").values()], ["ID 1 · image, switch open"]);
+});
+
+test("web_82a_the_medium_names_the_switch", () => {
+  const s = (closed, reset) => ({load: {switch: {closed, ids: 1, used: 0, reset}}});
+  assert.strictEqual(text(page.switchNote(s(false, 0), 0)), "switch open");
+  assert.match(page.switchNote(s(true, 0), 0), /switch now closed: the other image comes with the next restart of the board/);
+  assert.match(page.switchNote(s(true, 1), 0), /with the next bus reset/);
+  assert.strictEqual(page.switchNote(s(true, 0), 1), "");
+  assert.strictEqual(page.switchNote({load: {switch: null}}, 0), "");
+});
+
 test("web_80_board_at_a_glance", () => {
   const t = text(page.boardRows(data("status.json")));
   assert.match(t, /SCSI IDs0, 3, 4, 5, 6/);

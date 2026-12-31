@@ -761,3 +761,53 @@ fn dsk_113_the_kiosk_key_and_its_device_types() {
     assert!(s.devices[0].kiosk && !s.devices[0].overlay);
     assert!(!s.devices[2].kiosk);
 }
+
+#[test]
+fn dsk_120_image_switch_keys() {
+    let (s, d) = settings(
+        "[device.0]\nimage = \"a.img\"\nswitch-image = \"b.img\"\nswitch-on-reset = true\n",
+    );
+    assert_eq!(d, Vec::<String>::new());
+    assert_eq!(
+        s.devices[0].switch_pair(),
+        Some([&b"a.img"[..], &b"b.img"[..]])
+    );
+    assert!(s.devices[0].switch_on_reset);
+    assert!(!s.devices[1].switch_on_reset);
+}
+
+#[test]
+fn dsk_120_a_switch_needs_a_disk_with_one_image_file() {
+    for rest in [
+        "",
+        "images = [\"a.img\", \"c.img\"]\n",
+        "image = \"a.img\"\nimage-dir = \"dir\"\n",
+        "image = \"RAW:0:99\"\n",
+        "image = \"ROM:\"\n",
+        "image = \"a.iso\"\ntype = \"cdrom\"\n",
+    ] {
+        let (s, d) = settings(&format!("[device.0]\nswitch-image = \"b.img\"\n{rest}"));
+        assert_eq!(s.devices[0].switch_pair(), None, "{rest}");
+        assert_eq!(d.len(), 1, "{rest}: {d:?}");
+        assert!(d[0].contains("needs a disk with one image file"), "{d:?}");
+    }
+}
+
+#[test]
+fn dsk_124_the_switch_takes_the_pin_of_eject_button_2() {
+    let text = |system: &str| {
+        format!(
+            "{system}[device.0]\nimage = \"a.img\"\nswitch-image = \"b.img\"\n\
+             [device.1]\ntype = \"removable\"\nimage = \"c.img\"\neject-buttons = [2]\n"
+        )
+    };
+    let (_, d) = settings(&text("[system]\ndisable-i2c = true\n"));
+    assert_eq!(d.len(), 1, "{d:?}");
+    assert!(
+        d[0].contains("shares its pin with the image switch"),
+        "{d:?}"
+    );
+    // Without disable-i2c the buttons are off anyway (PLT-090b).
+    let (_, d) = settings(&text(""));
+    assert_eq!(d, Vec::<String>::new());
+}

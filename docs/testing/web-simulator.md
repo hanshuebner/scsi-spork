@@ -31,6 +31,7 @@ windows side by side.
 | `--port N`, `--bind ADDR` | where it listens; default `127.0.0.1:8080`, port 0 picks a free one |
 | `--no-wifi-chip` | a Pico or Pico 2 without WiFi |
 | `--sca` | a board with an SCA connector: the status says so and the page shows the SCA LED setting |
+| `--switch open\|closed\|none` | the position of the image switch (DSK-120), or a board without its input; default `open` |
 | `--link usb\|wifi` | the link the page comes over; `wifi` has two workers and asks for the board's `[web] password` (WEB-32, any user name) |
 | `--board FILE` | the board configuration text the board starts with, as stored on its flash |
 | `--state DIR` | writes the card to `DIR/card` (text files with content, image files as sparse files of their size) and the board configuration to `DIR/board.toml`, and reads both back at the next start |
@@ -70,6 +71,7 @@ pictures that changed (`ci/check.ts`).
 | `empty` | a card without image files: not presented unless passthrough is on (CFG-110) |
 | `many` | 200 image files in two folders, for the paged image list (WEB-160) |
 | `native` | `spork.toml` in native card mode: configured disks, a CD-ROM list with a raw-sector entry, a LUN table (not served), an image without `type`, an unused `HD6.img` |
+| `switch` | `spork.toml` with two images at ID 0 that the image switch selects (DSK-120) |
 | `unformatted` | a card without a file system: presented whole with passthrough on |
 | `no-card` | the slot is empty |
 
@@ -103,6 +105,7 @@ not count against the workers.
 | `POST /sim/link?busy=MS` | a busy SCSI bus: requests that need core 0 wait MS (WEB-3, WEB-129); the heartbeat, the event request and the RAM log stay quick |
 | `POST /sim/restart` | the board restarts: the link is gone for 2.5 s, then a new boot identifier and a new log |
 | `POST /sim/bus-reset` | a bus reset: the counter moves, the agreements end |
+| `POST /sim/switch?closed=0\|1` | moves the image switch |
 | `POST /sim/eject?id=N` | ejects or inserts the medium of a removable target |
 
 ## What is simulated

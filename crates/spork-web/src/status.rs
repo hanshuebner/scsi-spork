@@ -179,6 +179,30 @@ pub struct RomDrive {
     pub programming: Option<(u32, u32)>,
 }
 
+/// The image switch (WEB-82a): its position, the IDs it selects the image
+/// of, those that hold the image of the closed switch, and those that
+/// follow it at a bus reset, each as a bit per ID.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ImageSwitch {
+    /// `None` on a board without the input.
+    pub closed: Option<bool>,
+    pub ids: u8,
+    pub used_closed: u8,
+    pub on_reset: u8,
+}
+
+/// The image switch as a JSON object, `null` without its input.
+pub fn image_switch(out: &mut impl Write, s: &ImageSwitch) {
+    let _ = match s.closed {
+        None => out.write_str("null"),
+        Some(closed) => write!(
+            out,
+            "{{\"closed\":{closed},\"ids\":{},\"used\":{},\"reset\":{}}}",
+            s.ids, s.used_closed, s.on_reset
+        ),
+    };
+}
+
 /// The ROM drive as a JSON object (WEB-80); `path` is the file being
 /// programmed.
 pub fn rom_drive(out: &mut impl Write, r: &RomDrive, path: &[u8]) {
@@ -457,6 +481,19 @@ mod tests {
             },
             agreement: Agreement::default(),
         }
+    }
+
+    #[test]
+    fn web_82a_image_switch() {
+        let mut s = String::new();
+        let mut i = ImageSwitch::default();
+        image_switch(&mut s, &i);
+        assert_eq!(s, "null");
+        s.clear();
+        i.closed = Some(true);
+        (i.ids, i.used_closed, i.on_reset) = (3, 1, 2);
+        image_switch(&mut s, &i);
+        assert_eq!(s, r#"{"closed":true,"ids":3,"used":1,"reset":2}"#);
     }
 
     #[test]

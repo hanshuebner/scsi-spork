@@ -56,7 +56,7 @@ pub static SYSTEM_KEYS: [&str; 36] = [
 ];
 
 /// Keys of `[defaults]` and `[device.<id>]`. `image` counts as `images`.
-pub static DEVICE_KEYS: [&str; 37] = [
+pub static DEVICE_KEYS: [&str; 39] = [
     "enabled",
     "type",
     "quirks",
@@ -93,6 +93,8 @@ pub static DEVICE_KEYS: [&str; 37] = [
     "max-sync-speed",
     "tape-density",
     "initiator-start-sector",
+    "switch-image",
+    "switch-on-reset",
     "image",
 ];
 
@@ -208,7 +210,12 @@ pub static SYNC_NAMES: [(&str, u8); 4] = [
 
 /// Keys of a device table that act on the target as a whole; a LUN table
 /// does not take them (SCF-70).
-pub static TARGET_KEYS: [&str; 2] = ["max-sync-speed", "enabled"];
+pub static TARGET_KEYS: [&str; 4] = [
+    "max-sync-speed",
+    "enabled",
+    "switch-image",
+    "switch-on-reset",
+];
 
 /// `vendor-extensions` names with their `VendorExtensions` bit.
 pub static VENDOR_EXTENSIONS: [(&str, u8); 1] = [("plextor-d8", 0)];
@@ -1015,6 +1022,7 @@ impl<'a> Settings<'a> {
             d.images = [None; 10];
             d.image_block_sizes = [0; 10];
             d.img_dir = None;
+            d.switch_image = None;
             d.luns = 0;
             let mut quiet = |_: Diagnostic<'a>| {};
             let mut qcx = Cx {
@@ -1087,6 +1095,23 @@ impl<'a> Settings<'a> {
                     };
                     cx.report(d);
                 }
+            }
+        }
+
+        // DSK-120, DSK-124: the image switch and what shares its pin.
+        let switched = devices.iter().any(|d| d.switch_pair().is_some());
+        for e in doc.entries() {
+            let Some((id, key)) = device_entry(&e, board) else {
+                continue;
+            };
+            let d = &devices[usize::from(id)];
+            cx.pos = e.pos;
+            let line = cx.line();
+            if key == b"switch-image" && d.switch_image.is_some() && d.switch_pair().is_none() {
+                cx.report(Diagnostic::SwitchNeedsImage { line, id });
+            }
+            if key == b"eject-buttons" && switched && s.disable_i2c && d.eject_button & 2 != 0 {
+                cx.report(Diagnostic::SwitchTakesButton { line, id });
             }
         }
 
@@ -1579,6 +1604,12 @@ fn device_key<'a>(
                 }
             }
         },
+        "switch-image" => {
+            if let Some(t) = cx.str(v) {
+                d.switch_image = t.filter(|t| !t.is_empty());
+            }
+        }
+        "switch-on-reset" => cx.set_bool(v, &mut d.switch_on_reset),
         "eject-buttons" => {
             if let Some(m) = cx.mask(v, 1..=2) {
                 d.eject_button = (m >> 1) as u8;

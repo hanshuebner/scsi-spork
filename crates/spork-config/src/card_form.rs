@@ -157,6 +157,14 @@ fn device_value(key: &str, d: &DeviceSettings<'_>) -> Val {
                 let _ = v.write_char(']');
             }
         }
+        "switch-image" => {
+            if let Some(p) = d.switch_image {
+                quoted(&mut v, p);
+            }
+        }
+        "switch-on-reset" => {
+            let _ = write!(v, "{}", d.switch_on_reset);
+        }
         "eject-buttons" => {
             let nums: heapless::Vec<u32, 2> = (0..2)
                 .filter(|b| d.eject_button & 1 << b != 0)

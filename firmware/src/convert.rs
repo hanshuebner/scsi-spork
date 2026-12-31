@@ -518,6 +518,7 @@ fn plan<R>(
             ramdisk: board.ramdisk(crate::HW).map(|r| r.id),
             passthrough: passthrough.enabled.then_some(passthrough.id),
             volume: Some((vol.partition().start, vol.partition().sectors)),
+            switch_closed: crate::buttons::image_switch() == Some(true),
         },
         platform: crate::PLATFORM,
         keep_protocol: req.keep_protocol,

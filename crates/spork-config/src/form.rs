@@ -839,13 +839,28 @@ pub fn check_card<'a>(
         let d = &s.devices[usize::from(id)];
         let Some(first) = d.images[0] else { continue };
         let Some(line) = image_line(id) else { continue };
-        if let Some(other) = (0..id).find(|&o| s.devices[usize::from(o)].images[0] == Some(first)) {
-            each(Message {
-                severity: Severity::Warning,
-                line,
-                col: 1,
-                diag: Problem::SameImage(first, other),
-            });
+        // The image switch gives an ID two images (DSK-120).
+        let switched = d.switch_pair().map(|p| p[1]);
+        let used = |path: &[u8]| {
+            (0..id).find(|&o| {
+                let o = &s.devices[usize::from(o)];
+                o.images[0] == Some(path) || o.switch_pair().is_some_and(|p| p[1] == path)
+            })
+        };
+        for (path, line) in [
+            (Some(first), Some(line)),
+            (switched, line_of(id, b"switch-image")),
+        ] {
+            if let (Some(path), Some(line)) = (path, line)
+                && let Some(other) = used(path)
+            {
+                each(Message {
+                    severity: Severity::Warning,
+                    line,
+                    col: 1,
+                    diag: Problem::SameImage(path, other),
+                });
+            }
         }
         if bcf.ramdisk(hw).is_some_and(|r| r.id == id) {
             each(Message {

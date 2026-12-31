@@ -81,6 +81,8 @@ struct Media {
     card: Option<(Volume, SdHandle)>,
     held: [Option<Holding>; 8],
     lists: ImageLists,
+    /// The IDs with an image switch (DSK-120).
+    switched: u8,
 }
 
 /// The image paths of the LUNs 1 to 7 being served (SCF-71), for their
@@ -102,6 +104,7 @@ static mut MEDIA: Media = Media {
     card: None,
     held: [const { None }; 8],
     lists: ImageLists::new(),
+    switched: 0,
 };
 
 fn media() -> &'static mut Media {
@@ -122,6 +125,11 @@ pub fn card() -> Option<(Volume, SdHandle)> {
 /// The image lists, which the settings of a load fill.
 pub fn lists() -> &'static mut ImageLists {
     &mut media().lists
+}
+
+/// Records the IDs whose image the image switch selects (DSK-120).
+pub fn set_switched(ids: u8) {
+    media().switched = ids;
 }
 
 /// Records the image a target loaded from the configuration: the first
@@ -189,6 +197,10 @@ pub fn retain(ids: u16) {
 pub fn next(id: u8) -> Option<Moved> {
     let m = media();
     let (vol, card) = m.card?;
+    // An eject keeps the image the switch selects (DSK-122).
+    if m.switched & 1 << (id & 7) != 0 {
+        return None;
+    }
     let slot = m.held.get(usize::from(id))?.as_ref()?.slot();
     let mut fs = CardFs::new(card, vol);
     next_in_set(&mut fs, &m.lists, id, &slot, false)
@@ -303,24 +315,73 @@ pub fn disk_events(d: &mut DiskUnit, id: u8, lun: u8, events: spork_disk::Events
     let Some(m) = crate::boot::on_idle_stack(Some("Choosing the next image"), || next(id)) else {
         return;
     };
+    mount(d, id, &m.slot, m.first);
+}
+
+/// Puts the image of `slot` into disk `id`; an image that does not open
+/// leaves the one before.
+#[inline(never)]
+fn mount(d: &mut DiskUnit, id: u8, slot: &Slot, first: bool) {
     let vol = card().map(|(v, _)| v);
     let handle = card().map(|(_, c)| c);
     let Some(handle) = handle else { return };
     let img = crate::boot::on_idle_stack(Some("Opening the next image"), || {
-        embassy_futures::block_on(crate::boot::open(vol.as_ref(), handle, &m.slot))
+        embassy_futures::block_on(crate::boot::open(vol.as_ref(), handle, slot))
     });
     if let Some(img) = img {
-        log_info!("SCSI ID {}: next image {}", id, Text(&m.slot.path));
+        log_info!("SCSI ID {}: next image {}", id, Text(&slot.path));
         // The image before frees its overlay slot first.
         d.replace_image(None);
         let config = *d.config();
-        let img = crate::boot::with_overlay(vol.as_ref(), handle, &m.slot, img, &config);
+        let img = crate::boot::with_overlay(vol.as_ref(), handle, slot, img, &config);
         d.replace_image(Some(img));
-        moved(id, &m.slot, m.first);
+        moved(id, slot, first);
         if d.config().sasi.is_some() {
-            let g = vol.and_then(|v| load_geometry(v, handle, &m.slot.path));
+            let g = vol.and_then(|v| load_geometry(v, handle, &slot.path));
             d.set_host_geometry(g);
         }
+    }
+}
+
+/// The bus was reset: each disk of `ids` whose image is not the one of
+/// the image switch's position changes to it (DSK-123).
+#[inline(never)]
+pub fn follow_switch(targets: &mut [Target<Unit>], ids: u8) {
+    let Some(closed) = crate::buttons::image_switch() else {
+        return;
+    };
+    for t in targets.iter_mut() {
+        let (id, lun) = (t.id(), t.lun());
+        if lun != 0 || id > 7 || ids & 1 << id == 0 {
+            continue;
+        }
+        let Unit::Disk(d) = t.unit_mut() else {
+            continue;
+        };
+        let Some(held) = slot(id) else { continue };
+        let index = usize::from(closed);
+        if held.source == Source::List(index) {
+            continue;
+        }
+        let Some(path) = media()
+            .lists
+            .entries(id)
+            .find(|e| e.0 == index)
+            .and_then(|(_, p)| Path::from_slice(p).ok())
+        else {
+            continue;
+        };
+        log_info!(
+            "SCSI ID {}: image switch {}",
+            id,
+            if closed { "closed" } else { "open" }
+        );
+        let to = Slot {
+            path,
+            source: Source::List(index),
+            ..held
+        };
+        mount(d, id, &to, !closed);
     }
 }
 

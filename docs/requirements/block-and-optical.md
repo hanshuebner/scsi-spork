@@ -268,6 +268,34 @@ block size and with raw images.
   the Images sub-tab mark such an overlay as a kiosk overlay
   (OQ-DSK-6).
 
+### 2.4 Image switch
+
+- DSK-120: A switch at the board selects between two images of a disk
+  (fixed, removable, floppy, MO, Zip). It connects GPIO16 to ground
+  while closed; the pin has the pull-up of PLT-020. In `[device.<id>]`,
+  `image` names the image file for the open switch and `switch-image`
+  the one for the closed switch. `switch-image` without one image file
+  in `image` (none, a list, an image directory, `RAW:`, `ROM:`), or on
+  another device type, is reported as a problem and has no effect. One
+  switch serves every ID with a `switch-image`. On boards and builds
+  without the input the firmware logs a warning and uses `image`.
+- DSK-121: The firmware reads the switch at start-up before it loads the
+  card, logs `Image switch open` or `Image switch closed`, and serves the
+  image of that position. A switch moved while the board runs changes no
+  image, except as DSK-123 states.
+- DSK-122: Both images belong to the ID: discovery by file name gives
+  neither to another ID. An eject keeps the image the switch selects.
+- DSK-123: With `switch-on-reset = true` (default `false`) in
+  `[device.<id>]`, a SCSI bus reset reads the switch and, when it was
+  moved, changes the ID to the image of its position before the ID
+  answers again. The ID keeps the block size and the other settings of
+  its load. An image that does not open leaves the one before in place.
+- DSK-124: While an ID has an image switch, its pin is not eject button 2
+  (PLT-090): the button has no effect, and an `eject-buttons` entry for it
+  with `disable-i2c = true` is reported as a problem. The switch works with and without
+  `disable-i2c`. The front panel (PNL-) uses the same pin and cannot be
+  connected with the switch.
+
 ## 3. Geometry
 
 - DSK-48: `SectorsPerTrack` and `HeadsPerCylinder` shall set the geometry when

@@ -141,6 +141,7 @@ const PASSTHROUGH: Options = Options {
     ramdisk: None,
     passthrough: Some(1),
     volume: None,
+    switch_closed: false,
 };
 
 fn run_with(card: &mut Card, ini: &'static str, opts: Options) -> (Discovery, Vec<String>) {
@@ -832,6 +833,7 @@ const VOLUME: Options = Options {
     ramdisk: None,
     passthrough: None,
     volume: Some((8192, 65536)),
+    switch_closed: false,
 };
 
 #[test]
@@ -872,4 +874,37 @@ fn scf_95_sector_ranges_clear_of_the_file_system_and_in_order() {
         events.contains(&"range refused 2 500 400 overlaps false".to_string()),
         "{events:?}"
     );
+}
+
+#[test]
+fn dsk_121_dsk_122_the_switch_selects_the_image_and_both_stay_with_the_id() {
+    let text = "[device.0]\nimage = \"HD0.img\"\nswitch-image = \"/HD1.img\"\n";
+    let buf: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
+    let doc: &'static spork_config::toml::Document<'static> =
+        Box::leak(Box::new(spork_config::toml::Document::parse(buf, |e| {
+            panic!("{e:?}")
+        })));
+    let board = spork_config::Board {
+        ids: 8,
+        max_width: 0,
+        cd_audio_default: false,
+    };
+    let s = Settings::from_toml(doc, board, |_| {});
+    for (closed, image) in [(false, "HD0.img"), (true, "/HD1.img")] {
+        let mut card = Card::new(&["/HD0.img", "/HD1.img"]);
+        let opts = Options {
+            switch_closed: closed,
+            ..Options::default()
+        };
+        let d = discover(&mut card, &s, NARROW, opts, |_| {});
+        assert_eq!(path(&d, 0), image);
+        assert_eq!(slot(&d, 0).source, Source::List(usize::from(closed)));
+        // The image the switch does not select is not found by its name.
+        assert_eq!(d.slots[1], None);
+    }
+    // DSK-123: both paths stay for a change at a bus reset.
+    let mut lists = ImageLists::new();
+    assert!(lists.record(&s, 0));
+    let kept: Vec<(usize, &[u8])> = lists.entries(0).collect();
+    assert_eq!(kept, [(0, &b"HD0.img"[..]), (1, &b"/HD1.img"[..])]);
 }

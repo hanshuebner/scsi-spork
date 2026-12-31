@@ -1327,7 +1327,7 @@ fn parse_and_discover<F: Fs>(
             quirks: d.quirks,
             luns: d.luns,
             img_dir: d.img_dir.is_some(),
-            single: d.images.iter().flatten().count() == 1,
+            single: d.images.iter().flatten().count() == 1 && d.switch_image.is_none(),
             name_from_image: d.name_from_image,
             ..IdInfo::default()
         };

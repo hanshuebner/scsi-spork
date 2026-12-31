@@ -702,6 +702,8 @@ async fn startup() -> &'static mut Running {
     );
     #[cfg(feature = "diag-bootsel")]
     diag::stage(40);
+    // DSK-121: the image switch, for the load of the card.
+    buttons.read_switch();
     let (card, mut targets, _spare) = OutOfLine::new(boot::start(
         boot::SdPeripherals {
             pio: p.PIO1,
@@ -887,6 +889,11 @@ async fn serve_bus(running: &'static mut Running) -> ! {
                     );
                 }
             }
+            // DSK-123: the image of the switch's position.
+            buttons.read_switch();
+            if started && targets.switch_reset != 0 {
+                media::follow_switch(targets.targets, targets.switch_reset);
+            }
             if started {
                 agreements::clear();
             }
@@ -910,7 +917,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
         let stepped = 'work: {
             // DSK-84: an eject button press, acted on while the bus is
             // free.
-            if let Some((button, press)) = buttons.poll(targets.buttons_on) {
+            if let Some((button, press)) = buttons.poll(targets.buttons_on, targets.switched != 0) {
                 let t = Instant::now();
                 media::eject_button(targets.targets, &targets.buttons, button, press);
                 web::publish(card, targets);
@@ -931,6 +938,7 @@ async fn serve_bus(running: &'static mut Running) -> ! {
             if Instant::now() >= next_check {
                 let t = Instant::now();
                 OutOfLine::new(card.poll(targets)).await;
+                buttons.read_switch();
                 web::publish(card, targets);
                 next_check = Instant::now()
                     + if card.present() {

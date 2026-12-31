@@ -277,7 +277,7 @@ impl discovery::Fs for DiscoveryFs<'_> {
 
 /// The cards the simulator offers; `--scenario` and the control page
 /// pick one by name.
-pub const SCENARIOS: [(&str, &str); 11] = [
+pub const SCENARIOS: [(&str, &str); 12] = [
     (
         "disks",
         "image files found by their names: three hard disks (one read-only), a CD-ROM, a tape and a disk in a folder that is not scanned; no configuration file",
@@ -313,6 +313,10 @@ pub const SCENARIOS: [(&str, &str); 11] = [
     (
         "native",
         "spork.toml in native card mode: configured disks, a CD-ROM list, a LUN table, an image without type, an unused image named HD6",
+    ),
+    (
+        "switch",
+        "spork.toml with two images at ID 0 that a switch at the board selects",
     ),
     ("unformatted", "a card without a file system"),
     ("no-card", "the slot is empty"),
@@ -379,6 +383,12 @@ image = "discs/extra.iso"
 
 [device.5]
 image = "scratch.hda"
+"#;
+
+const SWITCH_TOML: &str = r#"[device.0]
+image = "cpm.img"
+switch-image = "dos.img"
+block-size = 256
 "#;
 
 /// A card of 32 GB as SanDisk ships it.
@@ -458,6 +468,11 @@ pub fn scenario(name: &str) -> Option<Option<Card>> {
             v.image("scratch.hda", 100 * MIB, false);
             v.image("HD6.img", 20 * MIB, false);
             v.write("README.txt", b"Images of the lab.\r\n");
+        }
+        "switch" => {
+            v.write("spork.toml", SWITCH_TOML.as_bytes());
+            v.image("cpm.img", 10 * MIB, false);
+            v.image("dos.img", 20 * MIB, false);
         }
         "empty" => {
             v.write("README.txt", b"An empty card.\r\n");

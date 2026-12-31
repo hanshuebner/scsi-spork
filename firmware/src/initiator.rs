@@ -149,7 +149,9 @@ fn phase(l: u32) -> Option<Phase> {
 
 /// PLT-011: GPIO16 and GPIO17 read high without the internal pulls when
 /// the board's I2C pull-ups are fitted, from revision 2023_09a on, the
-/// revisions that can run initiator mode (INI-104).
+/// revisions that can run initiator mode (INI-104). A closed image switch
+/// (DSK-120) holds GPIO16 low against its pull-up; it then stays low with
+/// the internal pull-up as well, which an open pin does not.
 pub fn supported() -> bool {
     // The Basic board has no such revisions; its GPIO 16 and 17 are DB0
     // and DB1.
@@ -170,10 +172,13 @@ pub fn supported() -> bool {
     }
     delay_us(100);
     let l = levels();
+    pac::PADS_BANK0.gpio(16).modify(|w| w.set_pue(true));
+    delay_us(100);
+    let held_low = levels() & (1 << 16) == 0;
     for (p, s) in pads.iter().zip(saved) {
         pac::PADS_BANK0.gpio(*p).write_value(s);
     }
-    l & (1 << 16) != 0 && l & (1 << 17) != 0
+    (l & (1 << 16) != 0 || held_low) && l & (1 << 17) != 0
 }
 
 /// The bus in initiator mode.

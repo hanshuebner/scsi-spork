@@ -90,7 +90,7 @@ pub fn max_file(exfat: bool) -> u64 {
     if exfat { u64::MAX } else { u32::MAX as u64 }
 }
 
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     trim(a).eq_ignore_ascii_case(trim(b))
 }
 
@@ -158,7 +158,11 @@ pub fn write_uses(
                     || matches!(&s.source, Source::Directory(dir) if same(dir, path))
             });
             let configured = d.img_dir.is_some_and(|dir| same(dir, path))
-                || d.images.iter().flatten().any(|p| same(p, path));
+                || d.images
+                    .iter()
+                    .chain([&d.switch_image])
+                    .flatten()
+                    .any(|p| same(p, path));
             if found || configured {
                 item(out, format_args!("ID {id} · off the bus"), false)?;
             }
@@ -167,6 +171,13 @@ pub fn write_uses(
         if let Some(dir) = d.img_dir.filter(|dir| same(dir, path)) {
             let _ = dir;
             item(out, format_args!("ID {id} · image directory"), false)?;
+            continue;
+        }
+        if let Some(pair) = d.switch_pair()
+            && let Some(i) = pair.iter().position(|p| same(p, path))
+        {
+            let at = ["open", "closed"][i];
+            item(out, format_args!("ID {id} · image, switch {at}"), is_open)?;
             continue;
         }
         if let Some(i) = d.images.iter().flatten().position(|p| same(p, path)) {
@@ -311,6 +322,7 @@ fn next_reference(doc: &Document<'_>, text: &[u8], path: &[u8]) -> Option<Unref>
             b"image" => "image",
             b"image-dir" => "image-dir",
             b"images" => "images",
+            b"switch-image" => "switch-image",
             _ => continue,
         };
         let mut table = heapless::String::<24>::new();

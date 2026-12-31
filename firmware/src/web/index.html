@@ -460,13 +460,22 @@ function filePath(p) {
 function configured(src) {
   return src === "bluescsi.ini" ? "from bluescsi.ini" : src === "spork.toml" ? "configured in the card configuration" : "configured";
 }
-function medium(m, cfgSource) {
+// The image switch at ID `id` (WEB-82a): the position the image in use
+// belongs to, and what brings the other one after the switch was moved.
+function switchNote(s, id) {
+  const sw = switchOf(s), bit = 1 << id;
+  if (!sw || !(sw.ids & bit)) return "";
+  const at = (c) => (c ? "closed" : "open"), used = !!(sw.used & bit);
+  return used === sw.closed ? ` <span class="dim">switch ${at(used)}</span>`
+    : ` <span class="warn">switch now ${at(sw.closed)}: the other image comes with the next ${sw.reset & bit ? "bus reset" : "restart of the board"}</span>`;
+}
+function medium(m, cfgSource, sw) {
   const ro = m.ro ? ' <span class="pill">read-only</span>' : "";
   switch (m.kind) {
     case "file": {
-      let from = m.from === "config" ? configured(cfgSource) + (m.index ? `, image ${m.index + 1} of the list` : "")
+      let from = m.from === "config" ? configured(cfgSource) + (m.index && !sw ? `, image ${m.index + 1} of the list` : "")
         : m.from === "dir" ? "the current file of an image directory" : "found by its file name";
-      return `${filePath(m.path)}${ro}<span class="sub2">${from}</span>`;
+      return `${filePath(m.path)}${ro}${sw || ""}<span class="sub2">${from}</span>`;
     }
     case "sectors": return `SD card sectors ${num(m.first)} to ${num(m.last)}${ro}<span class="sub2">${configured(cfgSource)}</span>`;
     case "passthrough": return `Whole SD card (passthrough, no image files found)${ro}<span class="sub2">board configuration</span>`;
@@ -530,7 +539,7 @@ function deviceRows(s) {
     <td data-l="ID"><b>${t.id}</b></td>
     <td data-l="Device">${esc(DEVICE[t.device] || t.device)}</td>
     <td data-l="Reports as"><span class="mono inq">${esc(t.vendor)} ${esc(t.product)} ${esc(t.revision)}</span></td>
-    ${cell("Medium", medium(t.medium, src))}
+    ${cell("Medium", medium(t.medium, src, switchNote(s, t.id)))}
     ${cell("Capacity", capacity(t))}
     ${cell("Transfer", transfer(t.sync))}
     ${cell("Activity", activity(acts[t.id], t, s.uptime_ms))}</tr>`]);
@@ -1055,7 +1064,7 @@ function fieldHtml(f, m, opt) {
   const unit = f.u && f.u !== "bytes" && !f.sec && f.ty !== "bool" && !(f.ty === "size" && /[a-z]$/i.test(set ? shown(f, m.v) : eff)) ? `<span class="unit">${esc(f.u)}</span>` : "";
   const clr = set && !opt.disabled && !f.sec ? clearBtn(`data-unset="${esc(key)}"`, backTitle(f, opt.back && opt.back(f), opt.lists)) : "";
   const msgs = (opt.msgs || []).map((x) => `<div class="${x.sev}">${esc(x.m)}</div>`).join("");
-  const own = input + unit + clr;
+  const own = input + unit + clr + (f.after || "");
   const words = m && m.cv != null && !f.sec ? valueWords(f, m.cv) : "";
   return fieldRow(id, f.sl || f.l, f.h, m && m.src === "card" ? cardOverride(m, key, words, own) : own,
     {k: key, msgs, src: set ? "" : srcTipText(m), cls: (set ? " set" : "") + ((opt.msgs || []).some((x) => x.sev === "e") ? " err" : "")});
@@ -1924,6 +1933,8 @@ function renderStatus(s) {
   $("diag").innerHTML = diagRows(s);
   $("cPass").innerHTML = passthroughView(s);
   $("cJournal").innerHTML = journalNote(s);
+  const sw = switchOf(s);
+  for (const x of document.querySelectorAll("[data-sw]")) x.hidden = !sw || sw.closed !== (x.dataset.sw === "closed");
 }
 // WEB-75: without a card the SD card tab cannot be selected; its edits
 // stay in the page and are offered again when a card returns.
@@ -2862,6 +2873,8 @@ function ramHere(b, d) {
 // the fields of that source follow. A directory wins over a list, and
 // `image` names the directory's first image or a list's first entry.
 const SOURCES = [["", "None"], ["image", "One image"], ["image-dir", "Image directory"]];
+// WEB-104g: the source of a disk whose image the switch at the board selects.
+const SWITCHED = ["switch", "Two images, chosen by a switch"];
 // Sources the card configuration's text keeps, shown read-only (WEB-104a).
 const KEPT = {images: "Image list", raw: "SD card sectors"};
 // WEB-104b: in native mode the ROM drive is a source once it is programmed.
@@ -2871,17 +2884,29 @@ function sourceOf(m, chosen) {
   const has = (k) => m[k] && m[k].v != null;
   if (has("image-dir")) return "image-dir";
   if (has("images")) return "images";
+  if (has("switch-image")) return "switch";
+  if (has("image") && chosen === "switch") return chosen;
   if (has("image")) return /^RAW:/i.test(plain(m.image.v)) ? "raw" : /^ROM:/i.test(plain(m.image.v)) ? "rom" : "image";
   return chosen || "";
 }
+// The mark at the image of the switch's position (WEB-104g), which
+// renderStatus keeps current.
+const switchNow = (at, sw) => `<span class="ok" data-sw="${at}"${sw && sw.closed === (at === "closed") ? "" : " hidden"}>● now</span>`;
+const switchOf = (s) => (s && s.load && s.load.switch) || null;
 const rawRange = (v) => /^RAW:(\d+):(\d+)$/i.exec(plain(v) || "") || [];
 function imageSource(fs, one, m, t, chosen, opt) {
   const src = sourceOf(m, chosen), by = Object.fromEntries(fs.map((f) => [f.k, f]));
   const id = "f-" + opt.prefix + t + "-source", dis = opt.disabled ? " disabled" : "";
   const menu = fieldRow(id, "Image source", "Where the device's data comes from",
-    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(romSource(src) ? [["rom", "ROM drive"]] : [], KEPT[src] ? [[src, KEPT[src]]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
+    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(by["switch-image"] && (opt.sw || src === "switch") ? [SWITCHED] : [], romSource(src) ? [["rom", "ROM drive"]] : [], KEPT[src] ? [[src, KEPT[src]]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
   let body = "";
-  if (src === "image") body = one(opt.images ? Object.assign({}, by.image, {menu: imageMenu(opt.images, opt.type, usedPaths(card ? card.model : {}), opt.id)}) : by.image);
+  const menued = (f, more) => one(Object.assign({}, f, opt.images ? {menu: imageMenu(opt.images, opt.type, usedPaths(card ? card.model : {}), opt.id)} : {}, more));
+  if (src === "image") body = menued(by.image);
+  if (src === "switch") {
+    body = menued(by.image, {l: "Switch open", sl: "", h: "The image while the switch is open, or without a switch", after: switchNow("open", opt.sw)}) +
+      menued(by["switch-image"], {after: switchNow("closed", opt.sw)}) + one(by["switch-on-reset"]) +
+      `<p class="note">${opt.sw ? "Connect the switch between pins 1 (GND) and 3 (SDA) of the Qwiic connector J6. The board reads it when it starts." : "This board has no input for the switch: the image for the open switch is used."}</p>`;
+  }
   if (KEPT[src]) {
     const [, a, b] = rawRange(m.image && m.image.v);
     body = fieldRow("", KEPT[src], "", src === "raw" ? `${esc(a)} to ${esc(b)}` : esc(shown({}, m.images.v)), {k: t + "." + (src === "raw" ? "image" : "images")}) +
@@ -2900,8 +2925,9 @@ function sourceOps(t, m, to) {
   const from = sourceOf(m, "");
   const img = has("image") && from !== "raw" && from !== "rom" ? plain(m.image.v) : "";
   const list = has("images") ? shown({}, m.images.v).split(",").map((x) => x.trim()).filter(Boolean) : [];
+  if (to !== "switch") unset("switch-image", "switch-on-reset");
   if (to === "") unset("image", "images", "image-dir");
-  if (to === "image") {
+  if (to === "image" || to === "switch") {
     unset("images", "image-dir");
     if (from === "raw" || from === "rom" || from === "image-dir") unset("image");
     else if (!img && list.length) ops.push(`set ${t} image ${JSON.stringify(list[0])}`);
@@ -2937,7 +2963,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   // the image menu's "Assign by its name" gives.
   if (d.state === "unused") {
     const m0 = scopeModel(c.model, table, d.eff, d.preset);
-    const opt0 = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing,
+    const opt0 = {sw: switchOf(status), prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing,
       eff: derived(c, d), images: c.images, type: d.type, id: d.id};
     const fs0 = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => f.g === "image" && fitsType(f, d.type));
     const one0 = (f) => fieldHtml(f, m0[f.k], opt0);
@@ -2951,7 +2977,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
   const dm = scopeModel(c.model, "defaults", [], "");
   const back = (f) => dm[f.k] && dm[f.k].v != null ? {to: "Device defaults", v: dm[f.k].v} : null;
-  const opt = {prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back,
+  const opt = {sw: switchOf(status), prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back,
     eff: derived(c, d), images: c.images, type: d.type, id: d.id};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
   // Compatible mode: the keys an image's file name decides are read-only (WEB-104a).
@@ -3002,13 +3028,13 @@ const nextLun = (d, added) => [1, 2, 3, 4, 5, 6, 7].find((n) => !(d.luns || []).
 function lunPanel(schema, c, d, n, ids, status) {
   const table = `device.${d.id}.lun.${n}`;
   // A LUN table takes every key it does not set from [device.<id>], its image source excepted (SCF-70).
-  const up = (d.eff || []).filter(([k]) => !["image", "images", "image-dir"].includes(k)).map(([k, v]) => [k, v, "lun0"]);
+  const up = (d.eff || []).filter(([k]) => !["image", "images", "image-dir", "switch-image", "switch-on-reset"].includes(k)).map(([k, v]) => [k, v, "lun0"]);
   const m = scopeModel(c.model, table, up, "");
   const type = m.type && m.type.v != null ? plain(m.type.v) : d.type;
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
   const opt = {prefix: "c" + d.id + "l" + n, ids, lists: schema.lists, disabled: c.readonly, eff: derived(c, d), images: c.images, type, id: d.id};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table}))
-    .filter((f) => fitsType(f, type) && f.k !== "quirks" && f.k !== "max-sync-speed");
+    .filter((f) => fitsType(f, type) && !["quirks", "max-sync-speed", "switch-image", "switch-on-reset"].includes(f.k));
   const one = (f) => fieldHtml(f, m[f.k], Object.assign({}, opt, {msgs: per[table + "." + f.k]}, f.k === "device" ? presetOpt(schema, type, m.device) : {}));
   const src = sourceOf(m, cSource[table]);
   const pick = pickButton(c, src, d.id, n);
@@ -3107,7 +3133,7 @@ const IMAGE_EXT = {cdrom: /\.(iso|cue|bin|img|toast)$/i, tape: /\.(tap|img|tar)$
 function usedPaths(model) {
   const used = {};
   for (const [t, k, v] of model.set || []) {
-    if (!t.startsWith("device.") || !(k === "image" || k === "images")) continue;
+    if (!t.startsWith("device.") || !["image", "images", "switch-image"].includes(k)) continue;
     for (const p of shown({}, v).split(",").map((x) => x.trim()).filter(Boolean)) used[normPath(p)] = +t.slice(7);
   }
   for (const d of model.devices || []) if (d.image && d.state === "name") used[normPath(d.image)] = d.id;
@@ -3314,7 +3340,7 @@ function pickerEvents() {
     if (e.target.id === "bCancel") api("/api/images/cancel", {method: "POST"}).then(pickerState).catch(fail);
     if (d.pone) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image-dir`); cardEdit(`set ${t} image ${JSON.stringify(d.pone)}`); picker = null; renderPicker(); }
     if (d.pname) assignByName(d.pname, d.to);
-    if (d.pdir) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image`); cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
+    if (d.pdir) { cardEdit(`unset ${t} images`); cardEdit(`unset ${t} image`); cardEdit(`unset ${t} switch-image`); cardEdit(`set ${t} image-dir ${JSON.stringify(d.pdir)}`); picker = null; renderPicker(); }
   });
   $("imgPicker").addEventListener("change", (e) => { if (e.target.id === "pAll") { picker.all = e.target.checked; renderPicker(); } });
   $("imgPicker").addEventListener("input", (e) => { if (e.target.id === "nName") $("nHint").textContent = cardMode(card) === "native" ? "" : nameHints(e.target.value); });
@@ -3525,7 +3551,7 @@ function configUses(set, p) {
   const want = normPath(p), out = new Map(), tables = {};
   for (const [t, k, v] of set || []) {
     const m = /^device\.(\d+)(?:\.lun\.(\d+))?$/.exec(t);
-    if (!m || !["image", "images", "image-dir"].includes(k)) continue;
+    if (!m || !["image", "images", "image-dir", "switch-image"].includes(k)) continue;
     (tables[t] = tables[t] || {id: +m[1], lun: +(m[2] || 0)})[k] = v;
   }
   for (const d of Object.values(tables)) {
@@ -3537,6 +3563,11 @@ function configUses(set, p) {
     if (d["image-dir"] != null && tomlPaths(d["image-dir"]).some(same)) { out.set(`${d.id}/0`, `ID ${d.id} · image directory`); continue; }
     const list = d.images != null ? tomlPaths(d.images) : d.image != null ? tomlPaths(d.image) : [];
     const i = list.findIndex(same);
+    if (d["switch-image"] != null) {
+      const at = i >= 0 ? "open" : tomlPaths(d["switch-image"]).some(same) ? "closed" : "";
+      if (at) out.set(`${d.id}/0`, `ID ${d.id} · image, switch ${at}`);
+      continue;
+    }
     if (i >= 0) out.set(`${d.id}/0`, list.length === 1 ? `ID ${d.id} · image` : `ID ${d.id} · list, ${i + 1} of ${list.length}`);
   }
   return out;
@@ -3684,6 +3715,7 @@ function useOps(model, id, lun, p, how, dir) {
   const has = (k) => m[k] && m[k].v != null, ops = [];
   const unset = (...ks) => ks.forEach((k) => { if (has(k)) ops.push(`unset ${t} ${k}`); });
   if (how === "image") { unset("images", "image-dir"); ops.push(`set ${t} image ${JSON.stringify(p)}`); }
+  if (how !== "image") unset("switch-image", "switch-on-reset");
   if (how === "dir") { unset("images", "image"); ops.push(`set ${t} image-dir ${JSON.stringify(p)}`); }
   if (how === "list") {
     const cur = [has("images") ? shown({}, m.images.v) : "", has("image") && !has("image-dir") ? plain(m.image.v) : ""]
@@ -4387,7 +4419,7 @@ function namedByConfig(e, p) {
   if ((e.uses || []).some((u) => !/by its name/.test(u))) return true;
   const under = normPath(p) + "/";
   return !!e.d && !!cardSaved && (cardSaved.model.set || []).some(([t, k, v]) => /^device\./.test(t) &&
-    ["image", "images", "image-dir"].includes(k) && tomlPaths(v).some((x) => normPath(x).startsWith(under)));
+    ["image", "images", "image-dir", "switch-image"].includes(k) && tomlPaths(v).some((x) => normPath(x).startsWith(under)));
 }
 // A deletion in steps (WEB-171): the request repeats until the firmware
 // reports the file or folder gone; `progress` gets the files removed.
@@ -4715,7 +4747,7 @@ function paletteChoice() {
 }
 
 if (typeof module === "object" && module.exports) {
-  module.exports = {releaseNotes, formSchema, helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
+  module.exports = {switchNote, releaseNotes, formSchema, helpAddress, opsRequest, imageMenu, usedPaths, fwName, timeText, nameCmp, bytes, transfer, medium, capacity, activity, deviceRows, boardRows, saveState, networkText, cardText, noImagesPanel, diagRows, opName,
     hwRows, fwRows, netRows, ledHtml, ledOps, subtabsHtml, cardSubtabs, firstDevice, BOARD_SUBS,
     romLine, plain, tomlValue, checkInput, applySplice, fieldHtml, renderBoardForm, changedKeys, applyGroups, gutter, messageList,
     wifiState, wifiSetup, bootScanDue, connectDialog, connectOps, renderCardForm, cardFormWithMessages, scopeModel, quirkArray, quirkEditor, changedSet, shown,

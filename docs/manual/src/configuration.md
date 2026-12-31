@@ -65,7 +65,9 @@ status shows it.
   name, and the web page shows them read-only.
 - **native**: each device is a `[device.<id>]` table with one image
   source, `image` (a file, cue folder or folder tape), `images` (a list
-  cycled on eject), `image-dir`, `image = "RAW:<first>:<last>"` or
+  cycled on eject), `image` with `switch-image` ([two images and a
+  switch](devices.md#two-images-and-a-switch), with `switch-on-reset`),
+  `image-dir`, `image = "RAW:<first>:<last>"` or
   `image = "ROM:"`. Names carry no meaning: no image is assigned by its
   name, and neither type nor block size come from one. `type` sets the
   device type (without it an image is a fixed disk, with a warning);

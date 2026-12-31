@@ -7,6 +7,15 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
+## Unreleased
+
+### New
+
+- A switch at the BlueSCSI v2 Desktop board can choose between two images
+  of a disk, for example a CP/M and an MS-DOS disk in the same computer.
+  It connects to the board's Qwiic connector and applies when the board
+  starts or, if you turn that on, at a SCSI bus reset.
+
 ## 0.1.11 (2026-12-30)
 
 Initiator mode improvements: you start and follow the copy of a drive in

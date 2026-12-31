@@ -83,6 +83,9 @@ prerequisites for mixed initiator/target operation are in
 - **PLT-011** v2 revision detection:
   - At boot the firmware shall configure GPIO16 and GPIO17 as inputs with
     internal pulls off, then read them.
+  - A low GPIO16 is read again with its internal pull-up on: one that
+    stays low is held by a closed image switch (DSK-120) and counts as
+    high.
   - Both high means external I2C pull-ups are present: revision 2023_09a
     or later. These boards get I2C buses, initiator mode and the current
     pin map.
@@ -126,7 +129,7 @@ the corresponding bus signal is asserted, and writing 0 asserts an output.
 | 13 | SD D1 | | |
 | 14 | SD D2 | | |
 | 15 | SD D3 | | SPI CS |
-| 16 | I2C0 SDA (front panel, PNL) | same | S/PDIF builds: eject button 1 input, active low. `DisableI2C`: button 2 |
+| 16 | I2C0 SDA (front panel, PNL) | same | S/PDIF builds: eject button 1 input, active low. `DisableI2C`: button 2. Image switch (DSK-120) |
 | 17 | I2C0 SCL | same | S/PDIF builds: S/PDIF output. `DisableI2C`: button 1 |
 | 18 | SEL input; C/D output | C/D input | — |
 | 19 | REQ output | REQ input | — |
