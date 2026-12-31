@@ -7,7 +7,11 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
-## Unreleased
+## 0.1.12-rc1 (2026-12-31)
+
+A prerelease to test the new image switch: a switch at the board chooses
+between two images of a disk. Install it if you want to try the switch;
+it has not been tested with a real switch yet.
 
 ### New
 

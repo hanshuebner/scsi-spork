@@ -91,6 +91,14 @@ install it.
 - A list of commits. The release page links to the comparison with the
   previous release for that.
 
+## Prereleases
+
+A version with a suffix (`0.2.0-rc1`) is for owners who test a change. It
+has a section of its own, `## 0.2.0-rc1 (<date>)`, whose summary says who
+should install it, and it appears on the release pages only. The release
+that follows renames the section to its own version and rewrites the
+summary.
+
 ## The release page
 
 `release-feed.py markdown` writes the release page from the section:

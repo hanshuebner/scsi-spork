@@ -7,10 +7,14 @@ import { allChips, chips, firmwareVersion, manual, rust, signingPython, ssh } fr
 // (docs/release-notes.md); the images and the update feed on
 // updates.netzhansa.com (PLT-119); the manual on scsi-spork.netzhansa.com.
 //
+// A prerelease, a version with a suffix (v0.2.0-rc1), gets its release pages
+// only: the update feed and the manual's site stay at the last release.
+//
 // Started by hand for a branch, it builds what a release would hold, unsigned.
 pipeline({ on: { tags: ["v*"] } }, (p) => {
   const { tag } = p.run;
   const real = p.run.event === "tag";
+  const pre = !!tag?.includes("-");
 
   const build = p.step("build", { files: ["dist/*", "notes.md"], secrets: real ? ["RELEASE_SIGNING_KEY_1"] : [] }, async (c) => {
     const { $, temp, secrets } = c;
@@ -48,7 +52,7 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
 
     // The version's CHANGELOG.md section, how to install it, where to get help
     // and the link to all changes since the previous release.
-    const before = (await $`git tag --list v* --sort=-v:refname`.text()).split("\n").find((t) => t && t !== tag);
+    const before = (await $`git tag --list v* --sort=-v:refname`.text()).split("\n").find((t) => t && t !== tag && !t.includes("-"));
     const notes = await $`python3 tools/release-feed.py markdown ${version} ${p.run.commit.slice(0, 10)} ${before ? ["--prev", before] : []} ${real ? ["--signed"] : []}`.text();
     await Deno.writeTextFile("notes.md", notes + "\n");
     console.log(notes);
@@ -109,6 +113,8 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
       console.log(`attached ${file} on GitHub`);
     }
   });
+
+  if (pre) return;
 
   // The update feed (PLT-119): the images, then releases.json with this release
   // added to the published one.

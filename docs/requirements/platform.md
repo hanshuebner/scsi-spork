@@ -1273,7 +1273,8 @@ absent is left out of the snapshot.
     `page` is the release's page with its `.uf2` files (WEB-172k);
     `url` is relative to the feed's own URL; `start` is the image's
     flash address (0x10000000). A version with a `-` suffix
-    (`0.2.0-rc1`) is a prerelease. `notes` holds the notes of all
+    (`0.2.0-rc1`) is a prerelease. The release build publishes it on
+    the release pages only, so the feed offers owners releases. `notes` holds the notes of all
     sections in order, for pages that show no sections. The summary and
     the notes are plain text with `code` spans in backticks.
   - Each release adds its entry to the published feed and keeps the

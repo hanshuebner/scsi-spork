@@ -151,7 +151,12 @@ def markdown(version, commit, prev, signed, changelog):
     out += ["### Installing", ""]
     install = ("Hold BOOTSEL while plugging the Pico in, then copy the `.uf2` file for its "
                "chip onto the drive that appears (RPI-RP2 or RP2350).")
-    if signed:
+    if signed and "-" in version:
+        install = ("This is a prerelease for testing; the web interface does not offer it by "
+                   "itself. Install the `.bin` file for the chip there with Board → Firmware → "
+                   "Install from a file. "
+                   "To install it over USB instead: " + install[0].lower() + install[1:])
+    elif signed:
         install = ("The web interface installs this release from Board → Firmware. "
                    "To install it over USB instead: " + install[0].lower() + install[1:])
     out += [install, "",
