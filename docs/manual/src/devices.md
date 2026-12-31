@@ -36,6 +36,11 @@ in most cables) and pin 3 (SDA, blue). Leave pin 2 (3.3 V, red) and pin 4
 (yellow) unconnected and insulated. A front panel uses the same connector
 and cannot be connected together with the switch.
 
+Without a matching plug, connect the switch at the Pico itself, between
+pin 21 (GP16) and pin 23 (GND). Pin 21 is the last pin of the right row,
+seen from above with the USB connector at the top; pin 23 is two pins
+further up. Leave pin 22 between them unconnected.
+
 In the web interface, open the ID on the SD card tab and choose the image
 source "Two images, chosen by a switch", or write in `spork.toml`:
 
