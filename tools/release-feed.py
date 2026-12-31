@@ -15,7 +15,7 @@
       Checks every section of CHANGELOG.md against
       docs/release-notes.md's format; prints the faults and fails.
 
-  release-feed.py feed VERSION DATE OUT [--feed FILE] [--images DIR]
+  release-feed.py feed VERSION OUT [--feed FILE] [--images DIR]
       Writes OUT/releases.json and copies the release's images
       (DIR/scsi-spork-VERSION-CHIP.bin, from release-image.py) into OUT.
       FILE is the feed as published so far (absent or empty for the
@@ -188,10 +188,18 @@ def version_key(v):
     return (nums, 0 if m.group(2) else 1, m.group(2) or "")
 
 
-def feed(version, date, out, feed_file, images, changelog):
+def release_date(r):
+    """The date in the heading of section `r`, or None."""
+    m = re.search(r"\((\d{4}-\d\d-\d\d)\)$", r["heading"].rstrip())
+    return m and m.group(1)
+
+
+def feed(version, out, feed_file, images, changelog):
     r = release(version, changelog)
     if not r or not r["summary"]:
         sys.exit(f"CHANGELOG.md has no section '## {version}' with a summary")
+    if not release_date(r):
+        sys.exit(f"CHANGELOG.md has no date in the heading of '## {version}'")
     n = notes(version, changelog)
     old = {"releases": []}
     if feed_file and os.path.exists(feed_file) and os.path.getsize(feed_file):
@@ -211,13 +219,15 @@ def feed(version, date, out, feed_file, images, changelog):
                       "sha256": hashlib.sha256(data).hexdigest(), "start": START}
     if not imgs:
         sys.exit(f"no image scsi-spork-{version}-<chip>.bin in {images}")
-    entry = {"version": version, "date": date, "prerelease": "-" in version,
+    entry = {"version": version, "date": release_date(r), "prerelease": "-" in version,
              "page": PAGE.format(version=version), "images": imgs}
     rels = [x for x in old.get("releases", []) if x.get("version") != version]
     rels.append(entry)
-    # Every release's notes as the changelog has them now.
+    # Every release's date and notes as the changelog has them now.
     for x in rels:
         sec = release(x.get("version", ""), changelog)
+        if sec and release_date(sec):
+            x["date"] = release_date(sec)
         if sec and sec["summary"]:
             x["summary"] = sec["summary"]
             x["sections"] = sec["sections"]
@@ -243,7 +253,6 @@ def main():
     c = sub.add_parser("check")
     b = sub.add_parser("feed")
     b.add_argument("version")
-    b.add_argument("date")
     b.add_argument("out")
     b.add_argument("--feed")
     b.add_argument("--images", default="dist")
@@ -266,7 +275,7 @@ def main():
         if faults:
             sys.exit(1)
     else:
-        feed(args.version, args.date, args.out, args.feed, args.images, changelog)
+        feed(args.version, args.out, args.feed, args.images, changelog)
 
 
 if __name__ == "__main__":

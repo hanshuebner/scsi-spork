@@ -126,7 +126,7 @@ pipeline({ on: { tags: ["v*"] } }, (p) => {
     const live = await fetch(feed);
     if (!live.ok && live.status !== 404) throw new Error(`reading ${feed}: ${live.status}`);
     await Deno.writeTextFile(`${temp}/live.json`, live.ok ? await live.text() : "");
-    await $`python3 tools/release-feed.py feed ${version} ${new Date().toISOString().slice(0, 10)} updates --feed ${temp}/live.json --images ${dir}/dist`;
+    await $`python3 tools/release-feed.py feed ${version} updates --feed ${temp}/live.json --images ${dir}/dist`;
     const by = await ssh(c, "outpost.netzhansa.com", secrets.UPDATES_DEPLOY_KEY);
     // Images first: the feed never names one that is not there yet.
     await $`rsync -t -e ${by} ${glob("updates/*.bin")} scsi-spork@outpost.netzhansa.com:/`;

@@ -1279,7 +1279,7 @@ absent is left out of the snapshot.
     the notes are plain text with `code` spans in backticks.
   - Each release adds its entry to the published feed and keeps the
     earlier ones and their images, so every published version stays
-    installable (WEB-172c); the summary and notes of each earlier
+    installable (WEB-172c); the date, summary and notes of every
     release are taken afresh from `CHANGELOG.md`. A feed that cannot be read stops the
     release build; a missing one starts a new feed.
   - The images go up before the feed, so the feed never names an image
