@@ -200,12 +200,15 @@ fn try_request(port: u16, method: &str, path: &str, body: &[u8], extra: &str) ->
     s.write_all(head.as_bytes()).unwrap();
     s.write_all(body).unwrap();
     let a = read_answer(&mut s)?;
-    // A connection the server keeps (WEB-16) has nothing more to send.
-    if !a.head.contains("Connection: keep-alive") {
-        let mut rest = Vec::new();
-        let _ = s.read_to_end(&mut rest);
-        assert!(rest.is_empty(), "{path}: bytes after the answer");
+    // A connection the server keeps (WEB-16) ends when this side closes.
+    // The server frees its worker before it closes the connection, so the
+    // next request finds one.
+    if a.head.contains("Connection: keep-alive") {
+        let _ = s.shutdown(std::net::Shutdown::Write);
     }
+    let mut rest = Vec::new();
+    let _ = s.read_to_end(&mut rest);
+    assert!(rest.is_empty(), "{path}: bytes after the answer");
     Some(a)
 }
 
