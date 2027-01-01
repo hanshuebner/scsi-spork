@@ -281,6 +281,15 @@ def run_checks(sg, chip_mac):
     def disable():
         _, out = raw(sg, [0x0E, 0, 0, 0, 0, 0])
         assert good(out), out
+        # A broadcast of the lab network that came before the disable is
+        # still queued: NET-23 empties the queue on enable.
+        for _ in range(21):
+            d, out = raw(sg, [0x08, 0, 0, 0x06, 0x00, 0x80], 1536)
+            assert good(out), out
+            if d[:6] == b'\0' * 6:
+                break
+        else:
+            raise AssertionError('more packets than the queue holds after disable')
         send(sg, arp_request(m, HOST_IP, GATEWAY))
         time.sleep(1)
         d, out = raw(sg, [0x08, 0, 0, 0x06, 0x00, 0x80], 1536)
