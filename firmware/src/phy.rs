@@ -34,7 +34,7 @@ use defmt::{debug, info, trace, warn};
 use embassy_futures::select::{Either, Either3, select, select3};
 use embassy_futures::yield_now;
 use embassy_rp::dma;
-use embassy_rp::gpio::{Flex, Level};
+use embassy_rp::gpio::Level;
 use embassy_rp::peripherals::PIO0;
 use embassy_rp::pio::{
     Common, Config, Direction, FifoJoin, Pin, ShiftConfig, ShiftDirection, StateMachine,
@@ -47,6 +47,7 @@ use spork_pio::sync::{SyncTiming, sync_timing};
 use spork_pio::{PIO_MAX_HZ, Shift, SmProgram, with_delay};
 
 use crate::board::current as pins;
+use crate::rst_meter::Rst;
 use pins::bus::Lines;
 pub use pins::bus::Pins;
 #[cfg(not(feature = "basic"))]
@@ -159,7 +160,7 @@ pub struct PioTargetPhy<'d> {
     req: Pin<'d, PIO0>,
     dma: dma::Channel<'d>,
     lines: Lines<'d>,
-    rst: Option<Flex<'d>>,
+    rst: Option<Rst<'d>>,
     /// A bus reset was reported and RST has not been seen released since.
     rst_held: bool,
     /// Since when SEL or RST has been asserted on the free bus, and
@@ -228,6 +229,8 @@ impl<'d> PioTargetPhy<'d> {
         let data_refs: [&Pin<'d, PIO0>; 9] = core::array::from_fn(|i| &data[i]);
 
         let sys_hz = embassy_rp::clocks::clk_sys_freq();
+        let cycles_100ns = (sys_hz / 10_000_000).max(1);
+        let rst = rst.map(|(pin, gpio)| Rst::new(pin, gpio, cycles_100ns * 5));
         let base_divider = sys_hz.div_ceil(PIO_MAX_HZ).max(1) as u16;
         let divider = FixedU32::from_num(base_divider);
         // The sync ACK sampler needs the data pins without the two-cycle
@@ -294,7 +297,7 @@ impl<'d> PioTargetPhy<'d> {
             delays: BusDelays::default(),
             check_parity: true,
             parity_bad: None,
-            cycles_100ns: (sys_hz / 10_000_000).max(1),
+            cycles_100ns,
             words,
             patched: None,
             burst: None,
@@ -420,18 +423,21 @@ impl<'d> PioTargetPhy<'d> {
     pub async fn wait_selection(&mut self, ids: u8) -> Result<u8, BusError> {
         let filter = self.cycles_100ns * 5;
         if let Some(rst) = &self.rst {
-            if rst.is_high() {
+            if !rst.asserted() {
                 self.rst_held = false;
             } else if !self.rst_held && rst_filtered(rst, filter) {
                 self.rst_held = true;
                 return Err(BusError::Reset);
             }
         }
+        if let Some(rst) = &self.rst {
+            rst.restart();
+        }
         start(&mut self.sel, &self.sel_cfg);
         let result = loop {
             match select(
                 self.sel.rx().wait_pull(),
-                rst_asserted(&mut self.rst, true, filter),
+                free_bus_reset(&mut self.rst, self.rst_held, filter),
             )
             .await
             {
@@ -443,6 +449,16 @@ impl<'d> PioTargetPhy<'d> {
                     // TGT-42c: the selection of an ID without a target
                     // times out.
                     crate::agreements::forget(data);
+                    // On the v2 Desktop RST asserts SEL too: a reset is
+                    // also a selection of no ID.
+                    if self
+                        .rst
+                        .as_ref()
+                        .is_some_and(|r| reset_seen(r, self.rst_held, filter))
+                    {
+                        self.rst_held = true;
+                        break Err(BusError::Reset);
+                    }
                 }
                 Either::Second(()) => {
                     self.rst_held = true;
@@ -467,7 +483,7 @@ impl<'d> PioTargetPhy<'d> {
             self.stuck_logged.set(false);
         }
         let sel = self.lines.sel();
-        if !sel && !self.rst.as_ref().is_some_and(|r| r.is_low()) {
+        if !sel && !self.rst.as_ref().is_some_and(Rst::asserted) {
             self.wanted_since.set(None);
             self.stuck_logged.set(false);
             return false;
@@ -572,7 +588,7 @@ impl<'d> PioTargetPhy<'d> {
         };
         match select3(
             until(|| !lines.sel()),
-            rst_asserted(&mut self.rst, false, filter),
+            rst_asserted(&mut self.rst, filter),
             Timer::after(hold),
         )
         .await
@@ -631,7 +647,7 @@ impl<'d> PioTargetPhy<'d> {
         };
         let released = select3(
             until(|| !lines.sel()),
-            rst_asserted(&mut self.rst, false, filter),
+            rst_asserted(&mut self.rst, filter),
             Timer::after(hold),
         )
         .await;
@@ -743,7 +759,7 @@ impl<'d> PioTargetPhy<'d> {
             n = n.wrapping_add(1);
             if n % 64 == 0 {
                 if let Some(rst) = &self.rst {
-                    if rst.is_low() && rst_filtered(rst, filter) {
+                    if rst.asserted() && rst_filtered(rst, filter) {
                         return Err(BusError::Reset);
                     }
                 }
@@ -1615,7 +1631,6 @@ async fn until(mut done: impl FnMut() -> bool) {
     }
 }
 
-/// RST reads asserted again after the glitch filter time (TGT-31).
 /// A selection answered while the main loop runs a step (PLT-161b): while
 /// a step runs, the selection state machine and PIO0 interrupt line 1
 /// stay armed; the interrupt checks the selection as `respond` does and
@@ -1763,23 +1778,49 @@ fn released_since_last_look(pin: usize) -> bool {
     rose
 }
 
-fn rst_filtered(rst: &Flex<'_>, filter_cycles: u32) -> bool {
+/// RST reads asserted again after the glitch filter time (TGT-31).
+#[inline(never)]
+fn rst_filtered(rst: &Rst<'_>, filter_cycles: u32) -> bool {
     crate::spin::cycles(filter_cycles);
-    rst.is_low()
+    rst.asserted()
 }
 
-/// Completes when a bus reset is seen: on a falling edge of RST with
-/// `edge`, otherwise while RST is asserted.
-async fn rst_asserted(rst: &mut Option<Flex<'_>>, edge: bool, filter_cycles: u32) {
+/// A new bus reset on the free bus: RST is asserted for the filter time,
+/// also when it is released again by now. With `held`, RST was still
+/// asserted from a reported reset when the wait began, which the
+/// measurement counts too, and none is seen here. Without a reset the
+/// measurement starts anew.
+fn reset_seen(rst: &Rst<'_>, held: bool, filter_cycles: u32) -> bool {
+    if !held && ((rst.asserted() && rst_filtered(rst, filter_cycles)) || rst.measured()) {
+        return true;
+    }
+    rst.restart();
+    false
+}
+
+/// Completes when RST falls on the free bus and [`reset_seen`] finds a
+/// reset. With `held`, the fall itself ends the reported reset, and what
+/// this task reads counts.
+async fn free_bus_reset(rst: &mut Option<Rst<'_>>, held: bool, filter_cycles: u32) {
     let Some(rst) = rst else {
         return core::future::pending().await;
     };
     loop {
-        if edge {
-            rst.wait_for_falling_edge().await;
-        } else {
-            rst.wait_for_low().await;
+        rst.wait_for_falling_edge().await;
+        if reset_seen(rst, held, filter_cycles) || (held && rst_filtered(rst, filter_cycles)) {
+            return;
         }
+    }
+}
+
+/// Completes when a bus reset is seen during a connection: RST is
+/// asserted now and after the filter time.
+async fn rst_asserted(rst: &mut Option<Rst<'_>>, filter_cycles: u32) {
+    let Some(rst) = rst else {
+        return core::future::pending().await;
+    };
+    loop {
+        rst.wait_for_low().await;
         if rst_filtered(rst, filter_cycles) {
             return;
         }
@@ -1790,12 +1831,12 @@ async fn rst_asserted(rst: &mut Option<Flex<'_>>, edge: bool, filter_cycles: u32
 /// passes (TGT-29, TGT-30).
 async fn guarded<F: Future>(
     fut: F,
-    rst: &mut Option<Flex<'_>>,
+    rst: &mut Option<Rst<'_>>,
     filter_cycles: u32,
 ) -> Result<F::Output, BusError> {
     match select3(
         fut,
-        rst_asserted(rst, false, filter_cycles),
+        rst_asserted(rst, filter_cycles),
         Timer::after(NO_PROGRESS),
     )
     .await

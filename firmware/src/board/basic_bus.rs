@@ -71,7 +71,8 @@ pub type Split<'d> = (
     [Pin<'d, PIO0>; 9],
     Pin<'d, PIO0>,
     Lines<'d>,
-    Option<Flex<'d>>,
+    // The RST receiver and its GPIO.
+    Option<(Flex<'d>, usize)>,
 );
 
 /// The lines the CPU owns.
@@ -158,7 +159,7 @@ pub fn split<'d>(common: &mut Common<'d, PIO0>, p: Pins<'d>) -> Split<'d> {
         _bsy_in: bsy_in,
         _held: held,
     };
-    (data, req, lines, Some(rst))
+    (data, req, lines, Some((rst, RST_GPIO)))
 }
 
 impl Lines<'_> {

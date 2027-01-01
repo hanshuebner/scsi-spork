@@ -225,6 +225,16 @@ Conventions:
 
 - TGT-31: RST shall be glitch-filtered: RST must read asserted twice, 500 ns
   apart, to count as a bus reset.
+- TGT-31a: While the board waits for a selection, a reset pulse from 550 ns
+  on shall count also when RST is released before the firmware runs, as
+  SASI hosts pulse RST far shorter than the 25 µs of SCSI (the Philips
+  P2000C: 1.2 µs). On the BlueSCSI v2 Desktop board a PWM slice measures
+  the pulse. A pulse during a connection or during work between
+  connections counts when it lasts until the firmware looks, and so does
+  every pulse on the Basic board, whose RST input (GPIO 8) cannot gate a
+  PWM slice. Short pulses within one wake-up of the firmware (about 10 µs)
+  add up. Measured on a Pico and a Pico 2 on 2027-01-01, 500 pulses each:
+  from 515 ns on every pulse counts, up to 470 ns none.
 - TGT-32: On bus reset the target shall immediately release all bus signals
   and abandon the current command. It shall then:
   - reset host compatibility mode to unknown and clear the selected LUN;

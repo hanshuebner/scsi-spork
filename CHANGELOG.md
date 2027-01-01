@@ -24,6 +24,10 @@ Changes collect under `Unreleased` until the release renames it to
 
 ### Fixed
 
+- On the BlueSCSI v2 Desktop board, a very short SCSI bus reset is no
+  longer missed while the bus is idle. The Philips P2000C resets the bus
+  for about a microsecond, so its reset button did not change the image
+  with "Switch at bus reset" turned on.
 - Converting a card with an image switch to compatible mode keeps the
   image for the open switch, in whatever position the switch is, and names
   the image it leaves out.

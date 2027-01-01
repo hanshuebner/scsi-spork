@@ -81,7 +81,8 @@ pub type Split<'d> = (
     [Pin<'d, PIO0>; 9],
     Pin<'d, PIO0>,
     Lines<'d>,
-    Option<Flex<'d>>,
+    // The RST receiver and its GPIO.
+    Option<(Flex<'d>, usize)>,
 );
 
 /// The lines the CPU owns.
@@ -120,13 +121,13 @@ pub fn split<'d>(common: &mut Common<'d, PIO0>, p: Pins<'d>) -> Split<'d> {
             let mut f = Flex::new(p.sel_rst);
             f.set_pull(Pull::None);
             f.set_as_input();
-            (Some(f), None)
+            (Some((f, RST_GPIO)), None)
         }
         ResetSense::Gpio17(pin) => {
             let mut f = Flex::new(pin);
             f.set_pull(Pull::None);
             f.set_as_input();
-            (Some(f), Some(Output::new(p.sel_rst, Level::High)))
+            (Some((f, 17)), Some(Output::new(p.sel_rst, Level::High)))
         }
         ResetSense::Off => (None, Some(Output::new(p.sel_rst, Level::High))),
     };

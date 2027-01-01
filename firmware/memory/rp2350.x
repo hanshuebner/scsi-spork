@@ -108,6 +108,7 @@ SECTIONS {
          * card start, and the PHY's reports of a failed or stalled
          * transfer (TGT-30a). */
         *(.text._R*5spork3phy9configure*)
+        *(.text._R*5spork9rst_meter*3Rst3new*)
         *(.text._R*5spork4sdio9configure*)
         *(.text._R*5spork4sdio*9set_clock*)
         /* Commands a host sends rarely, whose time goes to the card or the

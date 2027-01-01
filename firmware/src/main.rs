@@ -36,6 +36,7 @@ mod profile;
 mod ram_image;
 mod region;
 mod romdrive;
+mod rst_meter;
 mod sd_card;
 mod sdio;
 mod speed;
