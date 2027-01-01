@@ -56,7 +56,7 @@ default-members = [
 ]
 
 [workspace.package]
-version = "0.1.12-rc1"
+version = "0.1.12-rc2"
 edition = "2024"
 license = "MIT"
 repository = "https://code.netzhansa.com/hanshuebner/scsi-spork"

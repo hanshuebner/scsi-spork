@@ -7,7 +7,13 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
-## Unreleased
+## 0.1.12-rc2 (2027-01-01)
+
+The second prerelease to test the image switch: the switch now needs a
+card in native mode, and very short bus resets, like those of the Philips
+P2000C, change the image too. Install it if you use the switch or want to
+try it; the detection of short resets has been tested on a Pico and a
+Pico 2, not yet in a computer.
 
 ### Action needed
 
