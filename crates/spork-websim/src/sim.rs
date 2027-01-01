@@ -1609,7 +1609,7 @@ impl Sim {
             .filter(|_| self.opts.switch.is_some())
             .filter_map(|id| {
                 let d = &settings.devices[usize::from(id)];
-                let pair = d.switch_pair()?.map(<[u8]>::to_vec);
+                let pair = settings.switch_pair(id)?.map(<[u8]>::to_vec);
                 Some((id, pair, d.switch_on_reset))
             })
             .collect();

@@ -2874,7 +2874,11 @@ function ramHere(b, d) {
 // `image` names the directory's first image or a list's first entry.
 const SOURCES = [["", "None"], ["image", "One image"], ["image-dir", "Image directory"]];
 // WEB-104g: the source of a disk whose image the switch at the board selects.
+// It needs native card mode (DSK-120a): in compatible mode the menu shows
+// it disabled, and one the file sets has no effect.
 const SWITCHED = ["switch", "Two images, chosen by a switch"];
+const switchOption = (src, native) => native || src === "switch" ? option(...SWITCHED, src === "switch")
+  : `<option disabled value="switch">${SWITCHED[1]} (needs native card mode, see System)</option>`;
 // Sources the card configuration's text keeps, shown read-only (WEB-104a).
 const KEPT = {images: "Image list", raw: "SD card sectors"};
 // WEB-104b: in native mode the ROM drive is a source once it is programmed.
@@ -2898,14 +2902,14 @@ function imageSource(fs, one, m, t, chosen, opt) {
   const src = sourceOf(m, chosen), by = Object.fromEntries(fs.map((f) => [f.k, f]));
   const id = "f-" + opt.prefix + t + "-source", dis = opt.disabled ? " disabled" : "";
   const menu = fieldRow(id, "Image source", "Where the device's data comes from",
-    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.concat(by["switch-image"] && (opt.sw || src === "switch") ? [SWITCHED] : [], romSource(src) ? [["rom", "ROM drive"]] : [], KEPT[src] ? [[src, KEPT[src]]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
+    `<select id="${id}" data-imgsrc="${esc(t)}"${dis}>${SOURCES.map(([v, l]) => option(v, l, v === src)).join("")}${by["switch-image"] && (opt.sw || src === "switch") ? switchOption(src, opt.native) : ""}${[].concat(romSource(src) ? [["rom", "ROM drive"]] : [], KEPT[src] ? [[src, KEPT[src]]] : []).map(([v, l]) => option(v, l, v === src)).join("")}</select>`);
   let body = "";
   const menued = (f, more) => one(Object.assign({}, f, opt.images ? {menu: imageMenu(opt.images, opt.type, usedPaths(card ? card.model : {}), opt.id)} : {}, more));
   if (src === "image") body = menued(by.image);
   if (src === "switch") {
     body = menued(by.image, {l: "Switch open", sl: "", h: "The image while the switch is open, or without a switch", after: switchNow("open", opt.sw)}) +
       menued(by["switch-image"], {after: switchNow("closed", opt.sw)}) + one(by["switch-on-reset"]) +
-      `<p class="note">${opt.sw ? "Connect the switch between pins 1 (GND) and 3 (SDA) of the Qwiic connector J6. The board reads it when it starts." : "This board has no input for the switch: the image for the open switch is used."}</p>`;
+      `<p class="note">${!opt.native ? 'The switch needs native card mode: the image for the open switch is used. Convert the card under <a href="#card/system">System</a>.' : opt.sw ? "Connect the switch between pins 1 (GND) and 3 (SDA) of the Qwiic connector J6. The board reads it when it starts." : "This board has no input for the switch: the image for the open switch is used."}</p>`;
   }
   if (KEPT[src]) {
     const [, a, b] = rawRange(m.image && m.image.v);
@@ -2963,7 +2967,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   // the image menu's "Assign by its name" gives.
   if (d.state === "unused") {
     const m0 = scopeModel(c.model, table, d.eff, d.preset);
-    const opt0 = {sw: switchOf(status), prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing,
+    const opt0 = {sw: switchOf(status), native, prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing,
       eff: derived(c, d), images: c.images, type: d.type, id: d.id};
     const fs0 = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => f.g === "image" && fitsType(f, d.type));
     const one0 = (f) => fieldHtml(f, m0[f.k], opt0);
@@ -2977,7 +2981,7 @@ function devicePanel(schema, c, d, ids, dirty, status) {
   const {per} = splitMessages(c.messages, new Set(deviceFields(schema).map((f) => table + "." + f.k)));
   const dm = scopeModel(c.model, "defaults", [], "");
   const back = (f) => dm[f.k] && dm[f.k].v != null ? {to: "Device defaults", v: dm[f.k].v} : null;
-  const opt = {sw: switchOf(status), prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back,
+  const opt = {sw: switchOf(status), native, prefix: "c" + d.id, ids, lists: schema.lists, disabled: c.readonly, secrets: c.secrets, editing: c.editing, back,
     eff: derived(c, d), images: c.images, type: d.type, id: d.id};
   const fs = deviceFields(schema).map((f) => Object.assign({}, f, {t: table})).filter((f) => fitsType(f, d.type) && f.k !== "quirks");
   // Compatible mode: the keys an image's file name decides are read-only (WEB-104a).

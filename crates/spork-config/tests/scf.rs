@@ -765,13 +765,10 @@ fn dsk_113_the_kiosk_key_and_its_device_types() {
 #[test]
 fn dsk_120_image_switch_keys() {
     let (s, d) = settings(
-        "[device.0]\nimage = \"a.img\"\nswitch-image = \"b.img\"\nswitch-on-reset = true\n",
+        "[system]\ncard-mode = \"native\"\n[device.0]\ntype = \"fixed\"\nimage = \"a.img\"\nswitch-image = \"b.img\"\nswitch-on-reset = true\n",
     );
     assert_eq!(d, Vec::<String>::new());
-    assert_eq!(
-        s.devices[0].switch_pair(),
-        Some([&b"a.img"[..], &b"b.img"[..]])
-    );
+    assert_eq!(s.switch_pair(0), Some([&b"a.img"[..], &b"b.img"[..]]));
     assert!(s.devices[0].switch_on_reset);
     assert!(!s.devices[1].switch_on_reset);
 }
@@ -786,8 +783,15 @@ fn dsk_120_a_switch_needs_a_disk_with_one_image_file() {
         "image = \"ROM:\"\n",
         "image = \"a.iso\"\ntype = \"cdrom\"\n",
     ] {
-        let (s, d) = settings(&format!("[device.0]\nswitch-image = \"b.img\"\n{rest}"));
-        assert_eq!(s.devices[0].switch_pair(), None, "{rest}");
+        let t = if rest.contains("type") {
+            ""
+        } else {
+            "type = \"fixed\"\n"
+        };
+        let (s, d) = settings(&format!(
+            "[system]\ncard-mode = \"native\"\n[device.0]\n{t}switch-image = \"b.img\"\n{rest}"
+        ));
+        assert_eq!(s.switch_pair(0), None, "{rest}");
         assert_eq!(d.len(), 1, "{rest}: {d:?}");
         assert!(d[0].contains("needs a disk with one image file"), "{d:?}");
     }
@@ -797,11 +801,11 @@ fn dsk_120_a_switch_needs_a_disk_with_one_image_file() {
 fn dsk_124_the_switch_takes_the_pin_of_eject_button_2() {
     let text = |system: &str| {
         format!(
-            "{system}[device.0]\nimage = \"a.img\"\nswitch-image = \"b.img\"\n\
+            "[system]\ncard-mode = \"native\"\n{system}[device.0]\ntype = \"fixed\"\nimage = \"a.img\"\nswitch-image = \"b.img\"\n\
              [device.1]\ntype = \"removable\"\nimage = \"c.img\"\neject-buttons = [2]\n"
         )
     };
-    let (_, d) = settings(&text("[system]\ndisable-i2c = true\n"));
+    let (_, d) = settings(&text("disable-i2c = true\n"));
     assert_eq!(d.len(), 1, "{d:?}");
     assert!(
         d[0].contains("shares its pin with the image switch"),
@@ -810,4 +814,65 @@ fn dsk_124_the_switch_takes_the_pin_of_eject_button_2() {
     // Without disable-i2c the buttons are off anyway (PLT-090b).
     let (_, d) = settings(&text(""));
     assert_eq!(d, Vec::<String>::new());
+}
+
+#[test]
+fn dsk_120a_a_switch_needs_native_card_mode() {
+    let (s, d) = settings(
+        "[system]\ndisable-i2c = true\n[device.0]\nimage = \"a.img\"\nswitch-image = \"b.img\"\n\
+         [device.1]\ntype = \"removable\"\nimage = \"c.img\"\neject-buttons = [2]\n",
+    );
+    assert_eq!(s.switch_pair(0), None);
+    // The pin stays eject button 2's.
+    assert_eq!(
+        d,
+        [
+            "line 5: [device.0] switch-image: needs native card mode; ignored, convert the card to use it"
+        ]
+    );
+}
+
+#[test]
+fn scf_61a_a_block_size_in_the_name_that_is_not_used() {
+    let native = "[system]\ncard-mode = \"native\"\n";
+    let dev = |mode: &str, keys: &str| {
+        let t = if keys.contains("type") {
+            ""
+        } else {
+            "type = \"fixed\"\n"
+        };
+        settings(&format!("{mode}[device.0]\n{t}{keys}")).1
+    };
+    for mode in ["", native] {
+        let d = dev(mode, "image = \"CPM_HD0_256.hda\"\n");
+        assert_eq!(d.len(), 1, "{mode}: {d:?}");
+        assert!(
+            d[0].contains(
+                "CPM_HD0_256.hda: the name looks like 256-byte blocks, 512 is used; set block-size"
+            ),
+            "{d:?}"
+        );
+        for quiet in [
+            "image = \"CPM_HD0_256.hda\"\nblock-size = 512\n",
+            "image = \"CPM_HD0_256.hda\"\nblock-size = 256\n",
+            "image = \"disk_512.hda\"\n",
+            "image = \"disk_300.hda\"\n",
+            "image = \"disk_256k.hda\"\n",
+            "type = \"cdrom\"\nimage = \"disc_2048.iso\"\n",
+            "images = [{ path = \"a_256.hda\", block-size = 512 }, \"b.hda\"]\n",
+        ] {
+            assert_eq!(dev(mode, quiet), Vec::<String>::new(), "{mode}{quiet}");
+        }
+    }
+    // In compatible mode the name gives the size, in native mode not.
+    assert_eq!(dev("", "image = \"HD0_256.hda\"\n"), Vec::<String>::new());
+    assert_eq!(dev(native, "image = \"HD0_256.hda\"\n").len(), 1);
+    // The image of the closed switch, one message for a device.
+    let d = dev(native, "image = \"a.hda\"\nswitch-image = \"b_256.hda\"\n");
+    assert!(d.len() == 1 && d[0].contains("b_256.hda"), "{d:?}");
+    let d = dev(
+        native,
+        "image = \"a_256.hda\"\nswitch-image = \"b_256.hda\"\n",
+    );
+    assert_eq!(d.len(), 1, "{d:?}");
 }

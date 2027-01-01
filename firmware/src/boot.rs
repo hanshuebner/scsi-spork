@@ -1367,7 +1367,9 @@ fn plan(
             .filter(|&id| f(&settings.devices[usize::from(id)]))
             .fold(0u8, |m, id| m | 1 << id)
     };
-    let mut switched = ids_with(&|d| d.switch_pair().is_some());
+    let mut switched = (0..8u8)
+        .filter(|&id| settings.switch_pair(id).is_some())
+        .fold(0u8, |m, id| m | 1 << id);
     if switched != 0 {
         match crate::buttons::image_switch() {
             Some(closed) => log_info!("Image switch {}", if closed { "closed" } else { "open" }),

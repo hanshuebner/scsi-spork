@@ -629,7 +629,7 @@ fn claim(
     if settings
         .devices
         .iter()
-        .filter_map(DeviceSettings::switch_pair)
+        .filter_map(DeviceSettings::switch_files)
         .flatten()
         .any(|p| crate::card_files::same(p, path))
     {
@@ -951,7 +951,7 @@ fn sector_range(
 /// closed (DSK-121).
 fn image_list(settings: &Settings<'_>, id: u8, closed: bool) -> Option<Slot> {
     let device = &settings.devices[usize::from(id)];
-    match device.switch_pair().filter(|_| closed) {
+    match settings.switch_pair(id).filter(|_| closed) {
         Some([_, img]) => listed(settings, device, 1, img, 0),
         None => image_list_of(settings, device),
     }
@@ -1138,7 +1138,7 @@ impl ImageLists {
         self.forget(id);
         let device = &settings.devices[usize::from(id)];
         let mut images = device.images;
-        if let Some([_, closed]) = device.switch_pair() {
+        if let Some([_, closed]) = settings.switch_pair(id) {
             images[1] = Some(closed);
         }
         let mark = (self.bytes.len(), self.entries.len());

@@ -71,7 +71,7 @@ pictures that changed (`ci/check.ts`).
 | `empty` | a card without image files: not presented unless passthrough is on (CFG-110) |
 | `many` | 200 image files in two folders, for the paged image list (WEB-160) |
 | `native` | `spork.toml` in native card mode: configured disks, a CD-ROM list with a raw-sector entry, a LUN table (not served), an image without `type`, an unused `HD6.img` |
-| `switch` | `spork.toml` with two images at ID 0 that the image switch selects (DSK-120) |
+| `switch` | `spork.toml` in native card mode with two images at ID 0 that the image switch selects (DSK-120) |
 | `unformatted` | a card without a file system: presented whole with passthrough on |
 | `no-card` | the slot is empty |
 

@@ -1008,6 +1008,52 @@ fn scf_88_a_mapping_discovery_cannot_reproduce_is_a_conflict() {
 }
 
 #[test]
+fn scf_82_an_image_switch_and_its_block_size_go_to_native_mode() {
+    let mut card = Card::new(&["/HD0_256.hda", "/HD1_256.hda"]);
+    let text = "[device.0]\nimage = \"HD0_256.hda\"\nswitch-image = \"HD1_256.hda\"\nswitch-on-reset = true\n";
+    let (p, new) = make_plan(&mut card, text, &input(CardMode::Native));
+    assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
+    assert_eq!(renames(&p), []);
+    let s = settings(&new);
+    assert_eq!(
+        s.switch_pair(0),
+        Some([&b"HD0_256.hda"[..], &b"HD1_256.hda"[..]])
+    );
+    assert!(s.devices[0].switch_on_reset);
+    assert_eq!(s.devices[0].block_size, Some(256));
+    assert_eq!(s.devices[0].device_type, Some(DeviceType::Fixed));
+    assert!(s.devices[1].images[0].is_none());
+}
+
+#[test]
+fn scf_88_compatible_mode_keeps_the_image_of_the_open_switch() {
+    let text = "[system]\ncard-mode = \"native\"\n\n[device.0]\ntype = \"fixed\"\nimage = \"cpm.img\"\nswitch-image = \"HD1.img\"\nswitch-on-reset = true\nblock-size = 256\n";
+    for closed in [false, true] {
+        let mut card = Card::new(&["/cpm.img", "/HD1.img"]);
+        let mut i = input(CardMode::Compatible);
+        i.opts.switch_closed = closed;
+        let (p, new) = make_plan(&mut card, text, &i);
+        assert!(!p.blocked(), "{:?}", p.notes().collect::<Vec<_>>());
+        assert_eq!(
+            renames(&p),
+            [
+                ("/cpm.img".into(), "/HD0_256-cpm.img".into()),
+                ("/HD1.img".into(), "/_HD1.img".into()),
+            ]
+        );
+        assert!(!new.contains("switch-"), "{new}");
+        let n = p
+            .notes()
+            .find(|n| n.kind == NoteKind::SwitchDropped)
+            .expect("a warning");
+        assert_eq!(
+            (n.weight, n.id, n.path),
+            (Weight::Warning, Some(0), &b"/HD1.img"[..])
+        );
+    }
+}
+
+#[test]
 fn scf_80_88_round_trip_keeps_the_mapping() {
     let mut card = compat_card();
     let before = slots(&mut card, COMPAT);

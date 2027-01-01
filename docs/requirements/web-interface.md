@@ -754,7 +754,10 @@ Hence:
   switch connects. "● now" marks the position the switch is in and
   follows it. Changing from "one image" keeps the image for the open
   switch; another source removes `switch-image` and `switch-on-reset`.
-  LUNs from 1 to 7 do not have this source.
+  LUNs from 1 to 7 do not have this source. In compatible mode
+  (DSK-120a) the menu shows it disabled with the words "needs native card
+  mode"; one the file sets is shown with a note that links to the
+  conversion.
 - WEB-104d: Image menu. With the image source "one image" the image is a
   select of the image candidates (WEB-160) that fit the ID's effective
   device type by the rule of WEB-161, one option group per folder, the
@@ -983,7 +986,8 @@ Hence:
   is missing on the card; one image file at two IDs; a card image for the
   RAM disk's ID (BCF-33); RAM disk and passthrough on one ID (BCF-46); in
   native mode a `[defaults]` table, `scan` or `dirs` (SCF-62) and a
-  device with an image and no `type` (SCF-61); a `card-mode` changed in
+  device with an image and no `type` (SCF-61); a block size in an image's
+  name that is not in use (SCF-61a); a `card-mode` changed in
   the text view, with the IDs whose device changes (SCF-52); a
   RAM disk size above the buffer (BCF-41); board tables in `spork.toml`
   (BCF-30); a block size outside the supported range or one that

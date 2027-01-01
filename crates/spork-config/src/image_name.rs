@@ -233,6 +233,31 @@ fn block_size(name: &[u8]) -> Option<u32> {
     (has_digits && BLOCK_SIZES.contains(&n)).then_some(n)
 }
 
+/// A usual block size (256 to 4096) after a `_` anywhere in `name`, when
+/// none there is `used` (SCF-61a); the last of several.
+pub fn other_block_size(name: &[u8], used: u32) -> Option<u32> {
+    let mut found = None;
+    for part in name.split(|&b| b == b'_').skip(1) {
+        let end = part
+            .iter()
+            .position(|b| !b.is_ascii_alphanumeric())
+            .unwrap_or(part.len());
+        let n = match &part[..end] {
+            b"256" => 256,
+            b"512" => 512,
+            b"1024" => 1024,
+            b"2048" => 2048,
+            b"4096" => 4096,
+            _ => continue,
+        };
+        if n == used {
+            return None;
+        }
+        found = Some(n);
+    }
+    found
+}
+
 /// An image creation command (CFG-100).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CreateCommand<'a> {

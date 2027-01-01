@@ -694,7 +694,7 @@ pub const FIELDS: [Field; 133] = [
         "block-size",
         "type",
         "Block size",
-        "Logical block size; default from the image name",
+        "Logical block size; default 512, or 2048 for optical drives; in compatible card mode the image's name can set it",
         Ty::Size,
     )
     .unit("bytes")

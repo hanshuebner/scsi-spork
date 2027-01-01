@@ -7,6 +7,27 @@ how to write them, and `tools/release-feed.py check` checks the format.
 Changes collect under `Unreleased` until the release renames it to
 `<version> (<date>)` and adds the summary.
 
+## Unreleased
+
+### Action needed
+
+- The image switch of 0.1.12-rc1 now needs a card in native mode. If you
+  use it with a card in compatible mode, convert the card on the SD card
+  tab under System; until then the board always uses the image for the
+  open switch.
+
+### Changed
+
+- The web interface and the log warn when the name of an image you
+  configured looks like another block size than the one in use, for
+  example `CPM_HD0_256.hda` on a disk with 512-byte blocks.
+
+### Fixed
+
+- Converting a card with an image switch to compatible mode keeps the
+  image for the open switch, in whatever position the switch is, and names
+  the image it leaves out.
+
 ## 0.1.12-rc1 (2026-12-31)
 
 A prerelease to test the new image switch: a switch at the board chooses

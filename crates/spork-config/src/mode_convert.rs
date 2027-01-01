@@ -101,6 +101,9 @@ pub enum NoteKind {
     Hidden,
     /// A file kept by the switch of SCF-88 makes the device at `id`.
     KeptName,
+    /// Compatible mode has no image switch (DSK-120a): the image of the
+    /// closed switch, at `path`, is left out (SCF-88).
+    SwitchDropped,
     /// The directory name `<prefix><ID>` is taken; the image directory
     /// stays configured (SCF-88).
     DirectoryNameTaken,
@@ -123,13 +126,14 @@ pub enum NoteKind {
 }
 
 /// The names of the note kinds in the journal and the web interface.
-pub const NOTE_KINDS: [(NoteKind, &str); 14] = [
+pub const NOTE_KINDS: [(NoteKind, &str); 15] = [
     (NoteKind::Skipped, "skipped"),
     (NoteKind::NamedByCue, "cue"),
     (NoteKind::Configured, "configured"),
     (NoteKind::KeptInConfig, "kept-in-config"),
     (NoteKind::Hidden, "hidden"),
     (NoteKind::KeptName, "kept-name"),
+    (NoteKind::SwitchDropped, "switch-dropped"),
     (NoteKind::DirectoryNameTaken, "directory-name-taken"),
     (NoteKind::NameTooLong, "name-too-long"),
     (NoteKind::BadCharacter, "bad-character"),
@@ -1327,10 +1331,21 @@ fn parse_and_discover<F: Fs>(
             quirks: d.quirks,
             luns: d.luns,
             img_dir: d.img_dir.is_some(),
-            single: d.images.iter().flatten().count() == 1 && d.switch_image.is_none(),
+            single: d.images.iter().flatten().count() == 1,
             name_from_image: d.name_from_image,
             ..IdInfo::default()
         };
+        // DSK-120a: compatible mode keeps the image of the open switch.
+        if !view
+            && input.target == CardMode::Compatible
+            && (d.switch_image.is_some() || d.switch_on_reset)
+        {
+            if let Some(p) = d.switch_image {
+                plan.warn(NoteKind::SwitchDropped, Some(id as u8), &norm(p));
+            }
+            plan.edit(id as u8, "switch-image", None);
+            plan.edit(id as u8, "switch-on-reset", None);
+        }
         // An image list becomes an image directory in native mode (SCF-82).
         if let Some(slot) = found.slots[id].as_ref()
             && !view
@@ -1359,7 +1374,12 @@ fn discover_into<F: Fs>(
     input: &Input<'_>,
     gone: &mut Vec<Path, 8>,
 ) {
-    discovery::discover_in(found, fs, settings, input.hw, input.opts, |e| {
+    // The plan is the same in both positions of an image switch.
+    let opts = discovery::Options {
+        switch_closed: false,
+        ..input.opts
+    };
+    discovery::discover_in(found, fs, settings, input.hw, opts, |e| {
         let p = match e {
             Event::IdInUse { path, .. }
             | Event::NetworkUnsupported(path)
@@ -2974,6 +2994,10 @@ pub fn describe(out: &mut dyn Write, n: &Note<'_>) -> fmt::Result {
             "{p} becomes {o}, so discovery does not assign it; keep its name to let it make this device"
         ),
         NoteKind::KeptName => write!(out, "{p} keeps its name and makes this device"),
+        NoteKind::SwitchDropped => write!(
+            out,
+            "{p} is no longer served: compatible mode has no image switch; the image of the open switch stays"
+        ),
         NoteKind::DirectoryNameTaken => write!(
             out,
             "{p} stays a configured image directory; its directory name is taken"

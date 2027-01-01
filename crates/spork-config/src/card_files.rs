@@ -173,7 +173,7 @@ pub fn write_uses(
             item(out, format_args!("ID {id} · image directory"), false)?;
             continue;
         }
-        if let Some(pair) = d.switch_pair()
+        if let Some(pair) = settings.switch_pair(id as u8)
             && let Some(i) = pair.iter().position(|p| same(p, path))
         {
             let at = ["open", "closed"][i];

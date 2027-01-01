@@ -91,7 +91,7 @@ test("web_104g_two_images_chosen_by_a_switch", () => {
   assert.deepStrictEqual([...page.sourceOps(t, m, "image")], ["unset device.1 switch-image"]);
   const fs = ["image", "image-dir", "switch-image", "switch-on-reset"].map((k) => ({t, k, l: k, g: "image"}));
   const one = (f) => `[${f.l}]${f.after || ""}`;
-  const opt = (sw) => ({prefix: "c1", sw});
+  const opt = (sw, native = true) => ({prefix: "c1", sw, native});
   const h = page.imageSource(fs, one, m, t, "", opt({closed: true}));
   assert.match(h, /<option selected value="switch">Two images, chosen by a switch/);
   assert.match(text(h), /\[Switch open\].*\[switch-image\].*\[switch-on-reset\].*pins 1 \(GND\) and 3 \(SDA\)/);
@@ -100,6 +100,10 @@ test("web_104g_two_images_chosen_by_a_switch", () => {
   // A board without the input does not offer it; a set one stays shown.
   assert.doesNotMatch(page.imageSource(fs, one, {image: v('"a.img"')}, t, "", opt(null)), /value="switch"/);
   assert.match(text(page.imageSource(fs, one, m, t, "", opt(null))), /no input for the switch/);
+  // Compatible mode shows the source disabled; a set one says what it needs.
+  assert.match(page.imageSource(fs, one, {image: v('"a.img"')}, t, "", opt({closed: false}, false)),
+    /<option disabled value="switch">Two images, chosen by a switch \(needs native card mode, see System\)/);
+  assert.match(page.imageSource(fs, one, m, t, "", opt({closed: false}, false)), /needs native card mode: the image for the open switch is used\. Convert the card under <a href="#card\/system">/);
   // WEB-165: the mapping column.
   const set = [[t, "image", '"a.img"', 1], [t, "switch-image", '"b.img"', 2]];
   assert.deepStrictEqual([...page.configUses(set, "b.img").values()], ["ID 1 · image, switch closed"]);

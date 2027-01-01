@@ -825,7 +825,12 @@ pub fn check_card<'a>(
         ids: board.ids,
     };
     let s = crate::Settings::from_toml_with(doc, board, bcf, hw, |d| {
-        if d.is_problem() || matches!(d, Diagnostic::NoType { .. }) {
+        if d.is_problem()
+            || matches!(
+                d,
+                Diagnostic::NoType { .. } | Diagnostic::NameBlockSize { .. }
+            )
+        {
             each(Message::of(d, &ctx));
         }
     });
@@ -840,11 +845,11 @@ pub fn check_card<'a>(
         let Some(first) = d.images[0] else { continue };
         let Some(line) = image_line(id) else { continue };
         // The image switch gives an ID two images (DSK-120).
-        let switched = d.switch_pair().map(|p| p[1]);
+        let switched = s.switch_pair(id).map(|p| p[1]);
         let used = |path: &[u8]| {
             (0..id).find(|&o| {
-                let o = &s.devices[usize::from(o)];
-                o.images[0] == Some(path) || o.switch_pair().is_some_and(|p| p[1] == path)
+                s.devices[usize::from(o)].images[0] == Some(path)
+                    || s.switch_pair(o).is_some_and(|p| p[1] == path)
             })
         };
         for (path, line) in [

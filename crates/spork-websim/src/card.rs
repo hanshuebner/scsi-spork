@@ -316,7 +316,7 @@ pub const SCENARIOS: [(&str, &str); 12] = [
     ),
     (
         "switch",
-        "spork.toml with two images at ID 0 that a switch at the board selects",
+        "spork.toml in native card mode with two images at ID 0 that a switch at the board selects",
     ),
     ("unformatted", "a card without a file system"),
     ("no-card", "the slot is empty"),
@@ -385,7 +385,11 @@ image = "discs/extra.iso"
 image = "scratch.hda"
 "#;
 
-const SWITCH_TOML: &str = r#"[device.0]
+const SWITCH_TOML: &str = r#"[system]
+card-mode = "native"
+
+[device.0]
+type = "fixed"
 image = "cpm.img"
 switch-image = "dos.img"
 block-size = 256

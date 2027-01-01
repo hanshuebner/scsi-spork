@@ -878,7 +878,16 @@ fn scf_95_sector_ranges_clear_of_the_file_system_and_in_order() {
 
 #[test]
 fn dsk_121_dsk_122_the_switch_selects_the_image_and_both_stay_with_the_id() {
-    let text = "[device.0]\nimage = \"HD0.img\"\nswitch-image = \"/HD1.img\"\n";
+    for native in [true, false] {
+        switch_discovery(native);
+    }
+}
+
+fn switch_discovery(native: bool) {
+    let mode = if native { "native" } else { "compatible" };
+    let text = format!(
+        "[system]\ncard-mode = \"{mode}\"\n[device.0]\nimage = \"HD0.img\"\nswitch-image = \"/HD1.img\"\n"
+    );
     let buf: &'static mut [u8] = Box::leak(text.as_bytes().to_vec().into_boxed_slice());
     let doc: &'static spork_config::toml::Document<'static> =
         Box::leak(Box::new(spork_config::toml::Document::parse(buf, |e| {
@@ -890,7 +899,10 @@ fn dsk_121_dsk_122_the_switch_selects_the_image_and_both_stay_with_the_id() {
         cd_audio_default: false,
     };
     let s = Settings::from_toml(doc, board, |_| {});
-    for (closed, image) in [(false, "HD0.img"), (true, "/HD1.img")] {
+    for closed in [false, true] {
+        // DSK-120a: compatible mode serves the open switch's image.
+        let served = closed && native;
+        let image = if served { "/HD1.img" } else { "HD0.img" };
         let mut card = Card::new(&["/HD0.img", "/HD1.img"]);
         let opts = Options {
             switch_closed: closed,
@@ -898,7 +910,7 @@ fn dsk_121_dsk_122_the_switch_selects_the_image_and_both_stay_with_the_id() {
         };
         let d = discover(&mut card, &s, NARROW, opts, |_| {});
         assert_eq!(path(&d, 0), image);
-        assert_eq!(slot(&d, 0).source, Source::List(usize::from(closed)));
+        assert_eq!(slot(&d, 0).source, Source::List(usize::from(served)));
         // The image the switch does not select is not found by its name.
         assert_eq!(d.slots[1], None);
     }
@@ -906,5 +918,6 @@ fn dsk_121_dsk_122_the_switch_selects_the_image_and_both_stay_with_the_id() {
     let mut lists = ImageLists::new();
     assert!(lists.record(&s, 0));
     let kept: Vec<(usize, &[u8])> = lists.entries(0).collect();
-    assert_eq!(kept, [(0, &b"HD0.img"[..]), (1, &b"/HD1.img"[..])]);
+    let both = [(0, &b"HD0.img"[..]), (1, &b"/HD1.img"[..])];
+    assert_eq!(kept, both[..if native { 2 } else { 1 }]);
 }

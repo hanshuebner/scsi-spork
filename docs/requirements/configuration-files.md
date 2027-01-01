@@ -694,7 +694,8 @@ writes it.
     (`eject-buttons = [1, 2]`, `debug-ids = [0, 3]`).
 - SCF-13: Images for an ID: `image = "path"` for one image, `images = [...]`
   for an ordered list (CFG-095), `image` with `switch-image` for two
-  images a switch at the board selects (DSK-120), `image-dir = "path"` for a directory
+  images a switch at the board selects (DSK-120; native mode only,
+  DSK-120a), `image-dir = "path"` for a directory
   (CFG-090), `image = "RAW:<first>:<last>"` for a range of card sectors
   (CFG-085). In compatible mode image discovery by file name (CFG-060 to
   CFG-081) fills IDs without a `[device.<id>]` image, and `[system] scan
@@ -869,6 +870,13 @@ writes it.
   devices. An entry of `images` is a path or an inline table with its
   own block size, `{ path = "x.iso", block-size = 2048 }`; the images of
   an `image-dir` take the device's `block-size` (OQ-CFG-10).
+- SCF-61a: In both card modes the check and the log warn when the name of
+  an image configured with `image`, `images` or `switch-image` holds 256,
+  512, 1024, 2048 or 4096 after a `_`, none of these is the block size in
+  use, and no key sets one: `CPM_HD0_256.hda: the name looks like 256-byte
+  blocks, 512 is used; set block-size`. The warning sets nothing and is no
+  problem; there is one for a device. It does not apply to tapes
+  and devices without an image.
 - SCF-62: File and directory names carry no meaning in native mode: the
   firmware assigns no image by name (CFG-070 to CFG-075, the `HDn` to
   `ZPn` directories of CFG-090, CFG-096) and takes neither type nor block
@@ -1106,6 +1114,10 @@ writes it.
     it": image lists, other image directories, `RAW:` ranges, the ROM
     drive, images outside the SD root, LUN tables (SCF-70), and network
     and printer devices (`type` alone, NET-2, PRN-1);
+  - of an image switch (DSK-120) the image of the open switch stays, in
+    whatever position the switch is; `switch-image` and
+    `switch-on-reset` are removed, and a warning names the image left
+    out (DSK-120a);
   - every other device key stays in its device table;
   - `[system] card-mode = "compatible"` is set.
 

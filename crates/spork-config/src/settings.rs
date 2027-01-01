@@ -418,6 +418,19 @@ pub enum Diagnostic<'a> {
     /// `switch-image` without the one image file it alternates with, or
     /// on a device that is not a disk (DSK-120); it has no effect.
     SwitchNeedsImage { line: u32, id: u8 },
+    /// `switch-image` in compatible card mode (DSK-120a); it has no
+    /// effect.
+    SwitchNeedsNative { line: u32, id: u8 },
+    /// The name of a configured image holds a block size other than the
+    /// one in use, and no key sets one (SCF-61a). A warning, not a
+    /// problem.
+    NameBlockSize {
+        line: u32,
+        id: u8,
+        path: &'a [u8],
+        named: u32,
+        used: u32,
+    },
     /// Eject button 2 of a device while the image switch has its pin
     /// (DSK-124); the button has no effect.
     SwitchTakesButton { line: u32, id: u8 },
@@ -441,9 +454,11 @@ impl Diagnostic<'_> {
     pub fn is_problem(&self) -> bool {
         use Diagnostic::*;
         match self {
-            UsingSystemPreset(_) | LunNotServed { .. } | NoScaConnector { .. } | NoType { .. } => {
-                false
-            }
+            UsingSystemPreset(_)
+            | LunNotServed { .. }
+            | NoScaConnector { .. }
+            | NoType { .. }
+            | NameBlockSize { .. } => false,
             UnknownSystemPreset(_)
             | MacPlusDebugForcedOff
             | UnknownDevicePreset { .. }
@@ -466,6 +481,7 @@ impl Diagnostic<'_> {
             | OverlayNotForType { .. }
             | KioskNotForType { .. }
             | SwitchNeedsImage { .. }
+            | SwitchNeedsNative { .. }
             | SwitchTakesButton { .. }
             | IncompleteStaticAddress => true,
         }
@@ -492,6 +508,8 @@ impl Diagnostic<'_> {
             | OverlayNotForType { line, .. }
             | KioskNotForType { line, .. }
             | SwitchNeedsImage { line, .. }
+            | SwitchNeedsNative { line, .. }
+            | NameBlockSize { line, .. }
             | SwitchTakesButton { line, .. }
             | BoardSetting { line, .. } => Some(line),
             _ => None,
@@ -684,6 +702,23 @@ impl<'a> Diagnostic<'a> {
                 f,
                 "{}[device.{id}] switch-image: needs a disk with one image file in image; ignored",
                 At(line, lines)
+            ),
+            SwitchNeedsNative { line, id } => write!(
+                f,
+                "{}[device.{id}] switch-image: needs native card mode; ignored, convert the card to use it",
+                At(line, lines)
+            ),
+            NameBlockSize {
+                line,
+                id,
+                path,
+                named,
+                used,
+            } => write!(
+                f,
+                "{}[device.{id}] {}: the name looks like {named}-byte blocks, {used} is used; set block-size",
+                At(line, lines),
+                Bytes(path)
             ),
             SwitchTakesButton { line, id } => write!(
                 f,
@@ -938,10 +973,23 @@ impl Default for DeviceSettings<'_> {
     }
 }
 
+impl<'a> Settings<'a> {
+    /// The images of the image switch of `id`, open and closed: in native
+    /// card mode those of [`DeviceSettings::switch_files`] (DSK-120a).
+    pub fn switch_pair(&self, id: u8) -> Option<[&'a [u8]; 2]> {
+        self.devices
+            .get(usize::from(id))
+            .filter(|_| self.system.card_mode.is_native())?
+            .switch_files()
+    }
+}
+
 impl<'a> DeviceSettings<'a> {
-    /// The images of the image switch, open and closed (DSK-120): a disk
-    /// with one image file in `image` and one in `switch-image`.
-    pub fn switch_pair(&self) -> Option<[&'a [u8]; 2]> {
+    /// The images the keys give an image switch, open and closed
+    /// (DSK-120): a disk with one image file in `image` and one in
+    /// `switch-image`. [`Settings::switch_pair`] tells whether the switch
+    /// is in use.
+    pub fn switch_files(&self) -> Option<[&'a [u8]; 2]> {
         let file = |p: &[u8]| {
             !p.get(..4)
                 .is_some_and(|s| s.eq_ignore_ascii_case(b"RAW:") || s.eq_ignore_ascii_case(b"ROM:"))

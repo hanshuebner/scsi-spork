@@ -41,15 +41,26 @@ pin 21 (GP16) and pin 23 (GND). Pin 21 is the last pin of the right row,
 seen from above with the USB connector at the top; pin 23 is two pins
 further up. Leave pin 22 between them unconnected.
 
-In the web interface, open the ID on the SD card tab and choose the image
+The switch needs a card in native mode;
+[convert the card](configuration.md#converting-between-the-modes) first if
+it is in compatible mode, where the board always uses the image for the
+open switch. In the web interface, open the ID on the SD card tab and choose the image
 source "Two images, chosen by a switch", or write in `spork.toml`:
 
 ```toml
+[system]
+card-mode = "native"
+
 [device.0]
+type = "fixed"
 image = "cpm.img"            # switch open
 switch-image = "dos.img"     # switch closed
 switch-on-reset = false
+block-size = 256             # for both images; 512 without it
 ```
+
+Both images use the block size set here; their file names do not change
+it.
 
 The board reads the switch when it starts. Moving it while the computer
 runs changes nothing until the next start; the Status tab then says so.
@@ -57,10 +68,6 @@ With `switch-on-reset = true` a SCSI bus reset changes the image too, for
 computers whose reset button resets the bus. Such a reset while the
 computer writes then changes the disk under it. One switch serves every ID that has a `switch-image`, so two
 drives can change together.
-
-In compatible card mode, an ID whose image is found by its name
-(`HD0.img`) does not offer the choice in the web interface: add the
-`[device.0]` table with "Edit as text".
 
 Install firmware 0.1.12 or later before you connect the switch. Earlier
 versions take a board that starts with the switch closed for an older

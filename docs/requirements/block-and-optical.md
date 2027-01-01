@@ -279,6 +279,12 @@ block size and with raw images.
   another device type, is reported as a problem and has no effect. One
   switch serves every ID with a `switch-image`. On boards and builds
   without the input the firmware logs a warning and uses `image`.
+- DSK-120a: The image switch needs native card mode (SCF-60). In
+  compatible mode `switch-image` is reported as a problem and has no
+  effect: the ID serves `image`, and discovery by file name gives neither
+  image to another ID (DSK-122). Rationale: compatible mode assigns images
+  by names other firmware reads too, and those names express no pair of
+  images for one ID.
 - DSK-121: The firmware reads the switch at start-up before it loads the
   card, logs `Image switch open` or `Image switch closed`, and serves the
   image of that position. A switch moved while the board runs changes no

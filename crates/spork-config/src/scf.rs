@@ -1073,6 +1073,42 @@ impl<'a> Settings<'a> {
             }
         }
 
+        // SCF-61a: a block size in an image's name that is not in use.
+        let mut warned = 0u16;
+        for e in doc.entries() {
+            let Some((id, key)) = device_entry(&e, board) else {
+                continue;
+            };
+            let d = &devices[usize::from(id)];
+            if warned & 1 << id != 0 || d.block_size.is_some() || d.img_dir.is_some() {
+                continue;
+            }
+            let odd = match key {
+                b"image" | b"images" => d
+                    .images
+                    .iter()
+                    .zip(&d.image_block_sizes)
+                    .filter(|(_, own)| **own == 0)
+                    .find_map(|(p, _)| unused_block_size((*p)?, d, native)),
+                b"switch-image" if native && d.switch_files().is_some() => {
+                    d.switch_image.and_then(|p| unused_block_size(p, d, native))
+                }
+                _ => None,
+            };
+            if let Some((path, named, used)) = odd {
+                warned |= 1 << id;
+                cx.pos = e.pos;
+                let line = cx.line();
+                cx.report(Diagnostic::NameBlockSize {
+                    line,
+                    id,
+                    path,
+                    named,
+                    used,
+                });
+            }
+        }
+
         // DSK-100: an overlay only on fixed, removable and MO disks.
         for e in doc.entries() {
             if let Some((id, key @ (b"overlay" | b"kiosk"))) = device_entry(&e, board) {
@@ -1099,7 +1135,7 @@ impl<'a> Settings<'a> {
         }
 
         // DSK-120, DSK-124: the image switch and what shares its pin.
-        let switched = devices.iter().any(|d| d.switch_pair().is_some());
+        let switched = native && devices.iter().any(|d| d.switch_files().is_some());
         for e in doc.entries() {
             let Some((id, key)) = device_entry(&e, board) else {
                 continue;
@@ -1107,8 +1143,12 @@ impl<'a> Settings<'a> {
             let d = &devices[usize::from(id)];
             cx.pos = e.pos;
             let line = cx.line();
-            if key == b"switch-image" && d.switch_image.is_some() && d.switch_pair().is_none() {
-                cx.report(Diagnostic::SwitchNeedsImage { line, id });
+            if key == b"switch-image" && d.switch_image.is_some() {
+                if !native {
+                    cx.report(Diagnostic::SwitchNeedsNative { line, id });
+                } else if d.switch_files().is_none() {
+                    cx.report(Diagnostic::SwitchNeedsImage { line, id });
+                }
             }
             if key == b"eject-buttons" && switched && s.disable_i2c && d.eject_button & 2 != 0 {
                 cx.report(Diagnostic::SwitchTakesButton { line, id });
@@ -1121,6 +1161,29 @@ impl<'a> Settings<'a> {
             luns,
         }
     }
+}
+
+/// The block size in the name of `path` and the one in use, when they
+/// differ, for a disk or CD-ROM `d` without a block size key (SCF-61a).
+fn unused_block_size<'a>(
+    path: &'a [u8],
+    d: &DeviceSettings<'_>,
+    native: bool,
+) -> Option<(&'a [u8], u32, u32)> {
+    use crate::image_name;
+    let t = d.device_type.unwrap_or(DeviceType::Fixed);
+    if matches!(
+        t,
+        DeviceType::Tape | DeviceType::Network | DeviceType::AmigaNetwork | DeviceType::Printer
+    ) {
+        return None;
+    }
+    let name = path.rsplit(|&b| b == b'/').next().unwrap_or(path);
+    let used = image_name::image_name(name, false)
+        .filter(|_| !native)
+        .and_then(|n| n.block_size)
+        .unwrap_or(t.default_block_size());
+    image_name::other_block_size(name, used).map(|named| (path, named, used))
 }
 
 /// The `[device.<id>.lun.<n>]` headers of a text, LUN 1 to 7, with their
